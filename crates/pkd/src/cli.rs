@@ -2300,9 +2300,18 @@ mod tests {
             assert_eq!(call(&mut engine, words, false).1, 0);
         }
         assert!(reads.load(Ordering::Relaxed) >= 3);
+        // An app path is a valid information lookup, not an install target.
+        let path = "/Applications/Fixture.app";
+        let before = reads.load(Ordering::Relaxed);
+        let (data, code) = call(&mut engine, &["install", path], false);
+        assert_eq!(code, 3, "{data}");
+        assert_eq!(reads.load(Ordering::Relaxed), before);
+        let (data, code) = call(&mut engine, &["info", path], false);
+        assert_eq!(code, 3, "{data}");
+        assert!(reads.load(Ordering::Relaxed) > before);
         // Removing an app by its path is the one change that asks it.
         let before = reads.load(Ordering::Relaxed);
-        let (data, code) = call(&mut engine, &["remove", "/Applications/Fixture.app"], false);
+        let (data, code) = call(&mut engine, &["remove", path], false);
         assert_eq!(code, 3, "{data}");
         assert!(reads.load(Ordering::Relaxed) > before);
     }
@@ -3062,7 +3071,7 @@ mod tests {
     #[test]
     fn refresh_skips_a_missing_source_unless_it_was_requested() {
         let unavailable = || {
-            pkgdeck_core::fake::Fake::new("npm", &[Capability::Refresh])
+            pkgdeck_core::fake::Fake::new("npm", &[Capability::Refresh, Capability::Installed])
                 .unavailable("fixture manager is not installed")
         };
         let mut all = engine();
@@ -3073,6 +3082,18 @@ mod tests {
         let operations = data["operations"].as_array().expect("refresh operations");
         assert_eq!(operations.len(), 1, "{data}");
         assert_eq!(operations[0]["operation"]["refresh"]["backend"], "apt");
+
+        // A known manager can become unavailable after the engine was
+        // built. Running a general refresh still refreshes the others.
+        let mut all = engine();
+        all.register(unavailable()).expect("register known npm");
+        let (data, code) = call(&mut all, &["refresh"], false);
+        assert_eq!(code, 8, "{data}");
+        assert_eq!(
+            data["operations"][0]["operation"]["refresh"]["backend"],
+            "apt"
+        );
+        assert_eq!(data["failures"][0]["backend"], "npm");
 
         let mut named = Engine::default();
         named

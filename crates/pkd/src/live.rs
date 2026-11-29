@@ -305,6 +305,12 @@ mod tests {
         );
         assert_eq!(state.drawn, 13);
         assert_eq!(rendered(&mut state, 1, 24, false, 3), "\r⠙ Checking 3s");
+        state.label = Some("Checking 0123456789".into());
+        assert_eq!(
+            rendered(&mut state, 2, 24, false, 123),
+            "\r⠹ Checking 01234… 123s"
+        );
+        assert_eq!(state.drawn, 22);
     }
 
     #[test]
