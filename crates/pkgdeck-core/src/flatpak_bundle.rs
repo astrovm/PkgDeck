@@ -402,6 +402,8 @@ pub(crate) mod tests {
             (r#"<release timestamp="1" version="5"/>"#, Some("5")),
             (r#"<release unversion="1" version="6"/>"#, Some("6")),
             (r#"<releases></releases>"#, None),
+            (r#"<release></release><release version="older"/>"#, None),
+            (r#"<release/><release version="older"/>"#, None),
             (r#"<release date="2024"/>"#, None),
             (r#"<release version=""/>"#, None),
             (r#"<release version="1 2"/>"#, None),
@@ -480,6 +482,71 @@ pub(crate) mod tests {
             }
         }
         assert!(cases > 1000);
+    }
+
+    #[test]
+    fn bundles_at_the_dictionary_limit_keep_their_identity() {
+        let mut entries = (0..4095)
+            .map(|number| entry(&format!("delta-{number}"), "ay", b"ignored"))
+            .collect::<Vec<_>>();
+        entries.push(entry("ref", "s", b"app/org.example.Limit/x86_64/stable\0"));
+        assert_eq!(
+            parse(&framed_bundle(&entries, 0))
+                .expect("read a full dictionary")
+                .id,
+            "org.example.Limit"
+        );
+        entries.push(entry("extra-delta", "ay", b"ignored"));
+        assert_eq!(parse(&framed_bundle(&entries, 0)), Err(malformed()));
+    }
+
+    #[test]
+    fn long_opaque_keys_do_not_hide_the_app_in_the_next_entry() {
+        let reference = entry("ref", "s", b"app/org.example.Limit/x86_64/stable\0");
+        // A key that fits must have its NUL separator. Larger opaque
+        // entries are skipped without reading their key or value.
+        for (key_bytes, accepted) in [(255, false), (256, true)] {
+            let mut opaque = entry(&"k".repeat(key_bytes), "ay", b"ignored");
+            opaque[key_bytes] = b'k';
+            let parsed = parse(&framed_bundle(&[opaque, reference.clone()], 0));
+            if accepted {
+                assert_eq!(
+                    parsed.expect("skip the opaque entry").id,
+                    "org.example.Limit"
+                );
+            } else {
+                assert_eq!(parsed, Err(malformed()));
+            }
+        }
+    }
+
+    #[test]
+    fn an_app_keeps_its_identity_when_its_appdata_exceeds_either_limit() {
+        let reference = entry("ref", "s", b"runtime/org.example.Limit/aarch64/24.08\0");
+        let release = r#"<release version="2.1"/>"#;
+        let gzip_with_length = |length| {
+            let mut data = gzip(release);
+            data.resize(length, 0);
+            data
+        };
+        let read_version = |data: &[u8]| {
+            let appdata = entry("appdata", "ay", data);
+            let bundle = parse(&framed_bundle(&[reference.clone(), appdata], 0))
+                .expect("read the runtime identity");
+            assert_eq!(bundle.id, "org.example.Limit");
+            bundle.version
+        };
+        assert_eq!(
+            read_version(&gzip_with_length(4_194_304)).as_deref(),
+            Some("2.1")
+        );
+        assert_eq!(read_version(&gzip_with_length(4_194_368)), None);
+
+        let mut xml = " ".repeat(16_777_216 - release.len());
+        xml.push_str(release);
+        assert_eq!(read_version(&gzip(&xml)).as_deref(), Some("2.1"));
+        xml.insert(0, ' ');
+        assert_eq!(read_version(&gzip(&xml)), None);
     }
 
     #[test]
