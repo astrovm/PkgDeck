@@ -344,15 +344,38 @@ pub fn group_end(operations: &[Operation], index: usize) -> usize {
     let first = &operations[index];
     let mut end = index + 1;
     if joining(first).is_some() {
-        while end < operations.len()
-            && joining(&operations[end]).is_some()
-            && operations[end].backend() == first.backend()
-            && std::mem::discriminant(&operations[end]) == std::mem::discriminant(first)
-        {
+        for next in &operations[end..] {
+            if joining(next).is_none()
+                || next.backend() != first.backend()
+                || std::mem::discriminant(next) != std::mem::discriminant(first)
+            {
+                break;
+            }
             end += 1;
         }
     }
     end
+}
+
+/// The transactions in a batch. Every transaction must consume at least
+/// one operation before the next can start.
+pub(crate) fn groups(
+    operations: &[Operation],
+) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+    let mut start = 0;
+    std::iter::from_fn(move || {
+        if start == operations.len() {
+            return None;
+        }
+        let end = group_end(operations, start);
+        assert!(
+            start < end && end <= operations.len(),
+            "batch group is out of bounds or does not advance"
+        );
+        let group = start..end;
+        start = end;
+        Some(group)
+    })
 }
 
 /// The package a change that can join a transaction is for.
@@ -447,16 +470,14 @@ pub fn batch_commands(
         .iter()
         .map(protected_commands)
         .collect::<Result<Vec<_>, _>>()?;
-    let mut index = 0;
-    while index < operations.len() {
-        let end = group_end(operations, index);
+    for group in groups(operations) {
+        let (index, end) = (group.start, group.end);
         if end - index > 1 {
-            commands[index] = group_commands(&operations[index..end])?;
+            commands[index] = group_commands(&operations[group])?;
             for entry in &mut commands[index + 1..end] {
                 entry.clear();
             }
         }
-        index = end;
     }
     Ok(commands)
 }
@@ -598,15 +619,12 @@ pub fn lane(operation: &Operation) -> &'static str {
 /// split by [`lane`] in the order each lane first appears.
 pub fn lanes(operations: &[Operation]) -> Vec<Vec<std::ops::Range<usize>>> {
     let mut lanes: Vec<(&str, Vec<std::ops::Range<usize>>)> = vec![];
-    let mut index = 0;
-    while index < operations.len() {
-        let end = group_end(operations, index);
-        let (key, run) = (lane(&operations[index]), index..end);
+    for run in groups(operations) {
+        let key = lane(&operations[run.start]);
         match lanes.iter_mut().find(|(lane, _)| *lane == key) {
             Some((_, runs)) => runs.push(run),
             None => lanes.push((key, vec![run])),
         }
-        index = end;
     }
     lanes.into_iter().map(|(_, runs)| runs).collect()
 }
@@ -2424,6 +2442,14 @@ done"#;
         assert!(run_in_scope(Path::new(&command.program), &args, &cancel).is_none());
     }
 
+    fn two_step_plan(operations: &[Operation; 2]) -> Vec<Vec<ProtectedCommand>> {
+        let plan = batch_commands(operations).expect("build the two-step fixture plan");
+        // The fake runner waits for both requests. Validate the plan before
+        // starting it, so one rejected command cannot strand the other step.
+        assert_eq!(plan.iter().map(Vec::len).collect::<Vec<_>>(), [1, 1]);
+        plan
+    }
+
     #[test]
     fn threads_run_their_steps_through_one_session_at_once() {
         // The runner answers only once both steps asked, the later one first.
@@ -2445,7 +2471,7 @@ done"#;
                 ..id("flatpak", "org.example.Test")
             }),
         ];
-        let approved = batch_commands(&operations).unwrap();
+        let approved = two_step_plan(&operations);
         let cancel = Cancellation::default();
         let scope = begin_session(child, &operations, approved.clone(), &cancel)
             .unwrap()
@@ -2512,7 +2538,7 @@ done"#;
                 ..id("flatpak", "org.example.Test")
             }),
         ];
-        let approved = batch_commands(&operations).unwrap();
+        let approved = two_step_plan(&operations);
         let cancel = Cancellation::default();
         let scope = begin_session(child, &operations, approved.clone(), &cancel)
             .unwrap()
@@ -2738,6 +2764,33 @@ n=0; while [ $n -lt 120 ]; do sleep 1 </dev/null >/dev/null 2>&1; n=$((n+1)); do
             Err(ExecutionError::Invalid(_))
         ));
         assert!(recorder.calls().is_empty());
+    }
+
+    #[test]
+    fn authorization_frames_accept_exactly_four_mib_before_the_newline() {
+        // JSON uses two bytes for the quotes around an ASCII string.
+        let value = "x".repeat(4_194_302);
+        let mut wire = Vec::new();
+        send(&mut wire, &value).expect("serialize a frame at the wire limit");
+        assert_eq!(wire.len(), 4_194_305);
+        assert_eq!(wire.last(), Some(&b'\n'));
+        let bytes = line(&mut Cursor::new(&wire)).expect("read a frame at the wire limit");
+        assert_eq!(
+            serde_json::from_slice::<String>(&bytes).expect("JSON string"),
+            value
+        );
+
+        wire.insert(wire.len() - 2, b'x');
+        assert!(matches!(
+            line(&mut Cursor::new(&wire)),
+            Err(ExecutionError::Invalid(reason)) if reason == "authorization message too large"
+        ));
+        wire.clear();
+        assert!(matches!(
+            send(&mut wire, &format!("{value}x")),
+            Err(ExecutionError::Invalid(reason)) if reason == "authorization message too large"
+        ));
+        assert!(wire.is_empty(), "an oversized frame sends nothing");
     }
 
     #[test]
@@ -3197,6 +3250,26 @@ done"#,
         drop(scope);
         assert_eq!(requests(), "");
         let _ = fs::remove_file(&log);
+    }
+
+    #[test]
+    fn an_empty_or_single_step_batch_has_no_extra_commands() {
+        assert!(batch_commands(&[])
+            .expect("empty batch compiles")
+            .is_empty());
+        assert!(lanes(&[]).is_empty());
+        let one = [Operation::Remove(id("apt", "example"))];
+        let commands = batch_commands(&one).expect("single removal compiles");
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].len(), 1);
+        let command = &commands[0][0];
+        assert_eq!(command.program, "/usr/bin/apt-get");
+        assert!(command
+            .args
+            .ends_with(&["remove".into(), "example:amd64".into()]));
+        let lanes = lanes(&one);
+        assert_eq!(lanes.len(), 1);
+        assert_eq!(lanes[0].as_slice(), std::slice::from_ref(&(0..1)));
     }
 
     #[test]

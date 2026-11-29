@@ -1725,9 +1725,8 @@ impl Engine {
         cancel: &Cancellation,
     ) -> Vec<Operation> {
         let mut all = Vec::with_capacity(operations.len());
-        let mut index = 0;
-        while index < operations.len() {
-            let end = crate::batch::group_end(operations, index);
+        for group in crate::batch::groups(operations) {
+            let (index, end) = (group.start, group.end);
             all.extend_from_slice(&operations[index..end]);
             if matches!(operations[index], Operation::Upgrade(_)) {
                 // Without them the update fails as it would have.
@@ -1741,7 +1740,6 @@ impl Engine {
                     }
                 }
             }
-            index = end;
         }
         all
     }
@@ -1876,9 +1874,8 @@ impl Engine {
         // would share its transaction. The rest were checked and still run.
         let mut results: Vec<Option<Result<OperationOutcome, EngineError>>> =
             (0..operations.len()).map(|_| None).collect();
-        let mut index = 0;
-        while index < operations.len() {
-            let end = crate::batch::group_end(operations, index);
+        for group in crate::batch::groups(operations) {
+            let (index, end) = (group.start, group.end);
             if checked[index..end].iter().any(Result::is_err) {
                 let blamed = checked[index..end]
                     .iter()
@@ -1899,7 +1896,6 @@ impl Engine {
                     results[position] = Some(result);
                 }
             }
-            index = end;
         }
         let rest: Vec<Operation> = operations
             .iter()
