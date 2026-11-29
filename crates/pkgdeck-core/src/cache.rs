@@ -628,4 +628,47 @@ mod tests {
         assert!(store.entries("apt-list-").is_empty());
         fs::remove_dir_all(root).unwrap();
     }
+
+    #[test]
+    fn invalidating_a_source_removes_only_its_user_cache_entries() {
+        const FIXTURE: &str = "PKGDECK_TEST_CACHE_INVALIDATION";
+        if let Some(root) = std::env::var_os(FIXTURE).map(PathBuf::from) {
+            assert_eq!(root.parent(), Some(std::env::temp_dir().as_path()));
+            assert!(root.file_name().is_some_and(|name| name
+                .to_string_lossy()
+                .starts_with("pkgdeck-cache-invalidate-user-cache-")));
+            assert_eq!(
+                std::env::var_os("XDG_CACHE_HOME").as_deref(),
+                Some(root.as_os_str())
+            );
+            invalidate("apt");
+            return;
+        }
+        let root = scratch("invalidate-user-cache");
+        let store = Store::new(root.join("pkgdeck"));
+        for source in ["apt", "flatpak"] {
+            store.put(source, "installed", &[], "key", b"before the change");
+            assert!(store.get(source, "installed", &[], "key").is_some());
+        }
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args([
+                "--exact",
+                "cache::tests::invalidating_a_source_removes_only_its_user_cache_entries",
+            ])
+            .env(FIXTURE, &root)
+            .env("XDG_CACHE_HOME", &root)
+            .env_remove("PKGDECK_NO_CACHE")
+            .output()
+            .expect("invalidate the temporary user cache");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        let apt = store.get("apt", "installed", &[], "key");
+        let flatpak = store.get("flatpak", "installed", &[], "key");
+        fs::remove_dir_all(root).expect("remove the temporary user cache");
+        assert_eq!(apt.is_some(), rustix::process::geteuid().is_root());
+        assert_eq!(flatpak.as_deref(), Some(b"before the change".as_slice()));
+    }
 }

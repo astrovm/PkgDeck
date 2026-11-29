@@ -1234,7 +1234,7 @@ fn the_apt_helper_hears_of_the_flatpak_and_of_a_fresher_copy() {
 
 #[test]
 fn apt_dist_upgrade_preview_classifies_actions() {
-    let plan = parse_apt_upgrade_plan(b"Reading package lists...\n1 upgraded, 1 newly installed, 2 to remove and 0 not upgraded.\nInst old [1.0] (2.0 Ubuntu:stable [amd64])\nInst dependency (1.0 Ubuntu:stable [amd64])\nRemv retired [1.0]\nPurg obsolete [1.0]\nConf old (2.0 Ubuntu:stable [amd64])\n").unwrap();
+    let plan = parse_apt_upgrade_plan(b"Reading package lists...\nUse 'sudo apt autoremove' to remove them.\n1 upgraded, 1 newly installed, 2 to remove and 0 not upgraded.\nInst old [1.0] (2.0 Ubuntu:stable [amd64])\nInst dependency (1.0 Ubuntu:stable [amd64])\nRemv retired [1.0]\nPurg obsolete [1.0]\nConf old (2.0 Ubuntu:stable [amd64])\n").unwrap();
     assert_eq!(plan.upgrades, ["old"]);
     assert_eq!(plan.installs, ["dependency"]);
     assert_eq!(plan.removals, ["retired", "obsolete"]);

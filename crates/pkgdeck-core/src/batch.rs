@@ -1138,26 +1138,59 @@ fn start_session(
     };
     let start = Instant::now();
     crate::process::set_nonblocking(&output, true)?;
-    let mut frame = Vec::new();
-    let ready = loop {
-        if cancel.requested() {
-            return Err(ExecutionError::AuthorizationCancelled);
-        }
-        if start.elapsed() > timeout {
-            return Err(ExecutionError::AuthorizationDenied);
-        }
+    let ready = read_ready(&mut output, wait_readable, || {
+        check_authorization(cancel, || start.elapsed(), timeout)?;
         if let Some(status) = session.child.lock().expect("runner").try_wait()? {
             return Err(match status.code() {
                 Some(126) => ExecutionError::AuthorizationCancelled,
                 _ => ExecutionError::AuthorizationDenied,
             });
         }
+        Ok(())
+    })?;
+    crate::process::set_nonblocking(&output, false)?;
+    if !matches!(ready, Response::Ready { protocol: PROTOCOL }) {
+        return Err(ExecutionError::AuthorizationDenied);
+    }
+    let replies = std::sync::Arc::clone(&session.replies);
+    *session.reader.lock().expect("runner reader") =
+        Some(std::thread::spawn(move || read_replies(output, replies)));
+    SESSION.with(|cell| {
+        *cell.borrow_mut() = Some(std::sync::Arc::new(session));
+        Ok(Some(ScopeGuard))
+    })
+}
+
+fn check_authorization(
+    cancel: &Cancellation,
+    elapsed: impl FnOnce() -> Duration,
+    timeout: Duration,
+) -> Result<(), ExecutionError> {
+    if cancel.requested() {
+        return Err(ExecutionError::AuthorizationCancelled);
+    }
+    if elapsed() > timeout {
+        return Err(ExecutionError::AuthorizationDenied);
+    }
+    Ok(())
+}
+
+/// Read the helper's first reply while still accepting cancellation. Only
+/// a nonblocking read with no bytes yet may wait for another read.
+fn read_ready<R: Read>(
+    output: &mut R,
+    mut readable: impl FnMut(&R) -> std::io::Result<()>,
+    mut pending: impl FnMut() -> Result<(), ExecutionError>,
+) -> Result<Response, ExecutionError> {
+    let mut frame = Vec::new();
+    loop {
+        pending()?;
         // The ready frame is short and written before any native command.
         // stdout is nonblocking so cancellation can dismiss a pending prompt.
         let mut chunk = [0; 8192];
         let count = match output.read(&mut chunk) {
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                wait_readable(&output)?;
+                readable(output)?;
                 continue;
             }
             result => result?,
@@ -1170,21 +1203,10 @@ fn start_session(
             return Err(invalid("authorization message too large"));
         }
         if let Some(end) = frame.iter().position(|byte| *byte == b'\n') {
-            break serde_json::from_slice::<Response>(&frame[..end])
-                .map_err(|e| ExecutionError::Io(e.to_string()))?;
+            return serde_json::from_slice::<Response>(&frame[..end])
+                .map_err(|e| ExecutionError::Io(e.to_string()));
         }
-    };
-    crate::process::set_nonblocking(&output, false)?;
-    if !matches!(ready, Response::Ready { protocol: PROTOCOL }) {
-        return Err(ExecutionError::AuthorizationDenied);
     }
-    let replies = std::sync::Arc::clone(&session.replies);
-    *session.reader.lock().expect("runner reader") =
-        Some(std::thread::spawn(move || read_replies(output, replies)));
-    SESSION.with(|cell| {
-        *cell.borrow_mut() = Some(std::sync::Arc::new(session));
-        Ok(Some(ScopeGuard))
-    })
 }
 
 /// Wake as soon as a partial ready frame has more bytes, while bounding
@@ -2740,6 +2762,91 @@ n=0; while [ $n -lt 120 ]; do sleep 1 </dev/null >/dev/null 2>&1; n=$((n+1)); do
     }
 
     #[test]
+    fn authorization_can_finish_at_the_deadline_but_not_after() {
+        let cancel = Cancellation::default();
+        let deadline = Duration::from_secs(120);
+        for age in [Duration::ZERO, deadline - Duration::from_nanos(1), deadline] {
+            assert_eq!(check_authorization(&cancel, || age, deadline), Ok(()));
+        }
+        assert_eq!(
+            check_authorization(&cancel, || deadline + Duration::from_nanos(1), deadline),
+            Err(ExecutionError::AuthorizationDenied)
+        );
+        cancel.cancel();
+        assert_eq!(
+            check_authorization(
+                &cancel,
+                || panic!("a cancelled prompt has no deadline"),
+                deadline
+            ),
+            Err(ExecutionError::AuthorizationCancelled)
+        );
+    }
+
+    #[test]
+    fn authorization_reply_retries_only_when_nonblocking_output_is_empty() {
+        use std::io::{self, Cursor, ErrorKind};
+        struct Reply {
+            next_error: Option<ErrorKind>,
+            rest: Cursor<&'static [u8]>,
+        }
+        impl Read for Reply {
+            fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
+                if let Some(error) = self.next_error.take() {
+                    return Err(error.into());
+                }
+                self.rest.read(output)
+            }
+        }
+        let ready = b"{\"type\":\"ready\",\"protocol\":3}\n";
+        let mut output = Reply {
+            next_error: Some(ErrorKind::WouldBlock),
+            rest: Cursor::new(ready),
+        };
+        let mut waited = 0;
+        let result = read_ready(
+            &mut output,
+            |_| {
+                waited += 1;
+                Ok(())
+            },
+            || Ok(()),
+        );
+        assert!(matches!(result, Ok(Response::Ready { protocol: PROTOCOL })));
+        assert_eq!(waited, 1);
+
+        let mut output = Reply {
+            next_error: Some(ErrorKind::BrokenPipe),
+            rest: Cursor::new(ready),
+        };
+        let result = read_ready(
+            &mut output,
+            |_| panic!("the helper pipe is broken"),
+            || Ok(()),
+        );
+        assert!(matches!(result, Err(ExecutionError::Io(_))));
+    }
+
+    #[test]
+    fn the_ready_frame_can_fill_the_message_limit_but_not_exceed_it() {
+        use std::io::Cursor;
+        let ready = b"{\"type\":\"ready\",\"protocol\":3}\n";
+        let at_size = |size| {
+            let mut message = vec![b' '; size - ready.len()];
+            message.extend_from_slice(ready);
+            let mut output = Cursor::new(message);
+            read_ready(&mut output, |_| panic!("fixture is readable"), || Ok(()))
+        };
+        assert!(matches!(
+            at_size(4 * 1024 * 1024),
+            Ok(Response::Ready { protocol: PROTOCOL })
+        ));
+        assert!(
+            matches!(at_size(4 * 1024 * 1024 + 1), Err(ExecutionError::Invalid(reason)) if reason == "authorization message too large")
+        );
+    }
+
+    #[test]
     fn helper_exit_before_ready_is_cancelled_only_for_a_dismissed_prompt() {
         let operations = [Operation::Refresh {
             backend: "apt".into(),
@@ -2906,6 +3013,84 @@ done"#;
             format!("runner:{}\n", root.display()).as_bytes()
         );
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_native_batch_ignores_appimage_environment() {
+        const FIXTURE: &str = "PKGDECK_TEST_APPIMAGE_BATCH";
+        if let Some(root) = std::env::var_os(FIXTURE).map(PathBuf::from) {
+            // Start only our fixture scripts, without a privilege prompt.
+            let temporary = std::env::temp_dir()
+                .canonicalize()
+                .expect("temporary directory");
+            assert_eq!(root.parent(), Some(temporary.as_path()));
+            assert!(root
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("pkgdeck-batch-runtime-")));
+            let launcher = root.join("launcher");
+            let installed = root.join("installed");
+            assert_eq!(
+                std::env::var_os("APPIMAGE").as_deref(),
+                Some(launcher.as_os_str())
+            );
+            set_direct_runner(Some(installed.clone()));
+            let operations = [Operation::Refresh {
+                backend: "apt".into(),
+            }];
+            for (runtime, expected) in [
+                (Runtime::AppImage, &launcher),
+                (Runtime::Native, &installed),
+            ] {
+                let host = Host::new(runtime, Default::default());
+                let scope = begin(
+                    &host,
+                    Authorization::Polkit,
+                    BatchMode::Reviewed,
+                    &operations,
+                    &Cancellation::default(),
+                )
+                .expect("the fake runner answers ready")
+                .expect("the batch uses a runner");
+                let marker = root.join("which");
+                assert_eq!(
+                    fs::read_to_string(&marker).expect("record the runner used"),
+                    expected.to_string_lossy()
+                );
+                fs::remove_file(marker).expect("clear the trace");
+                drop(scope);
+            }
+            return;
+        }
+        let root =
+            std::env::temp_dir().join(format!("pkgdeck-batch-runtime-{}", std::process::id()));
+        fs::create_dir_all(&root).expect("create the fixture runner directory");
+        let root = root.canonicalize().expect("fixture runner directory");
+        let script = r#"#!/bin/sh
+IFS= read -r start || exit 1
+printf '%s' "$0" > "${0%/*}/which"
+printf '%s\n' '{"type":"ready","protocol":3}'
+cat >/dev/null
+"#;
+        for name in ["launcher", "installed"] {
+            crate::test_support::write_executable(root.join(name), script)
+                .expect("write the fixture runner");
+        }
+        let output = Command::new(std::env::current_exe().expect("test executable"))
+            .args([
+                "--exact",
+                "batch::tests::a_native_batch_ignores_appimage_environment",
+            ])
+            .env(FIXTURE, &root)
+            .env("APPIMAGE", root.join("launcher"))
+            .output()
+            .expect("run with a fixture environment");
+        fs::remove_dir_all(root).expect("remove the fixture runner directory");
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 
     #[test]

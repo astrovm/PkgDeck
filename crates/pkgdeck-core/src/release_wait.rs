@@ -352,6 +352,63 @@ mod tests {
     }
 
     #[test]
+    fn the_saved_watch_keeps_release_age_next_to_activity_across_restarts() {
+        const FIXTURE: &str = "PKGDECK_TEST_RELEASE_WATCH";
+        if let Some(root) = std::env::var_os(FIXTURE).map(PathBuf::from) {
+            assert_eq!(root.parent(), Some(std::env::temp_dir().as_path()));
+            assert!(root
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("pkgdeck-release-wait-")));
+            let config = root.join("config");
+            let state = root.join("state");
+            assert_eq!(
+                std::env::var_os("XDG_CONFIG_HOME").as_deref(),
+                Some(config.as_os_str())
+            );
+            assert_eq!(
+                std::env::var_os("XDG_STATE_HOME").as_deref(),
+                Some(state.as_os_str())
+            );
+            let mut rows = [update("tool", "2")];
+            let watch = ReleaseWatch::from_saved().expect("the user enabled release waits");
+            watch.mark("npm", &mut rows, true, NOW);
+            assert_eq!(rows[0].waiting_until, Some(NOW + DAY));
+            assert!(state.join("pkgdeck/release-wait-seen.json").is_file());
+            drop(watch);
+
+            let watch = ReleaseWatch::from_saved().expect("the setting persists");
+            watch.mark("npm", &mut rows, true, NOW + DAY);
+            assert_eq!(
+                rows[0].waiting_until, None,
+                "the restart did not reset the wait"
+            );
+            return;
+        }
+        let root = scratch();
+        let config = root.path().join("config");
+        ReleaseWait {
+            enabled: true,
+            hours: 24,
+            skipped: vec![],
+        }
+        .save(&config.join("pkgdeck/release-wait.json"))
+        .expect("save release wait in the fixture config");
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args(["--exact", "release_wait::tests::the_saved_watch_keeps_release_age_next_to_activity_across_restarts"])
+            .env(FIXTURE, root.path())
+            .env("XDG_CONFIG_HOME", config)
+            .env("XDG_STATE_HOME", root.path().join("state"))
+            .output()
+            .expect("read the saved setting in a fixture user directory");
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
     fn a_newer_version_starts_its_own_wait() {
         let dir = scratch();
         let watch = watch(dir.path(), 1);
