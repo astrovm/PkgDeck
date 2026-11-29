@@ -59,6 +59,9 @@ impl InstallScope {
         }
     }
 }
+fn matches_scope(package: &Package, scope: Option<InstallScope>) -> bool {
+    scope.is_none_or(|scope| scope.native() == package.id.scope)
+}
 #[derive(Clone, Copy, ValueEnum)]
 pub enum Auth {
     Sudo,
@@ -788,7 +791,7 @@ fn dispatch_command(
             }
             inventory
                 .packages
-                .retain(|p| args.scope.is_none_or(|scope| scope.native() == p.id.scope));
+                .retain(|package| matches_scope(package, args.scope));
             let host = Host::current();
             let mut result = inspect_native(&host, command, &inventory.packages, cancel);
             // Owners found from a manager's own folders (Homebrew's Cellar,
@@ -812,9 +815,9 @@ fn dispatch_command(
                 if let Some(mut more) = more {
                     let more = more.installed(cancel);
                     inventory.packages.extend(
-                        more.packages.into_iter().filter(|p| {
-                            args.scope.is_none_or(|scope| scope.native() == p.id.scope)
-                        }),
+                        more.packages
+                            .into_iter()
+                            .filter(|package| matches_scope(package, args.scope)),
                     );
                     inventory
                         .failures
@@ -837,7 +840,7 @@ fn dispatch_command(
             let mut inventory = engine.installed(cancel);
             inventory
                 .packages
-                .retain(|p| args.scope.is_none_or(|scope| scope.native() == p.id.scope));
+                .retain(|package| matches_scope(package, args.scope));
             let code = if inventory.failures.is_empty() { 0 } else { 8 };
             return (
                 json!({"audit": audit(&inventory.packages, native_leftovers(&Host::current())), "failures": inventory.failures}),
@@ -1541,7 +1544,12 @@ pub fn run(args: &Args) -> u8 {
                 return Ok(());
             }
             if matches!(args.auth, Auth::Sudo) {
-                crate::session::sudo_login(&live, operations, &cancel)?;
+                crate::session::sudo_login(
+                    &live,
+                    operations,
+                    &cancel,
+                    crate::session::LoginEnvironment::system(),
+                )?;
             }
             // A refresh changes nothing to review, so it just starts.
             let refresh = operations
@@ -2607,7 +2615,13 @@ mod tests {
         );
         assert_eq!(call(&mut engine, &["doctor"], false).1, 2);
         assert_eq!(call(&mut engine, &["info", "missing"], false).1, 3);
-        assert_eq!(call(&mut engine, &["install", "missing"], true).1, 3);
+        let (missing, code) = call(&mut engine, &["install", "missing"], true);
+        assert_eq!(code, 3);
+        assert!(missing.get("offers").is_none(), "{missing}");
+        assert_eq!(
+            missing["message"],
+            "No package has that exact name. Use `pkd search` to find it."
+        );
         assert_eq!(
             call(&mut engine, &["--arch", "foreign", "upgrade"], true).0["operations"],
             json!([])
@@ -2677,6 +2691,23 @@ mod tests {
             audited["audit"]["installed_copies"][0]["package"]["backend"],
             "apt"
         );
+        let mut user = fixture("flatpak").package();
+        user.id.scope = InstallScope::User.native();
+        engine
+            .register(
+                pkgdeck_core::fake::Fake::new("flatpak", &[Capability::Installed])
+                    .listing(vec![user]),
+            )
+            .expect("register a separate user installation");
+        for (scope, backend) in [("system", "apt"), ("user", "flatpak")] {
+            let (audit, code) = call(&mut engine, &["--scope", scope, "audit"], false);
+            assert_eq!(code, 0, "{audit}");
+            let copies = audit["audit"]["installed_copies"]
+                .as_array()
+                .expect("scoped inventory");
+            assert_eq!(copies.len(), 1, "{audit}");
+            assert_eq!(copies[0]["package"]["backend"], backend);
+        }
         let mut unavailable = Engine::default();
         unavailable
             .register(Fixture {
@@ -2705,6 +2736,65 @@ mod tests {
         assert_eq!(code, 8);
         assert_eq!(explicit["failures"].as_array().unwrap().len(), 1);
     }
+    #[test]
+    fn a_listed_data_task_is_not_added_to_the_plan_twice() {
+        let item = CleanupItem {
+            id: CleanupId {
+                backend: "flatpak".into(),
+                key: "data:org.example.Fixture".into(),
+            },
+            kind: CleanupKind::Data,
+            title: "Fixture data".into(),
+            summary: "Synthetic data directory".into(),
+            preview: "fixture data only".into(),
+            bytes: None,
+            restorable: true,
+        };
+        let mut engine = Engine::default();
+        engine
+            .register(
+                pkgdeck_core::fake::Fake::new("flatpak", &[Capability::Clean]).cleaning(vec![item]),
+            )
+            .expect("register the fixture cleanup source");
+        let (data, code) = call(
+            &mut engine,
+            &["clean", "flatpak:data:org.example.Fixture"],
+            true,
+        );
+        assert_eq!(code, 0, "{data}");
+        let operations = data["operations"].as_array().expect("cleanup results");
+        assert_eq!(operations.len(), 1, "{data}");
+        assert_eq!(
+            operations[0]["operation"],
+            json!({"clean":{"backend":"flatpak","key":"data:org.example.Fixture"}})
+        );
+    }
+
+    #[test]
+    fn apt_review_only_reports_nonempty_parts_of_the_plan() {
+        let mut events = vec![];
+        let args = Args::try_parse_from(["pkd", "upgrade"]).expect("upgrade command");
+        let (_, code) = dispatch(
+            &mut engine(),
+            &args,
+            &Cancellation::default(),
+            &mut decline,
+            &mut record(&mut events),
+        );
+        assert_eq!(code, 7, "the fixture declined the review");
+        let notices = events
+            .iter()
+            .filter_map(|event| match event {
+                Event::Progress {
+                    progress: Progress::Message(message),
+                    ..
+                } => Some(message.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(notices, ["Update (1): fixture"]);
+    }
+
     #[test]
     fn apt_removals_require_separate_cli_consent() {
         let mut engine = Engine::default();
@@ -3646,8 +3736,12 @@ mod tests {
         let (data, code) = call(&mut failed, &["inventory", "export", path_text], false);
         assert_eq!(code, 4, "{data}");
         assert!(!path.exists());
+        let mut multiple = engine();
+        multiple
+            .register(fixture("homebrew"))
+            .expect("another source has the same package name");
         let (data, code) = call(
-            &mut engine(),
+            &mut multiple,
             &["--from", "apt", "inventory", "export", path_text, "fixture"],
             false,
         );
@@ -3655,6 +3749,23 @@ mod tests {
         assert_eq!(manifest::read(&path).unwrap().packages[0].backend, "apt");
         std::fs::remove_file(path).unwrap();
     }
+    #[test]
+    fn an_upgrade_only_counts_waiting_releases_that_match_its_flags() {
+        let dir = scratch_dir("scoped-upgrade-wait");
+        for (flags, waiting) in [
+            (["--scope", "system", "--arch", "all"], 1),
+            (["--scope", "user", "--arch", "all"], 0),
+            (["--scope", "system", "--arch", "arm64"], 0),
+        ] {
+            let (mut engine, _) = waiting_engine(&dir);
+            let arguments = flags.into_iter().chain(["upgrade"]).collect::<Vec<_>>();
+            let (data, code) = call(&mut engine, &arguments, true);
+            assert_eq!(code, 0, "{data}");
+            assert_eq!(data["waiting"].as_u64().unwrap_or(0), waiting, "{data}");
+        }
+        std::fs::remove_dir_all(dir).expect("remove the release wait fixture");
+    }
+
     #[test]
     fn upgrade_plans_one_source_update_once_and_scope_or_arch_names_each_package() {
         let row = |name: &str| Package {

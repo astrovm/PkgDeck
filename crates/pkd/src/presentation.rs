@@ -2022,6 +2022,11 @@ mod tests {
         }
         assert_eq!(error_message(&EngineError::Cancelled), "Cancelled.");
         assert_eq!(failure_text(&json!("plain")), "plain");
+        assert_eq!(error_text(&json!({})), "");
+        assert_eq!(
+            error_text(&json!({"Execution": "TimedOut", "source": "fixture"})),
+            "Execution: TimedOut; source: fixture"
+        );
     }
     #[test]
     fn release_wait_says_what_it_does() {
@@ -2088,6 +2093,11 @@ mod tests {
             false,
         );
         assert!(mixed.ends_with("\nAPT kept back 1 update."), "{mixed}");
+        let no_holdbacks = operations_summary(
+            &json!({"operations": [], "updates": [], "kept_back": [], "failures": []}),
+            false,
+        );
+        assert_eq!(no_holdbacks, "Everything is up to date.");
     }
 
     #[test]
@@ -2268,6 +2278,11 @@ mod tests {
         assert_eq!(wrap("one two three", 8), ["one two", "three"]);
         assert_eq!(wrap("abcdefghij xy", 5), ["abcd…", "xy"]);
         assert!(wrap("   ", 5).is_empty());
+        // The text presentation selector makes the watch one column wide.
+        // A word that already fits must not be clipped at its first codepoint.
+        let text_watch = "abcdefg⌚\u{fe0e}";
+        assert_eq!(text_watch.width(), 8);
+        assert_eq!(wrap(&format!("x {text_watch}"), 8), ["x", text_watch]);
         // A short form replaces the long one only when the long one can't fit.
         let both = with_short("flatpak (system)", "flatpak·sys");
         assert_eq!(cell(&both, 20).trim_end(), "flatpak (system)");

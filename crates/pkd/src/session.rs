@@ -3,6 +3,7 @@ use crate::live::Live;
 use crate::presentation::{self, Paint};
 use pkgdeck_core::{
     engine::{EngineError, Event},
+    host::{Host, Runtime},
     package::{Operation, Progress},
     process::{Cancellation, ExecutionError},
 };
@@ -211,36 +212,37 @@ fn runs_sudo(operation: &Operation) -> bool {
 
 /// `sudo -n` only works with a cached login, so in a terminal ask sudo for
 /// the password before changes start. sudo reads it, not PkgDeck.
+pub struct LoginEnvironment<'a> {
+    input_is_terminal: fn() -> bool,
+    error_is_terminal: fn() -> bool,
+    runtime: fn() -> Runtime,
+    helper: &'a Path,
+}
+impl LoginEnvironment<'static> {
+    pub fn system() -> Self {
+        Self {
+            input_is_terminal: || io::stdin().is_terminal(),
+            error_is_terminal: || io::stderr().is_terminal(),
+            runtime: || Host::current().runtime,
+            helper: Path::new("/usr/bin/sudo"),
+        }
+    }
+}
+
 pub fn sudo_login(
     live: &Live,
     operations: &[Operation],
     cancel: &Cancellation,
+    environment: LoginEnvironment<'_>,
 ) -> Result<(), EngineError> {
-    use pkgdeck_core::host::{Host, Runtime};
-    let interactive = io::stdin().is_terminal()
-        && io::stderr().is_terminal()
-        && matches!(Host::current().runtime, Runtime::Native | Runtime::AppImage);
+    let interactive = (environment.input_is_terminal)()
+        && (environment.error_is_terminal)()
+        && matches!((environment.runtime)(), Runtime::Native | Runtime::AppImage);
     let sources = protected_sources(operations);
-    sudo_login_with(
-        live,
-        &sources,
-        interactive,
-        cancel,
-        Path::new("/usr/bin/sudo"),
-    )
-}
-
-fn sudo_login_with(
-    live: &Live,
-    sources: &[String],
-    interactive: bool,
-    cancel: &Cancellation,
-    sudo: &Path,
-) -> Result<(), EngineError> {
     if sources.is_empty() || !interactive {
         return Ok(());
     }
-    sudo_prompt(live, sources, cancel, sudo)
+    sudo_prompt(live, &sources, cancel, environment.helper)
 }
 
 fn sudo_prompt(
@@ -473,10 +475,6 @@ mod tests {
             key: "unknown".into(),
         });
         assert!(protected_sources(&[unknown_cleanup]).is_empty());
-        // Tests never run in a terminal, so no prompt is attempted.
-        let live = Live::new(false);
-        assert!(sudo_login(&live, &[apt("one")], &Cancellation::default()).is_ok());
-        assert!(sudo_login(&live, &[homebrew()], &Cancellation::default()).is_ok());
     }
 
     #[test]
@@ -495,14 +493,47 @@ mod tests {
         let cached = fake("cached", "exit 0");
         assert!(sudo_prompt(&live, &sources, &cancel, &cached).is_ok());
         let denied = fake("refuses", "exit 1");
-        // Outside a terminal, or with nothing protected, sudo never runs.
-        assert!(sudo_login_with(&live, &sources, false, &cancel, &denied).is_ok());
-        assert!(sudo_login_with(&live, &[], true, &cancel, &denied).is_ok());
-        assert!(sudo_login_with(&live, &sources, true, &cancel, &cached).is_ok());
+        let protected = [Operation::UpgradeAll {
+            backend: "apt".into(),
+        }];
+        let yes = (|| true) as fn() -> bool;
+        let no = (|| false) as fn() -> bool;
+        let native = (|| Runtime::Native) as fn() -> Runtime;
+        let image = (|| Runtime::AppImage) as fn() -> Runtime;
+        let sandbox = (|| Runtime::Flatpak) as fn() -> Runtime;
+        let login = |input_is_terminal, error_is_terminal, runtime, helper| LoginEnvironment {
+            input_is_terminal,
+            error_is_terminal,
+            runtime,
+            helper,
+        };
+        // Either redirected stream is enough to keep the prompt closed.
+        for terminal in [
+            login(no, yes, native, &denied),
+            login(yes, no, native, &denied),
+            login(yes, yes, sandbox, &denied),
+        ] {
+            assert_eq!(sudo_login(&live, &protected, &cancel, terminal), Ok(()));
+        }
         assert_eq!(
-            sudo_login_with(&live, &sources, true, &cancel, &denied),
-            Err(ExecutionError::AuthorizationDenied.into())
+            sudo_login(&live, &[], &cancel, login(yes, yes, native, &denied)),
+            Ok(())
         );
+        assert_eq!(
+            sudo_login(&live, &protected, &cancel, login(yes, yes, native, &cached)),
+            Ok(())
+        );
+        for runtime in [native, image] {
+            assert_eq!(
+                sudo_login(
+                    &live,
+                    &protected,
+                    &cancel,
+                    login(yes, yes, runtime, &denied)
+                ),
+                Err(ExecutionError::AuthorizationDenied.into())
+            );
+        }
         let asks = fake("asks", r#"[ "$1" = -n ] && exit 1; exit 0"#);
         assert!(sudo_prompt(&live, &sources, &cancel, &asks).is_ok());
         let denied = fake("denied", "exit 1");
