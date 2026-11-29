@@ -329,6 +329,34 @@ mod tests {
         );
         fs::remove_dir_all(base).unwrap();
     }
+
+    #[test]
+    fn the_archive_limit_accepts_one_gibibyte_but_not_one_byte_more() {
+        let path =
+            std::env::temp_dir().join(format!("pkgdeck-deb-size-{}.deb", std::process::id()));
+        let mut archive = fs::File::create(&path).expect("open the archive fixture");
+        archive
+            .write_all(b"!<arch>\n")
+            .expect("write archive signature");
+        // The size gate runs before cancellation. A sparse file and a
+        // cancelled read exercise the boundary without hashing a gibibyte.
+        let allowed = 1_073_741_824;
+        let cancel = Cancellation::default();
+        cancel.cancel();
+        archive
+            .set_len(allowed)
+            .expect("size at the supported limit");
+        let at_limit = digest(&path, &cancel);
+        archive
+            .set_len(allowed + 1)
+            .expect("size above the supported limit");
+        let over_limit = digest(&path, &cancel);
+        fs::remove_file(path).expect("remove the archive fixture");
+        assert_eq!(at_limit, Err(EngineError::Cancelled));
+        assert!(
+            matches!(over_limit, Err(EngineError::InvalidResponse { backend, .. }) if backend == "apt")
+        );
+    }
     #[test]
     #[cfg(target_os = "linux")]
     fn inspects_synthetic_deb_and_rejects_changes_after_preview() {

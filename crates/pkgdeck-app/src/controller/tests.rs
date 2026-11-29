@@ -9475,20 +9475,59 @@ fn installed_and_updates_loads_stream_filtered_partials() {
         adopt_with: None,
         waiting_until: None,
     };
+    struct UpdatingInventory {
+        package: Package,
+        update_check: bool,
+    }
+    impl Backend for UpdatingInventory {
+        fn id(&self) -> &str {
+            "fixture"
+        }
+        fn capabilities(&self) -> &[Capability] {
+            &[Capability::Installed, Capability::Search]
+        }
+        fn detect(&mut self, _: &Cancellation) -> Result<Availability, EngineError> {
+            Ok(Availability::Available)
+        }
+        fn has_update_index(&self) -> bool {
+            true
+        }
+        fn arm_update_check(&mut self, token: Option<u64>) {
+            self.update_check = token.is_some();
+        }
+        fn installed(&mut self, _: &Cancellation) -> Result<Vec<Package>, EngineError> {
+            let mut unchanged = self.package.clone();
+            unchanged.id.name = "stable".into();
+            unchanged.candidate_version = None;
+            unchanged.update = UpdateAvailability::Current;
+            let mut indexed = self.package.clone();
+            if !self.update_check {
+                indexed.candidate_version = None;
+                indexed.update = UpdateAvailability::Current;
+            }
+            Ok(vec![unchanged, indexed])
+        }
+        fn search(&mut self, _: &str, _: &Cancellation) -> Result<Vec<Package>, EngineError> {
+            let mut offered = self.package.clone();
+            offered.id.name = "offered".into();
+            offered.installed_version = None;
+            Ok(vec![offered])
+        }
+    }
     let mut engine = Engine::default();
     engine
-        .register(Fixture {
-            package: package.clone(),
-            fail: false,
+        .register(UpdatingInventory {
+            package,
+            update_check: false,
         })
-        .unwrap();
+        .expect("register an inventory that updates only on explicit checks");
     // Both views stream one partial per backend, each carrying the
     // same view filter as the terminal report.
     for view in ["Installed", "Updates"] {
         let mut replies = vec![];
         execute(
             &mut engine,
-            Job::Load(view.into(), "".into()),
+            Job::Load(view.into(), "stable".into()),
             &Cancellation::default(),
             &mut |r| replies.push(r),
         );
@@ -9496,7 +9535,13 @@ fn installed_and_updates_loads_stream_filtered_partials() {
         let asked = expect!(replies.remove(0), Reply::Asked(sources) => sources);
         assert_eq!(asked, ["fixture"]);
         let partial = expect!(replies.remove(0), Reply::Partial(report) => report);
-        assert_eq!(partial.packages, vec![package.clone()]);
+        let expected = if view == "Updates" {
+            "synthetic"
+        } else {
+            "stable"
+        };
+        assert_eq!(partial.packages.len(), 1);
+        assert_eq!(partial.packages[0].id.name, expected);
         assert!(matches!(
             replies.remove(0),
             Reply::Inventory(_, refreshed) if refreshed == (view == "Updates")
@@ -9504,6 +9549,24 @@ fn installed_and_updates_loads_stream_filtered_partials() {
         let terminal =
             expect!(replies.remove(0), Reply::Done(Ok(Payload::Packages(report))) => report);
         assert_eq!(terminal, partial);
+    }
+    for (view, query, expected) in [
+        ("Search", "offer", "offered"),
+        ("Installed", "stable", "stable"),
+        ("Updates", "stable", "synthetic"),
+    ] {
+        let mut replies = Vec::new();
+        execute(
+            &mut engine,
+            Job::RetrySource(view.into(), query.into(), "fixture".into()),
+            &Cancellation::default(),
+            &mut |reply| replies.push(reply),
+        );
+        let result = replies.pop().expect("terminal retry reply");
+        let (source, report) = expect!(result, Reply::Done(Ok(Payload::RetryPackages(source, report))) => (source, report));
+        assert_eq!(source, "fixture");
+        assert_eq!(report.packages.len(), 1, "{view}");
+        assert_eq!(report.packages[0].id.name, expected, "{view}");
     }
 }
 #[test]
