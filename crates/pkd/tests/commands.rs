@@ -22,6 +22,11 @@ impl Fixture {
         Self(path)
     }
     fn command(&self) -> Command {
+        let mut command = self.native_command();
+        command.args(["--from", "homebrew"]);
+        command
+    }
+    fn native_command(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_pkd"));
         command
             .env("PATH", &self.0)
@@ -30,18 +35,23 @@ impl Fixture {
             .env("XDG_CACHE_HOME", &self.0)
             .env("XDG_CONFIG_HOME", &self.0)
             .env_remove("SNAP")
-            .env_remove("FLATPAK_ID")
-            .args(["--from", "homebrew"]);
+            .env_remove("FLATPAK_ID");
         command
     }
     fn terminal_install(&self, answer: &str, no_color: bool) -> Output {
+        self.terminal(
+            "exec \"$PKGDECK_TEST_CLI\" --from homebrew install fixture",
+            answer,
+            no_color,
+        )
+    }
+    fn terminal(&self, invocation: &str, answer: &str, no_color: bool) -> Output {
         let timeout = std::env::split_paths(&std::env::var_os("PATH").unwrap())
             .map(|path| path.join("timeout"))
             .find(|path| path.is_file())
             .expect("GNU timeout (coreutils) is required for terminal tests");
         let mut command = Command::new(timeout);
         command.args(["15s", "/usr/bin/script"]);
-        let invocation = "exec \"$PKGDECK_TEST_CLI\" --from homebrew install fixture";
         if cfg!(target_os = "macos") {
             command.args(["-q", "/dev/null", "/bin/sh", "-c", invocation]);
         } else {
@@ -263,6 +273,13 @@ fn terminal_confirmation_defaults_to_no_and_accepts_explicit_approval() {
         "{output}"
     );
     assert!(!output.contains("Apply these 1 changes?"), "{output}");
+    assert!(
+        output
+            .find("Finding packages")
+            .zip(output.find("Apply this change?"))
+            .is_some_and(|(working, confirm)| working < confirm),
+        "the terminal shows progress before asking for confirmation: {output}"
+    );
     assert!(output.contains("Cancelled. Nothing was changed."));
     assert!(output.contains("\x1b["));
     assert!(!fixture.0.join("state.json").exists());
@@ -278,6 +295,88 @@ fn terminal_confirmation_defaults_to_no_and_accepts_explicit_approval() {
             serde_json::from_slice(&fs::read(fixture.0.join("state.json")).unwrap()).unwrap();
         assert_eq!(state["installed"], "1.0");
     }
+}
+
+#[test]
+fn one_terminal_stream_is_not_enough_to_approve_a_change() {
+    let fixture = Fixture::new();
+    for (command, written_result) in [
+        (
+            "exec \"$PKGDECK_TEST_CLI\" --from homebrew install fixture </dev/null",
+            false,
+        ),
+        (
+            "exec \"$PKGDECK_TEST_CLI\" --from homebrew install fixture >\"$HOME/answer\"",
+            true,
+        ),
+        (
+            "exec \"$PKGDECK_TEST_CLI\" --json --from homebrew install fixture",
+            false,
+        ),
+    ] {
+        let output = fixture.terminal(command, "\n", true);
+        let text = if written_result {
+            fs::read_to_string(fixture.0.join("answer")).expect("redirected output")
+        } else {
+            String::from_utf8_lossy(&output.stdout).into_owned()
+        };
+        assert_eq!(output.status.code(), Some(2), "{text}");
+        assert!(text.contains("add --yes"), "{text}");
+        assert!(!text.contains("[y/N]"), "{text}");
+        assert!(!fixture.0.join("state.json").exists());
+    }
+}
+
+#[test]
+fn piped_text_results_keep_the_individual_operations() {
+    let fixture = Fixture::new();
+    let output = fixture
+        .command()
+        .arg("refresh")
+        .output()
+        .expect("run fixture refresh");
+    let report = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{report}");
+    assert!(report.contains("Refresh Homebrew"), "{report}");
+}
+
+#[test]
+fn a_command_without_from_still_discovers_the_available_managers() {
+    let fixture = Fixture::new();
+    let output = fixture
+        .native_command()
+        .args(["--json", "sources"])
+        .output()
+        .expect("discover fixture managers");
+    let document: Value =
+        serde_json::from_slice(&output.stdout).expect("source discovery handles JSON");
+    let sources = document["data"]["sources"]
+        .as_array()
+        .expect("source report");
+    assert!(
+        sources
+            .iter()
+            .any(|source| source["backend"] == "homebrew"
+                && source["availability"]["Ok"] == "available"),
+        "{document}"
+    );
+}
+
+#[test]
+fn a_terminal_refresh_runs_without_reviewing_a_change() {
+    let fixture = Fixture::new();
+    let output = fixture.terminal(
+        "exec \"$PKGDECK_TEST_CLI\" --from homebrew refresh",
+        "",
+        true,
+    );
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{text}");
+    assert!(text.contains("✓ Refresh Homebrew"), "{text}");
+    assert!(
+        !text.contains("1 change") && !text.contains("[y/N]"),
+        "{text}"
+    );
 }
 
 #[test]

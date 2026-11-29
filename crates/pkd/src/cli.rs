@@ -2408,6 +2408,58 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn remove_can_find_an_appimage_in_the_removal_only_inventory() {
+        struct ExternalFile(Package);
+        impl Backend for ExternalFile {
+            fn id(&self) -> &str {
+                "appimage"
+            }
+            fn capabilities(&self) -> &[Capability] {
+                &[Capability::Installed, Capability::Remove]
+            }
+            fn detect(&mut self, _: &Cancellation) -> Result<Availability, EngineError> {
+                Ok(Availability::Available)
+            }
+            fn installed(&mut self, _: &Cancellation) -> Result<Vec<Package>, EngineError> {
+                Ok(vec![])
+            }
+            fn installed_for_removal(
+                &mut self,
+                _: &Cancellation,
+            ) -> Result<Vec<Package>, EngineError> {
+                Ok(vec![self.0.clone()])
+            }
+        }
+
+        let name = "/fixtures/Editor.AppImage";
+        let mut image = fixture("appimage").package();
+        image.id.name = name.into();
+        let id = image.id.clone();
+        let mut engine = Engine::default();
+        engine
+            .register(ExternalFile(image))
+            .expect("register the AppImage fixture");
+        let (listed, code) = call(&mut engine, &["list"], false);
+        assert_eq!(code, 0, "{listed}");
+        assert_eq!(listed["packages"], json!([]));
+        let args = Args::parse_from(["pkd", "--from", "appimage", "remove", name]);
+        let mut reviewed = Vec::new();
+        let (data, code) = dispatch(
+            &mut engine,
+            &args,
+            &Cancellation::default(),
+            &mut |ops| {
+                reviewed.extend_from_slice(ops);
+                false
+            },
+            &mut ignore,
+        );
+        assert_eq!(code, 7, "{data}");
+        assert_eq!(reviewed, [Operation::Remove(id)]);
+    }
+
     #[test]
     fn inventory_only_installs_and_upgrades_fail_before_confirmation_or_activity_events() {
         for command in ["install", "upgrade"] {
