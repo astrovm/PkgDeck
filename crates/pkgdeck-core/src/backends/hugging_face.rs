@@ -340,7 +340,13 @@ mod tests {
             format!("Deletes these. Hugging Face downloads them again when something needs them.\n~/.cache/huggingface/hub/models--org--old\n~/.cache/huggingface/hub/blobs/aa/{only}")
         );
         assert!(data.preview.lines().count() == 2, "{}", data.preview);
-        assert!(old.bytes.unwrap() > data.bytes.unwrap() + 32 * 1024);
+        assert_eq!(
+            old.bytes,
+            Some(
+                disk::usage(&hub.join("models--org--old"), &cancel)
+                    + disk::usage(&hub.join("blobs/aa").join(&only), &cancel)
+            )
+        );
         // Even a short setting waits two days.
         let soon = SystemTime::now() - Duration::from_secs(3600);
         assert!(item(&host, "models--org--fresh", soon, &cancel).is_none());
@@ -372,6 +378,101 @@ mod tests {
         remove(&host, "models--org--x", &cancel).unwrap();
         assert!(hub.join(format!("blobs/cc/{store}")).exists());
         fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn only_links_to_the_file_inside_the_hub_count_as_shared_users() {
+        use std::os::unix::fs::symlink;
+        let home = scratch("users");
+        let hub = home.join("hub");
+        let folder = "models--org--ours";
+        let store = "ee".repeat(32);
+        cached(&hub, folder, &store, &[folder], 30);
+        let file = hub.join("blobs/ee").join(&store);
+        let outside = home.join("outside");
+        symlink(&file, &outside).expect("make a link outside the fake hub");
+        let another = hub.join("models--org--other");
+        fs::create_dir(&another).expect("make another cache entry");
+        let different = another.join("download");
+        write(&different, 64);
+        symlink(&different, another.join("points-elsewhere")).expect("make an unrelated link");
+        fs::write(
+            file.with_extension("refs"),
+            format!("{folder}/blobs/{store}\n../outside\nblobs/ee/{store}\nmodels--org--other/points-elsewhere\n"),
+        )
+        .expect("write the fake shared reference list");
+        let host = host(&home, &[("HF_HUB_CACHE", &hub)]);
+        let plan = item(&host, folder, SystemTime::now(), &Cancellation::default())
+            .expect("the old cache entry is offered");
+        let includes_file = plan
+            .preview
+            .lines()
+            .any(|line| line.ends_with(&format!("/blobs/ee/{store}")));
+        fs::remove_dir_all(&home).expect("remove the fake cache");
+        assert!(
+            includes_file,
+            "invalid references do not keep the file: {plan:?}"
+        );
+    }
+
+    #[test]
+    fn only_real_directories_on_a_disk_that_records_reads_are_offered() {
+        let home = scratch("directories");
+        let hub = home.join("hub");
+        let folder = "models--org--external";
+        let outside = home.join("outside");
+        fs::create_dir_all(&hub).expect("make a fake hub");
+        fs::create_dir(&outside).expect("make a directory outside the hub");
+        std::os::unix::fs::symlink(&outside, hub.join(folder))
+            .expect("make a cache-directory link");
+        assert!(!records_reads(&hub.join("not-found")));
+        let host = host(&home, &[("HF_HUB_CACHE", &hub)]);
+        let planned = item(&host, folder, SystemTime::now(), &Cancellation::default());
+        fs::remove_dir_all(&home).expect("remove the fake cache");
+        assert!(
+            planned.is_none(),
+            "never offer a linked directory: {planned:?}"
+        );
+    }
+
+    #[test]
+    fn only_a_cache_old_enough_for_both_cutoffs_is_offered() {
+        let home = scratch("age-cutoffs");
+        let hub = home.join("hub");
+        let folder = "models--org--samples";
+        let usage = hub.join(folder).join("blobs/recent");
+        write(&usage, 1024);
+        let file = fs::File::open(&usage).expect("read the fixture timestamp");
+        let host = host(&home, &[("HF_HUB_CACHE", &hub)]);
+        let cancel = Cancellation::default();
+        let baseline = SystemTime::now();
+        let mark = |hours: u64| {
+            let time = baseline - Duration::from_secs(hours * 3600);
+            file.set_times(fs::FileTimes::new().set_accessed(time).set_modified(time))
+                .expect("set the fixture's last read and write");
+            file.metadata()
+                .expect("read stored precision")
+                .modified()
+                .expect("stored timestamp")
+        };
+        mark(36);
+        let recent = item(&host, folder, baseline, &cancel);
+        let old = mark(7 * 24);
+        let second = Duration::from_secs(1);
+        let newer_than_cutoff = item(&host, folder, old - second, &cancel);
+        let at_cutoff = item(&host, folder, old, &cancel);
+        let older_than_cutoff = item(&host, folder, old + second, &cancel);
+        fs::remove_dir_all(&home).expect("remove the fake cache");
+        assert!(
+            recent.is_none(),
+            "36 hours is shorter than the two-day minimum"
+        );
+        assert!(newer_than_cutoff.is_none());
+        assert!(
+            at_cutoff.is_some(),
+            "the last read or write equals the cutoff"
+        );
+        assert!(older_than_cutoff.is_some());
     }
 
     // `mknodat` exists only on Linux. The combined report counts this line
