@@ -1222,12 +1222,15 @@ fn read_ready<R: Read>(
         if count == 0 {
             return Err(ExecutionError::AuthorizationDenied);
         }
-        frame.extend_from_slice(&chunk[..count]);
+        let previous = frame.len();
+        let incoming = &chunk[..count];
+        frame.extend_from_slice(incoming);
         if frame.len() > MAX_MESSAGE {
             return Err(invalid("authorization message too large"));
         }
-        if let Some(end) = frame.iter().position(|byte| *byte == b'\n') {
-            return serde_json::from_slice::<Response>(&frame[..end])
+        // A newline in an earlier chunk would already have ended the frame.
+        if let Some(end) = incoming.iter().position(|byte| *byte == b'\n') {
+            return serde_json::from_slice::<Response>(&frame[..previous + end])
                 .map_err(|e| ExecutionError::Io(e.to_string()));
         }
     }
@@ -3065,6 +3068,26 @@ n=0; while [ $n -lt 120 ]; do sleep 1 </dev/null >/dev/null 2>&1; n=$((n+1)); do
         assert!(
             matches!(at_size(4 * 1024 * 1024 + 1), Err(ExecutionError::Invalid(reason)) if reason == "authorization message too large")
         );
+        // Keep the existing check order when the final read contains both
+        // the newline and the byte that puts the response over the limit.
+        let spaces = Cursor::new(vec![b' '; 4_194_304 - ready.len()]);
+        let mut tail = ready.to_vec();
+        tail.push(b'x');
+        assert!(matches!(
+            read_ready(&mut spaces.chain(Cursor::new(tail)), |_| Ok(()), || Ok(())),
+            Err(ExecutionError::Invalid(reason)) if reason == "authorization message too large"
+        ));
+    }
+
+    #[test]
+    fn a_split_ready_frame_ends_at_the_first_newline() {
+        let first = Cursor::new(b"{\"type\":\"rea");
+        let rest = Cursor::new(b"dy\",\"protocol\":3}\ntrailing frame\n");
+        let mut reply = first.chain(rest);
+        assert!(matches!(
+            read_ready(&mut reply, |_| Ok(()), || Ok(())),
+            Ok(Response::Ready { protocol: 3 })
+        ));
     }
 
     #[test]
