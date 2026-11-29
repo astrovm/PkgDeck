@@ -14,7 +14,7 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::ExitStatus;
 use std::sync::{Arc, Condvar, Mutex, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_lite::StreamExt;
 use zbus::message::Type;
@@ -101,7 +101,7 @@ impl HostProgram {
                         bus,
                         status: None,
                         #[cfg(test)]
-                        started: std::time::Instant::now(),
+                        started: Instant::now(),
                     })
                 }
                 Err(error) if retry && attempt < 3 && transient(&error) => {
@@ -268,12 +268,6 @@ impl Bus {
             changed: Condvar::new(),
         });
         let weak = Arc::downgrade(&bus);
-        #[cfg(test)]
-        if FAIL_LISTENER.with(|flag| flag.replace(false)) {
-            return Err(zbus::Error::InputOutput(Arc::new(io::Error::other(
-                "the host-command listener did not start",
-            ))));
-        }
         Self::start_listener(ends, weak)?;
         Ok(bus)
     }
@@ -282,17 +276,15 @@ impl Bus {
         mut ends: MessageStream,
         bus: Weak<Self>,
     ) -> zbus::Result<std::thread::JoinHandle<()>> {
-        std::thread::Builder::new()
-            .name("pkgdeck-host-commands".into())
-            .spawn(move || {
-                Self::listen(&mut ends, &bus);
-                // When the listener returns, no more exit signals can reach
-                // waiters. Release them even if it received none at all.
-                if let Some(bus) = bus.upgrade() {
-                    bus.lose();
-                }
-            })
-            .map_err(|error| zbus::Error::InputOutput(Arc::new(error)))
+        spawn_listener(move || {
+            Self::listen(&mut ends, &bus);
+            // When the listener returns, no more exit signals can reach
+            // waiters. Release them even if it received none at all.
+            if let Some(bus) = bus.upgrade() {
+                bus.lose();
+            }
+        })
+        .map_err(|error| zbus::Error::InputOutput(Arc::new(error)))
     }
 
     fn listen(ends: &mut MessageStream, bus: &Weak<Self>) {
@@ -326,6 +318,26 @@ impl Bus {
         }
         drop(state);
         self.changed.notify_all();
+    }
+
+    fn wait_for_exit<'a>(
+        &self,
+        state: std::sync::MutexGuard<'a, State>,
+        pid: u32,
+        deadline: Option<Instant>,
+    ) -> std::sync::MutexGuard<'a, State> {
+        match deadline {
+            None => recover(self.changed.wait(state)),
+            Some(deadline) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                let (state, timeout) = recover(self.changed.wait_timeout(state, remaining));
+                assert!(
+                    !timeout.timed_out() || state.lost || state.ended.contains_key(&pid),
+                    "test host command never reported an exit or a disconnect"
+                );
+                state
+            }
+        }
     }
 
     fn start(
@@ -389,13 +401,23 @@ impl Drop for Bus {
     }
 }
 
+fn spawn_listener(run: impl FnOnce() + Send + 'static) -> io::Result<std::thread::JoinHandle<()>> {
+    #[cfg(test)]
+    if FAIL_LISTENER.with(|flag| flag.replace(false)) {
+        return Err(io::Error::other("the host-command listener did not start"));
+    }
+    std::thread::Builder::new()
+        .name("pkgdeck-host-commands".into())
+        .spawn(run)
+}
+
 /// A command running on the host.
 pub(crate) struct HostChild {
     pid: u32,
     bus: Arc<Bus>,
     status: Option<ExitStatus>,
     #[cfg(test)]
-    started: std::time::Instant,
+    started: Instant,
 }
 
 impl HostChild {
@@ -424,8 +446,7 @@ impl HostChild {
             return Ok(status);
         }
         let mut state = self.bus.state();
-        #[cfg(test)]
-        let deadline = std::time::Instant::now() + TEST_COMMAND_LIMIT;
+        let deadline = cfg!(test).then(|| Instant::now() + TEST_COMMAND_LIMIT);
         loop {
             if let Some(status) = state.ended.remove(&self.pid) {
                 let status = ExitStatus::from_raw(status);
@@ -435,22 +456,7 @@ impl HostChild {
             if state.lost {
                 return Err(lost());
             }
-            #[cfg(not(test))]
-            {
-                state = recover(self.bus.changed.wait(state));
-            }
-            #[cfg(test)]
-            {
-                // The test portal is local. No reply here means the test
-                // lost a notification, not that a real command is slow.
-                let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-                let (next, timeout) = recover(self.bus.changed.wait_timeout(state, remaining));
-                assert!(
-                    !timeout.timed_out() || next.lost || next.ended.contains_key(&self.pid),
-                    "test host command never reported an exit or a disconnect"
-                );
-                state = next;
-            }
+            state = self.bus.wait_for_exit(state, self.pid, deadline);
         }
     }
 
@@ -470,7 +476,6 @@ impl HostChild {
     }
 }
 
-#[cfg(test)]
 const TEST_COMMAND_LIMIT: Duration = Duration::from_secs(10);
 
 impl Drop for HostChild {
@@ -882,7 +887,7 @@ mod tests {
         let dir = dir();
         let bridge = fake_bridge(&dir);
         let peer = fake::Peer::new(&bridge, Vec::new());
-        let end = peer.server_end.try_clone().unwrap();
+        let mut end = Some(peer.server_end.try_clone().unwrap());
         let children = Arc::clone(&peer.children);
         let portal = portal(peer);
         let mut child = program(&portal, "sleep 30").start(null(), false).unwrap();
@@ -890,18 +895,16 @@ mod tests {
             .iter()
             .next()
             .expect("the fixture started a host command");
-        if child.pid != pid {
-            fake::signal_child(&children, pid, rustix::process::Signal::KILL)
-                .expect("stop the fake command");
-            panic!("the returned PID does not match the fixture child");
-        }
-        end.shutdown(Shutdown::Both).unwrap();
         // A broken listener must fail this test without stranding the fake
         // host command or waiting forever for a signal no one will send.
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(5);
         let observed = loop {
             match child.try_wait() {
-                Ok(None) if std::time::Instant::now() < deadline => {
+                Ok(None) if Instant::now() < deadline => {
+                    if let Some(end) = end.take() {
+                        end.shutdown(Shutdown::Both)
+                            .expect("disconnect the started command");
+                    }
                     std::thread::sleep(Duration::from_millis(5));
                 }
                 result => break result,
@@ -909,6 +912,11 @@ mod tests {
         };
         fake::signal_child(&children, pid, rustix::process::Signal::KILL)
             .expect("stop the fake command");
+        assert!(
+            end.is_none(),
+            "the command must run before we disconnect it"
+        );
+        assert_eq!(child.pid, pid, "the portal returns the command it started");
         let error = observed.expect_err("a lost connection must reach the caller");
         assert_eq!(error.kind(), io::ErrorKind::ConnectionAborted);
         let error = child.wait().expect_err("waiting reports the same loss");
@@ -936,10 +944,71 @@ mod tests {
         // Ended but not collected: the host has nothing left to signal.
         let gone = program(&portal, "exit 0").start(null(), false).unwrap();
         // Each line runs however fast it ends, so coverage never flakes.
-        (0..)
-            .map(|_| std::thread::sleep(Duration::from_millis(10)))
-            .find(|()| gone.ended());
+        assert!(
+            (0..1000).any(|_| {
+                std::thread::sleep(Duration::from_millis(10));
+                gone.ended()
+            }),
+            "the portal did not report the exited command"
+        );
         assert!(gone.signal(rustix::process::Signal::TERM).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_waiting_child_wakes_when_its_status_arrives() {
+        let dir = dir();
+        let bridge = fake_bridge(&dir);
+        let portal = fake(&bridge);
+        let bus = bus_of(&portal);
+        for (pid, deadline) in [(1, None), (2, Some(Instant::now() + TEST_COMMAND_LIMIT))] {
+            let bus = Arc::clone(&bus);
+            let (status, received) = std::sync::mpsc::channel();
+            let waiter = std::thread::spawn(move || {
+                let mut state = bus.state();
+                let notify = Arc::clone(&bus);
+                // The notifier cannot take the state lock until the wait
+                // releases it, so even a fast reply exercises the wait.
+                let notifier = std::thread::spawn(move || notify.ended(pid, 3 << 8));
+                while !state.ended.contains_key(&pid) {
+                    state = bus.wait_for_exit(state, pid, deadline);
+                }
+                let code = state
+                    .ended
+                    .remove(&pid)
+                    .and_then(|raw| ExitStatus::from_raw(raw).code());
+                notifier.join().expect("the portal reported the exit");
+                status.send(code).expect("return the collected status");
+            });
+            assert_eq!(
+                received
+                    .recv_timeout(TEST_COMMAND_LIMIT)
+                    .expect("the portal wakes the child"),
+                Some(3)
+            );
+            waiter.join().expect("the waiter exits");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_fake_portal_refuses_invalid_signals_and_unknown_children() {
+        let dir = dir();
+        let bridge = fake_bridge(&dir);
+        let portal = fake(&bridge);
+        let bus = bus_of(&portal);
+        let error = bus.signal(0, 0).expect_err("invalid signal");
+        assert!(
+            error.to_string().contains("invalid fixture signal"),
+            "{error}"
+        );
+        let error = bus
+            .signal(0, rustix::process::Signal::TERM.as_raw())
+            .expect_err("unknown child");
+        assert!(
+            error.to_string().contains("does not belong to the fixture"),
+            "{error}"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
