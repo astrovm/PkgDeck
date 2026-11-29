@@ -375,17 +375,23 @@ mod tests {
         drop(first);
         waited.recv_timeout(Duration::from_secs(5)).unwrap();
         let second = second.join().unwrap();
-        // A cancelled check stops waiting.
-        let cancelled = Cancellation::default();
-        cancelled.cancel();
-        assert_eq!(
-            prepare_in("apt", &root.join("apt"), &cancelled).err(),
-            Some(ExecutionError::Cancelled)
-        );
+        // A cancelled check stops waiting while another check still holds
+        // the lock. Release that lock even if the check ignores cancellation.
+        let (sender, finished) = std::sync::mpsc::channel();
+        let dir = root.join("apt");
+        let attempt = std::thread::spawn(move || {
+            let cancelled = Cancellation::default();
+            cancelled.cancel();
+            let outcome = prepare_in("apt", &dir, &cancelled).err();
+            sender.send(outcome).expect("send the cancellation result");
+        });
+        let outcome = finished.recv_timeout(Duration::from_secs(5));
         drop(second);
+        attempt.join().expect("join the cancellation check");
         // A fixture's copy holds nothing.
         assert!(Copy::unlocked("/c")._lock.is_none());
         fs::remove_dir_all(root).unwrap();
+        assert_eq!(outcome, Ok(Some(ExecutionError::Cancelled)));
     }
 
     /// Generated cases: a copy counts exactly when its newest index file is
@@ -468,15 +474,42 @@ mod tests {
 
     #[test]
     fn prepare_fills_the_user_copy_when_this_is_not_root() {
-        let cancel = Cancellation::default();
-        let copy = prepare("apt", &cancel).unwrap().expect("user copy");
+        const FIXTURE: &str = "PKGDECK_TEST_PRIVATE_INDEX_HOME";
+        if let Some(root) = std::env::var_os(FIXTURE).map(PathBuf::from) {
+            assert_eq!(root.parent(), Some(std::env::temp_dir().as_path()));
+            assert!(root.file_name().is_some_and(|name| name
+                .to_string_lossy()
+                .starts_with("pkgdeck-private-index-prepare-")));
+            assert_eq!(
+                std::env::var_os("XDG_CACHE_HOME").as_deref(),
+                Some(root.as_os_str())
+            );
+            let expected = root.join("pkgdeck/indexes/apt");
+            let user = !rustix::process::geteuid().is_root();
+            let copy = prepare("apt", &Cancellation::default()).expect("prepare a private index");
+            assert_eq!(
+                copy.as_ref().map(|copy| &copy.dir),
+                user.then_some(&expected)
+            );
+            assert_eq!(expected.join("lists/partial").is_dir(), user);
+            assert_eq!(expected.join("apt.conf").is_file(), user);
+            return;
+        }
+        let root = scratch("prepare");
+        let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "private_index::tests::prepare_fills_the_user_copy_when_this_is_not_root",
+            ])
+            .env(FIXTURE, &root)
+            .env("XDG_CACHE_HOME", &root)
+            .output()
+            .expect("prepare a private index under the fixture's cache");
+        fs::remove_dir_all(root).expect("remove the fixture cache only");
         assert!(
-            copy.dir.ends_with("pkgdeck/indexes/apt"),
+            output.status.success(),
             "{}",
-            copy.dir.display()
+            String::from_utf8_lossy(&output.stdout)
         );
-        let dir = copy.dir.clone();
-        drop(copy);
-        fs::remove_dir_all(dir).unwrap();
     }
 }

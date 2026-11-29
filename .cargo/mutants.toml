@@ -68,6 +68,10 @@ exclude_re = [
     '^crates/pkgdeck-core/src/backends/adopt\.rs:.*replace NativeAdopt::read -> Result<Completion, EngineError> with Ok\(Default::default\(\)\)$',
     '^crates/pkgdeck-core/src/backends/mac_apps\.rs:.*replace NativeApps<R>::pkgutil -> Result<Completion, EngineError> with Ok\(Default::default\(\)\)$',
     '^crates/pkgdeck-core/src/backends/mac_apps\.rs:.*replace <impl Commands for Host>::(?:read|brew) -> Result<Completion, ExecutionError> with Ok\(Default::default\(\)\)$',
+    # The private index copy has no valid default lock or directory. These
+    # replacements do not compile because Copy does not implement Default.
+    '^crates/pkgdeck-core/src/private_index\.rs:.*replace Copy::unlocked -> Self with Default::default\(\)$',
+    '^crates/pkgdeck-core/src/private_index\.rs:.*replace prepare -> Result<Option<Copy>, ExecutionError> with Ok\(Some\(Default::default\(\)\)\)$',
     # The two hex digits set disjoint halves of the byte. OR and XOR agree.
     '^crates/pkgdeck-app/src/controller\.rs:.*replace \| with \^ in local_input_path$',
     '^crates/pkgdeck/src/backdrop\.rs:.*replace \| with \^ in file_path$',

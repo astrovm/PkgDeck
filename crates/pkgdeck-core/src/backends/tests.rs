@@ -2151,9 +2151,34 @@ fn one_cask_brew_cannot_load_does_not_hide_the_others() {
         read_around_broken(&names, &mut cancelled),
         Err(EngineError::Cancelled)
     ));
-    // One name that fails alone is that name's failure.
-    let mut one = |_: &[&str]| -> Result<Vec<Package>, EngineError> { Err(failed()) };
+    // No other package can be recovered when the original query failed for
+    // a single name. Don't send a second request or ask brew to read no names.
+    let mut calls = 0;
+    let mut one = |requested: &[&str]| -> Result<Vec<Package>, EngineError> {
+        calls += 1;
+        assert_eq!(requested, ["clocksaver"]);
+        Err(failed())
+    };
     assert!(read_around_broken(&["clocksaver"], &mut one).is_err());
+    assert_eq!(calls, 1);
+
+    let mixed = [
+        "a", "clock-a", "b", "clock-b", "c", "clock-c", "d", "clock-d", "e", "clock-e", "f",
+        "clock-f", "g", "clock-g", "h", "clock-h",
+    ];
+    let mut read = |requested: &[&str]| {
+        if requested.iter().any(|name| name.starts_with("clock-")) {
+            Err(failed())
+        } else {
+            Ok(requested.iter().map(|name| package(name)).collect())
+        }
+    };
+    let recovered: Vec<_> = read_around_broken(&mixed, &mut read)
+        .expect("recover each usable definition in the same batch")
+        .into_iter()
+        .map(|package| package.id.name)
+        .collect();
+    assert_eq!(recovered, ["a", "b", "c", "d", "e", "f", "g", "h"]);
     // Too many broken names to single out: the batch's failure stands,
     // after a bounded number of tries.
     let many: Vec<String> = (0..300).map(|i| format!("cask-{i}")).collect();

@@ -1308,6 +1308,31 @@ mod tests {
     }
     const PREFIX: &str = "/home/linuxbrew/.linuxbrew";
 
+    struct InstalledCask {
+        home: PathBuf,
+        report: Vec<u8>,
+    }
+    impl Transport for InstalledCask {
+        fn brew(
+            &self,
+            _: &[OsString],
+            _: &Cancellation,
+            _: bool,
+        ) -> Result<Completion, ExecutionError> {
+            Ok(Completion {
+                code: Some(0),
+                signal: None,
+                stdout: self.report.clone(),
+                stderr: vec![],
+                truncated: false,
+                cancellation_deferred: false,
+            })
+        }
+        fn env(&self, name: &str) -> Option<OsString> {
+            (name == "HOME").then(|| self.home.clone().into_os_string())
+        }
+    }
+
     #[test]
     fn output_that_is_not_text_is_invalid() {
         let cancel = Cancellation::default();
@@ -1321,6 +1346,37 @@ mod tests {
             .cleanup(&Cancellation::default())
             .unwrap();
         assert!(items.is_empty());
+    }
+
+    #[test]
+    fn the_autoremove_preview_counts_only_bare_formulae_in_the_cellar() {
+        let root =
+            std::env::temp_dir().join(format!("pkgdeck-brew-cellar-size-{}", std::process::id()));
+        let cellar = root.join("Cellar");
+        for (name, bytes) in [
+            ("orphan", 8192),
+            ("tap/home/other", 16384),
+            ("!status", 32768),
+        ] {
+            let dir = cellar.join(name);
+            std::fs::create_dir_all(&dir).expect("create the fixture keg");
+            std::fs::write(dir.join("data"), vec![1; bytes]).expect("write the fixture keg");
+        }
+        let mut brew = Homebrew::new(Brew(|line| match line {
+            "autoremove --dry-run" => b"orphan\ntap/home/other\n!status\n",
+            "cleanup --dry-run" => b"",
+            other => panic!("unexpected fixture command {other}"),
+        }));
+        brew.prefix = Some(root.clone());
+        let cancel = Cancellation::default();
+        let items = brew.cleanup(&cancel).expect("read the cleanup preview");
+        let orphan = crate::disk::usage(&cellar.join("orphan"), &cancel);
+        std::fs::remove_dir_all(root).expect("remove the fixture cellar");
+
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id.key, "autoremove");
+        assert!(orphan > 1, "the orphan uses real space");
+        assert_eq!(items[0].bytes, Some(orphan));
     }
 
     #[test]
@@ -1347,32 +1403,87 @@ mod tests {
         let home = std::env::temp_dir().join(format!("pkgdeck-cask-home-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(home.join("Applications")).unwrap();
-        struct BrewHome(PathBuf);
-        impl Transport for BrewHome {
-            fn brew(
-                &self,
-                _: &[OsString],
-                _: &Cancellation,
-                _: bool,
-            ) -> Result<Completion, ExecutionError> {
-                Ok(Completion {
-                    code: Some(0),
-                    signal: None,
-                    stdout: br#"{"casks":[{"full_token":"firefox","name":["Firefox"],"desc":"Web browser","homepage":null,"version":"2.0","installed":"2.0","outdated":false}]}"#.to_vec(),
-                    stderr: vec![],
-                    truncated: false,
-                    cancellation_deferred: false,
-                })
-            }
-            fn env(&self, name: &str) -> Option<OsString> {
-                (name == "HOME").then(|| self.0.clone().into())
-            }
-        }
-        let mut casks = HomebrewCask::new(BrewHome(home.clone()));
+        let mut casks = HomebrewCask::new(InstalledCask {
+            home: home.clone(),
+            report: br#"{"casks":[{"full_token":"firefox","name":["Firefox"],"desc":"Web browser","homepage":null,"version":"2.0","installed":"2.0","outdated":false}]}"#.to_vec(),
+        });
         casks.prefix = Some(PREFIX.into());
         let rows = casks.installed(&Cancellation::default()).unwrap();
         assert_eq!(rows[0].icon, None);
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_installed_cask_publishes_the_icon_from_its_app_bundle() {
+        const FIXTURE: &str = "PKGDECK_TEST_BREW_ICON_HOME";
+        const PREFIX: &str = "pkgdeck-brew-icon-";
+        let Some(home) = std::env::var_os(FIXTURE).map(PathBuf::from) else {
+            let home = std::env::temp_dir().join(format!("{PREFIX}{}", std::process::id()));
+            std::fs::create_dir(&home).expect("create the temporary cask home");
+            let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+                .args(["--exact", "backends::homebrew::tests::the_installed_cask_publishes_the_icon_from_its_app_bundle"])
+                .env(FIXTURE, &home)
+                .env("XDG_CACHE_HOME", home.join("cache"))
+                .env_remove("PKGDECK_NO_CACHE")
+                .output()
+                .expect("test the cask icon in a private cache");
+            std::fs::remove_dir_all(home).expect("remove the private cask cache");
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            return;
+        };
+        let bundle = home
+            .file_name()
+            .expect("fixture home name")
+            .to_string_lossy();
+        assert!(bundle.starts_with(PREFIX));
+        assert_eq!(home.parent(), Some(std::env::temp_dir().as_path()));
+        assert_eq!(
+            std::env::var_os("XDG_CACHE_HOME"),
+            Some(home.join("cache").into_os_string())
+        );
+        let contents = home
+            .join("Applications")
+            .join(format!("{bundle}.app/Contents"));
+        std::fs::create_dir_all(contents.join("Resources")).expect("create a fixture app bundle");
+        std::fs::write(
+            contents.join("Info.plist"),
+            r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIconFile</key><string>Icon</string></dict></plist>"#,
+        ).expect("write the plist read by plutil");
+        use base64::Engine as _;
+        let png = base64::engine::general_purpose::STANDARD
+            .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMwrd75HwAEuwJpLzuvhgAAAABJRU5ErkJggg==")
+            .expect("decode a real one-pixel PNG");
+        let mut icns = b"icns".to_vec();
+        icns.extend_from_slice(&(16 + png.len() as u32).to_be_bytes());
+        icns.extend_from_slice(b"ic07");
+        icns.extend_from_slice(&(8 + png.len() as u32).to_be_bytes());
+        icns.extend_from_slice(&png);
+        std::fs::write(contents.join("Resources/Icon.icns"), icns).expect("write the fixture icon");
+
+        let report = serde_json::json!({"casks": [{
+            "full_token": "fixture-cask", "name": ["Fixture app"], "installed": "1.0",
+            "version": "1.0", "outdated": false, "artifacts": [{"app": [format!("{bundle}.app")]}]
+        }]});
+        let mut casks = HomebrewCask::new(InstalledCask {
+            home: home.clone(),
+            report: serde_json::to_vec(&report).expect("encode the installed cask"),
+        });
+        casks.prefix = Some(home.clone());
+        let rows = casks
+            .installed(&Cancellation::default())
+            .expect("list the installed cask");
+        assert_eq!(rows.len(), 1);
+        let icon = rows[0]
+            .icon
+            .as_ref()
+            .expect("publish an icon for the installed cask");
+        assert!(icon.starts_with(home.join("cache/pkgdeck/app-icons")));
+        assert_eq!(std::fs::read(icon).expect("read the published icon"), png);
     }
 
     #[test]
@@ -1392,6 +1503,32 @@ mod tests {
         };
         assert!(matches!(
             casks.operation_plan(&Operation::Install(id), &Cancellation::default()),
+            Err(EngineError::InvalidResponse { .. })
+        ));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn enabling_native_adoption_checks_cask_metadata_before_offering_the_install() {
+        let mut casks = HomebrewCask::new(Brew(|_| b"not json"));
+        casks.prefix = Some(PREFIX.into());
+        let operation = Operation::Install(PackageId {
+            backend: "homebrew-cask".into(),
+            name: "fixture-app".into(),
+            architecture: std::env::consts::ARCH.into(),
+            scope: Scope::Environment {
+                path: PREFIX.into(),
+            },
+            remote: None,
+            reference: None,
+        });
+        let cancel = Cancellation::default();
+        assert!(casks
+            .operation_plan(&operation, &cancel)
+            .expect("without adoption, use the normal install")
+            .is_none());
+        assert!(matches!(
+            casks.with_adoption().operation_plan(&operation, &cancel),
             Err(EngineError::InvalidResponse { .. })
         ));
     }

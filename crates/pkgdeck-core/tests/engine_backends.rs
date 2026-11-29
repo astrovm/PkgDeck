@@ -2328,6 +2328,74 @@ fn homebrew_upgrades_every_formula_and_validates_cask_answers() {
 }
 
 #[test]
+fn homebrew_never_launches_commands_for_foreign_operations() {
+    let cancel = Cancellation::default();
+    let script = brew(|_| ok(""));
+    let mut formula = Homebrew::new(script.clone());
+    formula.detect(&cancel).expect("detect a formula prefix");
+    let mut cask = HomebrewCask::new(script.clone());
+    cask.detect(&cancel).expect("detect a cask prefix");
+    let before = script.calls();
+    for operation in [
+        Operation::UpgradeAll {
+            backend: "homebrew-cask".into(),
+        },
+        Operation::Clean(cleanup_id("apt", "autoremove")),
+        Operation::Clean(cleanup_id("apt", "cleanup")),
+        Operation::Clean(cleanup_id("homebrew", "cache")),
+        Operation::Install(brew_id("homebrew-cask", "fixture")),
+        Operation::Install(PackageId {
+            architecture: "foreign-architecture".into(),
+            ..brew_id("homebrew", "fixture")
+        }),
+        Operation::Install(brew_id("homebrew", "not a formula")),
+    ] {
+        assert!(
+            matches!(
+                run(&mut formula, &operation),
+                Err(EngineError::InvalidResponse { .. })
+            ),
+            "{operation:?}"
+        );
+    }
+    for operation in [
+        Operation::UpgradeAll {
+            backend: "homebrew".into(),
+        },
+        Operation::Install(brew_id("homebrew", "fixture")),
+        Operation::Install(PackageId {
+            architecture: "foreign-architecture".into(),
+            ..brew_id("homebrew-cask", "fixture")
+        }),
+    ] {
+        assert!(
+            matches!(
+                run(&mut cask, &operation),
+                Err(EngineError::InvalidResponse { .. })
+            ),
+            "{operation:?}"
+        );
+    }
+    assert_eq!(script.calls(), before);
+    run(
+        &mut formula,
+        &Operation::Clean(cleanup_id("homebrew", "cleanup")),
+    )
+    .expect("allow cleanup for this source");
+    run(
+        &mut cask,
+        &Operation::UpgradeAll {
+            backend: "homebrew-cask".into(),
+        },
+    )
+    .expect("allow a cask upgrade for this source");
+    assert_eq!(
+        &script.calls()[before.len()..],
+        ["w:brew cleanup", "w:brew upgrade --cask"]
+    );
+}
+
+#[test]
 fn development_homes_come_from_the_environment_or_the_manager() {
     let cancel = Cancellation::default();
     // uv's configured tool directory is used as is.
