@@ -663,8 +663,7 @@ fn table(headers: &[&str], rows: &[Vec<(String, Style)>], width: usize, paint: P
             .iter()
             .take(columns)
             .zip(&widths)
-            .enumerate()
-            .map(|(i, ((text, style), w))| {
+            .map(|((text, style), w)| {
                 let padded = cell(text, *w);
                 let content = padded.trim_end();
                 let styled = if header {
@@ -672,14 +671,11 @@ fn table(headers: &[&str], rows: &[Vec<(String, Style)>], width: usize, paint: P
                 } else {
                     style(paint, content)
                 };
-                if i + 1 == columns {
-                    styled
-                } else {
-                    format!("{styled}{}", " ".repeat(w - content.width()))
-                }
+                format!("{styled}{}", " ".repeat(w - content.width()))
             })
             .collect::<Vec<_>>()
             .join(&" ".repeat(gap))
+            // Trim the last column's padding after joining all the cells.
             .trim_end()
             .to_string()
     };
@@ -1391,6 +1387,30 @@ mod tests {
     }
 
     #[test]
+    fn terminal_tables_stop_at_the_last_column_when_the_window_is_wider() {
+        let rows = [
+            vec![("X".into(), plain as Style), ("APT".into(), plain as Style)],
+            vec![
+                ("wide".into(), plain as Style),
+                (String::new(), plain as Style),
+            ],
+        ];
+        let expected = "Name  Source\n────────────\nX     APT\nwide";
+        for width in [40, 100] {
+            assert_eq!(
+                table(&["Name", "Source"], &rows, width, Paint(false)),
+                expected
+            );
+            let colored = table(&["Name", "Source"], &rows, width, Paint(true));
+            assert!(
+                !colored.lines().any(|line| line.ends_with(' ')),
+                "{colored:?}"
+            );
+        }
+        assert_eq!(table(&["Name"], &[], 24, Paint(false)), "Name\n────");
+    }
+
+    #[test]
     fn package_details_keep_empty_optional_fields_out_of_the_report() {
         let details = |description: Value, change: &str| {
             json!({
@@ -1414,6 +1434,13 @@ mod tests {
         assert!(!normal.contains("Dependencies"), "{normal}");
         assert!(!normal.contains("new build"), "{normal}");
         assert_eq!(human(&details(json!("  "), "current"), 80, false), normal);
+        let missing = human(&details(Value::Null, "unknown"), 80, false);
+        assert!(
+            !missing
+                .lines()
+                .any(|line| line.trim_start().starts_with("Update  ")),
+            "{missing}"
+        );
         let rebuilt = human(
             &details(json!("Package description"), "available"),
             80,
@@ -1502,7 +1529,9 @@ mod tests {
         let remove = Operation::Remove(id);
         let single = plan(std::slice::from_ref(&install), &[], false);
         assert_eq!(single.lines().next(), Some("1 change"));
-        let all = plan(&[refresh, install, remove], &[], false);
+        let note = "This install also needs a library".to_owned();
+        let plan_operations = [refresh, install.clone(), remove];
+        let all = plan(&plan_operations, &[], false);
         let lines: Vec<_> = all.lines().collect();
         assert_eq!(lines.len(), 4, "{all}");
         assert_eq!(lines[0], "3 changes");
@@ -1512,6 +1541,11 @@ mod tests {
         {
             assert!(line.starts_with(prefix), "{all}");
         }
+        let review = plan(&plan_operations, &[(install, note.clone())], false);
+        let lines: Vec<_> = review.lines().collect();
+        assert_eq!(lines.len(), 5, "{review}");
+        assert!(lines[2].starts_with("  + Install"), "{review}");
+        assert_eq!(lines[3].trim(), note, "{review}");
     }
 
     #[test]
@@ -2283,6 +2317,9 @@ mod tests {
             output.find("apt").unwrap() < output.find("bun").unwrap(),
             "{output}"
         );
+        let status = human(&sources, 120, true);
+        assert!(status.contains("\x1b[32mavailable\x1b[0m"), "{status:?}");
+        assert!(!status.contains("\x1b[32munavailable\x1b[0m"), "{status:?}");
         let failure = json!({"backend": "flatpak", "error": {"InvalidResponse": {"backend": "flatpak", "reason": "bad"}}});
         assert_eq!(failure_text(&failure), "Flatpak: bad");
         let failure = json!({"backend": "dnf", "error": {"Unavailable": {"backend": "dnf", "reason": "missing"}}});
@@ -2421,6 +2458,15 @@ mod tests {
             text.starts_with("✓ Refresh APT\n✓ Install tool")
                 && text.ends_with("Done. 1 change applied.\n! macOS Updates: offline"),
             "{text}"
+        );
+        let only_install = human(
+            &json!({"operations": [install(json!({"Ok": {}}))]}),
+            80,
+            false,
+        );
+        assert!(
+            only_install.ends_with("\n\nDone. 1 change applied."),
+            "{only_install}"
         );
         // A skipped change's line has a dash and its reason, not a cross.
         let text = human(&json!({"operations": [skip()]}), 80, false);
