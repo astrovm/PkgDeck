@@ -966,6 +966,27 @@ pub(super) mod tests {
         fs::remove_dir_all(&root).unwrap();
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn native_tool_output_is_complete_up_to_one_mib() {
+        use crate::host::Runtime;
+        let root = std::env::temp_dir().join(format!("pkgdeck-adopt-limit-{}", std::process::id()));
+        fs::create_dir_all(&root).expect("create the output limit fixture directory");
+        let fixture = root.join("tool-output");
+        let io = NativeAdopt(Host::new(Runtime::Native, Default::default()));
+        let cancel = Cancellation::default();
+        for (size, truncated) in [(1_048_576, false), (1_048_577, true)] {
+            fs::write(&fixture, vec![b'x'; size]).expect("write the fixture output");
+            let output = io
+                .read("/bin/cat", &[], &fixture, &cancel)
+                .expect("read the native command output");
+            assert_eq!(output.code, Some(0));
+            assert_eq!(output.stdout.len(), 1_048_576);
+            assert_eq!(output.truncated, truncated);
+        }
+        fs::remove_dir_all(&root).expect("remove the output limit fixture directory");
+    }
+
     #[test]
     fn a_copy_that_cannot_be_put_back_is_kept_and_named() {
         let mut io = fake();
