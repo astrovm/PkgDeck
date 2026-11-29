@@ -257,9 +257,84 @@ fn a_classic_switch_puts_its_check_on_the_right_but_clicks_on_either_side() {
 }
 
 #[test]
+fn the_luna_switch_marks_hover_only_when_it_can_be_changed() {
+    for enabled in [true, false] {
+        let mut harness = draw((Rect::NOTHING, false), move |ui, (rect, on)| {
+            let luna = theme::Skin {
+                style: crate::settings::Style::Luna,
+                ..theme::Skin::default()
+            };
+            *rect = theme::with_skin(luna, || switch(ui, on, enabled, "Automatic updates")).rect;
+        });
+        let hit = harness.state().1 .0;
+        let has_hover_outline = |harness: &Harness<'_, (bool, (Rect, bool))>| {
+            harness.output().shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Rect(r)
+                    if r.stroke.width == 2.0 && hit.contains_rect(r.rect))
+            })
+        };
+        assert!(!has_hover_outline(&harness));
+        harness.hover_at(hit.left_center() + vec2(2.0, 0.0));
+        harness.run_steps(3);
+        assert_eq!(has_hover_outline(&harness), enabled);
+        click(&mut harness, hit.left_center() + vec2(2.0, 0.0));
+        assert_eq!(harness.state().1, (hit, enabled));
+    }
+}
+
+#[test]
+fn the_check_mark_grows_before_it_settles() {
+    let mut harness = draw((Rect::NOTHING, false), |ui, (rect, checked)| {
+        set_reduce_motion(ui.ctx(), false);
+        let retro = theme::Skin {
+            style: crate::settings::Style::Retro,
+            ..theme::Skin::default()
+        };
+        *rect = theme::with_skin(retro, || switch(ui, checked, true, "Automatic updates")).rect;
+    });
+    let width = |harness: &Harness<'_, (bool, (Rect, bool))>| {
+        harness
+            .output()
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Path(path) if path.points.len() == 3 => {
+                    Some(Rect::from_points(&path.points).width())
+                }
+                _ => None,
+            })
+    };
+    let hit = harness.state().1 .0;
+    assert!(width(&harness).is_none());
+    click(&mut harness, hit.right_center() - vec2(2.0, 0.0));
+    let mut drawn_widths = vec![];
+    for _ in 0..10 {
+        if let Some(drawn) = width(&harness) {
+            drawn_widths.push(drawn);
+        }
+        harness.step();
+    }
+    let settled = width(&harness).expect("the checked switch keeps its mark");
+    assert_eq!(harness.state().1, (hit, true));
+    assert!(
+        drawn_widths
+            .iter()
+            .any(|&drawn| drawn > 0.0 && drawn < settled * 0.8),
+        "{drawn_widths:?} before settling at {settled}"
+    );
+    assert!(drawn_widths.iter().all(|&drawn| drawn < hit.height()));
+}
+
+#[test]
 fn a_badge_grows_to_fit_its_text_and_stays_centered() {
     let center = Pos2::new(80.0, 45.0);
-    for (text, scale) in [("", 0.0), ("1", 0.5), ("1", 1.0), ("10240", 1.0)] {
+    for (text, scale) in [
+        ("", 0.0),
+        ("1", 0.5),
+        ("1", 1.0),
+        ("10240", 0.5),
+        ("10240", 1.0),
+    ] {
         let harness = draw((), move |ui, ()| {
             paint_badge(ui, center, text, Color32::BLUE, Color32::WHITE, scale);
         });
@@ -287,8 +362,14 @@ fn a_badge_grows_to_fit_its_text_and_stays_centered() {
         assert!((label.center() - center).length() < 0.75);
         assert!(badge.contains_rect(label));
         if text.len() > 1 {
-            assert!(badge.width() > 30.0);
-            assert!(badge.width() - label.width() >= 10.0);
+            let insets = if scale == 0.5 { 2.5..=3.5 } else { 5.5..=6.5 };
+            assert!(insets.contains(&(label.left() - badge.left())));
+            assert!(insets.contains(&(badge.right() - label.right())));
+        } else {
+            assert!(
+                (badge.width() - badge.height()).abs() < 0.7,
+                "a one-digit badge stays round at scale {scale}"
+            );
         }
     }
 }
