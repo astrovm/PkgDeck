@@ -45,19 +45,26 @@ pub(super) fn brew_update(
     let _turn = brew_update_turn();
     let deadline = std::time::Instant::now() + BREW_UPDATE_PATIENCE;
     loop {
-        match run() {
-            Err(EngineError::Execution(ExecutionError::Failed(result)))
-                if brew_update_locked(&result) && std::time::Instant::now() < deadline =>
-            {
-                let wake = std::time::Instant::now() + BREW_UPDATE_POLL;
-                while std::time::Instant::now() < wake {
-                    if cancel.requested() {
-                        return Err(EngineError::Cancelled);
-                    }
-                    std::thread::sleep(Duration::from_millis(10).min(BREW_UPDATE_POLL));
-                }
+        let outcome = run();
+        let Err(EngineError::Execution(ExecutionError::Failed(failure))) = &outcome else {
+            return outcome;
+        };
+        if !brew_update_locked(failure) {
+            return outcome;
+        }
+        // Whether this error can be retried does not extend the retry window.
+        if std::time::Instant::now()
+            .checked_duration_since(deadline)
+            .is_some()
+        {
+            return outcome;
+        }
+        let wake = std::time::Instant::now() + BREW_UPDATE_POLL;
+        while std::time::Instant::now() < wake {
+            if cancel.requested() {
+                return Err(EngineError::Cancelled);
             }
-            other => return other,
+            std::thread::sleep(Duration::from_millis(10).min(BREW_UPDATE_POLL));
         }
     }
 }
