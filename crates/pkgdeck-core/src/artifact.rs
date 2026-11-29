@@ -309,7 +309,7 @@ fn materialize(
             let meta = fs::symlink_metadata(&assertion_source).map_err(invalid)?;
             if !meta.file_type().is_file() || meta.len() == 0 || meta.len() > MAX_ASSERTION_BYTES {
                 return Err(invalid(
-                    "Snap assertion must be a regular file smaller than 1 MiB",
+                    "Snap assertion must be a nonempty regular file no larger than 1 MiB",
                 ));
             }
             let source = Path::new(&assertion_source);
@@ -317,7 +317,9 @@ fn materialize(
         }
         let meta = fs::metadata(&assertion).map_err(invalid)?;
         if meta.len() == 0 || meta.len() > MAX_ASSERTION_BYTES {
-            return Err(invalid("Snap assertion must be smaller than 1 MiB"));
+            return Err(invalid(
+                "Snap assertion must be nonempty and no larger than 1 MiB",
+            ));
         }
     }
     Ok(staged)
@@ -705,6 +707,16 @@ mod tests {
             hash(stage.path(), &cancel).unwrap(),
             hash(&rpm, &cancel).unwrap()
         );
+        let arch = base.join("fixture.pkg.tar.xz");
+        fs::write(&arch, b"synthetic Arch package").expect("write the Arch fixture");
+        let arch = materialize(
+            arch.to_str().expect("fixture path"),
+            Kind::Arch,
+            &cancel,
+            &fixture_host(&base),
+        )
+        .expect("stage the Arch archive");
+        assert!(arch.path().to_string_lossy().ends_with(".pkg.tar.xz"));
         let alias = base.join("alias.rpm");
         std::os::unix::fs::symlink(&rpm, &alias).unwrap();
         assert!(materialize(
@@ -757,7 +769,7 @@ mod tests {
                 assert_eq!(
                     stage.err(),
                     Some(invalid(
-                        "Snap assertion must be a regular file smaller than 1 MiB"
+                        "Snap assertion must be a nonempty regular file no larger than 1 MiB"
                     ))
                 );
             }
@@ -1142,15 +1154,31 @@ mod tests {
                     if reason == "package metadata tool is unavailable"
             ));
         }
-        // A downloaded assertion must not be empty.
+        // Apply the same size limit even when the download helper returns
+        // success without enforcing its limit.
         fs::write(base.join("payload"), b"synthetic remote snap").unwrap();
-        tool(&base, "curl", &format!("output=''\nsource=''\nwhile [ \"$#\" -gt 0 ]; do\n if [ \"$1\" = '--output' ]; then shift; output=\"$1\"; else source=\"$1\"; fi\n shift\ndone\ncase \"$source\" in\n *.assert) : > \"$output\" ;;\n *) /bin/cp '{}' \"$output\" ;;\nesac", base.join("payload").display()));
+        let assertion = base.join("remote-assertion");
+        let fixture = fs::File::create(&assertion).expect("private assertion fixture");
+        tool(&base, "curl", &format!("output=''\nsource=''\nwhile [ \"$#\" -gt 0 ]; do\n if [ \"$1\" = '--output' ]; then shift; output=\"$1\"; else source=\"$1\"; fi\n shift\ndone\ncase \"$source\" in\n *.assert) /bin/cp '{}' \"$output\" ;;\n *) /bin/cp '{}' \"$output\" ;;\nesac", assertion.display(), base.join("payload").display()));
         let url = "https://example.invalid/remote.snap";
-        assert!(matches!(
-            materialize(url, Kind::Snap, &cancel, &host),
-            Err(EngineError::InvalidResponse { reason, .. })
-                if reason == "Snap assertion must be smaller than 1 MiB"
-        ));
+        for length in [0, 1_048_576, 1_048_577] {
+            fixture
+                .set_len(length)
+                .expect("set the downloaded assertion size");
+            let staged = materialize(url, Kind::Snap, &cancel, &host);
+            if length == 1_048_576 {
+                let staged = staged.expect("a full-sized assertion is accepted");
+                let path = staged.assertion().expect("the assertion was staged");
+                assert_eq!(fs::metadata(path).expect("the staged file").len(), length);
+            } else {
+                assert_eq!(
+                    staged.err(),
+                    Some(invalid(
+                        "Snap assertion must be nonempty and no larger than 1 MiB"
+                    ))
+                );
+            }
+        }
         let cancelled = Cancellation::default();
         cancelled.cancel();
         assert!(matches!(
