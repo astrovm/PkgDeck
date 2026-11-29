@@ -46,17 +46,20 @@ fn click<S: 'static>(harness: &mut Harness<'_, (bool, S)>, at: Pos2) {
 #[test]
 fn compact_buttons_have_square_hit_areas_and_keep_the_full_width_for_layout() {
     for (small, height) in [(false, 36.0), (true, 30.0)] {
-        for (icon, icon_only, trailing) in [
-            (Some("search"), true, 0.0),
-            (Some("search"), true, 24.0),
-            (Some("search"), false, 0.0),
-            (None, true, 0.0),
+        for (icon, icon_only, min_width, trailing, compact_width) in [
+            (Some("search"), true, 0.0, 0.0, Some(height)),
+            (Some("search"), true, -10.0, -3.0, Some(height - 3.0)),
+            (Some("search"), true, height, 0.0, Some(height)),
+            (Some("search"), true, 56.0, 24.0, Some(80.0)),
+            (Some("search"), false, 0.0, 0.0, None),
+            (None, true, 0.0, 0.0, None),
         ] {
             let mut harness = draw(
                 (Rect::NOTHING, 0.0, false),
                 move |ui, (rect, full_width, clicked)| {
                     let mut button = Button::new(Look::Secondary, "Inspect package details")
                         .icon_only(icon_only)
+                        .min_width(min_width)
                         .trailing(trailing);
                     if let Some(icon) = icon {
                         button = button.icon(icon);
@@ -72,8 +75,8 @@ fn compact_buttons_have_square_hit_areas_and_keep_the_full_width_for_layout() {
             );
             let (rect, full_width, _) = harness.state().1;
             assert_eq!(rect.height(), height);
-            if icon_only && icon.is_some() {
-                assert_eq!(rect.width(), height + trailing);
+            if let Some(width) = compact_width {
+                assert_eq!(rect.width(), width);
                 assert!(full_width > rect.width());
             } else {
                 assert!(rect.width() > height);
@@ -170,6 +173,32 @@ fn icon_only_buttons_supply_tooltips_even_when_unavailable() {
             [expected],
             "parent_enabled={parent_enabled}, enabled={enabled}, icon_only={icon_only}"
         );
+    }
+}
+
+#[test]
+fn a_loading_button_uses_a_spinner_only_when_motion_is_allowed() {
+    for loading in [false, true] {
+        for reduced in [false, true] {
+            let harness = draw(Rect::NOTHING, move |ui, rect| {
+                set_reduce_motion(ui.ctx(), reduced);
+                *rect = Button::new(Look::Secondary, "Refresh")
+                    .icon("cancel")
+                    .icon_only(true)
+                    .loading(loading)
+                    .show(ui)
+                    .interact_rect;
+            });
+            let shows_spinner = harness.output().shapes.iter().any(
+                |shape| matches!(&shape.shape, egui::Shape::Path(path) if path.points.len() > 16),
+            );
+            assert_eq!(
+                shows_spinner,
+                loading && !reduced,
+                "loading={loading}, reduced={reduced}"
+            );
+            assert_eq!(harness.state().1.size(), Vec2::splat(36.0));
+        }
     }
 }
 

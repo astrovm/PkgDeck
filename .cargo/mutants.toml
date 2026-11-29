@@ -10,6 +10,13 @@ exclude_re = [
     '^crates/pkgdeck/src/ui/shade\.rs:.*(?: in |replace )(?:normals|pixel|fill|split|fan|gradient|lit|ellipse|tidy)(?:$| ->| with )',
     # XP caption and title textures. The hit boxes come from luna::captions.
     '^crates/pkgdeck/src/ui/luna\.rs:.*(?: in |replace )(?:recolor|title_stops|paint_frame|sample|image|paint_caption|symbol|luma)(?:$| ->| with )',
+    # Window decorations paint into bounds that the frame already chose.
+    # Keep caption placement, resize hit testing and wallpaper loading in scope.
+    '^crates/pkgdeck/src/ui/(?:adwaita|fluent)\.rs:.*(?: in |replace )(?:paint_frame|paint_caption)(?:$| with )',
+    '^crates/pkgdeck/src/ui/aero\.rs:.*(?: in |replace )(?:symbol|paint_caption|paint_title_glow|wallpaper_uv|face_of|mix)(?:$| ->| with )',
+    '^crates/pkgdeck/src/ui/gel\.rs:.*(?: in |replace )(?:shade|symbol|image|smoothstep|paint_light)(?:$| ->| with )',
+    '^crates/pkgdeck/src/ui/liquid\.rs:.*(?: in |replace )(?:symbol|paint_light|rim_hue|hue)(?:$| ->| with )',
+    '^crates/pkgdeck/src/ui/frame\.rs:.*(?: in |replace )(?:plain_glyph|retro_glyph|chevron_glyph|paint_title|paint_caption|title_colors)(?:$| ->| with )',
     # The themed scrollbar renderer consumes the geometry from Parts and
     # Piece. Keep the geometry and the input handling in scope.
     '^crates/pkgdeck/src/ui/scrollbar\.rs:.*(?: in |replace )(?:arrow|dither|paint_dither|grip|paint|retro|luna|glass|gel)(?:$| ->| with )',
@@ -18,16 +25,19 @@ exclude_re = [
     '^crates/pkgdeck/src/ui/skin\.rs:.*(?: in |replace )(?:paint_steps|fade_all|shadow|panel_radius|paint_panel|edge|sidebar_color|paint_sidebar|retro_edge|paint_selection|glass_selection|etched|row_stripe|paint_row_hover|on_fill|paint_row_selection|paint_title_strip|paint_column_band|gloss|gel_band|gel_sheen|paint_column_cell|pill|luna_line|paint_group|breeze_face|breeze_line|breeze_highlight|adwaita_sidebar|paint_button|paint_field|paint_check|paint_knob)(?:$| ->| with )',
     # These icons are drawn inside a supplied rectangle, which remains
     # unchanged. Their geometry and gradients affect only the pixels.
-    '^crates/pkgdeck/src/ui/theme\.rs:.*(?: in |replace )(?:paint_logo|logo_rgba|icon_hue|paint_colour_icon|icon_tones|shaded_polygon|paint_colour_source_icon|ink_on_hue|icon_lines_wide|icon_fill|icon_fills)(?:$| ->| with )',
+    '^crates/pkgdeck/src/ui/theme\.rs:.*(?: in |replace )(?:paint_logo|icon_hue|paint_colour_icon|icon_tones|shaded_polygon|paint_colour_source_icon|ink_on_hue|icon_lines_wide|icon_fill|icon_fills)(?:$| ->| with )',
+    '^crates/pkgdeck/src/ui/theme\.rs:.* in logo_rgba$',
     # Color chips and style previews paint samples in already placed cells.
     '^crates/pkgdeck/src/ui/settings_page\.rs:.*(?: in |replace )(?:preview|paint_wheel)(?:$| ->| with )',
     # Loading placeholders and batch mark dimensions do not place rows or
     # change the batch state reported by the controller.
-    '^crates/pkgdeck/src/ui/list\.rs:.*(?: in |replace )skeleton_rows(?:$| with )',
+    '^crates/pkgdeck/src/ui/list\.rs:.* in skeleton_rows$',
     '^crates/pkgdeck/src/ui/list\.rs:.*replace \* with (?:\+|/) in paint_batch_state$',
     # These render into bounds that the caller already allocated. Their
     # results do not set hit areas, switch values, or tooltip eligibility.
-    '^crates/pkgdeck/src/ui/widgets\.rs:.*(?: in |replace )(?:Button<[^>]+>::paint_face|paint_badge|paint_icon_button|paint_switch|paint_tick|paint_spinner_arc)(?:$| with )',
+    '^crates/pkgdeck/src/ui/widgets\.rs:.*(?: in |replace )(?:paint_badge|paint_icon_button|paint_switch|paint_tick|paint_spinner_arc)(?:$| with )',
+    # Keep the loading decision and the call that draws the whole button.
+    '^crates/pkgdeck/src/ui/widgets\.rs:.* in Button<[^>]+>::paint_face$',
     # These fixture functions already return the proposed replacement.
     '^crates/pkgdeck-app/src/controller\.rs:.*replace (?:no_driver|synthetic_natives::no_catalog) -> .* with Default::default\(\)$',
     # The two hex digits set disjoint halves of the byte. OR and XOR agree.

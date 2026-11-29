@@ -263,12 +263,14 @@ impl<'a> Button<'a> {
         let galley = ui
             .painter()
             .layout_no_wrap(self.label.to_owned(), text_font, palette.ink);
-        let icon_width = if self.icon.is_some() {
-            icon_size + 8.0
-        } else {
-            0.0
-        };
-        let width = 28.0 + galley.size().x + icon_width;
+        let mut width = 28.0;
+        if self.icon.is_some() {
+            width += icon_size;
+        }
+        width += galley.size().x;
+        if self.icon.is_some() {
+            width += 8.0;
+        }
         (
             Some(galley),
             width.max(self.min_width).max(height) + self.trailing,
@@ -291,7 +293,8 @@ impl<'a> Button<'a> {
         });
         let label = self.label.to_owned();
         response.widget_info(|| WidgetInfo::labeled(Role::Button, self.enabled, &label));
-        self.paint_face(ui, &response, rect, galley);
+        let show_spinner = self.loading && !reduce_motion(ui.ctx());
+        self.paint_face(ui, &response, rect, galley, show_spinner);
         let tooltip = self
             .tooltip
             .or_else(|| (self.icon_only && !self.label.is_empty()).then(|| self.label.to_owned()));
@@ -310,6 +313,7 @@ impl<'a> Button<'a> {
         response: &Response,
         rect: Rect,
         galley: Option<std::sync::Arc<egui::Galley>>,
+        show_spinner: bool,
     ) {
         let palette = Palette::current(ui.ctx());
         let icon_size = if self.small { 16.0 } else { 18.0 };
@@ -415,7 +419,7 @@ impl<'a> Button<'a> {
                     Pos2::new(x, rect.center().y - icon_size / 2.0),
                     Vec2::splat(icon_size),
                 );
-                if self.loading && !reduce_motion(ctx) {
+                if show_spinner {
                     paint_spinner(ui, icon_rect, ink);
                 } else {
                     theme::paint_icon(painter, icon_rect, icon, ink);
