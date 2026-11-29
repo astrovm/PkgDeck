@@ -2167,6 +2167,10 @@ fn one_cask_brew_cannot_load_does_not_hide_the_others() {
         "clock-f", "g", "clock-g", "h", "clock-h",
     ];
     let mut read = |requested: &[&str]| {
+        assert!(
+            !requested.is_empty(),
+            "fallback must not ask brew for an empty batch"
+        );
         if requested.iter().any(|name| name.starts_with("clock-")) {
             Err(failed())
         } else {

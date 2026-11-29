@@ -60,13 +60,24 @@ pub(super) fn brew_update(
             return outcome;
         }
         let wake = std::time::Instant::now() + BREW_UPDATE_POLL;
-        while std::time::Instant::now() < wake {
-            if cancel.requested() {
-                return Err(EngineError::Cancelled);
-            }
-            std::thread::sleep(Duration::from_millis(10).min(BREW_UPDATE_POLL));
-        }
+        wait_before_retry(wake, cancel, std::time::Instant::now, std::thread::sleep)?;
     }
+}
+
+/// Wait for the next retry without sleeping on or beyond its wake time.
+fn wait_before_retry(
+    wake: std::time::Instant,
+    cancel: &Cancellation,
+    mut now: impl FnMut() -> std::time::Instant,
+    mut sleep: impl FnMut(Duration),
+) -> Result<(), EngineError> {
+    while now() < wake {
+        if cancel.requested() {
+            return Err(EngineError::Cancelled);
+        }
+        sleep(Duration::from_millis(10).min(BREW_UPDATE_POLL));
+    }
+    Ok(())
 }
 pub(super) fn brew_update_locked(result: &Completion) -> bool {
     String::from_utf8_lossy(&result.stderr)
@@ -1346,6 +1357,25 @@ mod tests {
             .cleanup(&Cancellation::default())
             .unwrap();
         assert!(items.is_empty());
+    }
+
+    #[test]
+    fn the_brew_retry_wait_does_not_sleep_at_the_wake_time() {
+        let before = std::time::Instant::now();
+        let wake = before + Duration::from_nanos(1);
+        let mut ticks = [before, wake, wake + Duration::from_nanos(1)].into_iter();
+        let mut sleeps = 0;
+        wait_before_retry(
+            wake,
+            &Cancellation::default(),
+            || ticks.next().expect("finish by the tick after wake"),
+            |duration| {
+                assert!(!duration.is_zero());
+                sleeps += 1;
+            },
+        )
+        .expect("wait for the next brew retry");
+        assert_eq!(sleeps, 1);
     }
 
     #[test]

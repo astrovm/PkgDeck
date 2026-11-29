@@ -479,7 +479,7 @@ mod tests {
             assert_eq!(root.parent(), Some(std::env::temp_dir().as_path()));
             assert!(root.file_name().is_some_and(|name| name
                 .to_string_lossy()
-                .starts_with("pkgdeck-private-index-prepare-")));
+                .starts_with("pkgdeck-private-index-public-cache-")));
             assert_eq!(
                 std::env::var_os("XDG_CACHE_HOME").as_deref(),
                 Some(root.as_os_str())
@@ -493,9 +493,14 @@ mod tests {
             );
             assert_eq!(expected.join("lists/partial").is_dir(), user);
             assert_eq!(expected.join("apt.conf").is_file(), user);
+
+            let indexes = root.join("pkgdeck/indexes/pacman");
+            assert_eq!(fresher("pacman"), None, "there is no private copy yet");
+            file(&indexes.join("sync/core.db"), u64::from(u32::MAX));
+            assert_eq!(fresher("pacman"), user.then_some(indexes));
             return;
         }
-        let root = scratch("prepare");
+        let root = scratch("public-cache");
         let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
             .args([
                 "--exact",
@@ -506,10 +511,10 @@ mod tests {
             .output()
             .expect("prepare a private index under the fixture's cache");
         fs::remove_dir_all(root).expect("remove the fixture cache only");
+        let result = String::from_utf8_lossy(&output.stdout);
         assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stdout)
+            output.status.success() && result.contains("1 passed; 0 failed"),
+            "{result}"
         );
     }
 }

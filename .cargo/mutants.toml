@@ -68,10 +68,13 @@ exclude_re = [
     '^crates/pkgdeck-core/src/backends/adopt\.rs:.*replace NativeAdopt::read -> Result<Completion, EngineError> with Ok\(Default::default\(\)\)$',
     '^crates/pkgdeck-core/src/backends/mac_apps\.rs:.*replace NativeApps<R>::pkgutil -> Result<Completion, EngineError> with Ok\(Default::default\(\)\)$',
     '^crates/pkgdeck-core/src/backends/mac_apps\.rs:.*replace <impl Commands for Host>::(?:read|brew) -> Result<Completion, ExecutionError> with Ok\(Default::default\(\)\)$',
-    # The private index copy has no valid default lock or directory. These
-    # replacements do not compile because Copy does not implement Default.
+    # A private index copy and its open lock have no default. These exact
+    # replacements fail to compile because neither Copy nor File has Default.
     '^crates/pkgdeck-core/src/private_index\.rs:.*replace Copy::unlocked -> Self with Default::default\(\)$',
     '^crates/pkgdeck-core/src/private_index\.rs:.*replace prepare -> Result<Option<Copy>, ExecutionError> with Ok\(Some\(Default::default\(\)\)\)$',
+    '^crates/pkgdeck-core/src/private_index\.rs:.*replace (?:prepare_in -> Result<Copy, ExecutionError>|lock -> Result<fs::File, ExecutionError>) with Ok\(Default::default\(\)\)$',
+    # SystemTime has no Default implementation, so this cannot compile.
+    '^crates/pkgdeck-core/src/private_index\.rs:.*replace newest -> Option<SystemTime> with Some\(Default::default\(\)\)$',
     # The two hex digits set disjoint halves of the byte. OR and XOR agree.
     '^crates/pkgdeck-app/src/controller\.rs:.*replace \| with \^ in local_input_path$',
     '^crates/pkgdeck/src/backdrop\.rs:.*replace \| with \^ in file_path$',
