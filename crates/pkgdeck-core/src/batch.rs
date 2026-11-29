@@ -1087,19 +1087,25 @@ fn runner_command(
 }
 /// How long the user has to answer the authorization prompt.
 const AUTHORIZATION_TIMEOUT: Duration = Duration::from_secs(120);
+#[cfg(test)]
+const FIXTURE_AUTHORIZATION_TIMEOUT: Duration = Duration::from_secs(10);
 fn begin_session(
     command: impl Into<Launch>,
     operations: &[Operation],
     commands: Vec<Vec<ProtectedCommand>>,
     cancel: &Cancellation,
 ) -> Result<Option<ScopeGuard>, ExecutionError> {
-    begin_session_within(
-        command.into(),
-        operations,
-        commands,
-        cancel,
-        AUTHORIZATION_TIMEOUT,
-    )
+    let timeout = AUTHORIZATION_TIMEOUT;
+    #[cfg(test)]
+    let timeout = DIRECT_RUNNER.with(|fake| {
+        if fake.borrow().is_some() {
+            // Only the test runner is active here. No person has to answer.
+            FIXTURE_AUTHORIZATION_TIMEOUT
+        } else {
+            timeout
+        }
+    });
+    begin_session_within(command.into(), operations, commands, cancel, timeout)
 }
 fn begin_session_within(
     command: Launch,
@@ -1463,6 +1469,167 @@ fn serve_protocol(
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    /// The fake never waits for a person. If a bad frame prevents the
+    /// exchange from finishing, close just this test's owned helper.
+    struct FixtureSession {
+        _scope: ScopeGuard,
+        finished: std::sync::mpsc::Sender<()>,
+        watchdog: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl FixtureSession {
+        fn watch(scope: ScopeGuard, timeout: Duration) -> Self {
+            let session = share().expect("the fixture owns its helper").0;
+            let (finished, done) = std::sync::mpsc::channel();
+            let watchdog = std::thread::spawn(move || {
+                if done.recv_timeout(timeout).is_err() {
+                    session.input.lock().expect("fixture input").take();
+                    let _ = session.child.lock().expect("fixture child").kill();
+                    let mut replies = session.replies.lock().expect("fixture replies");
+                    replies.closed = true;
+                    replies.waiting.clear();
+                }
+            });
+            Self {
+                _scope: scope,
+                finished,
+                watchdog: Some(watchdog),
+            }
+        }
+    }
+
+    impl Drop for FixtureSession {
+        fn drop(&mut self) {
+            let _ = self.finished.send(());
+            if let Some(watchdog) = self.watchdog.take() {
+                let _ = watchdog.join();
+            }
+        }
+    }
+
+    fn fixture_session(
+        command: impl Into<Launch>,
+        operations: &[Operation],
+        commands: Vec<Vec<ProtectedCommand>>,
+        cancel: &Cancellation,
+    ) -> Result<Option<FixtureSession>, ExecutionError> {
+        begin_session_within(
+            command.into(),
+            operations,
+            commands,
+            cancel,
+            FIXTURE_AUTHORIZATION_TIMEOUT,
+        )
+        .map(|scope| scope.map(|scope| FixtureSession::watch(scope, Duration::from_secs(20))))
+    }
+
+    #[test]
+    fn only_native_launchers_fall_back_to_a_real_executable_beside_them() {
+        use std::os::unix::fs::PermissionsExt;
+        let root =
+            std::env::temp_dir().join(format!("pkgdeck-runner-lookup-{}", std::process::id()));
+        fs::create_dir_all(root.join("bin")).expect("create fixture application root");
+        fs::create_dir_all(root.join("libexec")).expect("create fixture package folder");
+        let launcher = root.join("bin/pkd");
+        let beside = root.join("bin/pkgdeck-host-runner");
+        crate::test_support::write_executable(&beside, "#!/bin/sh\nexit 0\n")
+            .expect("place the fallback helper");
+        let bundled = root.join("libexec/pkgdeck-host-runner");
+        fs::create_dir(&bundled).expect("a directory with the helper's name");
+        assert_eq!(find_runner(Runtime::AppImage, &launcher, ""), None);
+        assert_eq!(appimage_launcher(&bundled), None);
+        fs::remove_dir(&bundled).expect("remove the directory only");
+        fs::write(&bundled, b"not executable").expect("place a nonexecutable file");
+        fs::set_permissions(&bundled, fs::Permissions::from_mode(0o644))
+            .expect("disable execution");
+        assert_eq!(find_runner(Runtime::AppImage, &launcher, ""), None);
+        assert_eq!(appimage_launcher(&bundled), None);
+        assert_eq!(find_runner(Runtime::Native, &launcher, ""), Some(beside));
+        fs::remove_dir_all(root).expect("remove the fixture root");
+    }
+
+    #[test]
+    fn a_native_launcher_uses_its_bundled_runner_and_only_a_debug_build_uses_itself() {
+        const FIXTURE: &str = "PKGDECK_TEST_NATIVE_RUNNER_BIN";
+        let current = fs::canonicalize(std::env::current_exe().expect("test binary"))
+            .expect("resolve test binary");
+        if std::env::var_os(FIXTURE).is_some() {
+            let root = current
+                .parent()
+                .and_then(Path::parent)
+                .expect("fixture root");
+            let bundled = root.join("libexec/pkgdeck-host-runner");
+            let host = Host::new(Runtime::Native, Default::default());
+            assert_eq!(
+                current.file_name().and_then(|name| name.to_str()),
+                Some("pkgdeck")
+            );
+            assert_eq!(runner_path(&host), Some(bundled));
+            assert_eq!(
+                self_runner(&host, BatchMode::Reviewed),
+                cfg!(debug_assertions).then_some((current, true))
+            );
+            return;
+        }
+        // A hard link lets the real executable lookup see the `pkgdeck`
+        // name without copying the test binary or touching installed files.
+        let root = current
+            .parent()
+            .expect("test target")
+            .join(format!("pkgdeck-test-runner-{}", std::process::id()));
+        fs::create_dir_all(root.join("bin")).expect("make fixture executable folder");
+        fs::create_dir_all(root.join("libexec")).expect("make fixture helper folder");
+        let launcher = root.join("bin/pkgdeck");
+        fs::hard_link(current, &launcher).expect("make a local name for the test binary");
+        crate::test_support::write_executable(
+            root.join("libexec/pkgdeck-host-runner"),
+            "#!/bin/sh\nexit 0\n",
+        )
+        .expect("place a fake packaged runner");
+        let result = Command::new(launcher)
+            .env(FIXTURE, "1")
+            .args(["--exact", "batch::tests::a_native_launcher_uses_its_bundled_runner_and_only_a_debug_build_uses_itself"])
+            .output()
+            .expect("run the named test binary");
+        fs::remove_dir_all(root).expect("remove the fixture without touching the original link");
+        let summary = String::from_utf8_lossy(&result.stdout);
+        assert!(
+            result.status.success() && summary.contains("1 passed; 0 failed"),
+            "{summary}"
+        );
+    }
+
+    #[test]
+    fn an_unresponsive_fixture_runner_cannot_strand_the_test_suite() {
+        let mut helper = Command::new("/bin/sh");
+        helper.arg("-c").arg(
+            r#"IFS= read -r start
+printf '%s\n' '{"type":"ready","protocol":3}'
+while IFS= read -r request; do :; done"#,
+        );
+        let operations = [Operation::Install(id("apt", "demo"))];
+        let cancel = Cancellation::default();
+        let scope = begin_session_within(
+            helper.into(),
+            &operations,
+            batch_commands(&operations).expect("prepare the fixture"),
+            &cancel,
+            FIXTURE_AUTHORIZATION_TIMEOUT,
+        )
+        .expect("start the fake")
+        .expect("get a session for the fake");
+        let session = share().expect("the test holds the session").0;
+        let mut fixture = FixtureSession::watch(scope, Duration::ZERO);
+        fixture
+            .watchdog
+            .take()
+            .expect("watchdog")
+            .join()
+            .expect("stop the fake");
+        assert!(session.input.lock().expect("fixture input").is_none());
+        assert!(session.replies.lock().expect("fixture replies").closed);
+    }
 
     fn id(backend: &str, name: &str) -> PackageId {
         PackageId {
@@ -2396,7 +2563,7 @@ done"#;
         let operations = [Operation::Install(id("apt", "synthetic"))];
         let approved = batch_commands(&operations).unwrap();
         let cancel = Cancellation::default();
-        let scope = begin_session(child, &operations, approved.clone(), &cancel)
+        let scope = fixture_session(child, &operations, approved.clone(), &cancel)
             .unwrap()
             .unwrap();
         assert!(matches!(
@@ -2473,7 +2640,7 @@ done"#;
         ];
         let approved = two_step_plan(&operations);
         let cancel = Cancellation::default();
-        let scope = begin_session(child, &operations, approved.clone(), &cancel)
+        let scope = fixture_session(child, &operations, approved.clone(), &cancel)
             .unwrap()
             .unwrap();
         let shared = share().unwrap();
@@ -2540,7 +2707,7 @@ done"#;
         ];
         let approved = two_step_plan(&operations);
         let cancel = Cancellation::default();
-        let scope = begin_session(child, &operations, approved.clone(), &cancel)
+        let scope = fixture_session(child, &operations, approved.clone(), &cancel)
             .unwrap()
             .unwrap();
         let session = share().unwrap().0;
@@ -2612,7 +2779,7 @@ n=0; while [ $n -lt 120 ]; do sleep 1 </dev/null >/dev/null 2>&1; n=$((n+1)); do
         child.arg("-c").arg(script);
         let operations = [Operation::Install(id("apt", "synthetic"))];
         let approved = batch_commands(&operations).unwrap();
-        let scope = begin_session(child, &operations, approved, &Cancellation::default())
+        let scope = fixture_session(child, &operations, approved, &Cancellation::default())
             .unwrap()
             .unwrap();
         let runner = fs::read_to_string(&pid).unwrap();
@@ -2648,7 +2815,7 @@ n=0; while [ $n -lt 120 ]; do sleep 1 </dev/null >/dev/null 2>&1; n=$((n+1)); do
             std::thread::sleep(Duration::from_millis(50));
             trigger.cancel();
         });
-        let result = begin_session(child, &operations, commands, &cancel);
+        let result = fixture_session(child, &operations, commands, &cancel);
         thread.join().unwrap();
         assert!(matches!(
             result,
@@ -2808,7 +2975,7 @@ n=0; while [ $n -lt 120 ]; do sleep 1 </dev/null >/dev/null 2>&1; n=$((n+1)); do
             let mut child = Command::new("/bin/sh");
             child.arg("-c").arg(script);
             assert!(matches!(
-                begin_session(child, &operations, commands.clone(), &Cancellation::default()),
+                fixture_session(child, &operations, commands.clone(), &Cancellation::default()),
                 Err(ExecutionError::AuthorizationDenied | ExecutionError::AuthorizationCancelled)
             ));
         }
@@ -2913,7 +3080,7 @@ n=0; while [ $n -lt 120 ]; do sleep 1 </dev/null >/dev/null 2>&1; n=$((n+1)); do
             child.arg("-c").arg(format!(
                 "IFS= read -r start; sleep 2 </dev/null & exit {code}"
             ));
-            let result = begin_session(
+            let result = fixture_session(
                 child,
                 &operations,
                 commands.clone(),
@@ -2966,7 +3133,7 @@ done"#;
         let mut child = Command::new("/bin/sh");
         child.arg("-c").arg(script);
         let cancel = Cancellation::default();
-        let scope = begin_session(child, &operations, commands.clone(), &cancel)
+        let scope = fixture_session(child, &operations, commands.clone(), &cancel)
             .unwrap()
             .unwrap();
         set_operation(0);
@@ -3164,7 +3331,7 @@ done"#;
         let mut child = Command::new("/bin/sh");
         child.arg("-c").arg(script);
         let cancel = Cancellation::default();
-        let scope = begin_session(child, &operations, commands, &cancel)
+        let scope = fixture_session(child, &operations, commands, &cancel)
             .unwrap()
             .unwrap();
         set_operation(0);
@@ -3209,7 +3376,7 @@ done"#,
             let mut child = Command::new("/bin/sh");
             child.arg("-c").arg(&script);
             let commands = batch_commands(operations).unwrap();
-            let scope = begin_session(child, operations, commands, &Cancellation::default())
+            let scope = fixture_session(child, operations, commands, &Cancellation::default())
                 .unwrap()
                 .unwrap();
             set_operation(0);
@@ -3680,7 +3847,7 @@ done"#,
             "IFS= read -r start; printf '%{}s\\n' x; exec /bin/cat >/dev/null",
             MAX_MESSAGE + 1
         ));
-        let error = begin_session(
+        let error = fixture_session(
             oversized,
             &operations,
             commands.clone(),
@@ -3696,7 +3863,7 @@ done"#,
         let mut child = Command::new("/bin/sh");
         child.arg("-c").arg("IFS= read -r start; printf '%s\\n' '{\"type\":\"ready\",\"protocol\":3}'; IFS= read -r request; printf '%s\\n' '{\"type\":\"ready\",\"protocol\":3}'");
         let cancel = Cancellation::default();
-        let scope = begin_session(child, &operations, commands.clone(), &cancel)
+        let scope = fixture_session(child, &operations, commands.clone(), &cancel)
             .unwrap()
             .unwrap();
         let command = &commands[0][0];
@@ -3718,7 +3885,7 @@ done"#,
         let mut child = Command::new("/bin/sh");
         child.arg("-c").arg("IFS= read -r start; printf '%s\\n' '{\"type\":\"ready\",\"protocol\":3}'; IFS= read -r request");
         let cancel = Cancellation::default();
-        let scope = begin_session(child, &operations, commands, &cancel)
+        let scope = fixture_session(child, &operations, commands, &cancel)
             .unwrap()
             .unwrap();
         let host = Host::new(Runtime::Native, BTreeMap::new());
@@ -3748,7 +3915,7 @@ done"#,
             let mut child = Command::new("/bin/sh");
             child.arg("-c").arg(script);
             assert!(matches!(
-                begin_session(
+                fixture_session(
                     child,
                     &operations,
                     commands.clone(),
@@ -3918,7 +4085,7 @@ done"#,
         let mut child = Command::new("/bin/sh");
         child.arg("-c").arg("exec 0<&-; sleep 5");
         assert!(matches!(
-            begin_session(child, &operations, commands, &Cancellation::default()),
+            fixture_session(child, &operations, commands, &Cancellation::default()),
             Err(ExecutionError::AuthorizationDenied)
         ));
     }
@@ -3934,7 +4101,7 @@ done"#,
             "IFS= read -r start; exec 0<&-; printf '%s\\n' '{\"type\":\"ready\",\"protocol\":3}'; sleep 5",
         );
         let cancel = Cancellation::default();
-        let scope = begin_session(child, &operations, commands.clone(), &cancel)
+        let scope = fixture_session(child, &operations, commands.clone(), &cancel)
             .unwrap()
             .unwrap();
         set_operation(0);
@@ -4123,7 +4290,7 @@ done"#,
         let commands = batch_commands(&operations).unwrap();
         let missing = Command::new("/nonexistent/pkgdeck-runner");
         assert!(matches!(
-            begin_session(
+            fixture_session(
                 missing,
                 &operations,
                 commands.clone(),
@@ -4136,7 +4303,7 @@ done"#,
             .arg("-c")
             .arg("IFS= read -r start; printf 'not json\\n'; sleep 1");
         assert!(matches!(
-            begin_session(garbage, &operations, commands, &Cancellation::default()),
+            fixture_session(garbage, &operations, commands, &Cancellation::default()),
             Err(ExecutionError::Helper(_))
         ));
     }
