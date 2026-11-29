@@ -276,12 +276,24 @@ impl Bus {
         Ok(bus)
     }
 
-    #[rustfmt::skip]
-    fn start_listener(ends: MessageStream, bus: Weak<Self>) -> zbus::Result<std::thread::JoinHandle<()>> {
-        std::thread::Builder::new().name("pkgdeck-host-commands".into()).spawn(move || Self::listen(ends, bus)).map_err(|error| zbus::Error::InputOutput(Arc::new(error)))
+    fn start_listener(
+        mut ends: MessageStream,
+        bus: Weak<Self>,
+    ) -> zbus::Result<std::thread::JoinHandle<()>> {
+        std::thread::Builder::new()
+            .name("pkgdeck-host-commands".into())
+            .spawn(move || {
+                Self::listen(&mut ends, &bus);
+                // When the listener returns, no more exit signals can reach
+                // waiters. Release them even if it received none at all.
+                if let Some(bus) = bus.upgrade() {
+                    bus.lose();
+                }
+            })
+            .map_err(|error| zbus::Error::InputOutput(Arc::new(error)))
     }
 
-    fn listen(mut ends: MessageStream, bus: Weak<Self>) {
+    fn listen(ends: &mut MessageStream, bus: &Weak<Self>) {
         while let Some(message) = zbus::block_on(ends.next()) {
             let (Ok(message), Some(bus)) = (message, bus.upgrade()) else {
                 break;
@@ -289,9 +301,6 @@ impl Bus {
             if let Ok((pid, status)) = message.body().deserialize::<(u32, u32)>() {
                 bus.ended(pid, status as i32);
             }
-        }
-        if let Some(bus) = bus.upgrade() {
-            bus.lose();
         }
     }
 
@@ -403,6 +412,8 @@ impl HostChild {
             return Ok(status);
         }
         let mut state = self.bus.state();
+        #[cfg(test)]
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
         loop {
             if let Some(status) = state.ended.remove(&self.pid) {
                 let status = ExitStatus::from_raw(status);
@@ -412,7 +423,22 @@ impl HostChild {
             if state.lost {
                 return Err(lost());
             }
-            state = recover(self.bus.changed.wait(state));
+            #[cfg(not(test))]
+            {
+                state = recover(self.bus.changed.wait(state));
+            }
+            #[cfg(test)]
+            {
+                // The test portal is local. No reply here means the test
+                // lost a notification, not that a real command is slow.
+                let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+                let (next, timeout) = recover(self.bus.changed.wait_timeout(state, remaining));
+                assert!(
+                    !timeout.timed_out() || next.lost || next.ended.contains_key(&self.pid),
+                    "test host command never reported an exit or a disconnect"
+                );
+                state = next;
+            }
         }
     }
 
@@ -654,11 +680,16 @@ mod tests {
     }
 
     fn method_error(name: &str) -> zbus::Error {
-        let message = zbus::Message::method_call("/", "Call").build(&()).unwrap();
+        method_error_reply(name).into()
+    }
+
+    fn method_error_reply(name: &str) -> zbus::Message {
+        let message = zbus::Message::method_call("/", "Call")
+            .build(&())
+            .expect("fixture call message");
         zbus::Message::error(&message.header(), name)
             .build(&())
-            .unwrap()
-            .into()
+            .expect("fixture error reply")
     }
 
     fn broken() -> zbus::Error {
@@ -792,15 +823,29 @@ mod tests {
         let portal = portal(peer);
         let mut child = program(&portal, "sleep 30").start(null(), false).unwrap();
         end.shutdown(Shutdown::Both).unwrap();
-        let error = child.wait().err().unwrap();
+        // A broken listener must fail this test without stranding the fake
+        // host command or waiting forever for a signal no one will send.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let observed = loop {
+            match child.try_wait() {
+                Ok(None) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                result => break result,
+            }
+        };
+        let pid = rustix::process::Pid::from_raw(child.pid as i32).expect("fake command PID");
+        rustix::process::kill_process_group(pid, rustix::process::Signal::KILL)
+            .expect("stop the fake command");
+        let error = observed.expect_err("a lost connection must reach the caller");
+        assert_eq!(error.kind(), io::ErrorKind::ConnectionAborted);
+        let error = child.wait().expect_err("waiting reports the same loss");
         assert_eq!(error.kind(), io::ErrorKind::ConnectionAborted);
         assert_eq!(
             child.try_wait().err().unwrap().kind(),
             io::ErrorKind::ConnectionAborted
         );
         assert!(child.ended());
-        let pid = rustix::process::Pid::from_raw(child.pid as i32).unwrap();
-        rustix::process::kill_process_group(pid, rustix::process::Signal::KILL).unwrap();
         drop(child);
         assert!(portal.program(vec!["/bin/true".into()], None).is_none());
         std::fs::remove_dir_all(dir).unwrap();
@@ -905,6 +950,37 @@ mod tests {
             "org.freedesktop.DBus.Error.Failed"
         )));
         assert!(!transient(&zbus::Error::Unsupported));
+    }
+
+    #[test]
+    fn connecting_retries_a_temporary_method_error_but_not_a_rejection() {
+        let method = |name: &str| {
+            // Preserve the raw method reply. Conversion to a zbus Error
+            // normalizes standard names into the FDO variant instead.
+            zbus::Error::MethodError(
+                name.to_owned().try_into().expect("valid owned error name"),
+                None,
+                method_error_reply(name),
+            )
+        };
+        let replies = std::cell::RefCell::new(
+            [
+                method("org.freedesktop.DBus.Error.NoReply"),
+                method("org.freedesktop.DBus.Error.Failed"),
+            ]
+            .into_iter(),
+        );
+        let tries = std::cell::Cell::new(0);
+        let result = connect(|| {
+            tries.set(tries.get() + 1);
+            std::future::ready(Err(replies
+                .borrow_mut()
+                .next()
+                .expect("rejections are not retried")))
+        });
+        assert_eq!(tries.get(), 2);
+        assert!(matches!(result, Err(zbus::Error::MethodError(name, _, _))
+            if name.as_str() == "org.freedesktop.DBus.Error.Failed"));
     }
 
     #[test]
