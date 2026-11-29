@@ -138,19 +138,39 @@ impl Drop for Live {
 }
 
 fn erase(state: &mut State) {
+    erase_with(state, write_status);
+}
+
+fn erase_with(state: &mut State, write: impl FnOnce(std::fmt::Arguments<'_>)) {
     if state.drawn > 0 {
-        let mut err = io::stderr().lock();
-        let _ = write!(err, "\r{}\r", " ".repeat(state.drawn));
-        let _ = err.flush();
+        write(format_args!("\r{}\r", " ".repeat(state.drawn)));
         state.drawn = 0;
     }
 }
 
 fn draw(state: &mut State, frame: usize, width: usize, color: bool) {
+    draw_with(
+        state,
+        frame,
+        width,
+        color,
+        |since| since.elapsed().as_secs(),
+        write_status,
+    );
+}
+
+fn draw_with(
+    state: &mut State,
+    frame: usize,
+    width: usize,
+    color: bool,
+    seconds_since: impl FnOnce(Instant) -> u64,
+    write: impl FnOnce(std::fmt::Arguments<'_>),
+) {
     let Some(label) = &state.label else {
         return;
     };
-    let seconds = state.since.map_or(0, |since| since.elapsed().as_secs());
+    let seconds = state.since.map_or(0, seconds_since);
     let timer = if seconds >= 2 {
         format!(" {seconds}s")
     } else {
@@ -181,10 +201,14 @@ fn draw(state: &mut State, frame: usize, width: usize, color: bool) {
         columns += timer.len();
     }
     line.push_str(&" ".repeat(state.drawn.saturating_sub(columns)));
-    let mut err = io::stderr().lock();
-    let _ = write!(err, "{line}");
-    let _ = err.flush();
+    write(format_args!("{line}"));
     state.drawn = state.drawn.max(columns);
+}
+
+fn write_status(line: std::fmt::Arguments<'_>) {
+    let mut err = io::stderr().lock();
+    let _ = err.write_fmt(line);
+    let _ = err.flush();
 }
 
 fn display_width(text: &str) -> usize {
@@ -212,6 +236,93 @@ fn fit(text: &str, width: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn rendered(
+        state: &mut State,
+        frame: usize,
+        width: usize,
+        color: bool,
+        seconds: u64,
+    ) -> String {
+        let mut text = String::new();
+        draw_with(
+            state,
+            frame,
+            width,
+            color,
+            |_| seconds,
+            |line| {
+                text = line.to_string();
+            },
+        );
+        text
+    }
+
+    #[test]
+    fn spinner_leaves_room_before_the_terminal_edge_and_erases_its_longest_line() {
+        let mut state = State {
+            label: Some("Installing 工具".into()),
+            detail: "Downloading package".into(),
+            ..State::default()
+        };
+        assert_eq!(
+            rendered(&mut state, 1, 30, false, 0),
+            "\r⠙ Installing 工具  Downloa…"
+        );
+        assert_eq!(state.drawn, 27);
+        // There are now fewer than eight columns for the detail.
+        assert_eq!(
+            rendered(&mut state, 2, 29, false, 0),
+            "\r⠹ Installing 工具          "
+        );
+        assert_eq!(state.drawn, 27);
+
+        let mut erased = String::new();
+        erase_with(&mut state, |line| erased = line.to_string());
+        assert_eq!(erased, format!("\r{}\r", " ".repeat(27)));
+        erase_with(&mut state, |_| panic!("there is no line left to erase"));
+
+        state.label = Some("Installing a package with a long name".into());
+        state.detail.clear();
+        assert_eq!(
+            rendered(&mut state, 3, 24, false, 0),
+            "\r⠸ Installing a packag…"
+        );
+        assert!(state.drawn < 24);
+    }
+
+    #[test]
+    fn spinner_shows_the_timer_after_two_seconds_and_keeps_terminal_codes_optional() {
+        let mut state = State {
+            label: Some("Checking".into()),
+            since: Some(Instant::now()),
+            ..State::default()
+        };
+        assert_eq!(rendered(&mut state, 0, 24, false, 1), "\r⠋ Checking");
+        assert_eq!(
+            rendered(&mut state, 0, 24, true, 2),
+            "\r\x1b[36m⠋\x1b[0m Checking\x1b[2m 2s\x1b[0m"
+        );
+        assert_eq!(state.drawn, 13);
+        assert_eq!(rendered(&mut state, 1, 24, false, 3), "\r⠙ Checking 3s");
+    }
+
+    #[test]
+    fn dropping_live_feedback_stops_the_spinner_thread() {
+        let live = Live::forced(false);
+        let state = Arc::clone(&live.state);
+        drop(live);
+        let stopped = {
+            let mut state = state.lock().expect("spinner state");
+            let stopped = state.stop;
+            // Do not leak a running thread if the destructor failed to stop it.
+            state.stop = true;
+            stopped
+        };
+        assert!(stopped);
+        assert_eq!(Arc::strong_count(&state), 1);
+    }
+
     #[test]
     fn spinner_draws_status_detail_and_timer_then_clears() {
         for color in [false, true] {

@@ -1346,6 +1346,98 @@ pub fn human(data: &Value, width: usize, color: bool) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn terminal_tables_keep_their_columns_at_the_breakpoints() {
+        let headers = ["NAME", "SOURCE", "VERSION", "SUMMARY"];
+        let rows = [vec![
+            (
+                "長い名前のパッケージ長い名前のパッケージ".into(),
+                plain as Style,
+            ),
+            ("fixture source with a long label".into(), plain as Style),
+            (
+                "2.345.6789-preview.20261129+fixture-build".into(),
+                plain as Style,
+            ),
+            ("A summary that needs its own column".into(), plain as Style),
+        ]];
+        for (width, starts) in [
+            (59, [Some(0), Some(36), None, None]),
+            (60, [Some(0), Some(22), Some(37), None]),
+            (89, [Some(0), Some(32), Some(54), None]),
+            (90, [Some(0), Some(32), Some(54), Some(76)]),
+        ] {
+            let output = table(&headers, &rows, width, Paint(false));
+            let mut lines = output.lines();
+            let header = lines.next().expect("column headings");
+            assert_eq!(headers.map(|name| header.find(name)), starts, "{output}");
+            let rule = lines.next().expect("line under the heading");
+            assert_eq!(rule.width(), width, "{output}");
+            let package = lines.next().expect("package row");
+            assert!(package.width() <= width, "{output}");
+            assert_eq!(lines.next(), None);
+        }
+
+        let columns = ["NAME", "SOURCE"];
+        let short = table_with_notes(&columns, &rows, 48, Paint(false));
+        assert_eq!(short.lines().count(), 3, "{short}");
+        let notes = table_with_notes(&headers, &rows, 48, Paint(false));
+        assert!(
+            notes.contains("\n    2.345.6789-preview.20261129+fixture"),
+            "{notes}"
+        );
+        assert!(notes.lines().all(|line| line.width() <= 48), "{notes}");
+    }
+
+    #[test]
+    fn package_details_keep_empty_optional_fields_out_of_the_report() {
+        let details = |description: Value, change: &str| {
+            json!({
+                "package": {
+                    "id": {"name": "tool", "backend": "apt"},
+                    "display_name": "tool",
+                    "update": change,
+                    "installed_version": "2",
+                    "candidate_version": "2"
+                },
+                "description": description,
+                "homepage": "",
+                "dependencies": []
+            })
+        };
+        let normal = human(&details(Value::Null, "current"), 80, false);
+        assert!(normal.starts_with("tool\n\n"), "{normal}");
+        assert_eq!(normal.lines().nth(2).map(str::trim), Some("Source  APT"));
+        assert!(!normal.contains("Unavailable"), "{normal}");
+        assert!(!normal.contains("Homepage"), "{normal}");
+        assert!(!normal.contains("Dependencies"), "{normal}");
+        assert!(!normal.contains("new build"), "{normal}");
+        assert_eq!(human(&details(json!("  "), "current"), 80, false), normal);
+        let rebuilt = human(
+            &details(json!("Package description"), "available"),
+            80,
+            false,
+        );
+        assert!(
+            rebuilt.starts_with("tool\nPackage description\n\n"),
+            "{rebuilt}"
+        );
+        assert!(rebuilt.contains("new build"), "{rebuilt}");
+    }
+
+    #[test]
+    fn batch_summary_never_says_failed_or_skipped_packages_were_applied() {
+        let change = |name, skipped| {
+            json!({"operation": {"install": {"name": name, "backend": "apt", "architecture": "all", "scope": "system"}},
+                "result": {"Err": "Unavailable"}, "skipped": skipped})
+        };
+        let report = json!({"operations": [change("one", false), change("two", true)]});
+        let text = operations_summary(&report, false);
+        assert_eq!(text, "1 of 2 changes failed, 1 skipped.");
+        let empty = human(&json!({"operations": []}), 80, false);
+        assert_eq!(empty, "Nothing to do. Everything is up to date.");
+    }
     #[test]
     fn portable_inventory_summary_shows_status_and_proposed_change() {
         let exported = human(

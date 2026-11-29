@@ -258,7 +258,11 @@ fn terminal_confirmation_defaults_to_no_and_accepts_explicit_approval() {
     assert_eq!(declined.status.code(), Some(7), "{output}");
     assert!(output.contains("Install fixture"));
     assert!(output.contains("Homebrew"), "{output}");
-    assert!(output.contains("[y/N]"));
+    assert!(
+        output.contains("Apply this change?") && output.contains("[y/N]"),
+        "{output}"
+    );
+    assert!(!output.contains("Apply these 1 changes?"), "{output}");
     assert!(output.contains("Cancelled. Nothing was changed."));
     assert!(output.contains("\x1b["));
     assert!(!fixture.0.join("state.json").exists());

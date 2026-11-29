@@ -3006,6 +3006,88 @@ mod tests {
         let (data, code) = call(&mut engine, &["--from", "npm", "update"], true);
         assert_eq!((code, &data["operations"]), (0, &json!([])), "{data}");
     }
+
+    #[test]
+    fn refresh_skips_a_missing_source_unless_it_was_requested() {
+        let unavailable = || {
+            pkgdeck_core::fake::Fake::new("npm", &[Capability::Refresh])
+                .unavailable("fixture manager is not installed")
+        };
+        let mut all = engine();
+        all.register_optional(Box::new(unavailable()))
+            .expect("register optional npm");
+        let (data, code) = call(&mut all, &["refresh"], false);
+        assert_eq!(code, 0, "{data}");
+        let operations = data["operations"].as_array().expect("refresh operations");
+        assert_eq!(operations.len(), 1, "{data}");
+        assert_eq!(operations[0]["operation"]["refresh"]["backend"], "apt");
+
+        let mut named = Engine::default();
+        named
+            .register(unavailable())
+            .expect("register requested npm");
+        let (data, code) = call(&mut named, &["--from", "npm", "refresh"], false);
+        assert_ne!(code, 0, "{data}");
+        assert_eq!(data["error"]["Unavailable"]["backend"], "npm");
+        assert_eq!(
+            data["error"]["Unavailable"]["reason"],
+            "fixture manager is not installed"
+        );
+    }
+
+    #[test]
+    fn refresh_keeps_apt_holdbacks_separate_from_available_and_current_packages() {
+        let package = |name: &str, update| {
+            let mut pkg = fixture("apt").package();
+            pkg.id.name = name.into();
+            pkg.update = update;
+            pkg
+        };
+        let mut engine = Engine::default();
+        engine
+            .register(
+                pkgdeck_core::fake::Fake::new("apt", &[Capability::Installed, Capability::Refresh])
+                    .listing(vec![
+                        package("kept", UpdateAvailability::KeptBack),
+                        package("ready", UpdateAvailability::Available),
+                        package("current", UpdateAvailability::Current),
+                    ]),
+            )
+            .expect("register the APT fixture");
+        let (data, code) = call(&mut engine, &["refresh"], false);
+        assert_eq!(code, 0, "{data}");
+        let held = data["kept_back"].as_array().expect("held packages");
+        let ready = data["updates"].as_array().expect("ready packages");
+        assert_eq!((held.len(), ready.len()), (1, 1), "{data}");
+        assert_eq!(held[0]["id"]["name"], "kept");
+        assert_eq!(ready[0]["id"]["name"], "ready");
+        assert_eq!(data["waiting"], json!([]));
+    }
+
+    #[test]
+    fn info_does_not_offer_unverified_registry_names() {
+        let mut engine = engine();
+        engine
+            .register(Fixture {
+                backend: "npm".into(),
+                installed: false,
+                fail: None,
+                read_failure: None,
+                verified: false,
+            })
+            .expect("register the fixture registry");
+        let args = Args::parse_from(["pkd", "info", "fixture"]);
+        let selection = select(
+            &mut engine,
+            &args,
+            "fixture",
+            Lookup::Details,
+            &Cancellation::default(),
+        );
+        assert_eq!(selection.result.expect("confirmed package").backend, "apt");
+        assert!(selection.offers.is_empty());
+    }
+
     /// A source with an update index, like macOS updates or Homebrew: it
     /// fetches only during an update check or its own refresh, and shows
     /// its one package, `indexed`, as updatable only once it has fetched.
