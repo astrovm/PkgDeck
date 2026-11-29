@@ -100,6 +100,8 @@ impl HostProgram {
                         pid,
                         bus,
                         status: None,
+                        #[cfg(test)]
+                        started: std::time::Instant::now(),
                     })
                 }
                 Err(error) if retry && attempt < 3 && transient(&error) => {
@@ -392,6 +394,8 @@ pub(crate) struct HostChild {
     pid: u32,
     bus: Arc<Bus>,
     status: Option<ExitStatus>,
+    #[cfg(test)]
+    started: std::time::Instant,
 }
 
 impl HostChild {
@@ -401,7 +405,15 @@ impl HostChild {
             match state.ended.remove(&self.pid) {
                 Some(status) => self.status = Some(ExitStatus::from_raw(status)),
                 None if state.lost => return Err(lost()),
-                None => {}
+                None => {
+                    // A fake host write must fail the test if the portal
+                    // never reports how it ended. Real writes have no deadline.
+                    #[cfg(test)]
+                    assert!(
+                        self.started.elapsed() < TEST_COMMAND_LIMIT,
+                        "test host command never reported an exit or a disconnect"
+                    );
+                }
             }
         }
         Ok(self.status)
@@ -413,7 +425,7 @@ impl HostChild {
         }
         let mut state = self.bus.state();
         #[cfg(test)]
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + TEST_COMMAND_LIMIT;
         loop {
             if let Some(status) = state.ended.remove(&self.pid) {
                 let status = ExitStatus::from_raw(status);
@@ -457,6 +469,9 @@ impl HostChild {
         self.bus.signal(self.pid, signal.as_raw())
     }
 }
+
+#[cfg(test)]
+const TEST_COMMAND_LIMIT: Duration = Duration::from_secs(10);
 
 impl Drop for HostChild {
     fn drop(&mut self) {
@@ -510,6 +525,7 @@ mod fake {
         HashMap<String, String>,
         u32,
     );
+    type Children = Arc<Mutex<HashSet<u32>>>;
 
     /// A connection to a fake portal.
     pub(super) struct Peer {
@@ -519,6 +535,8 @@ mod fake {
         pub(super) server_end: UnixStream,
         /// The portal's end. Held, it stays open after the portal stops.
         pub(super) server: Connection,
+        /// Signals and cleanup must only reach the fixture's own children.
+        pub(super) children: Children,
     }
 
     impl Peer {
@@ -539,12 +557,15 @@ mod fake {
             let calls = MessageStream::from(&server);
             let bridge = bridge.to_owned();
             let held = server.clone();
-            std::thread::spawn(move || serve(&server, calls, &bridge, refusals));
+            let children = Children::default();
+            let owned = Arc::clone(&children);
+            std::thread::spawn(move || serve(&server, calls, &bridge, refusals, &owned));
             Self {
                 client,
                 client_end,
                 server_end,
                 server: held,
+                children,
             }
         }
     }
@@ -554,6 +575,7 @@ mod fake {
         mut calls: MessageStream,
         bridge: &Path,
         refusals: Vec<&'static str>,
+        children: &Children,
     ) {
         let mut refusals = refusals.into_iter();
         while let Some(message) = zbus::block_on(calls.next()) {
@@ -566,7 +588,7 @@ mod fake {
                     Some(name) => {
                         zbus::block_on(connection.reply_error(&header, name, &"turned down"))
                     }
-                    None => match start(connection, bridge, call) {
+                    None => match start(connection, bridge, call, children) {
                         Ok(pid) => zbus::block_on(connection.reply(&header, &pid)),
                         Err(error) => zbus::block_on(connection.reply_error(
                             &header,
@@ -577,9 +599,14 @@ mod fake {
                 }
             } else {
                 let (pid, signal, _): (u32, u32, bool) = message.body().deserialize().unwrap();
-                let pid = rustix::process::Pid::from_raw(pid as i32).unwrap();
-                let signal = rustix::process::Signal::from_named_raw(signal as i32).unwrap();
-                match rustix::process::kill_process_group(pid, signal) {
+                let result = i32::try_from(signal)
+                    .ok()
+                    .and_then(rustix::process::Signal::from_named_raw)
+                    .ok_or_else(|| {
+                        io::Error::new(io::ErrorKind::InvalidInput, "invalid fixture signal")
+                    })
+                    .and_then(|signal| signal_child(children, pid, signal));
+                match result {
                     Ok(()) => zbus::block_on(connection.reply(&header, &())),
                     Err(error) => zbus::block_on(connection.reply_error(
                         &header,
@@ -590,7 +617,31 @@ mod fake {
             };
         }
     }
-    fn start(connection: &Connection, bridge: &Path, call: HostCommand) -> io::Result<u32> {
+    pub(super) fn signal_child(
+        children: &Children,
+        id: u32,
+        signal: rustix::process::Signal,
+    ) -> io::Result<()> {
+        let owned = recover(children.lock());
+        let pid = i32::try_from(id)
+            .ok()
+            .and_then(rustix::process::Pid::from_raw)
+            .filter(|_| owned.contains(&id))
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "PID does not belong to the fixture",
+                )
+            })?;
+        rustix::process::kill_process_group(pid, signal)?;
+        Ok(())
+    }
+    fn start(
+        connection: &Connection,
+        bridge: &Path,
+        call: HostCommand,
+        children: &Children,
+    ) -> io::Result<u32> {
         let (directory, argv, mut fds, env, flags) = call;
         let text = |mut bytes: Vec<u8>| {
             assert_eq!(bytes.pop(), Some(0), "byte strings end in NUL");
@@ -624,9 +675,21 @@ mod fake {
         // real host: the caller only sees the end of output when it exits.
         drop(command);
         let pid = child.id();
+        recover(children.lock()).insert(pid);
+        let children = Arc::clone(children);
         let connection = connection.clone();
         std::thread::spawn(move || {
-            let status = child.wait().unwrap();
+            let status = loop {
+                // Stop accepting signals before the OS can reuse the PID.
+                {
+                    let mut owned = recover(children.lock());
+                    if let Some(status) = child.try_wait().expect("reap the fake command") {
+                        owned.remove(&pid);
+                        break status;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            };
             let _ = zbus::block_on(connection.emit_signal(
                 None::<&str>,
                 PATH,
@@ -820,8 +883,18 @@ mod tests {
         let bridge = fake_bridge(&dir);
         let peer = fake::Peer::new(&bridge, Vec::new());
         let end = peer.server_end.try_clone().unwrap();
+        let children = Arc::clone(&peer.children);
         let portal = portal(peer);
         let mut child = program(&portal, "sleep 30").start(null(), false).unwrap();
+        let pid = *recover(children.lock())
+            .iter()
+            .next()
+            .expect("the fixture started a host command");
+        if child.pid != pid {
+            fake::signal_child(&children, pid, rustix::process::Signal::KILL)
+                .expect("stop the fake command");
+            panic!("the returned PID does not match the fixture child");
+        }
         end.shutdown(Shutdown::Both).unwrap();
         // A broken listener must fail this test without stranding the fake
         // host command or waiting forever for a signal no one will send.
@@ -834,8 +907,7 @@ mod tests {
                 result => break result,
             }
         };
-        let pid = rustix::process::Pid::from_raw(child.pid as i32).expect("fake command PID");
-        rustix::process::kill_process_group(pid, rustix::process::Signal::KILL)
+        fake::signal_child(&children, pid, rustix::process::Signal::KILL)
             .expect("stop the fake command");
         let error = observed.expect_err("a lost connection must reach the caller");
         assert_eq!(error.kind(), io::ErrorKind::ConnectionAborted);
