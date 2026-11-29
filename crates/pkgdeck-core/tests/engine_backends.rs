@@ -1664,6 +1664,28 @@ fn pacman_updates_bring_along_what_needs_the_version_they_replace() {
 }
 
 #[test]
+fn pacman_follows_version_pins_even_when_the_dependent_is_listed_first() {
+    let script = Script::new(|call| match call {
+        "pacman -Qu" => ok("a-client 1-1 -> 2-1\nb-library 1-1 -> 2-1\nz-root 1-1 -> 2-1\n"),
+        "pacman -Qi -- a-client b-library" => ok("Name            : a-client\n\
+             Architecture    : x86_64\n\
+             Depends On      : b-library=1-1\n\n\
+             Name            : b-library\n\
+             Architecture    : x86_64\n\
+             Depends On      : z-root=1-1\n"),
+        _ => exit(1, ""),
+    });
+    let update = |name| Operation::Upgrade(system_id("pacman", name, "x86_64"));
+    let mut pacman = manager("pacman", script);
+    assert_eq!(
+        pacman
+            .lockstep(&[update("z-root")], &Cancellation::default())
+            .expect("read pacman version pins"),
+        [update("b-library"), update("a-client")]
+    );
+}
+
+#[test]
 fn apk_xbps_and_macports_writes_use_fixed_noninteractive_commands() {
     let all = |backend: &str| {
         let id = system_id(backend, "tool", std::env::consts::ARCH);

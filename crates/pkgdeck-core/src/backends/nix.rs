@@ -65,13 +65,11 @@ fn store_version(path: &str) -> Option<String> {
     let start = parts
         .iter()
         .position(|part| part.starts_with(|c: char| c.is_ascii_digit()))?;
-    let mut end = parts.len();
-    while end > start + 1
-        && ["bin", "out", "dev", "lib", "man", "doc", "info"].contains(&parts[end - 1])
-    {
-        end -= 1;
-    }
-    Some(parts[start..end].join("-"))
+    let version = &parts[start..];
+    let end = version
+        .iter()
+        .rposition(|part| !["bin", "out", "dev", "lib", "man", "doc", "info"].contains(part))?;
+    Some(version[..=end].join("-"))
 }
 
 impl<T: Transport> Nix<T> {
@@ -340,7 +338,15 @@ mod tests {
                 "/nix/store/bjwcdygzs2gsbxqh9jyisisafqw7xlpd-iana-etc-20251215",
                 Some("20251215"),
             ),
+            ("/nix/store/hash-curl-0-dev-doc", Some("0")),
+            (
+                "/nix/store/hash-curl-1.0-dev-rc1-dev-doc",
+                Some("1.0-dev-rc1"),
+            ),
+            ("/nix/store/hash-curl--1.0-", Some("1.0-")),
             ("/nix/store/aaaa-no-version-here", None),
+            ("/nix/store/hash-only/", None),
+            ("", None),
         ] {
             assert_eq!(store_version(path).as_deref(), version, "{path}");
         }

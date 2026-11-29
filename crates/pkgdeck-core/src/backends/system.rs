@@ -1422,7 +1422,9 @@ impl<T: Transport> Backend for SystemManager<T> {
             .into_owned();
         let installed = pacman_pins(&text);
         let mut joined = vec![];
-        loop {
+        // Each pass that continues adds at least one previously unchosen
+        // installed package. There can be no more such passes than packages.
+        for _ in 0..=installed.len() {
             let before = joined.len();
             for PacmanPins {
                 name,
@@ -1448,9 +1450,10 @@ impl<T: Transport> Backend for SystemManager<T> {
                 }
             }
             if joined.len() == before {
-                return Ok(joined);
+                break;
             }
         }
+        Ok(joined)
     }
     /// pacman updates every selected package in one transaction, so
     /// packages that move in lockstep update together.

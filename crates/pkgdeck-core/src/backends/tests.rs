@@ -998,6 +998,7 @@ fn brew_update_reports_other_failures_at_once() {
     let mut calls = 0;
     let result = brew_update(&Cancellation::default(), || {
         calls += 1;
+        assert_eq!(calls, 1, "unrelated failures must not be retried");
         brew_exit(
             1,
             "Error: Failure while executing; `git fetch` exited with 128.",
@@ -1016,6 +1017,7 @@ fn brew_update_gives_up_when_the_other_update_never_ends() {
     let mut calls = 0;
     let result = brew_update(&Cancellation::default(), || {
         calls += 1;
+        assert!(calls <= 256, "the retry window must end");
         brew_exit(1, BREW_LOCKED)
     });
     assert!(matches!(

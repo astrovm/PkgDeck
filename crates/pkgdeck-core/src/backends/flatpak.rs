@@ -1334,4 +1334,38 @@ mod tests {
         assert!(error.to_string().contains("invalid native ref"));
         assert!(calls.0.lock().unwrap().is_empty());
     }
+
+    #[test]
+    fn only_flatpak_refresh_requests_run_flatpak() {
+        let calls = Calls::default();
+        let mut backend = Flatpak::new(calls.clone());
+        let cancel = Cancellation::default();
+        assert!(matches!(
+            backend.execute(
+                &Operation::Refresh {
+                    backend: "apt".into()
+                },
+                &cancel,
+                &mut drop::<Progress>,
+            ),
+            Err(EngineError::InvalidResponse { .. })
+        ));
+        assert!(calls.0.lock().expect("command log").is_empty());
+        backend
+            .execute(
+                &Operation::Refresh {
+                    backend: "flatpak".into(),
+                },
+                &cancel,
+                &mut drop::<Progress>,
+            )
+            .expect("refresh Flatpak metadata");
+        assert_eq!(
+            *calls.0.lock().expect("command log"),
+            [
+                ["--user", "update", "--appstream", "--noninteractive"],
+                ["--system", "update", "--appstream", "--noninteractive"],
+            ]
+        );
+    }
 }
