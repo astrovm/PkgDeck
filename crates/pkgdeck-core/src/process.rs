@@ -368,6 +368,8 @@ pub(crate) fn run_observed(
                 result.cancellation_deferred = write && cancel.requested();
                 return Ok(result);
             }
+            #[cfg(all(test, target_os = "linux"))]
+            child.check_fixture_deadline()?;
             if !write {
                 if cancel.requested() {
                     return Err(ExecutionError::Cancelled);

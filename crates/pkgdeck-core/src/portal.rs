@@ -427,18 +427,23 @@ impl HostChild {
             match state.ended.remove(&self.pid) {
                 Some(status) => self.status = Some(ExitStatus::from_raw(status)),
                 None if state.lost => return Err(lost()),
-                None => {
-                    // A fake host write must fail the test if the portal
-                    // never reports how it ended. Real writes have no deadline.
-                    #[cfg(test)]
-                    assert!(
-                        self.started.elapsed() < TEST_COMMAND_LIMIT,
-                        "test host command never reported an exit or a disconnect"
-                    );
-                }
+                None => (),
             }
         }
         Ok(self.status)
+    }
+
+    /// A fake host write must fail its test if it never reports an exit.
+    /// Check this in the caller when a poll leaves the command pending.
+    #[cfg(test)]
+    pub(crate) fn check_fixture_deadline(&self) -> io::Result<()> {
+        if self.started.elapsed() >= TEST_COMMAND_LIMIT {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "test host command never reported an exit or a disconnect",
+            ));
+        }
+        Ok(())
     }
 
     pub(crate) fn wait(&mut self) -> io::Result<ExitStatus> {
@@ -887,7 +892,7 @@ mod tests {
         let dir = dir();
         let bridge = fake_bridge(&dir);
         let peer = fake::Peer::new(&bridge, Vec::new());
-        let mut end = Some(peer.server_end.try_clone().unwrap());
+        let end = peer.server_end.try_clone().unwrap();
         let children = Arc::clone(&peer.children);
         let portal = portal(peer);
         let mut child = program(&portal, "sleep 30").start(null(), false).unwrap();
@@ -895,16 +900,15 @@ mod tests {
             .iter()
             .next()
             .expect("the fixture started a host command");
+        assert_eq!(child.try_wait().expect("the command started"), None);
+        end.shutdown(Shutdown::Both)
+            .expect("disconnect the started command");
         // A broken listener must fail this test without stranding the fake
         // host command or waiting forever for a signal no one will send.
         let deadline = Instant::now() + Duration::from_secs(5);
         let observed = loop {
             match child.try_wait() {
                 Ok(None) if Instant::now() < deadline => {
-                    if let Some(end) = end.take() {
-                        end.shutdown(Shutdown::Both)
-                            .expect("disconnect the started command");
-                    }
                     std::thread::sleep(Duration::from_millis(5));
                 }
                 result => break result,
@@ -912,10 +916,6 @@ mod tests {
         };
         fake::signal_child(&children, pid, rustix::process::Signal::KILL)
             .expect("stop the fake command");
-        assert!(
-            end.is_none(),
-            "the command must run before we disconnect it"
-        );
         assert_eq!(child.pid, pid, "the portal returns the command it started");
         let error = observed.expect_err("a lost connection must reach the caller");
         assert_eq!(error.kind(), io::ErrorKind::ConnectionAborted);
@@ -929,6 +929,69 @@ mod tests {
         drop(child);
         assert!(portal.program(vec!["/bin/true".into()], None).is_none());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_test_poll_deadline_refuses_a_silent_portal() {
+        let peer = fake::Peer::new(Path::new("/bin/false"), Vec::new());
+        let child = HostChild {
+            pid: 0,
+            bus: Bus::open(peer.client).expect("open the fake portal"),
+            status: None,
+            started: Instant::now() - TEST_COMMAND_LIMIT,
+        };
+        let error = child
+            .check_fixture_deadline()
+            .expect_err("an expired fixture command cannot keep waiting");
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    }
+
+    #[test]
+    fn dropping_the_bus_closes_the_connection_held_by_the_listener() {
+        let peer = fake::Peer::new(Path::new("/bin/false"), Vec::new());
+        let observer = peer.client.clone();
+        let bus = Bus::open(peer.client).expect("open the fake portal");
+        assert!(!observer.is_closed());
+        drop(bus);
+        assert!(
+            observer.is_closed(),
+            "the fake connection is closed on drop"
+        );
+    }
+
+    #[test]
+    fn a_reused_pid_observes_only_the_new_commands_exit() {
+        let peer = fake::Peer::new(Path::new("/bin/false"), Vec::new());
+        let bus = Bus::open(peer.client).expect("open the fake portal");
+        // The fake portal reports both uses of one command ID. No OS
+        // processes are started or signalled with either fixture ID.
+        for (pid, already_ended) in [(101, false), (102, true)] {
+            let child_with_pid = || HostChild {
+                pid,
+                bus: Arc::clone(&bus),
+                status: None,
+                started: Instant::now(),
+            };
+            let first = child_with_pid();
+            if already_ended {
+                bus.ended(pid, 2 << 8);
+            }
+            assert_eq!(first.ended(), already_ended);
+            drop(first);
+            if !already_ended {
+                bus.ended(pid, 2 << 8);
+            }
+            let mut second = child_with_pid();
+            assert!(!second.ended());
+            assert_eq!(second.try_wait().expect("poll the new command"), None);
+            bus.ended(pid, 3 << 8);
+            assert!(second.ended());
+            let status = second
+                .try_wait()
+                .expect("poll the new exit")
+                .expect("collect only the new exit");
+            assert_eq!(status.code(), Some(3));
+        }
     }
 
     #[test]

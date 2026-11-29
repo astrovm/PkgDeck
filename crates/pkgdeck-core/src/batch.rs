@@ -2772,14 +2772,21 @@ n=0; while [ $n -lt 120 ]; do sleep 1 </dev/null >/dev/null 2>&1; n=$((n+1)); do
             check_authorization(&cancel, || deadline + Duration::from_nanos(1), deadline),
             Err(ExecutionError::AuthorizationDenied)
         );
+        let elapsed_checked = std::cell::Cell::new(false);
+        let elapsed = || {
+            elapsed_checked.set(true);
+            Duration::ZERO
+        };
+        assert_eq!(check_authorization(&cancel, elapsed, deadline), Ok(()));
+        assert!(elapsed_checked.replace(false));
         cancel.cancel();
         assert_eq!(
-            check_authorization(
-                &cancel,
-                || panic!("a cancelled prompt has no deadline"),
-                deadline
-            ),
+            check_authorization(&cancel, elapsed, deadline),
             Err(ExecutionError::AuthorizationCancelled)
+        );
+        assert!(
+            !elapsed_checked.get(),
+            "check cancellation before the clock"
         );
     }
 
@@ -2803,28 +2810,22 @@ n=0; while [ $n -lt 120 ]; do sleep 1 </dev/null >/dev/null 2>&1; n=$((n+1)); do
             next_error: Some(ErrorKind::WouldBlock),
             rest: Cursor::new(ready),
         };
-        let mut waited = 0;
-        let result = read_ready(
-            &mut output,
-            |_| {
-                waited += 1;
-                Ok(())
-            },
-            || Ok(()),
-        );
+        let waited = std::cell::Cell::new(0);
+        let readable = |_: &Reply| {
+            waited.set(waited.get() + 1);
+            Ok(())
+        };
+        let result = read_ready(&mut output, readable, || Ok(()));
         assert!(matches!(result, Ok(Response::Ready { protocol: PROTOCOL })));
-        assert_eq!(waited, 1);
+        assert_eq!(waited.get(), 1);
 
         let mut output = Reply {
             next_error: Some(ErrorKind::BrokenPipe),
             rest: Cursor::new(ready),
         };
-        let result = read_ready(
-            &mut output,
-            |_| panic!("the helper pipe is broken"),
-            || Ok(()),
-        );
+        let result = read_ready(&mut output, readable, || Ok(()));
         assert!(matches!(result, Err(ExecutionError::Io(_))));
+        assert_eq!(waited.get(), 1, "don't wait on a broken pipe");
     }
 
     #[test]

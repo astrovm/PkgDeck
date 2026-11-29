@@ -2782,17 +2782,15 @@ mod tests {
             &mut record(&mut events),
         );
         assert_eq!(code, 7, "the fixture declined the review");
-        let notices = events
-            .iter()
-            .filter_map(|event| match event {
-                Event::Progress {
-                    progress: Progress::Message(message),
-                    ..
-                } => Some(message.as_str()),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(notices, ["Update (1): fixture"]);
+        assert!(
+            matches!(
+                events.as_slice(),
+                [Event::Progress {
+                    progress: Progress::Message(message), ..
+                }] if message == "Update (1): fixture"
+            ),
+            "{events:?}"
+        );
     }
 
     #[test]
