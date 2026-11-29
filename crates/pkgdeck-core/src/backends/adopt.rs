@@ -745,6 +745,13 @@ pub(super) mod tests {
                 Box::new(|_, c| c["artifacts"][2]["binary"][0] = "/elsewhere/code".into()),
                 "missing from this copy",
             ),
+            (
+                Box::new(|_, c| {
+                    c["artifacts"][2]["binary"][0] =
+                        format!("{APP}/Contents/Resources/app/bin/missing").into();
+                }),
+                "missing from this copy",
+            ),
         ];
         for (change, expected) in cases {
             let (mut io, mut cask) = (fake(), cask());
@@ -1047,6 +1054,11 @@ pub(super) mod tests {
         let mut io = fake();
         io.taken = vec!["Visual Studio Code.app"];
         assert!(reason(plan(&io, &relative, &cancel)).contains("is not an app folder"));
+        let mut occupied = cask();
+        occupied["artifacts"][1]["target"] = "/Applications/File.app".into();
+        let mut io = fake();
+        io.taken = vec!["/Applications/File.app"];
+        assert!(reason(plan(&io, &occupied, &cancel)).contains("is not an app folder"));
         // A target with no file name is named after the cask.
         let mut root = cask();
         root["artifacts"][1]["target"] = "/".into();

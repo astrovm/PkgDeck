@@ -420,8 +420,12 @@ mod tests {
             &avds.join("gradle-managed/dev.avd/config.ini"),
             "image.sysdir.1=system-images/android-37.0/google_apis/x86_64/\n",
         );
-        // Folders deeper than Gradle's are not searched.
-        fs::create_dir_all(avds.join("gradle-managed/deeper/old.avd")).unwrap();
+        // A stale copy outside the AVD directory layout does not keep an
+        // otherwise unused system image out of the cleanup list.
+        write(
+            &avds.join("gradle-managed/deeper/old.avd/config.ini"),
+            "image.sysdir.1=system-images/android-36/google_apis/x86_64/\n",
+        );
         // Left behind: a folder with no settings, and an entry for a
         // folder that's gone.
         write(
