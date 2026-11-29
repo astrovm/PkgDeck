@@ -2673,6 +2673,12 @@ fn an_older_write_never_replaces_a_newer_one() {
         3,
         &written
     ));
+    // Retrying that same generation after an I/O failure is not stale.
+    assert!(write_view(&path, stored("Clean", "recovered"), 3, &written));
+    let views = stored_views(&path);
+    assert!(views
+        .iter()
+        .any(|view| view.key == "Clean" && view.status == "recovered"));
 }
 
 #[test]
@@ -7258,6 +7264,25 @@ fn a_refused_password_is_urgent_and_a_step_that_works_clears_its_row() {
         parsed(controller.failed_rows()).as_array().unwrap().len(),
         1
     );
+    // A search can offer the target without it being installed. Another
+    // installed package is not evidence about the failed target either.
+    let mut offered = package.clone();
+    offered.installed_version = None;
+    controller
+        .as_mut()
+        .apply(Ok(Payload::Packages(PackageReport {
+            packages: vec![offered, synthetic_package("vim", "vim")],
+            failures: vec![],
+            successful_sources: vec!["apt".into()],
+        })));
+    assert_eq!(
+        parsed(controller.failed_rows())
+            .as_array()
+            .expect("failure rows")
+            .len(),
+        1
+    );
+    assert!(controller.rust().retry_job.is_some());
     // Installed after all: the row and the failure clear.
     let mut installed = package.clone();
     installed.installed_version = Some("1".into());
@@ -8097,10 +8122,15 @@ fn automatic_updates_leave_the_sources_you_picked_for_you() {
     controller.as_mut().rust_mut().activity_store = Some(store.clone());
     controller.as_mut().set_auto_update(true);
     controller.as_mut().set_manual_sources(vec!["cargo".into()]);
+    assert_eq!(controller.manual_sources(), ["cargo"]);
     let both = report(vec![
         available("homebrew", "wget"),
         available("cargo", "ripgrep"),
         available("cargo", "bat"),
+        Package {
+            update: UpdateAvailability::Current,
+            ..available("homebrew", "current-tool")
+        },
     ]);
     assert_eq!(controller.as_mut().schedule_auto_update(&both), Some(2));
     let queued = controller
@@ -8126,6 +8156,23 @@ fn automatic_updates_leave_the_sources_you_picked_for_you() {
             }]
         )
     );
+    let operations = queued.expect("Homebrew was queued");
+    controller
+        .as_mut()
+        .set_background_state(encoded(json!({"available": 3, "notify": true})));
+    let Payload::Batch(finished) = ran(&[("Update Homebrew", Outcome::Finished, Said::Completed)])
+    else {
+        panic!("a completed batch");
+    };
+    controller
+        .as_mut()
+        .forget_finished_updates(&operations, &finished);
+    let state: Value = parsed(controller.background_state());
+    assert_eq!(
+        state["available"], 2,
+        "only Homebrew's ready update finished"
+    );
+    assert_eq!(state["notify"], false);
     // Only sources left for you: nothing runs, and the check tells.
     let mut controller = ffi::create_controller();
     let mut controller = controller.pin_mut();
@@ -10516,12 +10563,25 @@ fn engine_errors_become_one_plain_sentence() {
 fn errors_shown_by_the_controller_are_plain() {
     let mut controller = idle_controller();
     let mut controller = controller.pin_mut();
-    controller.as_mut().apply(Err(EngineError::Execution(
-        pkgdeck_core::process::ExecutionError::Disabled(
-            "run the frontend as an unprivileged user".into(),
-        ),
-    )));
-    assert_eq!(controller.status().to_string(), ROOT_MESSAGE);
+    for reason in [
+        "run the frontend as an unprivileged user",
+        "the frontend is running as root",
+        "the frontend runs as root",
+    ] {
+        controller.as_mut().apply(Err(EngineError::Execution(
+            pkgdeck_core::process::ExecutionError::Disabled(reason.into()),
+        )));
+        assert_eq!(controller.status().to_string(), ROOT_MESSAGE, "{reason}");
+    }
+    let expected = "Cargo couldn't run: rustup has no default toolchain.";
+    for output in ["no default toolchain", "no default is configured"] {
+        let error = EngineError::InvalidResponse {
+            backend: "cargo".into(),
+            reason: format!("host command failed (Some(1)): error: {output}"),
+        };
+        controller.as_mut().apply(Err(error));
+        assert_eq!(controller.status().to_string(), expected);
+    }
     let failure = BackendFailure {
             backend: "cargo".into(),
             error: EngineError::InvalidResponse {
@@ -10536,7 +10596,6 @@ fn errors_shown_by_the_controller_are_plain() {
             failures: vec![failure.clone()],
             successful_sources: vec!["apt".into()],
         })));
-    let expected = "Cargo couldn't run: rustup has no default toolchain.";
     // The sentence already names Cargo first.
     assert_eq!(
         controller.status().to_string(),
@@ -14818,6 +14877,79 @@ fn approval_failures_read_as_one_sentence() {
         assert_eq!(approval_error(&error), sentence);
     }
 }
+#[test]
+fn automatic_updates_wait_for_changes_already_approved_by_the_user() {
+    let mut package = synthetic_package("wget", "wget");
+    package.id.backend = "homebrew".into();
+    package.update = UpdateAvailability::Available;
+    let report = PackageReport {
+        packages: vec![package],
+        successful_sources: vec!["homebrew".into()],
+        ..PackageReport::default()
+    };
+    for validated in [true, false] {
+        let mut controller = idle_controller();
+        let mut controller = controller.pin_mut();
+        controller.as_mut().set_auto_update(true);
+        let existing = Operation::Refresh {
+            backend: "apt".into(),
+        };
+        let entry = Confirmed {
+            job: Job::Write(existing.clone(), None),
+            activity_id: None,
+            cleanup_preview: vec![],
+        };
+        if validated {
+            controller.as_mut().rust_mut().validated_confirmed = Some(entry);
+        } else {
+            controller
+                .as_mut()
+                .rust_mut()
+                .confirmed_queue
+                .push_back(entry);
+        }
+        assert_eq!(
+            controller.as_mut().schedule_auto_update(&report),
+            None,
+            "validated = {validated}"
+        );
+        let next = if validated {
+            controller.rust().validated_confirmed.as_ref()
+        } else {
+            controller.rust().confirmed_queue.front()
+        };
+        assert_eq!(
+            next.expect("user's change stays queued").job.operations(),
+            [existing]
+        );
+    }
+}
+
+#[test]
+fn only_a_truncated_search_reports_a_larger_match_count() {
+    let mut controller = idle_controller();
+    let mut controller = controller.pin_mut();
+    let report = PackageReport {
+        packages: vec![synthetic_package("visible", "Visible result")],
+        successful_sources: vec!["apt".into()],
+        ..PackageReport::default()
+    };
+    for (view, total, expected) in [
+        ("Search", 1, Value::Null),
+        ("Search", 2, json!(2)),
+        ("Installed", 2, Value::Null),
+    ] {
+        controller.as_mut().rust_mut().active_view = view.into();
+        controller.as_mut().rust_mut().search_matches = total;
+        controller.as_mut().set_package_report_state(&report, false);
+        assert_eq!(
+            parsed(controller.report_state())["matches"],
+            expected,
+            "{view}, {total}"
+        );
+    }
+}
+
 #[test]
 fn a_saved_approval_counts_only_for_the_helper_it_names() {
     let mut controller = idle_controller();
