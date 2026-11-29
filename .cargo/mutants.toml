@@ -48,6 +48,9 @@ exclude_re = [
     # The spinner arc is decoration in the reserved slot. The caller controls
     # the spinner's visibility and whether to schedule another frame.
     '^crates/pkgdeck/src/ui/widgets\.rs:.*(?: in |replace )(?:paint_icon_button|paint_spinner_arc)(?:$| with )',
+    # These expressions set only the button's fill or border color. They do
+    # not move the paint rectangle or change the hit area, state or input.
+    '^crates/pkgdeck/src/ui/widgets\.rs:(?:338:63|345:58|352:(?:63|71)|353:(?:64|72)|359:(?:43|51|58|66)|365:(?:46|53|61)): replace [*+] with [*/+-] in .*::paint_face$',
     # These fixture functions already return the proposed replacement.
     '^crates/pkgdeck-app/src/controller\.rs:.*replace (?:no_driver|synthetic_natives::no_catalog) -> .* with Default::default\(\)$',
     # The two hex digits set disjoint halves of the byte. OR and XOR agree.

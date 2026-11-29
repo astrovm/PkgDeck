@@ -130,28 +130,95 @@ fn flatpak_apps_start_from_the_installation_they_are_in() {
     .unwrap();
     start_flatpak(
         &id(Scope::System, "org.example.App"),
+        Runtime::Native,
         program.to_str().unwrap(),
-        None,
+        &base.join("missing-bridge"),
     )
     .unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while !record.exists() && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    let recorded = || {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !record.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        std::fs::read_to_string(&record).expect("launcher wrote its arguments before the deadline")
+    };
     assert_eq!(
-        std::fs::read_to_string(&record).unwrap(),
+        recorded(),
         "run\n--system\n--arch=x86_64\norg.example.App\n"
+    );
+    std::fs::remove_file(&record).unwrap();
+    start_flatpak(
+        &id(Scope::User { uid: 1000 }, "org.example.App"),
+        Runtime::Flatpak,
+        "flatpak",
+        &program,
+    )
+    .unwrap();
+    assert_eq!(
+        recorded(),
+        "--host\nflatpak\nrun\n--user\n--arch=x86_64\norg.example.App\n"
     );
     let missing = base.join("missing");
     let error = start_flatpak(
         &id(Scope::System, "org.example.App"),
+        Runtime::Native,
         missing.to_str().unwrap(),
-        None,
+        &program,
     )
     .unwrap_err()
     .to_string();
     assert!(error.contains("couldn't start it"), "{error}");
     std::fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn registry_offers_need_one_explicit_container_source() {
+    let base =
+        std::env::temp_dir().join(format!("pkgdeck-container-search-{}", std::process::id()));
+    std::fs::create_dir_all(&base).expect("create the container fixture directory");
+    for name in ["docker", "podman"] {
+        crate::test_support::write_executable(
+            base.join(name),
+            "#!/bin/sh\ncase \"$1:${2:-}\" in version:* | image:ls) exit 0;; esac\nexit 4\n",
+        )
+        .expect("write a read-only fixture manager");
+    }
+    let host = Host::new(
+        Runtime::Native,
+        [
+            ("PATH".into(), base.as_os_str().to_owned()),
+            ("HOME".into(), base.as_os_str().to_owned()),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    let cancel = Cancellation::default();
+    let query = "registry.example/team/widget:preview";
+    for (selection, expect_offer) in [
+        (vec![], false),
+        (vec!["docker".into(), "podman".into()], false),
+        (vec!["docker".into()], true),
+    ] {
+        let mut engine = native_engine_on(
+            host.clone(),
+            &selection,
+            false,
+            Authorization::Polkit,
+            &cancel,
+        )
+        .expect("register the container sources");
+        let report = engine.search_backend("docker", query, &cancel);
+        assert!(report.failures.is_empty(), "{:?}", report.failures);
+        assert_eq!(report.successful_sources, ["docker"]);
+        let offers: Vec<&str> = report
+            .packages
+            .iter()
+            .filter_map(|package| package.id.reference.as_deref())
+            .collect();
+        let expected = if expect_offer { &[query][..] } else { &[] };
+        assert_eq!(offers, expected, "{selection:?}");
+    }
+    std::fs::remove_dir_all(&base).expect("remove the container fixture directory");
 }
 
 fn completion(code: i32, stdout: &str) -> Completion {
@@ -1739,6 +1806,7 @@ fn update_output_names_the_package_each_manager_is_on() {
         ),
         ("dnf", "  Upgrading        :", None),
         ("dnf", "Upgrading:", None),
+        ("dnf", "Upgrading htop-3.3.0-1.fc41.x86_64", None),
         (
             "zypper",
             "(1/2) Installing: vim-9.1.0-1.1.x86_64 [...done]",
@@ -1767,6 +1835,16 @@ fn update_output_names_the_package_each_manager_is_on() {
             "flatpak",
             "Updating org.freedesktop.Platform",
             Some("org.freedesktop.Platform"),
+        ),
+        (
+            "flatpak",
+            "Updating runtime/org.freedesktop.Platform/x86_64/24.08",
+            Some("org.freedesktop.Platform"),
+        ),
+        (
+            "flatpak",
+            "Updating org.gnome.Maps/x86_64/stable",
+            Some("org.gnome.Maps"),
         ),
         (
             "snap",

@@ -43,7 +43,7 @@ mod system_files;
 mod system_image;
 use crate::{
     engine::*,
-    host::{AptAction, Authorization, Host},
+    host::{AptAction, Authorization, Host, Runtime},
     package::*,
     process::*,
 };
@@ -83,17 +83,22 @@ pub use system_image::SystemImage;
 
 /// Start an installed Flatpak app, detached, as its menu entry would.
 pub fn launch_flatpak(id: &PackageId) -> Result<(), EngineError> {
-    let bridge = (Host::current().runtime == crate::host::Runtime::Flatpak)
-        .then_some(std::path::Path::new("flatpak-spawn"));
-    start_flatpak(id, "flatpak", bridge)
+    start_flatpak(
+        id,
+        Host::current().runtime,
+        "flatpak",
+        std::path::Path::new("flatpak-spawn"),
+    )
 }
 
-/// `launch_flatpak` with the `flatpak` program to run, so tests can stand in.
+/// `launch_flatpak` with a supplied runtime and programs, so tests can stand in.
 fn start_flatpak(
     id: &PackageId,
+    runtime: Runtime,
     program: &str,
-    bridge: Option<&std::path::Path>,
+    host_program: &std::path::Path,
 ) -> Result<(), EngineError> {
+    let bridge = (runtime == Runtime::Flatpak).then_some(host_program);
     let mut command = flatpak_launch_command(id)?;
     command.program = program.into();
     desktop_exec::spawn(&command, bridge).map_err(|error| EngineError::InvalidResponse {
@@ -417,26 +422,23 @@ pub trait Transport: Send {
     /// `Ok(false)` when PackageKit can't; fixtures never refresh there.
     fn packagekit_refresh(
         &self,
-        source: &str,
-        cancel: &Cancellation,
+        _source: &str,
+        _cancel: &Cancellation,
     ) -> Result<bool, ExecutionError> {
-        let _ = (source, cancel);
         Ok(false)
     }
     /// The folder of `source`'s own copy of its index (see
     /// `private_index`), while it's newer than the system's.
-    fn private_index(&self, source: &str) -> Option<PathBuf> {
-        let _ = source;
+    fn private_index(&self, _source: &str) -> Option<PathBuf> {
         None
     }
     /// That folder, ready for a refresh and held until it's dropped.
     /// `None` when there's none.
     fn prepare_private_index(
         &self,
-        source: &str,
-        cancel: &Cancellation,
+        _source: &str,
+        _cancel: &Cancellation,
     ) -> Result<Option<crate::private_index::Copy>, ExecutionError> {
-        let _ = (source, cancel);
         Ok(None)
     }
     /// Refresh an index the user owns: a read that can download for minutes.
