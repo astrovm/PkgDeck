@@ -3464,6 +3464,10 @@ fn prefetch_views() -> Vec<String> {
         .collect()
 }
 const VIEW_TTL: Duration = Duration::from_secs(60);
+/// Visible snapshots and the workers that make them share a freshness limit.
+fn recent_view(age: Duration) -> bool {
+    age < VIEW_TTL
+}
 /// Preloaded sections older than this are loaded again in the background
 /// while the app is open, so switching stays instant.
 const REWARM_AFTER: Duration = Duration::from_secs(300);
@@ -3529,7 +3533,7 @@ impl ViewCache {
 }
 impl CachedView {
     fn stale(&self) -> bool {
-        self.expired || self.loaded.elapsed() >= VIEW_TTL
+        self.expired || !recent_view(self.loaded.elapsed())
     }
 }
 /// The slow sections' last snapshots, kept between runs so the next launch
@@ -5960,7 +5964,7 @@ impl ffi::PackageController {
         let search_scope = engine_source(&job, &source_filter);
         let warm_search = matches!(&job, Job::Load(view, _) if view == "Search")
             && scope.as_ref().is_some_and(|(sources, sudo, born)| {
-                *sources == search_scope && *sudo == self.rust().sudo && born.elapsed() < VIEW_TTL
+                *sources == search_scope && *sudo == self.rust().sudo && recent_view(born.elapsed())
             });
         self.as_mut().rust_mut().reused_engine_born =
             scope.filter(|_| warm_search).map(|(_, _, born)| born);
@@ -7894,7 +7898,7 @@ impl ffi::PackageController {
                 .engine_scope
                 .as_ref()
                 .is_some_and(|(sources, was_sudo, born)| {
-                    *sources == scope && *was_sudo == sudo && born.elapsed() < VIEW_TTL
+                    *sources == scope && *was_sudo == sudo && recent_view(born.elapsed())
                 });
         let (cached, born) = if warm {
             let born = self.as_mut().rust_mut().engine_scope.take().map(|s| s.2);
@@ -8043,7 +8047,7 @@ impl ffi::PackageController {
                     .rust()
                     .prefetched
                     .get(&key)
-                    .is_some_and(|(loaded, _)| loaded.elapsed() < VIEW_TTL);
+                    .is_some_and(|(loaded, _)| recent_view(loaded.elapsed()));
             if !fresh {
                 self.start_prefetch(view, key);
                 break;

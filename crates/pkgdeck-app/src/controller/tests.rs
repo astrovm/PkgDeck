@@ -4651,14 +4651,171 @@ fn preloads_start_on_their_own_worker_and_report_back() {
     assert!(controller.rust().prefetch_worker.is_some());
     assert!(controller.rust().worker.is_none());
     wait_until(&mut controller, |c| c.rust().prefetch_worker.is_none());
-    assert!(
+    assert!(controller.rust().prefetched.contains_key(&cache_key(
+        "Clean",
+        "",
+        &["grok".into()],
+        false
+    )));
+}
+#[test]
+fn a_finished_preload_keeps_its_rows_but_does_not_replace_an_open_section() {
+    let mut controller = idle_controller();
+    let mut controller = controller.pin_mut();
+    let key = cache_key("Installed", "", &[], false);
+    controller
+        .as_mut()
+        .rust_mut()
+        .view_cache
+        .insert(key.clone(), cached_view("already on screen"));
+    let packages = vec![synthetic_package("another", "Another package")];
+    let rows = PreparedRows::new(&packages);
+    let report = PackageReport {
+        packages: packages.clone(),
+        ..PackageReport::default()
+    };
+    controller.as_mut().rust_mut().prefetch_worker = Some(fake_prefetch(
+        "Installed",
+        key.clone(),
+        vec![
+            Reply::Rows(rows),
+            Reply::Done(Ok(Payload::Packages(report))),
+            Reply::Engine(Box::default()),
+        ],
+        false,
+    ));
+    controller
+        .as_mut()
+        .load("Installed".into(), "".into(), "".into(), false, false);
+    let shown = controller.rows().clone();
+    assert!(shown.to_string().contains("already on screen"));
+    assert!(!controller.rust().awaiting_prefetch);
+    controller.as_mut().rust_mut().worker = Some(fake_worker(
+        Job::Load("Search".into(), "foreground".into()),
+        vec![],
+    ));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while controller.rust().prefetch_worker.is_some() && Instant::now() < deadline {
+        controller.as_mut().poll_prefetch();
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert!(controller.rust().prefetch_worker.is_none());
+    assert!(controller.rust().engine.is_none());
+    assert_eq!(controller.rows(), &shown);
+    assert!(controller.rust().prefetched.contains_key(&key));
+    assert_eq!(controller.rust().prepared_rows.0.len(), 1);
+    assert_eq!(controller.rust().prepared_rows.0[0].packages, packages);
+}
+
+#[test]
+fn background_sections_wait_for_the_active_preload_and_for_each_write_stage() {
+    let mut controller = idle_controller();
+    let mut controller = controller.pin_mut();
+    let (release, held) = mpsc::channel::<()>();
+    controller.as_mut().rust_mut().prefetch_worker = Some(PrefetchWorker {
+        handle: thread::spawn(move || {
+            let _ = held.recv_timeout(Duration::from_secs(10));
+        }),
+        receiver: mpsc::channel().1,
+        cancel: Cancellation::default(),
+        view: "Clean".into(),
+        key: cache_key("Clean", "", &[], false),
+        stale: false,
+        asked: vec![],
+        answered: vec![],
+        scope: (vec![], false, Instant::now()),
+    });
+    controller.as_mut().rust_mut().prefetch = vec!["Installed".into()];
+    controller.as_mut().poll_prefetch();
+    assert_eq!(controller.rust().prefetch, ["Installed"]);
+    release.send(()).expect("let the cleanup preload finish");
+    controller
+        .as_mut()
+        .rust_mut()
+        .prefetch_worker
+        .take()
+        .expect("same preload still running")
+        .handle
+        .join()
+        .expect("let the preload finish");
+
+    for blocked_by in ["running", "approved", "review"] {
+        match blocked_by {
+            "running" => {
+                controller.as_mut().rust_mut().worker =
+                    Some(fake_worker(Job::CleanAll(vec![]), vec![]));
+            }
+            "approved" => controller
+                .as_mut()
+                .rust_mut()
+                .confirmed_queue
+                .push_back(Confirmed {
+                    job: Job::CleanAll(vec![]),
+                    activity_id: None,
+                    cleanup_preview: vec![],
+                }),
+            _ => controller.as_mut().rust_mut().pending = Some(Job::CleanAll(vec![])),
+        }
+        controller.as_mut().poll_prefetch();
+        assert!(controller.rust().prefetch_worker.is_none(), "{blocked_by}");
+        assert_eq!(controller.rust().prefetch, ["Installed"], "{blocked_by}");
+        controller.as_mut().rust_mut().worker = None;
+        controller.as_mut().rust_mut().confirmed_queue.clear();
+        controller.as_mut().rust_mut().pending = None;
+    }
+    controller.as_mut().poll_prefetch();
+    assert_eq!(
         controller
             .rust()
-            .prefetched
-            .contains_key(&cache_key("Clean", "", &["grok".into()], false))
-            || controller.rust().prefetch_worker.is_none()
+            .prefetch_worker
+            .as_ref()
+            .map(|worker| worker.view.as_str()),
+        Some("Installed")
     );
 }
+
+#[test]
+fn background_sections_skip_fresh_snapshots_and_refresh_expired_ones() {
+    let mut controller = idle_controller();
+    let mut controller = controller.pin_mut();
+    controller.as_mut().rust_mut().prefetch =
+        vec!["Installed".into(), "Clean".into(), "Updates".into()];
+    controller.as_mut().rust_mut().view_cache.insert(
+        cache_key("Updates", "", &[], false),
+        cached_view("warm updates"),
+    );
+    controller.as_mut().rust_mut().prefetched.insert(
+        cache_key("Clean", "", &[], false),
+        (Instant::now(), Payload::Cleanup(CleanupReport::default())),
+    );
+    let old = Instant::now() - VIEW_TTL - Duration::from_secs(1);
+    controller.as_mut().rust_mut().prefetched.insert(
+        cache_key("Installed", "", &[], false),
+        (old, Payload::Packages(PackageReport::default())),
+    );
+    controller.as_mut().poll_prefetch();
+    assert_eq!(
+        controller
+            .rust()
+            .prefetch_worker
+            .as_ref()
+            .map(|worker| worker.view.as_str()),
+        Some("Installed")
+    );
+}
+
+#[test]
+fn preloads_reuse_results_for_less_than_one_minute() {
+    assert!(recent_view(Duration::ZERO));
+    assert!(recent_view(
+        Duration::from_secs(60) - Duration::from_nanos(1)
+    ));
+    assert!(!recent_view(Duration::from_secs(60)));
+    assert!(!recent_view(
+        Duration::from_secs(60) + Duration::from_nanos(1)
+    ));
+}
+
 #[test]
 fn searches_reuse_a_recent_engine_and_keep_its_detection_time() {
     let mut controller = ffi::create_controller();
