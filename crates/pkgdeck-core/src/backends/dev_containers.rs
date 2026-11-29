@@ -928,6 +928,8 @@ d03cf38f6ad7 | dbx-fedora           | Created            | registry.fedoraprojec
         password: bool,
         /// Every upgrade step inside a Toolbx container fails with this.
         run_failure: Option<ExecutionError>,
+        /// Finding the package manager fails with a native error.
+        probe_failure: Option<ExecutionError>,
         missing: bool,
         /// Every call fails with this.
         failure: Option<ExecutionError>,
@@ -939,8 +941,8 @@ d03cf38f6ad7 | dbx-fedora           | Created            | registry.fedoraprojec
         cancel_after_probe: bool,
         /// Cancellation arrives during the first upgrade step, which finishes.
         cancel_on_write: bool,
-        /// `distrobox upgrade` leaves the list without the container.
-        vanish: bool,
+        /// What `distrobox list` reports after an upgrade, if changed.
+        after_upgrade: Option<&'static str>,
         /// Set once `rm` took a container out; Podman then lists none.
         removed: Arc<Mutex<bool>>,
         /// `rm` succeeds without removing anything.
@@ -1002,15 +1004,21 @@ d03cf38f6ad7 | dbx-fedora           | Created            | registry.fedoraprojec
                     if self.list_fails { 1 } else { 0 },
                 )),
                 ("distrobox", "upgrade") => {
-                    if self.vanish {
-                        self.list.lock().unwrap().clear();
+                    if let Some(list) = self.after_upgrade {
+                        *self.list.lock().unwrap() = list.into();
                     }
                     let output = if self.silent {
                         ""
                     } else {
                         "OK: 26166 distinct packages available\nOK: 537 MiB in 376 packages\n"
                     };
-                    Ok(done(output, 0))
+                    if self.cancel_on_write {
+                        cancel.cancel();
+                    }
+                    Ok(Completion {
+                        cancellation_deferred: self.cancel_on_write,
+                        ..done(output, 0)
+                    })
                 }
                 (_, "rm") => {
                     assert!(write);
@@ -1031,6 +1039,9 @@ d03cf38f6ad7 | dbx-fedora           | Created            | registry.fedoraprojec
                 ("toolbox", "run") if args[3] == "sh" => {
                     if self.cancel_after_probe {
                         cancel.cancel();
+                    }
+                    if let Some(failure) = &self.probe_failure {
+                        return Err(failure.clone());
                     }
                     match self.manager {
                         Some(manager) => Ok(done(&format!("{manager}\n"), 0)),
@@ -1084,11 +1095,49 @@ d03cf38f6ad7 | dbx-fedora           | Created            | registry.fedoraprojec
         assert_eq!(row.installed_version.as_deref(), Some("43"));
         assert_eq!(row.update, UpdateAvailability::Unknown);
         assert_eq!(row.summary, "fedora-toolbox:43 · running");
+        assert_eq!(row.homepages, ["https://containertoolbx.org/"]);
         let distrobox = DevContainers::distrobox(fake()).installed(&cancel).unwrap();
         assert_eq!(names(&distrobox), vec!["alpine-box", "dbx-fedora"]);
         assert_eq!(distrobox[0].installed_version.as_deref(), Some("3.22"));
         assert_eq!(distrobox[0].summary, "alpine:3.22 · running");
         assert_eq!(distrobox[1].summary, "fedora-toolbox:43 · stopped");
+        assert_eq!(distrobox[0].homepages, ["https://distrobox.it/"]);
+    }
+
+    #[test]
+    fn container_inventory_requires_each_identity_and_uses_only_readable_image_versions() {
+        use serde_json::{json, Value};
+        let fixture: Vec<Value> = serde_json::from_str(PODMAN).expect("read a Podman reply");
+        let template = &fixture[0];
+        let cancel = Cancellation::default();
+        let inventory = |container: Value| {
+            DevContainers::toolbox(Fake {
+                podman: Some(done(&json!([container]).to_string(), 0)),
+                ..fake()
+            })
+            .installed(&cancel)
+            .expect("list fixture containers")
+        };
+
+        for (key, invalid) in [("Id", json!("bad id")), ("Names", json!(["--option"]))] {
+            let mut altered = template.clone();
+            altered[key] = invalid;
+            assert!(inventory(altered).is_empty(), "invalid {key}");
+        }
+
+        let at_limit = "v".repeat(64);
+        for (label, shown) in [
+            (String::new(), "43"),
+            ("raw 4.1".into(), "43"),
+            ("v".repeat(65), "43"),
+            (at_limit.clone(), at_limit.as_str()),
+        ] {
+            let mut altered = template.clone();
+            altered["Labels"]["org.opencontainers.image.version"] = json!(label);
+            let rows = inventory(altered);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].installed_version.as_deref(), Some(shown));
+        }
     }
 
     #[test]
@@ -1097,7 +1146,8 @@ d03cf38f6ad7 | dbx-fedora           | Created            | registry.fedoraprojec
 \u{1b}[32m551e7da831c7 | alpine-box           | Up 2 minutes       | docker.io/library/alpine:3.22 \u{1b}[0m\n\
 \u{1b}[33m2fa79b20b732 | very-long-container-name-here | Exited (1) 1 second ago | docker.io/library/ubuntu:26.04\u{1b}[0m\n\
 garbage line\n\
-nothexnothex | bad | Up | x\n";
+nothexnothex | bad | Up | x\n\
+551e7da831c7 | bad name | Up | x\n";
         let found = parse_distrobox_list(colored);
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].id, "551e7da831c7");
@@ -1115,12 +1165,15 @@ nothexnothex | bad | Up | x\n";
             "43"
         );
         assert_eq!(image_tag("localhost:5000/tools"), "latest");
+        assert_eq!(image_tag("localhost:5000/tools:"), "latest");
         assert_eq!(image_tag("quay.io/toolbx/ubuntu-toolbox:24.04"), "24.04");
         assert_eq!(
             image_tag("docker.io/library/ubuntu@sha256:0123456789abcdef0123"),
             "sha256:0123456789ab"
         );
         assert_eq!(utc_date(0), "1970-01-01");
+        assert_eq!(utc_date(-2_203_891_200), "1900-03-01");
+        assert_eq!(utc_date(920_246_400), "1999-03-01");
         assert_eq!(utc_date(1_790_569_975), "2026-09-28");
         assert_eq!(utc_date(951_782_400), "2000-02-29");
         assert!(valid_name("fedora-toolbox-43"));
@@ -1157,8 +1210,17 @@ nothexnothex | bad | Up | x\n";
         std::fs::create_dir_all(&apps).unwrap();
         std::fs::create_dir_all(home.join(".local/bin")).unwrap();
         std::fs::write(home.join(".local/bin/busybox"), binary).unwrap();
+        let mut bounded = binary.as_bytes().to_vec();
+        bounded.resize(64 * 1024, b' ');
+        std::fs::write(home.join(".local/bin/boundary"), &bounded).expect("write a 64 KiB export");
+        bounded.push(b' ');
+        std::fs::write(home.join(".local/bin/oversized"), bounded)
+            .expect("write an oversized export");
         std::fs::write(home.join(".local/bin/other"), "#!/bin/sh\nexec true\n").unwrap();
         std::fs::write(apps.join("alpine-box-hello-tool.desktop"), app).unwrap();
+        std::fs::write(apps.join("alpine-box-not-a-launcher.txt"), app)
+            .expect("write a text fixture");
+        std::fs::write(apps.join("unrelated.desktop"), app).expect("write an unrelated launcher");
         std::fs::write(apps.join("alpine-box.desktop"), launcher).unwrap();
         let icon = home.join("alpine.png");
         std::fs::write(&icon, b"png").unwrap();
@@ -1170,14 +1232,14 @@ nothexnothex | bad | Up | x\n";
             ),
         )
         .unwrap();
-        let backend = DevContainers::distrobox(Fake {
+        let mut backend = DevContainers::distrobox(Fake {
             home: Some(home.clone()),
             ..fake()
         });
         assert_eq!(
             backend.exports("alpine-box"),
             Exports {
-                binaries: vec!["busybox".into()],
+                binaries: vec!["boundary".into(), "busybox".into()],
                 applications: vec!["Hello Tool".into()],
             }
         );
@@ -1197,7 +1259,36 @@ nothexnothex | bad | Up | x\n";
             data_home(home.join(".local/share"), None),
             Some(icon.clone())
         );
-        assert_eq!(data_home("relative".into(), Some(home.clone())), Some(icon));
+        assert_eq!(
+            data_home("relative".into(), Some(home.clone())),
+            Some(icon.clone())
+        );
+        for (command, icon, shown) in [
+            ("distrobox enter dbx-fedora", icon.clone(), true),
+            ("terminal enter dbx-fedora", icon.clone(), false),
+            ("distrobox rm dbx-fedora", icon.clone(), false),
+            ("distrobox enter other", icon.clone(), false),
+            ("distrobox enter dbx-fedora", "relative.png".into(), false),
+            (
+                "distrobox enter dbx-fedora",
+                home.join("missing.png"),
+                false,
+            ),
+        ] {
+            std::fs::write(
+                apps.join("dbx-fedora.desktop"),
+                format!("[Desktop Entry]\nExec={command}\nIcon={}\n", icon.display()),
+            )
+            .expect("write a launcher fixture");
+            let rows = backend
+                .installed(&Cancellation::default())
+                .expect("list containers");
+            let row = rows
+                .iter()
+                .find(|row| row.id.name == "dbx-fedora")
+                .expect("find the container");
+            assert_eq!(row.icon.as_ref(), shown.then_some(&icon), "{command}");
+        }
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -1259,19 +1350,39 @@ nothexnothex | bad | Up | x\n";
             messages.last(),
             Some(&Progress::Message("OK: 537 MiB in 376 packages".into()))
         );
-        // A container gone afterwards is reported, not assumed updated.
-        let vanishing = Fake {
-            vanish: true,
-            ..fake
-        };
-        let error = DevContainers::distrobox(vanishing)
-            .execute(
-                &Operation::Upgrade(rows[1].id.clone()),
-                &cancel,
-                &mut |_| {},
-            )
-            .unwrap_err();
-        assert!(error.to_string().contains("no longer listed"), "{error}");
+        // A different container cannot prove the update succeeded even if
+        // it reused the name or one row has the same ID with a new name.
+        for changed in [
+            "",
+            "deadbeef1234 | dbx-fedora | Created | fedora:43\n",
+            "d03cf38f6ad7 | renamed | Created | fedora:43\n",
+        ] {
+            let mut backend = DevContainers::distrobox(Fake {
+                after_upgrade: Some(changed),
+                ..self::fake()
+            });
+            let error = backend
+                .execute(
+                    &Operation::Upgrade(rows[1].id.clone()),
+                    &cancel,
+                    &mut |_| {},
+                )
+                .expect_err("a replacement must not confirm the update");
+            assert!(error.to_string().contains("no longer listed"), "{error}");
+        }
+        let deferred = Cancellation::default();
+        let outcome = DevContainers::distrobox(Fake {
+            cancel_on_write: true,
+            ..self::fake()
+        })
+        .execute(
+            &Operation::Upgrade(rows[0].id.clone()),
+            &deferred,
+            &mut |_| {},
+        )
+        .expect("verify the update that finished past cancellation");
+        assert!(deferred.requested());
+        assert!(outcome.cancellation_deferred);
         // Without output, nothing is repeated after the step itself.
         let mut messages = vec![];
         DevContainers::distrobox(Fake {
@@ -1349,6 +1460,15 @@ nothexnothex | bad | Up | x\n";
             .unwrap()
             .iter()
             .any(|c| c.starts_with("write:")));
+        let failure = ExecutionError::Failed(done("toolbox could not enter the container\n", 126));
+        let mut failed_probe = DevContainers::toolbox(Fake {
+            probe_failure: Some(failure.clone()),
+            ..self::fake()
+        });
+        assert_eq!(
+            failed_probe.execute(&Operation::Upgrade(row.id.clone()), &cancel, &mut |_| {}),
+            Err(EngineError::Execution(failure))
+        );
         let mut toolbox = DevContainers::toolbox(Fake {
             password: true,
             ..super::tests::fake()
@@ -1434,6 +1554,7 @@ nothexnothex | bad | Up | x\n";
         );
         assert!(distrobox.lookup("dbx", &cancel).unwrap().is_empty());
         assert!(distrobox.lookup("-n", &cancel).unwrap().is_empty());
+        assert!(distrobox.may_have("alpine-box"));
         assert!(!distrobox.may_have("bad name"));
     }
 
