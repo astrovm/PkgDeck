@@ -378,6 +378,16 @@ pub(super) fn run(
     }
 }
 
+/// The team identifier in a verified signature's details, if it has one.
+#[cfg(any(test, target_os = "macos"))]
+fn team_identifier(text: &str) -> Option<String> {
+    text.lines()
+        .find_map(|line| line.strip_prefix("TeamIdentifier="))
+        .map(str::trim)
+        .filter(|team| *team != "not set" && !team.is_empty())
+        .map(str::to_owned)
+}
+
 /// The real system: plutil, codesign, lipo and APFS clones.
 #[cfg(target_os = "macos")]
 pub(super) struct NativeAdopt(pub Host);
@@ -461,13 +471,7 @@ impl AdoptIo for NativeAdopt {
         let details = codesign(&["-dv", "--verbose=2", "--"])?;
         let text = String::from_utf8_lossy(&details.stderr).into_owned();
         bytes(ID, details)?;
-        let team = text
-            .lines()
-            .find_map(|line| line.strip_prefix("TeamIdentifier="))
-            .map(str::trim)
-            .filter(|team| *team != "not set" && !team.is_empty())
-            .map(str::to_owned);
-        Ok(team)
+        Ok(team_identifier(&text))
     }
     fn architectures(
         &self,
@@ -656,6 +660,20 @@ pub(super) mod tests {
         plan(io, &cask(), &Cancellation::default())
             .unwrap()
             .is_some()
+    }
+
+    #[test]
+    fn only_a_named_signature_has_a_developer_team() {
+        // Two lines from codesign's details for a Developer ID-signed app.
+        let signed = "Identifier=com.google.Chrome\nTeamIdentifier=EQHXZ8M8AV\n";
+        assert_eq!(team_identifier(signed).as_deref(), Some("EQHXZ8M8AV"));
+        for no_team in [
+            "Identifier=com.apple.ls\nTeamIdentifier=not set\n",
+            "Identifier=example.app\nTeamIdentifier=  \n",
+            "Identifier=example.app\n",
+        ] {
+            assert_eq!(team_identifier(no_team), None, "{no_team:?}");
+        }
     }
 
     #[test]
