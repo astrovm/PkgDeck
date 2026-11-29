@@ -103,7 +103,7 @@ fn compare_versions(left: &str, right: &str) -> Ordering {
             .split('.')
             .map(|part| part.parse().unwrap_or(0))
             .collect();
-        while numbers.len() > 1 && numbers.last() == Some(&0) {
+        while numbers.last() == Some(&0) {
             numbers.pop();
         }
         (numbers, pre)
@@ -478,7 +478,6 @@ impl<T: Transport> DotnetTools<T> {
         // Writes may finish after cancellation; verification still runs.
         let after = self.find(&id.name, &Cancellation::default())?;
         let verified = match command {
-            "install" => after.is_some(),
             "uninstall" => after.is_none(),
             _ => after.as_ref().is_some_and(|now| {
                 before.is_none_or(|was| {
@@ -699,13 +698,21 @@ Installed an ASP.NET Core HTTPS development certificate.
         );
         assert_eq!(offers[2].authors, "Damian Mączyński");
         assert!(parse_search("Could not find any results.\n").is_empty());
+        let reversed = parse_search(
+            "Package ID    Latest Version    Downloads   Authors\n---\ndotnetsay     3.0.3             10          Example author\n",
+        );
+        assert_eq!(reversed.len(), 1);
+        assert_eq!(reversed[0].id, "dotnetsay");
+        assert!(reversed[0].authors.is_empty());
     }
 
     #[test]
     fn old_sdk_table_and_banner() {
         let tools = parse_table(
-            "Package Id      Version      Commands\n-------------------------------------\ndotnet-ef       10.0.12      dotnet-ef\npwsh-tool       7.4.0        pwsh, pwsh-preview\n",
+            "Global tools for the current user\nPackage Id      Version      Commands\n-------------------------------------\ndotnet-ef       10.0.12      dotnet-ef\npwsh-tool       7.4.0        pwsh, pwsh-preview\n",
         );
+        assert_eq!(tools.len(), 2);
+        assert_eq!(tools[0].id, "dotnet-ef");
         assert_eq!(tools[1].commands, vec!["pwsh", "pwsh-preview"]);
         let text = format!("{BANNER}{{\"version\":1,\"data\":[]}}");
         assert_eq!(json(&text), "{\"version\":1,\"data\":[]}");
@@ -717,6 +724,10 @@ Installed an ASP.NET Core HTTPS development certificate.
             ("3.0.3", "2.1.7", Ordering::Greater),
             ("1.0", "1.0.0.0", Ordering::Equal),
             ("1.0.20474.1", "1.0.20474", Ordering::Greater),
+            ("0", "0.0.0.0", Ordering::Equal),
+            ("0.0.0", "0.0.0.1", Ordering::Less),
+            ("0.0.0", "0.0.0-alpha", Ordering::Greater),
+            ("-1", "0", Ordering::Less),
             ("2.0.0-preview.2", "2.0.0", Ordering::Less),
             ("2.0.0-preview.10", "2.0.0-preview.2", Ordering::Greater),
             ("2.0.0-alpha", "2.0.0-alpha.1", Ordering::Less),
@@ -778,6 +789,10 @@ Installed an ASP.NET Core HTTPS development certificate.
         no_commands: bool,
         /// Writes print nothing.
         quiet: bool,
+        /// Install reports success but leaves the listing unchanged.
+        install_keeps: bool,
+        /// The write finishes after cancellation was requested.
+        deferred: bool,
         /// One command line that fails, and how.
         fail: Option<Failure>,
     }
@@ -879,7 +894,8 @@ Installed an ASP.NET Core HTTPS development certificate.
                     assert!(matches!(other, ["tool", _, "--global", "--", _]) && write, "{other:?}");
                     let (verb, id) = (other[1], other[4]);
                     match verb {
-                        "install" => tools.push((id.to_string(), "3.0.3".into())),
+                        "install" if !self.install_keeps => tools.push((id.to_string(), "3.0.3".into())),
+                        "install" => {}
                         "update" => {
                             for tool in tools.iter_mut().filter(|(name, _)| name == id) {
                                 tool.1 = "3.0.3".into();
@@ -893,9 +909,12 @@ Installed an ASP.NET Core HTTPS development certificate.
                     let said = if self.quiet {
                         String::new()
                     } else {
-                        format!("Skipping NuGet package signature verification.\nTool '{id}' was successfully {verb}ed.\n")
+                        format!("Skipping NuGet package signature verification.\nTool '{id}' was successfully {verb}ed.\n \n")
                     };
-                    Ok(done(&said, 0))
+                    Ok(Completion {
+                        cancellation_deferred: self.deferred,
+                        ..done(&said, 0)
+                    })
                 }
             }
         }
@@ -1028,7 +1047,19 @@ Installed an ASP.NET Core HTTPS development certificate.
             .lookup("dotnetsay", &Cancellation::default())
             .unwrap();
         assert_eq!(exact.len(), 1);
-        run(&mut dotnet, Operation::Install(exact[0].id.clone())).unwrap();
+        let operation = Operation::Install(exact[0].id.clone());
+        let mut messages = Vec::new();
+        dotnet
+            .execute(&operation, &Cancellation::default(), &mut |event| {
+                messages.push(event)
+            })
+            .expect("install and verify the new tool");
+        assert_eq!(
+            messages.last(),
+            Some(&Progress::Message(
+                "Tool 'dotnetsay' was successfully installed.".into()
+            ))
+        );
         assert!(fake
             .calls
             .lock()
@@ -1084,19 +1115,49 @@ Installed an ASP.NET Core HTTPS development certificate.
             .lookup("--help", &Cancellation::default())
             .unwrap()
             .is_empty());
+
+        let mut unchanged = backend(Fake {
+            install_keeps: true,
+            ..self::fake(&[])
+        });
+        let error = run(&mut unchanged, operation).expect_err("the tool must appear after install");
+        assert!(
+            error.to_string().contains("not in the expected state"),
+            "{error}"
+        );
     }
 
     #[test]
     fn upgrade_all_updates_each_tool_behind() {
-        let fake = fake(&[("dotnet-ef", "10.0.12"), ("dotnetsay", "2.1.7")]);
+        let fake = Fake {
+            deferred: true,
+            ..fake(&[("dotnet-ef", "10.0.12"), ("dotnetsay", "2.1.7")])
+        };
         let mut dotnet = backend(fake.clone());
-        run(
-            &mut dotnet,
-            Operation::UpgradeAll {
-                backend: "dotnet".into(),
-            },
-        )
-        .unwrap();
+        assert!(matches!(
+            run(
+                &mut dotnet,
+                Operation::UpgradeAll {
+                    backend: "cargo".into()
+                }
+            ),
+            Err(EngineError::Unsupported { .. })
+        ));
+        assert!(fake
+            .calls
+            .lock()
+            .expect("read the recorded commands")
+            .is_empty());
+        let outcome = dotnet
+            .execute(
+                &Operation::UpgradeAll {
+                    backend: "dotnet".into(),
+                },
+                &Cancellation::default(),
+                &mut ignore,
+            )
+            .expect("update the outdated tool");
+        assert!(outcome.cancellation_deferred);
         let calls = fake.calls.lock().unwrap().clone();
         assert!(calls.contains(&"tool update --global -- dotnetsay".into()));
         assert!(!calls.contains(&"tool update --global -- dotnet-ef".into()));

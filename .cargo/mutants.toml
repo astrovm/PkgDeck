@@ -88,6 +88,9 @@ exclude_re = [
     # Offset decoding shifts the accumulator clear of the new byte. OR and
     # XOR both insert that byte, with no overlapping bits.
     '^crates/pkgdeck-core/src/flatpak_bundle\.rs:.*replace \| with \^ in (?:offset_at|read_from)$',
+    # Authors and Downloads are distinct header names. They cannot start at
+    # the same column, so allowing equality does not change parsed offers.
+    '^crates/pkgdeck-core/src/backends/dotnet\.rs:.*replace > with >= in parse_search$',
     # The owner execute bit is known to be clear here. OR and XOR set it and
     # preserve all other permission bits.
     '^crates/pkgdeck-core/src/backends/appimage\.rs:.*replace \| with \^ in AppImage::run_command$',

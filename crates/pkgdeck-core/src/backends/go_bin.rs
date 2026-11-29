@@ -1027,6 +1027,14 @@ mod tests {
         assert!(is_pseudo("v1.2.4-0.20240101120000-abcdefabcdef"));
         assert!(is_pseudo("v1.2.4-rc.1.0.20240101120000-abcdefabcdef"));
         assert!(!is_pseudo("v1.2.4-rc.1"));
+        for release in [
+            "v0.0.0-2024010112000-abcdefabcdef",
+            "v0.0.0-2024xx01120000-abcdefabcdef",
+            "v0.0.0-20240101120000-abcdefabcde",
+            "v0.0.0-20240101120000-xyzxyzxyzxyz",
+        ] {
+            assert!(!is_pseudo(release), "ordinary prerelease {release}");
+        }
         assert_eq!(newer("v0.20.0", "v0.30.0"), Some(true));
         assert_eq!(newer("v0.30.0", "v0.30.0"), Some(false));
         assert_eq!(
@@ -1056,6 +1064,9 @@ mod tests {
             Some("stringer")
         );
         assert_eq!(binary_name("github.com/a/tool/v2"), Some("tool"));
+        assert_eq!(binary_name("github.com/a/tool/v"), Some("v"));
+        assert_eq!(binary_name("github.com/a/tool/v0"), Some("v0"));
+        assert_eq!(binary_name("github.com/a/tool/v2beta"), Some("v2beta"));
         assert_eq!(binary_name("gopkg.in/yaml.v3"), Some("yaml.v3"));
         assert!(valid_path("github.com/BurntSushi/toml/cmd/tomlv"));
         for bad in [
@@ -1132,6 +1143,11 @@ mod tests {
             vec!["list -m -e -json -- github.com/a/gone@latest github.com/a/tip@latest golang.org/x/tools@latest"]
         );
         let details = go.details(&rows[2].id, &Cancellation::default()).unwrap();
+        assert_eq!(details.package.update, UpdateAvailability::Available);
+        assert_eq!(
+            details.package.candidate_version.as_deref(),
+            Some("v0.30.0")
+        );
         assert!(details
             .description
             .contains("go install golang.org/x/tools/cmd/stringer@latest"));
@@ -1334,12 +1350,32 @@ mod tests {
             details.homepage.as_deref(),
             Some("https://pkg.go.dev/example.com/hello")
         );
-        let mut foreign = hello.id.clone();
-        foreign.backend = "cargo".into();
-        assert!(matches!(
-            go.details(&foreign, &cancel),
-            Err(EngineError::NotFound)
-        ));
+        let before = fake.calls();
+        let foreign = PackageId {
+            backend: "cargo".into(),
+            ..hello.id.clone()
+        };
+        let bad_name = PackageId {
+            name: "--not-a-program".into(),
+            ..hello.id.clone()
+        };
+        for id in [&foreign, &bad_name] {
+            assert!(matches!(
+                go.details(id, &cancel),
+                Err(EngineError::NotFound)
+            ));
+        }
+        let bad_path = PackageId {
+            reference: Some("invalid relative path".into()),
+            ..hello.id.clone()
+        };
+        for id in [foreign, bad_name, bad_path] {
+            assert!(matches!(
+                go.execute(&Operation::Upgrade(id), &cancel, &mut ignore),
+                Err(EngineError::InvalidResponse { .. })
+            ));
+        }
+        assert_eq!(fake.calls(), before, "invalid identities must not query Go");
         let mut script = hello.id.clone();
         script.name = "script".into();
         assert!(matches!(
