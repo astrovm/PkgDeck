@@ -486,6 +486,49 @@ mod tests {
     }
 
     #[test]
+    fn a_system_update_without_a_version_is_still_listed() {
+        let fake = Fake::default();
+        *fake.listing.lock().unwrap() =
+            "* Label: macOS Rapid Security Response\n\tTitle: macOS Rapid Security Response, Size: 10K, Recommended: YES,\n".into();
+        let rows = MacUpdates::new(fake)
+            .installed(&Cancellation::default())
+            .expect("update listing is readable");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id.name, "macOS Rapid Security Response");
+        assert_eq!(rows[0].installed_version.as_deref(), Some("26.0.1"));
+        assert_eq!(rows[0].candidate_version, None);
+    }
+
+    #[test]
+    fn a_foreign_backend_cannot_read_or_download_updates() {
+        let fake = Fake::default();
+        *fake.listing.lock().unwrap() = LISTING.into();
+        let mut backend = MacUpdates::new(fake.clone());
+        let cancel = Cancellation::default();
+        let mut record = drop::<Progress>;
+        let mut id = backend.installed(&cancel).expect("pending updates")[0]
+            .id
+            .clone();
+        id.backend = "mas".into();
+        fake.calls.lock().unwrap().clear();
+        assert!(matches!(
+            backend.execute(&Operation::Upgrade(id), &cancel, &mut record),
+            Err(EngineError::NotFound)
+        ));
+        assert!(matches!(
+            backend.execute(
+                &Operation::UpgradeAll {
+                    backend: "mas".into()
+                },
+                &cancel,
+                &mut record
+            ),
+            Err(EngineError::Unsupported { .. })
+        ));
+        assert!(fake.calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
     fn restart_updates_download_and_others_install_as_root() {
         let fake = Fake::default();
         *fake.listing.lock().unwrap() = LISTING.into();

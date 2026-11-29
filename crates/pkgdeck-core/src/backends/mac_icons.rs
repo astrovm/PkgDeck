@@ -423,4 +423,51 @@ mod tests {
             None
         );
     }
+
+    #[test]
+    fn a_saved_app_icon_uses_the_users_private_cache() {
+        const FIXTURE: &str = "PKGDECK_TEST_APP_ICON_HOME";
+        if let Some(root) = std::env::var_os(FIXTURE).map(PathBuf::from) {
+            assert_eq!(root.parent(), Some(std::env::temp_dir().as_path()));
+            assert!(root
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("pkgdeck-mac-icons-")));
+            let cache = root.join("cache");
+            assert_eq!(
+                std::env::var_os("XDG_CACHE_HOME").as_deref(),
+                Some(cache.as_os_str())
+            );
+            let saved = user_bundle_icon(
+                &root.join("Fixture.app"),
+                &json!({"CFBundleIconFile": "AppIcon"}),
+                &Cancellation::default(),
+            );
+            let expected = !rustix::process::geteuid().is_root();
+            let icon_folder = cache.join("pkgdeck/app-icons");
+            assert_eq!(
+                saved.as_ref().and_then(|path| path.parent()),
+                expected.then_some(icon_folder.as_path())
+            );
+            let pixels = saved.and_then(|path| fs::read(path).ok());
+            assert_eq!(pixels, expected.then(|| png(b"fixture")));
+            return;
+        }
+        let bundle = Bundle::new("user-cache");
+        bundle.icon("AppIcon.icns", &icns(&[entry(b"ic07", &png(b"fixture"))]));
+        let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "backends::mac_icons::tests::a_saved_app_icon_uses_the_users_private_cache",
+            ])
+            .env(FIXTURE, &bundle.root)
+            .env("XDG_CACHE_HOME", bundle.root.join("cache"))
+            .env_remove("PKGDECK_NO_CACHE")
+            .output()
+            .expect("run the icon test under a private cache");
+        let result = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && result.contains("1 passed; 0 failed"),
+            "{result}"
+        );
+    }
 }

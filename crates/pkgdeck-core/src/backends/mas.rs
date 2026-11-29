@@ -274,6 +274,7 @@ impl<T: Transport> MacAppStore<T> {
         id: &PackageId,
         cancel: &Cancellation,
         progress: &mut dyn FnMut(Progress),
+        mut sleep: impl FnMut(Duration),
     ) -> Result<OperationOutcome, EngineError> {
         let app = self.find(id, cancel)?;
         let path = app
@@ -316,7 +317,7 @@ impl<T: Transport> MacAppStore<T> {
         };
         for attempt in 0..SETTLE_TRIES {
             if attempt > 0 {
-                std::thread::sleep(self.settle);
+                sleep(self.settle);
             }
             if !self.list(&Cancellation::default())?.iter().any(listed_here) {
                 return Ok(outcome);
@@ -427,7 +428,7 @@ impl<T: Transport> Backend for MacAppStore<T> {
             Operation::Upgrade(id) => Ok(self
                 .update(std::slice::from_ref(id), cancel, progress)?
                 .remove(0)),
-            Operation::Remove(id) => self.remove(id, cancel, progress),
+            Operation::Remove(id) => self.remove(id, cancel, progress, std::thread::sleep),
             _ => Err(self.unsupported(operation.capability())),
         }
     }
@@ -685,12 +686,41 @@ mod tests {
     }
 
     #[test]
+    fn a_duplicate_app_store_id_elsewhere_does_not_delay_a_removal() {
+        let installed = Installed::new();
+        let (store, fake) = installed.store("{app}");
+        fake.list.lock().unwrap().push(app(1, "Other", "1.0"));
+        let mut delays = Vec::new();
+        store
+            .remove(
+                &id("1"),
+                &Cancellation::default(),
+                &mut drop::<Progress>,
+                |delay| delays.push(delay),
+            )
+            .expect("the selected copy moved to Trash");
+        assert!(delays.is_empty(), "an immediate recheck needs no wait");
+        assert!(installed.root.join("home/.Trash/Alpha.app").is_dir());
+        assert_eq!(fake.calls.lock().unwrap().as_slice(), ["list --json"; 2]);
+    }
+
+    #[test]
     fn a_listing_that_keeps_the_app_is_reported_after_retrying() {
         let installed = Installed::new();
         let (mut store, mut fake) = installed.store("{app}");
         fake.stale = true;
         store.transport = fake.clone();
-        let error = remove(&mut store).unwrap_err();
+        store.settle = Duration::from_secs(1);
+        let mut delays = Vec::new();
+        let error = store
+            .remove(
+                &id("1"),
+                &Cancellation::default(),
+                &mut drop::<Progress>,
+                |delay| delays.push(delay),
+            )
+            .expect_err("Spotlight still reports the old path");
+        assert_eq!(delays, vec![Duration::from_secs(1); 9]);
         assert!(
             error
                 .to_string()
@@ -961,6 +991,27 @@ mod tests {
     }
 
     #[test]
+    fn an_app_store_error_from_mas_does_not_open_the_password_fallback() {
+        let fake = Fake {
+            update_error: Some("mas: a terminal is required for interactive diagnostics"),
+            ..fake()
+        };
+        let mut store = MacAppStore::new(fake.clone());
+        assert!(matches!(
+            store.execute(
+                &Operation::Upgrade(id("1")),
+                &Cancellation::default(),
+                &mut drop::<Progress>
+            ),
+            Err(EngineError::Execution(ExecutionError::Failed(_)))
+        ));
+        assert_eq!(
+            fake.calls.lock().unwrap().as_slice(),
+            ["list --json", "outdated --json --inaccurate", "update 1"]
+        );
+    }
+
+    #[test]
     fn only_mas_seven_is_supported() {
         assert!(supported_version("7.0.0\n"));
         assert!(supported_version("12.1"));
@@ -970,9 +1021,9 @@ mod tests {
 
     #[test]
     fn the_app_store_is_only_offered_on_macos() {
-        let availability = MacAppStore::new(fake())
-            .detect(&Cancellation::default())
-            .unwrap();
+        let mut store = MacAppStore::new(fake());
+        assert_eq!(store.id(), "mas");
+        let availability = store.detect(&Cancellation::default()).unwrap();
         if cfg!(target_os = "macos") {
             assert_eq!(availability, Availability::Available);
         } else {
