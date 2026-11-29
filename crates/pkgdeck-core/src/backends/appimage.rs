@@ -4053,6 +4053,98 @@ esac
     }
 
     #[test]
+    fn appimage_update_sections_can_end_exactly_at_the_file_boundary() {
+        let base = test_base("section-boundaries");
+        let source = base.join("header-only.AppImage");
+        type2(&source);
+        let header = fs::read(&source).expect("Type 2 header");
+        assert_eq!(AppImage::has_update_metadata(&source), Ok(false));
+
+        #[derive(Clone, Copy)]
+        enum Block {
+            Table,
+            Names,
+            Metadata,
+        }
+        use Block::{Metadata, Names, Table};
+        // These are ELF headers and section contents, not executable code.
+        // The update entry is last so a partial table can't pass unnoticed.
+        let image = |count: u16, names_len: usize, data_len: usize, order: [Block; 3]| {
+            let mut bytes = header.clone();
+            let (mut table, mut names, mut data) = (0, 0, 0);
+            for block in order {
+                let offset = bytes.len();
+                match block {
+                    Table => {
+                        table = offset;
+                        bytes.resize(offset + usize::from(count) * 64, 0);
+                    }
+                    Names => {
+                        names = offset;
+                        bytes.extend_from_slice(b"\0.shstrtab\0.upd_info\0");
+                        bytes.resize(offset + names_len, 0);
+                    }
+                    Metadata => {
+                        data = offset;
+                        bytes.extend_from_slice(b"zsync");
+                        bytes.resize(offset + data_len, 0);
+                    }
+                }
+            }
+            bytes[40..48].copy_from_slice(&(table as u64).to_le_bytes());
+            bytes[58..60].copy_from_slice(&64_u16.to_le_bytes());
+            bytes[60..62].copy_from_slice(&count.to_le_bytes());
+            bytes[62..64].copy_from_slice(&1_u16.to_le_bytes());
+            let fill = |entry: &mut [u8], index: u32, offset: usize, len: usize| {
+                entry[..4].copy_from_slice(&index.to_le_bytes());
+                entry[24..32].copy_from_slice(&(offset as u64).to_le_bytes());
+                entry[32..40].copy_from_slice(&(len as u64).to_le_bytes());
+            };
+            fill(&mut bytes[table + 64..][..64], 1, names, names_len);
+            let last = table + usize::from(count - 1) * 64;
+            fill(&mut bytes[last..][..64], 11, data, data_len);
+            bytes
+        };
+        for (order, invalid) in [
+            ([Names, Metadata, Table], "invalid ELF section table"),
+            ([Table, Metadata, Names], "invalid ELF section names"),
+            ([Table, Names, Metadata], "invalid AppImage update metadata"),
+        ] {
+            let mut bytes = image(4_096, 1_048_576, 4_096, order);
+            fs::write(&source, &bytes).expect("write the complete sections");
+            assert_eq!(AppImage::has_update_metadata(&source), Ok(true));
+            bytes.pop();
+            fs::write(&source, &bytes).expect("truncate the last section");
+            assert_eq!(
+                AppImage::has_update_metadata(&source),
+                Err(AppImage::invalid(invalid))
+            );
+        }
+
+        for (count, names, data, invalid) in [
+            (4_097, 128, 64, "invalid ELF section table"),
+            (3, 1_048_577, 64, "invalid ELF section names"),
+            (3, 128, 4_097, "invalid AppImage update metadata"),
+        ] {
+            fs::write(&source, image(count, names, data, [Table, Names, Metadata]))
+                .expect("write the oversized section fixture");
+            assert_eq!(
+                AppImage::has_update_metadata(&source),
+                Err(AppImage::invalid(invalid))
+            );
+        }
+
+        let mut bytes = image(3, 128, 64, [Table, Names, Metadata]);
+        bytes[60..62].copy_from_slice(&0_u16.to_le_bytes());
+        fs::write(&source, &bytes).expect("write an incomplete section table header");
+        assert_eq!(
+            AppImage::has_update_metadata(&source),
+            Err(AppImage::invalid("invalid ELF section table"))
+        );
+        fs::remove_dir_all(base).expect("remove the section fixtures");
+    }
+
+    #[test]
     fn desktop_exec_paths_accept_quoted_and_plain_appimages() {
         assert_eq!(
             AppImage::exec_path("\"/home/user/Apps/Audacity.AppImage\" %U"),
@@ -4515,13 +4607,50 @@ esac
             Err(AppImage::invalid("expected a Type 2 AppImage ELF file"))
         );
         type2(&file);
-        let mut bytes = fs::read(&file).unwrap();
-        // A 32-bit ELF class.
-        bytes[4] = 1;
-        fs::write(&file, bytes).unwrap();
+        let header = fs::read(&file).expect("Type 2 fixture header");
+        for (offset, value) in [(0, 0), (10, 1)] {
+            let mut bytes = header.clone();
+            bytes[offset] = value;
+            fs::write(&file, bytes).expect("write the fixture header");
+            assert_eq!(
+                backend.search(file.to_str().expect("fixture name"), &cancel),
+                Err(AppImage::invalid("expected a Type 2 AppImage ELF file")),
+                "header byte {offset}"
+            );
+        }
+        // Unsupported ELF class, byte order, version, or header size.
+        for (offset, value) in [(4, 1), (5, 2), (6, 0), (20, 0), (52, 32)] {
+            let mut bytes = header.clone();
+            bytes[offset] = value;
+            fs::write(&file, bytes).expect("write the fixture header");
+            assert_eq!(
+                backend.search(file.to_str().expect("fixture name"), &cancel),
+                Err(AppImage::invalid("malformed or unsupported ELF header")),
+                "header byte {offset}"
+            );
+        }
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn the_type2_header_can_be_read_at_the_import_size_limit() {
+        let base = test_base("header-size");
+        let file = base.join("sparse.AppImage");
+        type2(&file);
+        // No data needs to be written, read, or hashed beyond the header.
+        let handle = fs::OpenOptions::new()
+            .write(true)
+            .open(&file)
+            .expect("fixture file");
+        let limit = 2 * 1024 * 1024 * 1024;
+        handle.set_len(limit).expect("make a sparse file");
+        assert_eq!(AppImage::type2(&file), Ok("x86_64".into()));
+        handle.set_len(limit + 1).expect("extend the sparse file");
         assert_eq!(
-            backend.search(file.to_str().unwrap(), &cancel),
-            Err(AppImage::invalid("malformed or unsupported ELF header"))
+            AppImage::type2(&file),
+            Err(AppImage::invalid(
+                "expected a regular AppImage no larger than 2 GiB"
+            ))
         );
         fs::remove_dir_all(base).unwrap();
     }
@@ -4542,15 +4671,22 @@ esac
         );
         fs::remove_dir_all(base).unwrap();
 
-        /// Endless input that never fills the buffer with real bytes.
-        struct Endless;
-        impl Read for Endless {
+        /// Report the size of a stream without allocating its full contents.
+        struct BytesLeft(u64);
+        impl Read for BytesLeft {
             fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-                Ok(buffer.len())
+                let count = self.0.min(buffer.len() as u64) as usize;
+                self.0 -= count as u64;
+                Ok(count)
             }
         }
+        let limit = 2 * 1024 * 1024 * 1024;
         assert_eq!(
-            AppImage::copy_bounded(&mut Endless, &mut std::io::sink(), &cancel),
+            AppImage::copy_bounded(&mut BytesLeft(limit), &mut std::io::sink(), &cancel),
+            Ok(())
+        );
+        assert_eq!(
+            AppImage::copy_bounded(&mut BytesLeft(limit + 1), &mut std::io::sink(), &cancel),
             Err(AppImage::invalid("AppImage exceeds 2 GiB"))
         );
     }
