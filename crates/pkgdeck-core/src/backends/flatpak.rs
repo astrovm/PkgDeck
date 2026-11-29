@@ -1336,35 +1336,39 @@ mod tests {
     }
 
     #[test]
-    fn only_flatpak_refresh_requests_run_flatpak() {
+    fn only_flatpak_refresh_and_upgrade_requests_run_flatpak() {
         let calls = Calls::default();
         let mut backend = Flatpak::new(calls.clone());
         let cancel = Cancellation::default();
-        assert!(matches!(
-            backend.execute(
-                &Operation::Refresh {
-                    backend: "apt".into()
+        let operations = |source: &str| {
+            [
+                Operation::Refresh {
+                    backend: source.into(),
                 },
-                &cancel,
-                &mut drop::<Progress>,
-            ),
-            Err(EngineError::InvalidResponse { .. })
-        ));
+                Operation::UpgradeAll {
+                    backend: source.into(),
+                },
+            ]
+        };
+        for operation in operations("apt") {
+            assert!(matches!(
+                backend.execute(&operation, &cancel, &mut drop::<Progress>),
+                Err(EngineError::InvalidResponse { .. })
+            ));
+        }
         assert!(calls.0.lock().expect("command log").is_empty());
-        backend
-            .execute(
-                &Operation::Refresh {
-                    backend: "flatpak".into(),
-                },
-                &cancel,
-                &mut drop::<Progress>,
-            )
-            .expect("refresh Flatpak metadata");
+        for operation in operations("flatpak") {
+            backend
+                .execute(&operation, &cancel, &mut drop::<Progress>)
+                .expect("run Flatpak operation");
+        }
         assert_eq!(
             *calls.0.lock().expect("command log"),
             [
                 ["--user", "update", "--appstream", "--noninteractive"],
                 ["--system", "update", "--appstream", "--noninteractive"],
+                ["--user", "update", "--noninteractive", "--assumeyes"],
+                ["--system", "update", "--noninteractive", "--assumeyes"],
             ]
         );
     }
