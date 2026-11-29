@@ -1287,8 +1287,8 @@ mod tests {
     use super::*;
 
     /// Answers every `brew` command with what `answer` prints for it.
-    struct Brew(fn(&str) -> &'static [u8]);
-    impl Transport for Brew {
+    struct Brew<F: Fn(&str) -> &'static [u8] + Send>(F);
+    impl<F: Fn(&str) -> &'static [u8] + Send> Transport for Brew<F> {
         fn brew(
             &self,
             args: &[OsString],
@@ -1362,10 +1362,16 @@ mod tests {
             std::fs::create_dir_all(&dir).expect("create the fixture keg");
             std::fs::write(dir.join("data"), vec![1; bytes]).expect("write the fixture keg");
         }
-        let mut brew = Homebrew::new(Brew(|line| match line {
-            "autoremove --dry-run" => b"orphan\ntap/home/other\n!status\n",
-            "cleanup --dry-run" => b"",
-            other => panic!("unexpected fixture command {other}"),
+        let commands = std::sync::Mutex::new(Vec::new());
+        let mut brew = Homebrew::new(Brew(|line| {
+            commands
+                .lock()
+                .expect("record fixture commands")
+                .push(line.to_owned());
+            match line {
+                "autoremove --dry-run" => b"orphan\ntap/home/other\n!status\n",
+                _ => b"",
+            }
         }));
         brew.prefix = Some(root.clone());
         let cancel = Cancellation::default();
@@ -1375,6 +1381,10 @@ mod tests {
 
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].id.key, "autoremove");
+        assert_eq!(
+            commands.lock().expect("read fixture commands").as_slice(),
+            ["autoremove --dry-run", "cleanup --dry-run"]
+        );
         assert!(orphan > 1, "the orphan uses real space");
         assert_eq!(items[0].bytes, Some(orphan));
     }
