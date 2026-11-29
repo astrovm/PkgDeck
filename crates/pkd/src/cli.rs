@@ -3065,6 +3065,96 @@ mod tests {
     }
 
     #[test]
+    fn shared_homebrew_refresh_does_not_take_the_result_of_another_manager() {
+        let mut engine = Engine::default();
+        let apt =
+            pkgdeck_core::fake::Fake::new("apt", &[Capability::Installed, Capability::Refresh])
+                .answering(Err(ExecutionError::LockBusy.into()));
+        engine.register(apt).expect("register APT");
+        for id in ["homebrew", "homebrew-cask"] {
+            engine
+                .register(Indexed::new(id, true, false))
+                .expect("register Homebrew source");
+        }
+        let (data, code) = call(&mut engine, &["refresh"], false);
+        assert_eq!(code, 8, "{data}");
+        let operations = data["operations"].as_array().expect("all refresh results");
+        assert_eq!(operations.len(), 3, "{data}");
+        for result in operations {
+            let backend = result["operation"]["refresh"]["backend"]
+                .as_str()
+                .expect("backend ID");
+            assert_eq!(
+                result["result"].get("Ok").is_some(),
+                backend != "apt",
+                "{result}"
+            );
+        }
+    }
+
+    #[test]
+    fn search_list_and_export_respect_scope_when_a_source_has_both_scopes() {
+        let package = |name: &str, scope, architecture: &str| {
+            let mut package = fixture("flatpak").package();
+            package.id.name = name.into();
+            package.id.scope = scope;
+            package.id.architecture = architecture.into();
+            package
+        };
+        let user = InstallScope::User.native();
+        let mut engine = Engine::default();
+        engine
+            .register(
+                pkgdeck_core::fake::Fake::new(
+                    "flatpak",
+                    &[Capability::Search, Capability::Installed],
+                )
+                .listing(vec![
+                    package("user-native", user.clone(), "x86_64"),
+                    package("user-other-arch", user, "aarch64"),
+                    package("system-native", Scope::System, "x86_64"),
+                ]),
+            )
+            .expect("register both Flatpak installations");
+        for argv in [
+            &["--scope", "user", "list"][..],
+            &["--scope", "user", "search", "user"],
+        ] {
+            let (data, code) = call(&mut engine, argv, false);
+            assert_eq!(code, 0, "{data}");
+            let packages = data["packages"].as_array().expect("user packages");
+            assert_eq!(packages.len(), 2, "{data}");
+            assert!(
+                packages
+                    .iter()
+                    .all(|p| p["id"]["scope"].get("user").is_some()),
+                "{data}"
+            );
+        }
+        let dir = scratch_dir("export-scope-and-architecture");
+        std::fs::create_dir_all(&dir).expect("create directory for the export");
+        let path = dir.join("packages.json");
+        let (data, code) = call(
+            &mut engine,
+            &[
+                "--scope",
+                "user",
+                "--arch",
+                "x86_64",
+                "inventory",
+                "export",
+                path.to_str().expect("UTF-8 manifest path"),
+            ],
+            false,
+        );
+        assert_eq!(code, 0, "{data}");
+        assert_eq!(data["manifest_export"]["packages"], 1, "{data}");
+        let saved = std::fs::read_to_string(path).expect("exported manifest");
+        assert!(saved.contains("user-native"), "{saved}");
+        std::fs::remove_dir_all(dir).expect("remove manifest fixture");
+    }
+
+    #[test]
     fn info_does_not_offer_unverified_registry_names() {
         let mut engine = engine();
         engine

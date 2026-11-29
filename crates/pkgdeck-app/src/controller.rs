@@ -882,12 +882,18 @@ fn opened_payload(package: Package) -> Payload {
 /// An opened file or link, with the copy already installed, if any, so its
 /// page can offer an update or a reinstall instead of an install.
 fn inspect_open_input(input: &str, cancel: &Cancellation) -> Result<Payload, EngineError> {
+    inspect_open_input_with(input, cancel, pkgdeck_core::installed_copy::locate)
+}
+fn inspect_open_input_with(
+    input: &str,
+    cancel: &Cancellation,
+    locate: impl FnOnce(&mut PackageId, &Cancellation) -> Option<String>,
+) -> Result<Payload, EngineError> {
     let mut payload = inspect_open_file(input, cancel)?;
     if let Payload::OpenPackage(details) = &mut payload {
         let package = &mut details.package;
         if package.id.backend != "appimage" && package.installed_version.is_none() {
-            package.installed_version =
-                pkgdeck_core::installed_copy::locate(&mut package.id, cancel);
+            package.installed_version = locate(&mut package.id, cancel);
         }
     }
     Ok(payload)

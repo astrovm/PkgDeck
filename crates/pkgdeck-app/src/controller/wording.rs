@@ -52,10 +52,7 @@ pub(super) fn raw_failure_output(error: &EngineError) -> Option<String> {
     if text.is_empty() {
         return None;
     }
-    let mut start = text.len().saturating_sub(FAILURE_OUTPUT_LIMIT);
-    while !text.is_char_boundary(start) {
-        start += 1;
-    }
+    let start = text.ceil_char_boundary(text.len().saturating_sub(FAILURE_OUTPUT_LIMIT));
     Some(if start > 0 {
         format!("…{}", &text[start..])
     } else {

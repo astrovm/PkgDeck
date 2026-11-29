@@ -415,11 +415,7 @@ fn opening_local_deb_reads_metadata_without_installing_it() {
     assert!(archive.exists());
     std::fs::remove_dir_all(base).unwrap();
 }
-#[test]
-fn opening_appimage_previews_without_importing_until_confirmation() {
-    let base = std::env::temp_dir().join(format!("pkgdeck-open-appimage-{}", std::process::id()));
-    std::fs::create_dir_all(&base).unwrap();
-    let source = base.join("Sample ñ.AppImage");
+fn type2_header() -> [u8; 64] {
     let mut elf = [0_u8; 64];
     elf[..4].copy_from_slice(b"\x7fELF");
     elf[4..7].copy_from_slice(&[2, 1, 1]);
@@ -429,6 +425,14 @@ fn opening_appimage_previews_without_importing_until_confirmation() {
     elf[18..20].copy_from_slice(&machine.to_le_bytes());
     elf[20..24].copy_from_slice(&1_u32.to_le_bytes());
     elf[52..54].copy_from_slice(&64_u16.to_le_bytes());
+    elf
+}
+#[test]
+fn opening_appimage_previews_without_importing_until_confirmation() {
+    let base = std::env::temp_dir().join(format!("pkgdeck-open-appimage-{}", std::process::id()));
+    std::fs::create_dir_all(&base).unwrap();
+    let source = base.join("Sample ñ.AppImage");
+    let elf = type2_header();
     std::fs::write(&source, elf).unwrap();
     let mut controller = ffi::create_controller();
     let mut controller = controller.pin_mut();
@@ -478,6 +482,19 @@ fn opening_flatpak_reference_uses_confirmation_and_rejects_unsupported_input() {
         "[Flatpak Ref]\nName=org.example.Synthetic\nUrl=https://example.invalid/repo\n",
     )
     .unwrap();
+    let installed = inspect_open_input_with(
+        source.to_str().expect("UTF-8 fixture path"),
+        &Cancellation::default(),
+        |id, _| {
+            assert_eq!(id.backend, "flatpak");
+            assert_eq!(id.name, "org.example.Synthetic");
+            id.scope = Scope::User { uid: 1000 };
+            Some("2.0".into())
+        },
+    );
+    let installed = expect!(installed, Ok(Payload::OpenPackage(details)) => details.package);
+    assert_eq!(installed.installed_version.as_deref(), Some("2.0"));
+    assert_eq!(installed.id.scope, Scope::User { uid: 1000 });
     let mut controller = ffi::create_controller();
     let mut controller = controller.pin_mut();
     controller
@@ -1435,6 +1452,92 @@ fn appimage_install_previews_show_icon_and_description() {
 }
 
 #[test]
+fn file_install_reviews_show_the_attachment_but_other_changes_do_not() {
+    let description = "File fixture metadata, not the name or version";
+    for (backend, reference, is_file) in [
+        ("apt", None, false),
+        ("apt", Some("local-deb:/tmp/editor.deb"), true),
+        ("flatpak", Some("flatpakref:fixture"), true),
+        ("dnf", Some("artifact:fixture"), true),
+        ("appimage", None, true),
+    ] {
+        let mut package = synthetic_package("editor", "Editor");
+        package.id.backend = backend.into();
+        package.id.reference = reference.map(str::to_owned);
+        package.summary = description.into();
+        package.icon = Some("fixture-icon.png".into());
+        for (operation, is_install) in [
+            (Operation::Install(package.id.clone()), true),
+            (Operation::Upgrade(package.id.clone()), false),
+            (Operation::Remove(package.id.clone()), false),
+        ] {
+            let report =
+                confirmation_preview(&operation, std::slice::from_ref(&package), &[], None);
+            let body = report["body"].as_str().expect("review details");
+            let summary = report["summary"].as_str().expect("review summary");
+            let image_preview = backend == "appimage" && is_install;
+            assert_eq!(
+                body.contains(description),
+                is_file && is_install,
+                "{report}"
+            );
+            assert_eq!(summary.contains(description), image_preview, "{report}");
+            assert_eq!(
+                report["icon"].as_str(),
+                image_preview.then_some("fixture-icon.png"),
+                "{report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn install_reviews_only_describe_adoption_as_a_move_for_appimages() {
+    for (backend, adopts, moving) in [
+        ("appimage", true, true),
+        ("appimage", false, false),
+        ("homebrew-cask", true, false),
+    ] {
+        let mut package = synthetic_package("editor", "");
+        package.id.backend = backend.into();
+        let operation = Operation::Install(package.id.clone());
+        let plan = TransactionPlan {
+            operation: operation.clone(),
+            native_preview: String::new(),
+            changes: vec![PlannedChange {
+                action: PlannedAction::Install,
+                name: package.id.name.clone(),
+                installed_version: None,
+                candidate_version: Some("2.0".into()),
+            }],
+            download_bytes: None,
+            disk_bytes: None,
+            restart_required: None,
+            adopts: adopts.then(|| PathBuf::from("/tmp/Editor.AppImage")),
+        };
+        let preview = |package: &Package| {
+            confirmation_preview(&operation, std::slice::from_ref(package), &[], Some(&plan))
+        };
+        let report = preview(&package);
+        let body = report["body"].as_str().expect("install review body");
+        let selected = body.lines().find(|line| line.starts_with("Selected: "));
+        assert_eq!(
+            selected,
+            Some(if moving {
+                "Selected: Move editor 2.0 into PkgDeck"
+            } else {
+                "Selected: Install editor (2.0)"
+            }),
+            "{report}"
+        );
+        // No extra line repeats a package's name just because a backend
+        // supplied it as its display name too.
+        package.display_name.clone_from(&package.id.name);
+        assert_eq!(preview(&package)["body"], report["body"]);
+    }
+}
+
+#[test]
 fn confirmation_preview_names_target_and_extra_native_changes() {
     let package: Package = serde_json::from_value(json!({
             "id": {"backend":"apt", "name":"anonymous", "architecture":"amd64", "scope":"system"},
@@ -1498,13 +1601,30 @@ fn confirmation_preview_names_target_and_extra_native_changes() {
         installed_version: Some("1".into()),
         candidate_version: None,
     });
+    plan.changes.push(PlannedChange {
+        action: PlannedAction::Upgrade,
+        name: "new-library".into(),
+        installed_version: Some("3".into()),
+        candidate_version: Some("4".into()),
+    });
     plan.download_bytes = Some(2048);
     plan.disk_bytes = Some(-512);
     plan.restart_required = Some(true);
     let preview =
         confirmation_preview(&operation, std::slice::from_ref(&package), &[], Some(&plan));
     let body = preview["body"].as_str().unwrap();
-    assert!(body.contains("Selected: Update anonymous (1 → 2)"));
+    assert_eq!(
+        body.lines().find(|line| line.starts_with("Selected: ")),
+        Some("Selected: Update anonymous (1 → 2)")
+    );
+    assert_eq!(
+        preview["changes"],
+        json!([
+            "Remove old-library (1)",
+            "Remove anonymous (1)",
+            "Update new-library (3 → 4)"
+        ])
+    );
     assert!(body.contains("Installed: 1\n\nAvailable: 2"), "{body}");
     assert!(body.contains("Remove anonymous (1)"));
     assert!(body.contains("Download: 2.0 KB, Disk: -512 bytes"));
@@ -1615,6 +1735,13 @@ fn confirmation_preview_names_target_and_extra_native_changes() {
         .as_str()
         .unwrap()
         .contains(&long.display_name));
+    let mut at_limit = long;
+    at_limit.display_name = "é".repeat(29);
+    let preview = confirmation_preview(&operation, std::slice::from_ref(&at_limit), &[], None);
+    assert_eq!(
+        preview["action"],
+        format!("Update {}", at_limit.display_name)
+    );
 }
 #[test]
 fn retry_merges_only_target_and_preserves_other_check_times() {
@@ -9811,6 +9938,16 @@ fn failed_commands_keep_their_output_for_the_banner() {
     let accents = format!("{}x", "é".repeat(FAILURE_OUTPUT_LIMIT));
     let kept = raw_failure_output(&failed("", &accents)).unwrap();
     assert!(kept.starts_with("…é") && kept.ends_with('x'));
+    let exact = "x".repeat(FAILURE_OUTPUT_LIMIT);
+    assert_eq!(
+        raw_failure_output(&failed("", &exact)).as_deref(),
+        Some(exact.as_str())
+    );
+    for dropped in [1, 2, 3] {
+        let suffix = "x".repeat(FAILURE_OUTPUT_LIMIT - dropped);
+        let output = failed("", &format!("🦀{suffix}"));
+        assert_eq!(raw_failure_output(&output), Some(format!("…{suffix}")));
+    }
 }
 #[test]
 fn retry_runs_only_the_steps_that_failed() {
@@ -11174,14 +11311,14 @@ impl Backend for AppImageFixture {
         operation: &Operation,
         _: &Cancellation,
     ) -> Result<Option<TransactionPlan>, EngineError> {
-        Ok(self.adopts.clone().map(|original| TransactionPlan {
+        Ok(Some(TransactionPlan {
                 operation: operation.clone(),
                 native_preview: "Moves ~/AppImages/demo.appimage into PkgDeck's folder and replaces its menu entries.".into(),
                 changes: vec![],
                 download_bytes: None,
                 disk_bytes: None,
                 restart_required: None,
-                adopts: Some(original),
+                adopts: self.adopts.clone(),
             }))
     }
 }
@@ -11226,7 +11363,7 @@ fn appimage_adoption_previews_the_move_the_appimage_source_plans() {
                 && id.name == app.id.name
                 && plan.adopts.as_deref() == Some(std::path::Path::new(&app.id.name))
     ));
-    // No longer installed elsewhere: nothing to take over.
+    // An ordinary install plan exists, but it won't take over this file.
     assert!(matches!(
         plan_appimage_adoption_with(None, app.clone()),
         Reply::Done(Err(EngineError::Refused { refusal: Refusal::Explained(reason), .. })) if reason.contains("isn't installed some other way anymore")
@@ -11605,14 +11742,21 @@ fn adoption_resolves_the_real_cask_and_previews_only_this_copy() {
 fn appimages_open_whatever_their_file_is_called() {
     let dir = std::env::temp_dir().join(format!("pkgdeck-appimage-magic-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let mut header = vec![0_u8; 64];
-    header[..4].copy_from_slice(b"\x7fELF");
-    header[8..11].copy_from_slice(b"AI\x02");
+    let mut header = type2_header();
     let named = dir.join("tool");
-    std::fs::write(&named, &header).unwrap();
+    std::fs::write(&named, header).expect("write the AppImage fixture");
     assert!(is_appimage(&named));
+    let opened = inspect_open_input_with(
+        named.to_str().expect("UTF-8 fixture path"),
+        &Cancellation::default(),
+        |_, _| panic!("the AppImage inspector already knows whether the file is installed"),
+    );
+    let details = expect!(opened, Ok(Payload::OpenPackage(details)) => details);
+    assert_eq!(details.package.id.backend, "appimage");
+    assert_eq!(details.package.display_name, "tool");
+    assert!(details.package.id.reference.is_some());
     header[8] = 0;
-    std::fs::write(&named, &header).unwrap();
+    std::fs::write(&named, header).expect("clear the AppImage marker");
     assert!(!is_appimage(&named));
     assert!(!is_appimage(&dir.join("missing")));
     std::fs::remove_dir_all(dir).unwrap();

@@ -1427,6 +1427,94 @@ mod tests {
     }
 
     #[test]
+    fn ambiguous_flatpak_choices_use_references_only_when_flags_cannot_pick_one() {
+        let id = |backend, arch, scope, reference| {
+            json!({"backend": backend, "name": "org.example.Editor", "architecture": arch,
+                "scope": scope, "reference": reference})
+        };
+        let user = json!({"user": {"uid": 1000}});
+        let matches = [
+            id(
+                "flatpak",
+                "x86_64",
+                user.clone(),
+                "app/org.example.Editor/x86_64/stable",
+            ),
+            id(
+                "flatpak",
+                "x86_64",
+                user.clone(),
+                "app/org.example.Editor/x86_64/beta",
+            ),
+            id("flatpak", "x86_64", user.clone(), ""),
+            id("flatpak", "aarch64", user.clone(), "not-needed-for-arm"),
+            id(
+                "flatpak",
+                "x86_64",
+                json!("system"),
+                "not-needed-for-system",
+            ),
+            id("snap", "x86_64", user, "not-needed-for-snap"),
+        ];
+        let output = human(&json!({"error": {"Ambiguous": matches}}), 100, false);
+        let choices: Vec<_> = output
+            .lines()
+            .filter(|line| line.starts_with("  --from"))
+            .collect();
+        assert_eq!(choices.len(), 6, "{output}");
+        for (suffix, choice) in [
+            "app/org.example.Editor/x86_64/stable, user",
+            "app/org.example.Editor/x86_64/beta, user",
+            "org.example.Editor, user",
+            "org.example.Editor, user",
+            "org.example.Editor, system",
+            "org.example.Editor, user",
+        ]
+        .into_iter()
+        .zip(&choices)
+        {
+            assert!(choice.ends_with(suffix), "{output}");
+        }
+        assert!(choices[0].starts_with("  --from flatpak --arch x86_64 --scope user"));
+        assert!(choices[3].starts_with("  --from flatpak --arch aarch64 --scope user"));
+        assert!(choices[4].starts_with("  --from flatpak --arch x86_64 --scope system"));
+        assert!(choices[5].starts_with("  --from snap  "));
+        assert!(
+            choices.iter().all(|line| !line.contains("not-needed-for-")),
+            "{output}"
+        );
+    }
+
+    #[test]
+    fn review_distinguishes_install_refresh_and_remove_lines() {
+        let id = PackageId {
+            backend: "apt".into(),
+            name: "tool".into(),
+            architecture: "all".into(),
+            scope: Scope::System,
+            remote: None,
+            reference: None,
+        };
+        let install = Operation::Install(id.clone());
+        let refresh = Operation::Refresh {
+            backend: "apt".into(),
+        };
+        let remove = Operation::Remove(id);
+        let single = plan(std::slice::from_ref(&install), &[], false);
+        assert_eq!(single.lines().next(), Some("1 change"));
+        let all = plan(&[refresh, install, remove], &[], false);
+        let lines: Vec<_> = all.lines().collect();
+        assert_eq!(lines.len(), 4, "{all}");
+        assert_eq!(lines[0], "3 changes");
+        for (line, prefix) in lines[1..]
+            .iter()
+            .zip(["  ↻ Refresh", "  + Install", "  - Remove"])
+        {
+            assert!(line.starts_with(prefix), "{all}");
+        }
+    }
+
+    #[test]
     fn batch_summary_never_says_failed_or_skipped_packages_were_applied() {
         let change = |name, skipped| {
             json!({"operation": {"install": {"name": name, "backend": "apt", "architecture": "all", "scope": "system"}},
