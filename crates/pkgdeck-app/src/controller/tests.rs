@@ -80,6 +80,16 @@ fn write_progress_tracks_real_steps_and_transfer_totals() {
     state.apply(&Event::Progress {
         operation: first.clone(),
         progress: Progress::Transfer {
+            completed: 0,
+            total: Some(0),
+        },
+    });
+    let unknown: Value =
+        serde_json::from_str(&state.snapshot().to_string()).expect("decode zero-byte progress");
+    assert!(unknown["transfer_total"].is_null());
+    state.apply(&Event::Progress {
+        operation: first.clone(),
+        progress: Progress::Transfer {
             completed: 50,
             total: Some(100),
         },
@@ -9811,12 +9821,24 @@ fn retry_runs_only_the_steps_that_failed() {
     let upgrade = |backend: &str| Operation::UpgradeAll {
         backend: backend.into(),
     };
-    let job = Job::UpgradeAll(vec![upgrade("cargo"), upgrade("npm")], None);
+    let plan = AptUpgradePlan {
+        preview: "Inst editor [1] (2)".into(),
+        upgrades: vec!["editor".into()],
+        installs: vec![],
+        removals: vec![],
+    };
+    let job = Job::UpgradeAll(vec![upgrade("apt"), upgrade("npm")], Some(plan.clone()));
     let partial = Ok(ended(&[Outcome::Finished, Outcome::Failed]));
     assert_eq!(names(&retry_job(&job, &partial)), 1);
+    assert!(matches!(retry_job(&job, &partial),
+        Some(Job::UpgradeAll(ops, None)) if ops == [upgrade("npm")]
+    ));
     let none_failed = Ok(ended(&[Outcome::Finished, Outcome::Finished]));
     assert!(retry_job(&job, &none_failed).is_none());
     assert_eq!(names(&retry_job(&job, &Err(EngineError::NotFound))), 2);
+    assert!(matches!(retry_job(&job, &Err(EngineError::NotFound)),
+        Some(Job::UpgradeAll(ops, Some(review))) if ops == [upgrade("apt"), upgrade("npm")] && review == plan
+    ));
     assert!(retry_job(&job, &Err(EngineError::Cancelled)).is_none());
     // A step that finished has nothing to retry.
     assert!(retry_job(&job, &Ok(Payload::Written(OperationOutcome::default()))).is_none());

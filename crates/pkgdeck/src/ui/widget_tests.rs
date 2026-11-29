@@ -288,7 +288,15 @@ fn stepped_slider_snaps_and_accepts_arrows_only_while_enabled_and_focused() {
         harness.key_press(egui::Key::ArrowUp);
         harness.step();
         assert_eq!(harness.state().1, 2);
-        for (x, index) in [(0.02, 0), (0.24, 1), (0.50, 2), (0.74, 3), (0.98, 4)] {
+        for (x, index) in [
+            (0.02, 0),
+            (0.12, 0),
+            (0.24, 1),
+            (0.50, 2),
+            (0.74, 3),
+            (0.88, 4),
+            (0.98, 4),
+        ] {
             click(
                 &mut harness,
                 Pos2::new(track.left() + track.width() * x, track.center().y),
@@ -448,4 +456,76 @@ fn a_card_keeps_content_clear_of_its_edges() {
     assert!(outer.right() - inner.right() >= 16.0);
     assert!(inner.top() - outer.top() >= 16.0);
     assert!(outer.bottom() - inner.bottom() >= 16.0);
+}
+
+#[test]
+fn a_progress_bar_fills_from_the_left_or_sweeps_within_its_track() {
+    let bounds = Rect::from_min_size(Pos2::new(20.0, 20.0), vec2(100.0, 6.0));
+    let color = Color32::LIGHT_BLUE;
+    let draw_fill = |fraction, reduced, time| {
+        let ctx = egui::Context::default();
+        set_reduce_motion(&ctx, reduced);
+        let mut frame = ctx.run_ui(
+            egui::RawInput {
+                time: Some(time),
+                ..Default::default()
+            },
+            |ui| {
+                paint_bar(
+                    ui,
+                    bounds,
+                    fraction,
+                    color,
+                    Id::unique("pkgdeck-widget-test-bar"),
+                )
+            },
+        );
+        frame.textures_delta.clear();
+        let fills: Vec<_> = frame
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect) if rect.fill == color => Some(rect.rect),
+                _ => None,
+            })
+            .collect();
+        let [fill] = fills.as_slice() else {
+            panic!("expected one progress indicator: {fills:?}")
+        };
+        assert!(
+            bounds.contains_rect(*fill),
+            "{fill:?} must fit inside {bounds:?}"
+        );
+        *fill
+    };
+
+    for (progress, width) in [(0.25, 25.0), (0.75, 75.0), (1.25, 100.0)] {
+        let fill = draw_fill(Some(progress), true, 0.0);
+        assert_eq!(fill.left(), bounds.left());
+        assert_eq!(fill.width(), width);
+    }
+    let still = draw_fill(None, true, 0.0);
+    assert_eq!(still.width(), 30.0);
+    assert_eq!(still.center(), bounds.center());
+    assert_eq!(draw_fill(Some(0.0), true, 1.0), still);
+    let start = draw_fill(None, false, 0.0);
+    let later = draw_fill(None, false, 0.55);
+    assert!(later.left() > start.left());
+    assert_eq!(later.right(), bounds.right());
+    assert!(
+        later.width() < still.width(),
+        "the track clips the sweeping segment"
+    );
+}
+
+#[test]
+fn color_transitions_keep_both_endpoints_and_blend_premultiplied_channels() {
+    let start = Color32::from_rgba_premultiplied(10, 40, 20, 100);
+    let end = Color32::from_rgba_premultiplied(80, 24, 50, 200);
+    assert_eq!(mix(start, end, 0.0), start);
+    assert_eq!(mix(start, end, 1.0), end);
+    assert_eq!(mix(start, end, 0.5).to_array(), [45, 32, 35, 150]);
+    assert_eq!(alpha(end, 0.0), Color32::TRANSPARENT);
+    assert_eq!(alpha(end, 0.5).to_array(), [40, 12, 25, 100]);
+    assert_eq!(alpha(end, 1.0), end);
 }

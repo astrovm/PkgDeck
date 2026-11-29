@@ -552,6 +552,37 @@ fn settings_switches_change_settings() {
 }
 
 #[test]
+fn clicking_roundness_allows_arrow_keys_to_change_the_setting() {
+    let mut app = app();
+    app.page = Page::Settings;
+    app.settings.style = pkgdeck::settings::Style::Modern;
+    app.settings.roundness = 1.0;
+    app.invalidate();
+    let mut harness = harness(app);
+    harness.run_steps(4);
+    harness.get_by_label("Roundness, slider").scroll_to_me();
+    harness.run_steps(4);
+    let center = harness.get_by_label("Roundness, slider").rect().center();
+    harness.hover_at(center);
+    harness.step();
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton {
+            pos: center,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+    }
+    assert_eq!(harness.state().1.settings.roundness, 1.0);
+    for (key, roundness) in [(egui::Key::ArrowLeft, 0.75), (egui::Key::ArrowUp, 1.0)] {
+        harness.key_press(key);
+        harness.run_steps(2);
+        assert_eq!(harness.state().1.settings.roundness, roundness);
+    }
+}
+
+#[test]
 fn tint_backgrounds_switch_turns_the_accent_off_the_greys() {
     let mut harness = show(Page::Settings);
     assert!(!harness.state().1.settings.tint_backgrounds);

@@ -21,6 +21,10 @@ exclude_re = [
     '^crates/pkgdeck/src/ui/theme\.rs:.*(?: in |replace )(?:paint_logo|logo_rgba|icon_hue|paint_colour_icon|icon_tones|shaded_polygon|paint_colour_source_icon|ink_on_hue|icon_lines_wide|icon_fill|icon_fills)(?:$| ->| with )',
     # Color chips and style previews paint samples in already placed cells.
     '^crates/pkgdeck/src/ui/settings_page\.rs:.*(?: in |replace )(?:preview|paint_wheel)(?:$| ->| with )',
+    # Loading placeholders and batch mark dimensions do not place rows or
+    # change the batch state reported by the controller.
+    '^crates/pkgdeck/src/ui/list\.rs:.*(?: in |replace )skeleton_rows(?:$| with )',
+    '^crates/pkgdeck/src/ui/list\.rs:.*replace \* with (?:\+|/) in paint_batch_state$',
     # These render into bounds that the caller already allocated. Their
     # results do not set hit areas, switch values, or tooltip eligibility.
     '^crates/pkgdeck/src/ui/widgets\.rs:.*(?: in |replace )(?:Button<[^>]+>::paint_face|paint_badge|paint_icon_button|paint_switch|paint_tick|paint_spinner_arc)(?:$| with )',

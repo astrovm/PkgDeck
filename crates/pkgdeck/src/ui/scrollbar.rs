@@ -1433,6 +1433,47 @@ mod tests {
     }
 
     #[test]
+    fn a_held_end_arrow_repeats_and_releasing_it_stops_scrolling() {
+        for style in [Style::Retro, Style::Aqua] {
+            for vertical in [true, false] {
+                let mut window = Window::new(style, vertical, 2000.0);
+                // The forward arrow sits at the far end in both styles.
+                // Aim by the visible edge, not by Parts::of's hit test.
+                let end = window.inner.right_bottom();
+                let at = end
+                    + if vertical {
+                        vec2(window.thick() / 2.0, -4.0)
+                    } else {
+                        vec2(-4.0, window.thick() / 2.0)
+                    };
+                window.press(at);
+                assert_eq!(window.offset, 40.0, "{style:?}, vertical={vertical}");
+                for _ in 0..15 {
+                    window.frame(vec![]);
+                }
+                assert_eq!(window.offset, 40.0, "wait before repeating");
+                for _ in 0..30 {
+                    window.frame(vec![]);
+                }
+                assert!(
+                    (200.0..350.0).contains(&window.offset),
+                    "{style:?}, vertical={vertical}: {}",
+                    window.offset
+                );
+                window.release(at);
+                let released = window.offset;
+                for _ in 0..30 {
+                    window.frame(vec![]);
+                }
+                assert_eq!(window.offset, released);
+                window.press(at);
+                assert!((window.offset - released - 40.0).abs() < 0.01);
+                window.release(at);
+            }
+        }
+    }
+
+    #[test]
     fn dragging_the_thumb_keeps_it_under_the_pointer() {
         for style in [Style::Retro, Style::Luna, Style::Glass, Style::Aqua] {
             let mut window = Window::new(style, true, 2000.0);
