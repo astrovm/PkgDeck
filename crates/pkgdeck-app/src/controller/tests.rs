@@ -271,6 +271,9 @@ fn opening_repository_file_previews_before_any_write() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(controller.confirmation().to_string().contains("APT source"));
+    assert!(parsed(controller.confirmation_data())["summary"]
+        .as_str()
+        .is_some_and(|summary| summary.contains("APT, System")));
     assert!(matches!(
         controller.rust().pending,
         Some(Job::ImportRepository(_))
@@ -368,6 +371,9 @@ fn confirmed_flatpak_repository_reaches_the_native_manager() {
         .confirmation()
         .to_string()
         .contains("Add synthetic"));
+    assert!(parsed(controller.confirmation_data())["summary"]
+        .as_str()
+        .is_some_and(|summary| summary.contains("Flatpak, User")));
     controller.as_mut().confirm(true);
     let deadline = Instant::now() + Duration::from_secs(20);
     while Instant::now() < deadline && !base.join("record").exists() {
@@ -1987,7 +1993,12 @@ fn retry_cleanup_and_sources_replace_only_failed_source() {
         .as_mut()
         .apply(Ok(Payload::Cleanup(CleanupReport {
             items: vec![item("apt", "keep"), item("npm", "old")],
-            failures: vec![],
+            failures: ["apt", "npm"]
+                .map(|backend| BackendFailure {
+                    backend: backend.into(),
+                    error: EngineError::Execution(ExecutionError::TimedOut),
+                })
+                .to_vec(),
         })));
     controller.as_mut().apply(Ok(Payload::RetryCleanup(
         "npm".into(),
@@ -2004,6 +2015,15 @@ fn retry_cleanup_and_sources_replace_only_failed_source() {
             .map(|item| item.title.as_str())
             .collect::<Vec<_>>(),
         ["keep", "new"]
+    );
+    assert_eq!(
+        controller
+            .rust()
+            .failures
+            .iter()
+            .map(|failure| failure.backend.as_str())
+            .collect::<Vec<_>>(),
+        ["apt"]
     );
     controller.as_mut().apply(Ok(Payload::Sources(vec![
         source("apt", true),
@@ -6029,6 +6049,11 @@ fn new_view_discards_superseded_reports_and_cancellation_errors() {
     let status = controller.status().to_string();
     controller.as_mut().apply(Err(EngineError::Cancelled));
     assert_eq!(controller.status().to_string(), status);
+    controller.as_mut().apply(Err(EngineError::NotFound));
+    assert!(controller
+        .status()
+        .to_string()
+        .contains("No package matches"));
     controller
         .as_mut()
         .apply(Ok(Payload::Packages(PackageReport::default())));
@@ -6049,11 +6074,8 @@ fn new_view_discards_superseded_reports_and_cancellation_errors() {
         .join()
         .unwrap();
     controller.as_mut().rust_mut().queued = None;
-    controller.as_mut().apply(Err(EngineError::NotFound));
-    assert!(controller
-        .status()
-        .to_string()
-        .contains("No package matches"));
+    controller.as_mut().apply(Err(EngineError::Cancelled));
+    assert_eq!(controller.status().to_string(), "Cancelled.");
 }
 struct Fixture {
     package: Package,
@@ -14300,6 +14322,9 @@ fn automatic_cleaning_waits_a_day_for_power_builds_and_other_work() {
     controller.as_mut().rust_mut().validated_confirmed = None;
 
     // What it did is kept for the window to tell and remember.
+    controller
+        .as_mut()
+        .set_background_state(encoded(json!({"available": 3, "notify": true})));
     controller.as_mut().apply(Ok(Payload::AutoCleaned {
         cleaned: 2,
         failed: 1,
@@ -14309,6 +14334,8 @@ fn automatic_cleaning_waits_a_day_for_power_builds_and_other_work() {
     }));
     let after = controller.rust().auto_cleaned_at;
     assert!(after >= now);
+    assert_eq!(state(&controller)["available"], 3);
+    assert_eq!(state(&controller)["notify"], false);
     assert_eq!(state(&controller)["cleaned_at"], after);
     assert_eq!(
         state(&controller)["cleaned"],
