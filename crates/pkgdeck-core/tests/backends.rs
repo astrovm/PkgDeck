@@ -1160,14 +1160,21 @@ fn flatpak_updates_survive_an_unreachable_remote() {
     assert!(backend.query_errors().is_empty());
 
     // With one remote there is nothing to fall back to.
-    let mut single = Flatpak::new(FlatpakFixture {
+    let single_remote = FlatpakFixture {
         installed: Some(format!(
             "io.example.Two\t{arch}\tstable\t1.0\tTwo\tastrovm\n"
         )),
         unreachable: vec!["astrovm"],
         ..FlatpakFixture::default()
-    });
+    };
+    let mut single = Flatpak::new(single_remote.clone());
     assert!(single.installed(&cancel).is_err());
+    assert!(!single_remote
+        .calls
+        .lock()
+        .expect("read the commands that listed updates")
+        .iter()
+        .any(|(args, _, _)| args.iter().any(|arg| arg == "astrovm")));
 
     // When every remote fails the source really is unreachable.
     let mut all = Flatpak::new(FlatpakFixture {
@@ -1176,6 +1183,41 @@ fn flatpak_updates_survive_an_unreachable_remote() {
         ..FlatpakFixture::default()
     });
     assert!(all.installed(&cancel).is_err());
+}
+
+#[test]
+fn flatpak_lists_reject_bad_identity_fields_without_looking_for_updates() {
+    let cancel = Cancellation::default();
+    let valid = [
+        "io.example.App",
+        std::env::consts::ARCH,
+        "stable",
+        "1.0",
+        "Test app",
+        "flathub",
+    ];
+    for column in [0, 1, 2, 5] {
+        let mut fields = valid;
+        fields[column] = "invalid identity with spaces";
+        let fixture = FlatpakFixture {
+            installed: Some(fields.join("\t")),
+            ..FlatpakFixture::default()
+        };
+        let mut backend = Flatpak::new(fixture.clone());
+        assert!(
+            matches!(
+                backend.installed(&cancel),
+                Err(EngineError::InvalidResponse { .. })
+            ),
+            "column {column}"
+        );
+        assert!(!fixture
+            .calls
+            .lock()
+            .expect("read the rejected listing's commands")
+            .iter()
+            .any(|(args, _, _)| args.iter().any(|arg| arg == "remote-ls")));
+    }
 }
 
 #[test]
@@ -3942,6 +3984,7 @@ fn bun_lifecycle() {
     assert_eq!(alpha.update, UpdateAvailability::Current);
     let beta = installed.iter().find(|p| p.id.name == "beta").unwrap();
     assert_eq!(beta.summary, "Bun-installed command-line tool");
+    assert!(beta.homepages.is_empty());
     assert!(installed.iter().any(|p| p.id.name == "@scope/gamma"));
     let home = format!("{}/.bun/install/global", base.display());
     assert_eq!(
@@ -4312,9 +4355,11 @@ fn bun_checks_the_registry_for_newer_versions() {
         ..fixture.clone()
     });
     assert_eq!(incomplete.detect(&cancel), Ok(Availability::Available));
-    assert!(incomplete
+    let unchanged = incomplete
         .installed(&cancel)
-        .expect("keep the installed tools when a lookup is truncated")
+        .expect("keep the installed tools when a lookup is truncated");
+    assert_eq!(unchanged.len(), installed.len());
+    assert!(unchanged
         .iter()
         .all(|p| p.update == UpdateAvailability::Current));
     let mut cancelled = DevTool::bun(DevFixture {
@@ -4497,6 +4542,30 @@ fn dev_writes_reject_foreign_architectures_and_bad_names_before_launch() {
         .execute(&Operation::Install(valid), &cancel, &mut |_| {})
         .expect("install the longest supported crate name in the fixture");
     assert_eq!(fixture.writes("cargo"), [["install", longest.as_str()]]);
+
+    let root = "/home/test/lib/node_modules";
+    let registry = DevFixture {
+        root: Some(root.into()),
+        ..DevFixture::default()
+    };
+    let mut npm = DevTool::npm(registry.clone());
+    assert_eq!(npm.detect(&cancel), Ok(Availability::Available));
+    // Both parts are short enough on their own. The limit applies to the
+    // whole scoped name, including the marker and separator.
+    let scoped = format!("@{}/{}", "s".repeat(106), "p".repeat(106));
+    let oversized = dev_id("npm", &format!("{scoped}p"), root);
+    assert!(matches!(
+        npm.execute(&Operation::Install(oversized), &cancel, &mut |_| {}),
+        Err(EngineError::InvalidResponse { .. })
+    ));
+    assert!(registry.writes("npm").is_empty());
+    let supported = dev_id("npm", &scoped, root);
+    npm.execute(&Operation::Install(supported), &cancel, &mut |_| {})
+        .expect("install the longest supported scoped name in the fixture");
+    assert_eq!(
+        registry.writes("npm"),
+        [["install", "--global", scoped.as_str()]]
+    );
 }
 
 #[test]
@@ -5092,6 +5161,7 @@ fn mise_lists_and_changes_only_global_tools() {
         "npm:@anthropic-ai/claude-code",
         "cargo:ripgrep",
         "go:github.com/x/y",
+        "backend-2:owner/tool",
         &longest,
     ] {
         assert!(
@@ -6225,6 +6295,19 @@ fn flatpak_update_query_failures_are_not_reported_as_current() {
         });
         assert!(backend.installed(&cancel).is_err());
     }
+    // An app with no recorded origin is not evidence of a disabled local
+    // remote. Keep a failed update check visible instead of marking it current.
+    let mut failed_without_origin = output("");
+    failed_without_origin.code = Some(1);
+    let mut backend = Flatpak::new(FlatpakFixture {
+        installed: Some(format!(
+            "io.example.App\t{}\tstable\t1.0\tApp\t\n",
+            std::env::consts::ARCH
+        )),
+        user_updates: Some(failed_without_origin),
+        ..FlatpakFixture::default()
+    });
+    assert!(backend.installed(&cancel).is_err());
     let fixture = FlatpakFixture {
         installed: Some(String::new()),
         ..Default::default()
@@ -6247,7 +6330,11 @@ fn flatpak_asks_remotes_again_only_during_an_update_check() {
     let fixture = FlatpakFixture::default();
     let mut backend = Flatpak::new(fixture.clone());
     let update_asks = |fixture: &FlatpakFixture| {
-        std::mem::take(&mut *fixture.calls.lock().unwrap())
+        let calls = std::mem::take(&mut *fixture.calls.lock().unwrap());
+        assert!(!calls
+            .iter()
+            .any(|(args, _, _)| args.iter().any(|arg| arg == "remotes")));
+        calls
             .into_iter()
             .filter(|(args, _, _)| args.iter().any(|arg| arg == "remote-ls"))
             .map(|(args, _, _)| args.iter().any(|arg| arg == "--cached"))
