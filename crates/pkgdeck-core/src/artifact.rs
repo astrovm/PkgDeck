@@ -682,6 +682,11 @@ mod tests {
         assert_eq!(kind("test.sh"), None);
         assert!(!https_source("http://example.invalid/test.rpm"));
         assert!(!https_source("https://user@example.invalid/test.rpm"));
+        assert!(!https_source(
+            "https://example.invalid/package with spaces.rpm"
+        ));
+        assert!(!https_source("https://example.invalid/package\x7f.rpm"));
+        assert!(https_source("https://example.invalid/package%20name.rpm"));
     }
     #[test]
     fn stages_regular_files_and_requires_snap_assertions() {
@@ -727,6 +732,36 @@ mod tests {
             &Host::current()
         )
         .is_err());
+        fs::remove_file(&assertion).expect("remove the assertion link");
+        let local = fs::File::create(&assertion).expect("an ordinary assertion file");
+        let host = fixture_host(&base);
+        let limit = 1_048_576;
+        for (length, accepted) in [(0, false), (limit, true), (limit + 1, false)] {
+            local
+                .set_len(length)
+                .expect("set the fixture assertion length");
+            let stage = materialize(
+                snap.to_str().expect("fixture path"),
+                Kind::Snap,
+                &cancel,
+                &host,
+            );
+            if accepted {
+                let stage = stage.expect("a full-sized assertion is accepted");
+                let assertion = stage.assertion().expect("the assertion was staged");
+                assert_eq!(
+                    fs::metadata(assertion).expect("the staged assertion").len(),
+                    limit
+                );
+            } else {
+                assert_eq!(
+                    stage.err(),
+                    Some(invalid(
+                        "Snap assertion must be a regular file smaller than 1 MiB"
+                    ))
+                );
+            }
+        }
         fs::remove_dir_all(base).unwrap();
     }
     #[test]
@@ -923,14 +958,55 @@ mod tests {
         let empty = base.join("empty.rpm");
         fs::write(&empty, b"").unwrap();
         assert!(hash(&empty, &cancel).is_err());
+        let shortest = base.join("shortest.rpm");
+        fs::write(&shortest, b"abcdefgh").expect("eight-byte archive fixture");
+        assert_eq!(
+            hash(&shortest, &cancel).expect("hash the minimum size"),
+            "9c56cc51b374c3ba189210d5b6d4bf57790d351c96c47c02190ecf1e430635ab"
+        );
         let huge = base.join("huge.rpm");
-        fs::File::create(&huge)
-            .unwrap()
-            .set_len(MAX_BYTES + 1)
-            .unwrap();
-        assert!(materialize(huge.to_str().unwrap(), Kind::Rpm, &cancel, &host).is_err());
+        let sparse = fs::File::create(&huge).expect("sparse archive fixture");
+        let stopped = Cancellation::default();
+        stopped.cancel();
+        let limit = 2 * 1024 * 1024 * 1024;
+        sparse.set_len(limit).expect("archive exactly at the limit");
+        assert_eq!(hash(&huge, &stopped), Err(EngineError::Cancelled));
+        assert_eq!(
+            materialize(
+                huge.to_str().expect("fixture path"),
+                Kind::Rpm,
+                &stopped,
+                &host
+            )
+            .err(),
+            Some(EngineError::Cancelled)
+        );
+        sparse
+            .set_len(limit + 1)
+            .expect("archive one byte over the limit");
+        assert_eq!(
+            hash(&huge, &stopped),
+            Err(invalid(
+                "expected a regular package file no larger than 2 GiB"
+            ))
+        );
+        assert_eq!(
+            materialize(
+                huge.to_str().expect("fixture path"),
+                Kind::Rpm,
+                &stopped,
+                &host
+            )
+            .err(),
+            Some(invalid("package file exceeds 2 GiB"))
+        );
         assert!(metadata("rpm", vec![], &cancel, &host).is_err());
-        assert!(fields("name|version", '|').is_err());
+        for incomplete in ["name|version", "|version|all", "name||all"] {
+            assert_eq!(
+                fields(incomplete, '|'),
+                Err(invalid("package identity is incomplete"))
+            );
+        }
         let source = base.join("synthetic.rpm");
         fs::write(&source, b"synthetic rpm payload").unwrap();
         tool(&base, "dnf", "exit 0");
@@ -942,12 +1018,18 @@ mod tests {
         let package = inspect_with_host(source.to_str().unwrap(), &cancel, &host).unwrap();
         let mut wrong_backend = package.id.clone();
         wrong_backend.backend = "zypper".into();
-        assert!(stage_with_host(&wrong_backend, &cancel, &host).is_err());
+        assert_eq!(
+            stage_with_host(&wrong_backend, &cancel, &host).err(),
+            Some(invalid("invalid package reference"))
+        );
         let mut wrong_reference = package.id.clone();
         wrong_reference.reference = wrong_reference
             .reference
             .map(|reference| reference.replacen("artifact:rpm:", "artifact:snap:", 1));
-        assert!(stage_with_host(&wrong_reference, &cancel, &host).is_err());
+        assert_eq!(
+            stage_with_host(&wrong_reference, &cancel, &host).err(),
+            Some(invalid("invalid package reference"))
+        );
         let interrupted = Cancellation::default();
         interrupted.cancel();
         assert!(hash(&source, &interrupted).is_err());
@@ -986,6 +1068,45 @@ mod tests {
         assert!(stage_with_host(&plain, &cancel, &host).unwrap().is_none());
         fs::remove_dir_all(base).unwrap();
     }
+    #[test]
+    fn helper_output_is_used_up_to_its_limit_and_not_after_truncation() {
+        let base = std::env::temp_dir().join(format!(
+            "pkgdeck-artifact-tool-output-{}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&base).expect("fixture tool directory");
+        let host = fixture_host(&base);
+        let cancel = Cancellation::default();
+        let output = base.join("archive.rpm");
+        for (bytes, complete) in [(16_384, true), (16_385, false)] {
+            tool(&base, "curl", &format!("printf '%{bytes}s' x"));
+            let result = download(
+                "https://example.invalid/archive.rpm",
+                &output,
+                1024,
+                &cancel,
+                &host,
+            );
+            if complete {
+                assert_eq!(result, Ok(()));
+            } else {
+                assert_eq!(result, Err(invalid("package download failed")));
+            }
+        }
+        for (bytes, complete) in [(65_536, true), (65_537, false)] {
+            tool(&base, "rpm", &format!("printf '%{bytes}s' x"));
+            let result = metadata("rpm", vec![], &cancel, &host);
+            if complete {
+                let text = result.expect("metadata at its output limit");
+                assert_eq!(text.len(), bytes);
+                assert!(text.ends_with('x'));
+            } else {
+                assert_eq!(result, Err(invalid("could not inspect package metadata")));
+            }
+        }
+        fs::remove_dir_all(base).expect("remove the helper fixtures");
+    }
+
     #[test]
     fn copies_stop_at_their_limit_and_previews_need_their_metadata_tool() {
         let base = std::env::temp_dir().join(format!(
