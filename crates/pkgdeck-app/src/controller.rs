@@ -1632,6 +1632,11 @@ struct Natives {
     host: fn() -> pkgdeck_core::host::Host,
     /// Saves or removes the system update approval, behind a password.
     approve: fn(&pkgdeck_core::host::Host, bool, &Cancellation) -> Result<String, ExecutionError>,
+    /// Whether the current system helper still matches a saved approval.
+    #[cfg(target_os = "macos")]
+    approval_probe: fn() -> bool,
+    #[cfg(not(target_os = "macos"))]
+    approval_probe: fn(&pkgdeck_core::host::Host) -> Option<String>,
     root: &'static str,
     metadata: crate::metadata::Sources,
     /// Load the local app catalog in the background when sections load.
@@ -1703,6 +1708,7 @@ fn synthetic_natives(engine: EngineMaker) -> Natives {
         engine,
         host: bare_host,
         approve: no_approval,
+        approval_probe: NATIVES.approval_probe,
         root: "/nonexistent/pkgdeck",
         metadata: crate::metadata::Sources {
             catalog: no_catalog,
@@ -1718,6 +1724,10 @@ const NATIVES: Natives = Natives {
     engine: pkgdeck_core::backends::native_engine,
     host: pkgdeck_core::host::Host::current,
     approve: pkgdeck_core::unattended::set_approval,
+    #[cfg(target_os = "macos")]
+    approval_probe: pkgdeck_core::unattended::macos::approved,
+    #[cfg(not(target_os = "macos"))]
+    approval_probe: pkgdeck_core::unattended::current_runner,
     root: "/",
     metadata: crate::metadata::SYSTEM,
     warm_catalog: true,
@@ -2275,13 +2285,11 @@ impl Controller {
         }
         #[cfg(target_os = "macos")]
         {
-            saved == pkgdeck_core::unattended::macos::KEY
-                && pkgdeck_core::unattended::macos::approved()
+            saved == pkgdeck_core::unattended::macos::KEY && (self.natives.approval_probe)()
         }
         #[cfg(not(target_os = "macos"))]
         {
-            pkgdeck_core::unattended::current_runner(&(self.natives.host)()).as_ref()
-                == Some(&saved)
+            (self.natives.approval_probe)(&(self.natives.host)()).as_ref() == Some(&saved)
         }
     }
     /// A read the user is waiting for owns the worker. A quiet refresh

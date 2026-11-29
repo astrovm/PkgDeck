@@ -12288,6 +12288,7 @@ pub(super) const NO_MANAGERS: Natives = Natives {
     engine: no_engine,
     host: bare_host,
     approve: no_approval,
+    approval_probe: NATIVES.approval_probe,
     root: "/nonexistent/pkgdeck-tests",
     metadata: NO_METADATA,
     warm_catalog: false,
@@ -12384,6 +12385,7 @@ const SYNTHETIC: Natives = Natives {
     engine: fixture_engine,
     host: bare_host,
     approve: no_approval,
+    approval_probe: NATIVES.approval_probe,
     root: "/nonexistent/pkgdeck-tests",
     metadata: NO_METADATA,
     warm_catalog: false,
@@ -15005,6 +15007,78 @@ fn a_saved_approval_counts_only_for_the_helper_it_names() {
     assert_eq!(controller.as_mut().schedule_auto_update(&report), None);
     assert!(controller.rust().validated_confirmed.is_none());
 }
+
+#[test]
+fn only_a_current_approval_queues_a_system_update() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static AVAILABLE: AtomicBool = AtomicBool::new(false);
+    #[cfg(target_os = "macos")]
+    const KEY: &str = pkgdeck_core::unattended::macos::KEY;
+    #[cfg(not(target_os = "macos"))]
+    const KEY: &str = "/fixture/pkgdeck-host-runner";
+    #[cfg(target_os = "macos")]
+    const SOURCE: &str = "macos-updates";
+    #[cfg(not(target_os = "macos"))]
+    const SOURCE: &str = "apt";
+    #[cfg(target_os = "macos")]
+    fn probe() -> bool {
+        AVAILABLE.load(Ordering::Relaxed)
+    }
+    #[cfg(not(target_os = "macos"))]
+    fn probe(_: &pkgdeck_core::host::Host) -> Option<String> {
+        AVAILABLE.load(Ordering::Relaxed).then(|| KEY.to_owned())
+    }
+
+    let mut package = synthetic_package("editor", "Editor");
+    package.id.backend = SOURCE.into();
+    package.candidate_version = Some("2".into());
+    package.update = UpdateAvailability::Available;
+    let report = PackageReport {
+        packages: vec![package],
+        failures: vec![],
+        successful_sources: vec![SOURCE.into()],
+    };
+    for (key, available, expected) in [
+        ("", true, None),
+        ("some-other-helper", true, None),
+        ("sudoers:macports", true, None),
+        (KEY, false, None),
+        (KEY, true, Some(0)),
+    ] {
+        AVAILABLE.store(available, Ordering::Relaxed);
+        let mut controller = idle_controller();
+        let mut controller = controller.pin_mut();
+        controller.as_mut().rust_mut().natives.approval_probe = probe;
+        controller.as_mut().set_auto_update(true);
+        controller.as_mut().restore_system_approval(key.into());
+        #[cfg(target_os = "macos")]
+        if key == "sudoers:macports" {
+            assert!(controller.system_approval().is_empty());
+        } else {
+            assert_eq!(controller.system_approval().as_str(), key);
+        }
+        #[cfg(not(target_os = "macos"))]
+        assert_eq!(controller.system_approval().as_str(), key);
+
+        assert_eq!(
+            controller.as_mut().schedule_auto_update(&report),
+            expected,
+            "approval {key:?}, helper available {available}"
+        );
+        let queued = controller.rust().validated_confirmed.as_ref();
+        if expected.is_some() {
+            assert_eq!(
+                queued.expect("approved update is queued").job.operations(),
+                [Operation::UpgradeAll {
+                    backend: SOURCE.into()
+                }]
+            );
+        } else {
+            assert!(queued.is_none(), "unapproved changes must not be queued");
+        }
+    }
+}
+
 #[test]
 fn automatic_runs_without_apt_skip_its_plan_and_hold_it_when_planning_fails() {
     let all = |backend: &str| Operation::UpgradeAll {
