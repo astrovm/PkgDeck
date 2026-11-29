@@ -316,11 +316,10 @@ fn the_check_mark_grows_before_it_settles() {
     }
     let settled = width(&harness).expect("the checked switch keeps its mark");
     assert_eq!(harness.state().1, (hit, true));
+    let first = drawn_widths.first().expect("the check mark appears");
     assert!(
-        drawn_widths
-            .iter()
-            .any(|&drawn| drawn > 0.0 && drawn < settled * 0.8),
-        "{drawn_widths:?} before settling at {settled}"
+        *first > 0.0 && *first < settled * 0.8,
+        "the first mark was {first} before settling at {settled}"
     );
     assert!(drawn_widths.iter().all(|&drawn| drawn < hit.height()));
 }
