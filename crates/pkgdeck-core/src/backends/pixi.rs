@@ -660,6 +660,10 @@ channels = ["conda-forge"]
 python = "3.12.*"
 ruff = { version = "*" }
 tool = { path = "./tool" }
+# disabled = "*"
+
+[envs.quoted]
+dependencies = { first = { channel = "https://[::1]/conda", version = "==2.0" }, second = { features = ["a", "b"], version = "==3.0" }, tail = "==4.0" }
 "#,
         );
         assert_eq!(
@@ -673,6 +677,10 @@ tool = { path = "./tool" }
         // Dependencies without a version spec are left out.
         assert!(!manifest["ripgrep"].specs.contains_key("local"));
         assert!(!manifest["python-tools"].specs.contains_key("tool"));
+        assert_eq!(manifest["python-tools"].specs.len(), 2);
+        assert_eq!(manifest["quoted"].specs["first"], "==2.0");
+        assert_eq!(manifest["quoted"].specs["second"], "==3.0");
+        assert_eq!(manifest["quoted"].specs["tail"], "==4.0");
     }
 
     #[test]
@@ -681,6 +689,8 @@ tool = { path = "./tool" }
             ("15.2.0", "*", Some(true)),
             ("15.2.0", ">=14,<15", Some(false)),
             ("14.9", ">=14,<15", Some(true)),
+            ("14.1.0", "<=14.1.1", Some(true)),
+            ("14.1.2", "<=14.1.1", Some(false)),
             ("3.12.4", "3.12.*", Some(true)),
             ("3.13.0", "3.12.*", Some(false)),
             ("3.12.4", "=3.12", Some(true)),
@@ -700,7 +710,22 @@ tool = { path = "./tool" }
         calls: Arc<Mutex<Vec<String>>>,
         /// How every pixi command fails, if it does.
         broken: Option<fn() -> ExecutionError>,
+        /// The environment can have a different name from its one dependency.
+        environment: &'static str,
+        /// Newly created environments do not have dependency metadata yet.
+        pending_metadata: bool,
+        /// Error text from the registry query, not the local listing.
+        search_failure: Option<&'static str>,
     }
+    const PLATFORM: &str = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        "osx-arm64"
+    } else if cfg!(target_os = "macos") {
+        "osx-64"
+    } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        "linux-aarch64"
+    } else {
+        "linux-64"
+    };
     fn done(stdout: String) -> Completion {
         Completion {
             code: Some(0),
@@ -730,8 +755,14 @@ tool = { path = "./tool" }
             }
             let mut ripgrep = self.ripgrep.lock().unwrap();
             let environment = |version: &str| {
+                let dependencies = if self.pending_metadata {
+                    serde_json::json!([])
+                } else {
+                    serde_json::json!([{"name": "ripgrep", "version": version}])
+                };
                 format!(
-                    r#"{{"name":"ripgrep","dependencies":[{{"name":"ripgrep","version":"{version}"}}],"exposed":[{{"exposed_name":"rg","executable":"rg"}}]}}"#
+                    r#"{{"name":"{}","dependencies":{dependencies},"exposed":[{{"exposed_name":"rg","executable":"rg"}}]}}"#,
+                    self.environment,
                 )
             };
             match (args[0].as_str(), args.get(1).map(String::as_str)) {
@@ -742,16 +773,18 @@ tool = { path = "./tool" }
                 ))),
                 ("search", _) => {
                     let name = args.last().unwrap();
-                    if name != "ripgrep" {
+                    let failure = self.search_failure.or_else(|| {
+                        (name != "ripgrep").then_some("Error: No packages found matching 'x'")
+                    });
+                    if let Some(stderr) = failure {
                         let mut failed = done(String::new());
                         failed.code = Some(1);
-                        failed.stderr = b"Error: No packages found matching 'x'".to_vec();
+                        failed.stderr = stderr.as_bytes().to_vec();
                         return Err(ExecutionError::Failed(failed));
                     }
-                    assert!(args.contains(&subdir().to_owned()));
+                    assert_eq!(args.get(3).map(String::as_str), Some(PLATFORM));
                     Ok(done(format!(
-                        "Using channels: conda-forge\n{{\"{}\": [{{\"name\":\"ripgrep\",\"version\":\"14.1.1\"}},{{\"name\":\"ripgrep\",\"version\":\"15.2.0\"}},{{\"name\":\"ripgrep\",\"version\":\"14.1.0\"}}]}}",
-                        subdir()
+                        "Using channels: conda-forge\n{{\"{PLATFORM}\": [{{\"name\":\"ripgrep\",\"version\":\"14.1.1\"}},{{\"name\":\"ripgrep\",\"version\":\"15.2.0\"}},{{\"name\":\"ripgrep\",\"version\":\"14.1.0\"}}]}}"
                     )))
                 }
                 _ => {
@@ -790,6 +823,9 @@ tool = { path = "./tool" }
                 ripgrep: Arc::new(Mutex::new(installed.map(Into::into))),
                 calls: Arc::default(),
                 broken: None,
+                environment: "ripgrep",
+                pending_metadata: false,
+                search_failure: None,
             },
             home,
         )
@@ -837,6 +873,28 @@ tool = { path = "./tool" }
     }
 
     #[test]
+    fn one_dependency_drives_updates_even_if_the_environment_has_an_alias() {
+        let (fake, home) = fake("alias", Some("14.1.0"), "*");
+        std::fs::write(
+            home.join("manifests/pixi-global.toml"),
+            "[envs.tools]\nchannels = [\"conda-forge\"]\ndependencies = { ripgrep = \"<=14.1.1\" }\n",
+        )
+        .expect("write the aliased environment manifest");
+        let mut pixi = backend(Fake {
+            environment: "tools",
+            ..fake
+        });
+        let rows = pixi
+            .installed(&Cancellation::default())
+            .expect("list aliased environment");
+        std::fs::remove_dir_all(home).expect("remove the test manifest");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id.name, "tools");
+        assert_eq!(rows[0].installed_version.as_deref(), Some("14.1.0"));
+        assert_eq!(rows[0].candidate_version.as_deref(), Some("14.1.1"));
+    }
+
+    #[test]
     fn unmodeled_specs_leave_updates_unknown() {
         let (fake, home) = fake("unmodeled", Some("14.1.0"), ">=14|<2");
         let mut pixi = backend(fake);
@@ -860,6 +918,16 @@ tool = { path = "./tool" }
             .search("nothing-here", &Cancellation::default())
             .unwrap()
             .is_empty());
+        assert!(pixi.may_have("ripgrep-2"));
+        let mut offline = backend(Fake {
+            search_failure: Some("Error: repository connection refused"),
+            ..fake.clone()
+        });
+        assert!(matches!(
+            offline.search("ripgrep-2", &Cancellation::default()),
+            Err(EngineError::Execution(ExecutionError::Failed(result)))
+                if String::from_utf8_lossy(&result.stderr).contains("connection refused")
+        ));
         let mut messages = vec![];
         pixi.execute(
             &Operation::Install(id()),
@@ -916,6 +984,24 @@ tool = { path = "./tool" }
             )
             .is_err());
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn installation_confirms_the_new_environment_before_versions_are_listed() {
+        let (fake, home) = fake("metadata-pending", None, "*");
+        let mut pixi = backend(Fake {
+            pending_metadata: true,
+            ..fake
+        });
+        let cancel = Cancellation::default();
+        pixi.execute(&Operation::Install(id()), &cancel, &mut ignore)
+            .expect("confirm the environment created by install");
+        let rows = pixi.installed(&cancel).expect("list the new environment");
+        std::fs::remove_dir_all(home).expect("remove the fixture cache");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id.name, "ripgrep");
+        assert_eq!(rows[0].installed_version.as_deref(), Some("unknown"));
+        assert_eq!(rows[0].update, UpdateAvailability::Unknown);
     }
 
     #[test]
