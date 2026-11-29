@@ -4,7 +4,7 @@
 use super::{skin, widgets::*, COMPACT_BELOW, MEDIUM_BELOW};
 use crate::{
     app::App,
-    model::{self, Column, Page, Row, Tone},
+    model::{self, Column, Page, Row},
     theme::{self, Palette},
 };
 use eframe::egui::{
@@ -1565,33 +1565,25 @@ fn empty_state(app: &mut App, ui: &mut Ui, body: Rect) {
             .max_rect(buttons)
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
         |ui| {
-            let labels = empty_actions(
+            let action = empty_action(
                 app.page,
                 failures.len(),
                 phase == "cancelled",
                 filtered || installed_filters,
             );
-            let total: f32 = labels.len() as f32 * 130.0;
+            let total = if action.is_some() { 130.0 } else { 0.0 };
             ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
-            for (label, icon) in labels {
-                let look = if icon == "refresh" {
-                    Look::Soft(Tone::Accent)
-                } else {
-                    Look::Secondary
-                };
-                if Button::new(look, label)
+            if let Some(action) = action {
+                let (label, icon) = action.button();
+                if Button::new(Look::Secondary, label)
                     .icon(icon)
-                    .enabled(!app.busy || label == "Details")
+                    .enabled(!app.busy || action == EmptyAction::Details)
                     .show(ui)
                     .clicked()
                 {
-                    match label {
-                        "Retry" if failures.len() == 1 => {
-                            let source = failures[0].source.clone();
-                            app.retry_source(&source);
-                        }
-                        "Details" => app.ui.checks_open = true,
-                        "Clear filters" => {
+                    match action {
+                        EmptyAction::Details => app.ui.checks_open = true,
+                        EmptyAction::ClearFilters => {
                             app.filter.clear();
                             app.duplicates_only = false;
                             if app.page_sources.remove(&app.page).is_some() {
@@ -1599,7 +1591,6 @@ fn empty_state(app: &mut App, ui: &mut Ui, body: Rect) {
                             }
                             app.invalidate();
                         }
-                        _ => app.reload(true, false),
                     }
                 }
             }
@@ -1607,27 +1598,31 @@ fn empty_state(app: &mut App, ui: &mut Ui, body: Rect) {
     );
 }
 
-/// Contextual empty-list actions. Refresh always stays in the header.
-fn empty_actions(
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum EmptyAction {
+    Details,
+    ClearFilters,
+}
+impl EmptyAction {
+    fn button(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Details => ("Details", "info"),
+            Self::ClearFilters => ("Clear filters", "cancel"),
+        }
+    }
+}
+
+/// Contextual empty-list action. Refresh always stays in the header.
+fn empty_action(
     page: Page,
     failures: usize,
     cancelled: bool,
     filtered: bool,
-) -> Vec<(&'static str, &'static str)> {
+) -> Option<EmptyAction> {
     if failures > 0 {
-        return vec![("Details", "info")];
+        return Some(EmptyAction::Details);
     }
-    if cancelled {
-        return vec![];
-    }
-    if page == Page::Search {
-        return vec![];
-    }
-    let mut labels = vec![];
-    if filtered {
-        labels.push(("Clear filters", "cancel"));
-    }
-    labels
+    (filtered && !cancelled && page != Page::Search).then_some(EmptyAction::ClearFilters)
 }
 
 #[cfg(test)]
@@ -1687,21 +1682,28 @@ mod tests {
 
     #[test]
     fn refresh_empty_lists_leave_refresh_in_the_header() {
-        use super::{empty_actions, Page};
+        use super::{empty_action, EmptyAction, Page};
+        let button = |page, failures, cancelled, filtered| {
+            empty_action(page, failures, cancelled, filtered).map(EmptyAction::button)
+        };
         for page in Page::ALL {
-            for failures in [1, 3] {
-                assert_eq!(
-                    empty_actions(page, failures, false, true),
-                    [("Details", "info")]
-                );
+            for cancelled in [false, true] {
+                for filtered in [false, true] {
+                    for failures in [1, 3] {
+                        assert_eq!(
+                            button(page, failures, cancelled, filtered),
+                            Some(("Details", "info"))
+                        );
+                    }
+                }
             }
-            assert!(empty_actions(page, 0, true, true).is_empty());
+            assert_eq!(button(page, 0, true, true), None);
+            assert_eq!(button(page, 0, false, false), None);
         }
-        assert!(empty_actions(Page::Search, 0, false, true).is_empty());
-        assert_eq!(empty_actions(Page::Updates, 0, false, false), []);
+        assert_eq!(button(Page::Search, 0, false, true), None);
         assert_eq!(
-            empty_actions(Page::Installed, 0, false, true),
-            [("Clear filters", "cancel")]
+            button(Page::Installed, 0, false, true),
+            Some(("Clear filters", "cancel"))
         );
     }
 
@@ -2037,7 +2039,10 @@ mod grid_tests {
     };
     use crate::{model::Page, settings::Style};
     use eframe::egui::{self, pos2, vec2, Rect};
-    use egui_kittest::{kittest::Queryable, Harness};
+    use egui_kittest::{
+        kittest::{NodeT, Queryable},
+        Harness,
+    };
     use pkgdeck_app::controller::ffi::create_synthetic_controller;
     use serde_json::json;
 
@@ -2231,6 +2236,14 @@ mod grid_tests {
         rows: Vec<serde_json::Value>,
         card: f32,
     ) -> egui_kittest::Harness<'static, (bool, App)> {
+        list_on(Page::Installed, rows, card)
+    }
+
+    fn list_on(
+        page: Page,
+        rows: Vec<serde_json::Value>,
+        card: f32,
+    ) -> egui_kittest::Harness<'static, (bool, App)> {
         let (store, settings) = Store::open(None, None);
         let mut app = App::with_controller(
             create_synthetic_controller(|_, _, _, _| Ok(pkgdeck_core::engine::Engine::default())),
@@ -2239,7 +2252,7 @@ mod grid_tests {
             Platform::start(|| {}),
             Launch::default(),
         );
-        app.page = Page::Installed;
+        app.page = page;
         app.rows = rows
             .into_iter()
             .map(|row| serde_json::from_value(row).unwrap())
@@ -2248,6 +2261,7 @@ mod grid_tests {
         app.refresh_items();
         let mut harness = Harness::builder()
             .with_size(vec2(card + 40.0, 500.0))
+            .with_step_dt(1.0 / 60.0)
             .build_ui_state(
                 move |ui, (ready, app): &mut (bool, App)| {
                     if !*ready {
@@ -2262,6 +2276,20 @@ mod grid_tests {
             );
         harness.run_steps(3);
         harness
+    }
+
+    fn press_list(harness: &mut Harness<'_, (bool, App)>, position: egui::Pos2) {
+        harness.hover_at(position);
+        harness.step();
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton {
+                pos: position,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            harness.step();
+        }
     }
 
     fn installed_row(name: &str, source: &str, version: &str) -> serde_json::Value {
@@ -2289,6 +2317,177 @@ mod grid_tests {
         assert!(pull.center().x > 800.0, "{pull:?}");
         // It leaves the row's last button its place.
         assert!(pull.right() < 20.0 + 900.0 - 38.0, "{pull:?}");
+    }
+
+    #[test]
+    fn row_clicks_open_and_close_details_but_do_nothing_on_retained_rows() {
+        let mut harness = installed_list(vec![installed_row("tool", "apt", "1.0")], 900.0);
+        let at = harness
+            .get_by_label_contains("Installed. tool")
+            .rect()
+            .center();
+        assert!(harness.state().1.selected.is_none());
+        assert!(harness.query_by_label_contains("Remove tool").is_some());
+        press_list(&mut harness, at);
+        harness.step();
+        assert!(harness.state().1.page_open);
+        assert!(harness.query_by_label_contains("Remove tool").is_none());
+        assert_eq!(
+            harness
+                .state()
+                .1
+                .selected_row()
+                .map(|row| row.name.as_str()),
+            Some("tool")
+        );
+        // Let the single-click window close so this is another single click.
+        harness.run_steps(30);
+        press_list(&mut harness, at);
+        harness.step();
+        assert!(!harness.state().1.page_open);
+        assert!(harness.query_by_label_contains("Remove tool").is_some());
+
+        harness.run_steps(30);
+        press_list(&mut harness, at);
+        press_list(&mut harness, at);
+        assert!(
+            harness.state().1.page_open,
+            "a double-click keeps the detail page open"
+        );
+
+        let app = &mut harness.state_mut().1;
+        app.deselect();
+        app.ui.focus_list = false;
+        app.retained = Some(app.rows.clone());
+        harness.run_steps(30);
+        assert!(harness
+            .get_by_label_contains("Installed. tool")
+            .accesskit_node()
+            .is_disabled());
+        press_list(&mut harness, at);
+        assert!(harness.state().1.selected.is_none());
+        assert!(!harness.state().1.page_open);
+        assert!(!harness.state().1.ui.focus_list);
+    }
+
+    #[test]
+    fn a_row_checkbox_toggles_the_update_only_when_clicked() {
+        let mut package = installed_row("tool", "apt", "1.0");
+        package["candidate"] = json!("2.0");
+        package["update"] = json!("available");
+        let mut harness = list_on(Page::Updates, vec![package], 900.0);
+        let check = harness.get_by_label("Select tool");
+        let position = check.rect().center();
+        assert_eq!(
+            check.accesskit_node().toggled(),
+            Some(egui::accesskit::Toggled::True)
+        );
+        assert!(harness.state().1.unchecked.is_empty());
+        harness.hover_at(position);
+        harness.run_steps(3);
+        assert!(harness.state().1.unchecked.is_empty());
+
+        press_list(&mut harness, position);
+        harness.step();
+        let app = &harness.state().1;
+        assert!(app.unchecked.contains(&app.rows[0].identity()));
+        assert!(app.selected.is_none());
+        assert_eq!(
+            harness
+                .get_by_label("Select tool")
+                .accesskit_node()
+                .toggled(),
+            Some(egui::accesskit::Toggled::False)
+        );
+
+        harness.run_steps(30);
+        press_list(&mut harness, position);
+        assert!(harness.state().1.unchecked.is_empty());
+        assert!(harness.state().1.selected.is_none());
+    }
+
+    #[test]
+    fn an_empty_filtered_list_keeps_a_clickable_clear_button_near_its_message() {
+        for width in [460.0, 900.0] {
+            let mut harness = installed_list(vec![], width);
+            let app = &mut harness.state_mut().1;
+            app.filter = "no matches".into();
+            app.duplicates_only = true;
+            harness.run_steps(3);
+            let mut drawn = Vec::new();
+            for shape in &harness.output().shapes {
+                texts(&shape.shape, &mut drawn);
+            }
+            assert!(drawn
+                .iter()
+                .any(|text| text == "No packages match these filters"));
+            let button = harness.get_by_label("Clear filters").rect();
+            assert!(
+                (button.center().x - (20.0 + width / 2.0)).abs() <= 20.0,
+                "{button:?}"
+            );
+            assert!((200.0..310.0).contains(&button.center().y), "{button:?}");
+            let app = &mut harness.state_mut().1;
+            app.busy = true;
+            app.writing = true;
+            harness.run_steps(3);
+            assert!(harness
+                .get_by_label("Clear filters")
+                .accesskit_node()
+                .is_disabled());
+            press_list(&mut harness, button.center());
+            assert_eq!(harness.state().1.filter, "no matches");
+            let app = &mut harness.state_mut().1;
+            app.busy = false;
+            app.writing = false;
+            harness.run_steps(30);
+            press_list(&mut harness, button.center());
+            harness.run_steps(3);
+            assert!(harness.state().1.filter.is_empty());
+            assert!(!harness.state().1.duplicates_only);
+            assert!(harness.query_by_label("Clear filters").is_none());
+        }
+    }
+
+    #[test]
+    fn a_partial_empty_update_list_names_the_good_source_and_offers_failure_details() {
+        let mut harness = list_on(Page::Updates, vec![], 900.0);
+        let app = &mut harness.state_mut().1;
+        app.catalog = ["apt", "flatpak"]
+            .map(|source| crate::model::Source {
+                source: source.into(),
+                available: true,
+                capabilities: vec!["installed".into(), "upgrade".into()],
+                ..crate::model::Source::default()
+            })
+            .to_vec();
+        app.report = crate::model::ReportState {
+            phase: "partial".into(),
+            successful_sources: vec!["apt".into()],
+            failures: vec![crate::model::Failure {
+                source: "flatpak".into(),
+                kind: "offline".into(),
+                detail: Some("The source could not be reached".into()),
+            }],
+            ..crate::model::ReportState::default()
+        };
+        app.busy = true;
+        app.writing = true;
+        harness.run_steps(3);
+        let mut drawn = Vec::new();
+        for shape in &harness.output().shapes {
+            texts(&shape.shape, &mut drawn);
+        }
+        assert!(
+            drawn.iter().any(|text| text == "APT is up to date"),
+            "{drawn:?}"
+        );
+        assert!(!harness.state().1.ui.checks_open);
+        let details = harness.get_by_label("Details");
+        assert!(!details.accesskit_node().is_disabled());
+        let position = details.rect().center();
+        press_list(&mut harness, position);
+        assert!(harness.state().1.ui.checks_open);
     }
 
     #[test]
