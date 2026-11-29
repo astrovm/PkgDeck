@@ -3600,19 +3600,24 @@ done"#,
         }];
         let commands = batch_commands(&operations).unwrap();
         let mut oversized = Command::new("/bin/sh");
+        // Keep the runner alive until the reader rejects the frame. A
+        // coverage run may take more than a second to drain this pipe.
         oversized.arg("-c").arg(format!(
-            "IFS= read -r start; printf '%{}s\\n' x; sleep 1",
+            "IFS= read -r start; printf '%{}s\\n' x; exec /bin/cat >/dev/null",
             MAX_MESSAGE + 1
         ));
-        assert!(matches!(
-            begin_session(
-                oversized,
-                &operations,
-                commands.clone(),
-                &Cancellation::default()
-            ),
-            Err(ExecutionError::Helper(_))
-        ));
+        let error = begin_session(
+            oversized,
+            &operations,
+            commands.clone(),
+            &Cancellation::default(),
+        )
+        .err()
+        .expect("oversized authorization reply must fail the handshake");
+        assert_eq!(
+            error,
+            ExecutionError::Helper("authorization message too large".into())
+        );
 
         let mut child = Command::new("/bin/sh");
         child.arg("-c").arg("IFS= read -r start; printf '%s\\n' '{\"type\":\"ready\",\"protocol\":3}'; IFS= read -r request; printf '%s\\n' '{\"type\":\"ready\",\"protocol\":3}'");
