@@ -5001,8 +5001,11 @@ impl ffi::PackageController {
     /// Try the cleanup tasks waiting for a build again, at most once a
     /// minute and only while nothing else runs. The window calls this on a
     /// timer; a task still waiting just keeps waiting.
-    pub fn retry_waiting_cleans(mut self: Pin<&mut Self>) {
-        let now = epoch_seconds();
+    pub fn retry_waiting_cleans(self: Pin<&mut Self>) {
+        self.retry_waiting_cleans_at(epoch_seconds());
+    }
+
+    fn retry_waiting_cleans_at(mut self: Pin<&mut Self>, now: u64) {
         let rust = self.rust();
         if rust.waiting_cleans.is_empty()
             || now < rust.cleans_tried_at.saturating_add(RETRY_CLEANS_EVERY)

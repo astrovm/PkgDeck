@@ -15288,6 +15288,54 @@ fn a_cleanup_a_build_uses_waits_and_cleans_once_the_build_ends() {
     assert!(!retrying(&controller));
 }
 #[test]
+fn a_cleanup_retry_yields_to_approved_work_and_runs_on_its_first_due_tick() {
+    let mut controller = ffi::create_synthetic_controller(|_, _, _, _| Ok(Engine::default()));
+    let mut controller = controller.pin_mut();
+    let waiting = sized("dev-caches", "cargo", CleanupKind::PackageCache, None);
+    let approved = || Confirmed {
+        job: Job::Write(Operation::Clean(waiting.id.clone()), None),
+        activity_id: None,
+        cleanup_preview: vec![],
+    };
+    let started_at = 1_000;
+    let due = started_at + RETRY_CLEANS_EVERY;
+    let rust = controller.as_mut().rust_mut();
+    rust.cleans_tried_at = started_at;
+    rust.waiting_cleans.push(WaitingClean {
+        item: waiting.clone(),
+        activity: vec![],
+    });
+    controller.as_mut().retry_waiting_cleans_at(due - 1);
+    assert!(controller.rust().worker.is_none());
+    controller.as_mut().rust_mut().validated_confirmed = Some(approved());
+    controller.as_mut().retry_waiting_cleans_at(due);
+    assert!(
+        controller.rust().worker.is_none(),
+        "approved work runs first"
+    );
+    controller.as_mut().rust_mut().validated_confirmed = None;
+    controller
+        .as_mut()
+        .rust_mut()
+        .confirmed_queue
+        .push_back(approved());
+    controller.as_mut().retry_waiting_cleans_at(due);
+    assert!(
+        controller.rust().worker.is_none(),
+        "confirmed queue runs first"
+    );
+    assert_eq!(controller.rust().cleans_tried_at, started_at);
+    controller.as_mut().rust_mut().confirmed_queue.clear();
+    controller.as_mut().retry_waiting_cleans_at(due);
+    assert_eq!(controller.rust().cleans_tried_at, due);
+    assert!(controller.rust().background);
+    assert!(matches!(
+        controller.rust().worker.as_ref().map(|worker| &worker.job),
+        Some(Job::RetryCleans(items)) if items == std::slice::from_ref(&waiting)
+    ));
+}
+
+#[test]
 fn a_retry_settles_only_the_tasks_it_ran() {
     let temp = pkgdeck_tools::Temp::new();
     let store = ActivityStore::at(temp.0.join("activity.json"));
@@ -15317,6 +15365,11 @@ fn a_retry_settles_only_the_tasks_it_ran() {
         waiting(&gradle, 1),
         waiting(&bun, 2),
     ]);
+    let cache_key = "retry-test-inventory".to_owned();
+    controller.as_mut().rust_mut().prefetched.insert(
+        cache_key.clone(),
+        (Instant::now(), Payload::Packages(PackageReport::default())),
+    );
     let step = |outcome, kept: Option<&str>| Ended {
         title: String::new(),
         outcome,
@@ -15353,6 +15406,10 @@ fn a_retry_settles_only_the_tasks_it_ran() {
         .map(|waiting| waiting.item.id.key.as_str())
         .collect();
     assert_eq!(left, ["cargo", "bun"]);
+    assert!(
+        controller.rust().prefetched.contains_key(&cache_key),
+        "no listed cleanup finished"
+    );
     // A retry's result settles nothing when it reaches the foreground.
     controller
         .as_mut()
@@ -15388,6 +15445,10 @@ fn a_retry_settles_only_the_tasks_it_ran() {
         },
     );
     assert_eq!(controller.rust().waiting_cleans.len(), 1);
+    assert!(
+        !controller.rust().prefetched.contains_key(&cache_key),
+        "the inventory is stale after a cleanup"
+    );
 }
 #[test]
 fn activity_says_why_homebrew_stopped_without_keeping_its_output() {

@@ -951,6 +951,69 @@ mod tests {
     }
 
     #[test]
+    fn shared_metadata_api_warms_enriches_and_invalidates_the_catalog() {
+        const CHILD: &str = "PKGDECK_METADATA_API_FIXTURE";
+        if std::env::var_os(CHILD).is_none() {
+            // Other controller tests use the same process-wide cache. Keep
+            // this test's invalidation and catalog fixture in a fresh child.
+            let result = std::process::Command::new(std::env::current_exe().expect("test binary"))
+                .args([
+                    "--exact",
+                    "metadata::tests::shared_metadata_api_warms_enriches_and_invalidates_the_catalog",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .output()
+                .expect("start isolated metadata test");
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            return;
+        }
+        let sources = Sources {
+            catalog: || {
+                let mut catalog = Catalog::default();
+                catalog.xml(APP);
+                catalog
+            },
+            fetch: |url, _| {
+                assert_eq!(url, "https://flathub.org/api/v2/appstream/org.example.New");
+                r#"{"id":"org.example.New","name":"Remote-only app","screenshots":[]}"#.into()
+            },
+        };
+        let mut player = package("flatpak", "org.example.Player");
+        player.id.remote = Some("flathub".into());
+        assert!(cached_info(&player).is_none());
+        assert!(will_fetch(&player));
+        warm(sources);
+        settle(|| cached_info(&player).is_some());
+        assert!(
+            !will_fetch(&player),
+            "the local catalog includes screenshots"
+        );
+        enrich_cached(&mut player);
+        assert_eq!(player.display_name, "Example Player");
+
+        let mut new = package("flatpak", "org.example.New");
+        new.id.remote = Some("flathub".into());
+        assert!(will_fetch(&new));
+        details(&mut new, &Cancellation::default(), sources);
+        assert_eq!(new.display_name, "Remote-only app");
+        assert!(!will_fetch(&new), "the provider already answered");
+
+        invalidate();
+        assert!(cached_info(&player).is_none());
+        assert!(cached_info(&new).is_none());
+        assert!(will_fetch(&new));
+        let mut native = package("apt", "player-bin");
+        enrich(&mut native, sources);
+        assert_eq!(native.display_name, "Example Player");
+        assert!(!will_fetch(&native));
+    }
+
+    #[test]
     fn the_app_reads_the_running_systems_catalog() {
         let host = pkgdeck_core::host::Host::current();
         let home = host.var("HOME").map(PathBuf::from);
@@ -1099,6 +1162,39 @@ Icon: {{stock: '{}', cached: [{{name: missing.png}}]}}
         catalog.enrich(&mut p);
         assert_eq!(p.display_name, "Example Player");
     }
+
+    #[test]
+    fn appstream_uses_only_desktop_aliases_the_homepage_and_real_list_items() {
+        let mut catalog = Catalog::default();
+        catalog.xml(
+            r#"<components><component type="desktop-application">
+            <id>org.example.Editor</id><name>Editor</name>
+            <launchable type="service">org.example.Editor.Service</launchable>
+            <launchable type="desktop-id">org.example.Editor.Alias.desktop</launchable>
+            <url type="help">https://example.invalid/help</url>
+            <url type="homepage">https://example.invalid/editor</url>
+            <description><p>Write<br/>notes</p><ol>
+                <li>Start a note</li><p>Not a list item</p><li>Save it</li>
+            </ol></description>
+        </component></components>"#,
+        );
+        assert!(catalog
+            .find(&package("flatpak", "org.example.Editor.Service"))
+            .is_none());
+        let alias = package("flatpak", "org.example.Editor.Alias");
+        let info = catalog
+            .find(&alias)
+            .expect("desktop ID identifies the application");
+        assert_eq!(
+            info.homepage.as_deref(),
+            Some("https://example.invalid/editor")
+        );
+        assert_eq!(
+            info.description,
+            "Write notes\n\n1. Start a note\n2. Save it"
+        );
+    }
+
     #[test]
     fn optional_xml_metadata_is_resilient_and_screenshots_are_bounded() {
         let mut catalog = Catalog::default();
@@ -1249,6 +1345,23 @@ Description: '&invalid;'
             .apps
             .is_empty());
     }
+
+    #[test]
+    fn catalog_reader_accepts_its_size_limit_but_rejects_one_extra_byte() {
+        let temp = pkgdeck_tools::Temp::new();
+        let path = temp.0.join("sparse.xml");
+        let file = fs::File::create(&path).expect("open a local catalog fixture");
+        // Sparse bytes let the test exercise the reader limit without making
+        // a large generated fixture or running a decompressor.
+        let limit = 64 * 1024 * 1024;
+        file.set_len(limit).expect("set catalog size at the limit");
+        assert_eq!(
+            read_catalog(&path).map(|text| text.len() as u64),
+            Some(limit)
+        );
+        file.set_len(limit + 1).expect("exceed the catalog limit");
+        assert!(read_catalog(&path).is_none());
+    }
     #[test]
     fn catalog_media_base_resolves_relative_screenshot_paths() {
         let mut catalog = Catalog::default();
@@ -1348,6 +1461,24 @@ Description: '&invalid;'
             "aliases must resolve the richer AppStream record"
         );
         catalog.desktop(&temp.0.join("absent.desktop"));
+    }
+
+    #[test]
+    fn desktop_fallback_keeps_icon_and_comment_after_a_long_comment_block() {
+        let temp = pkgdeck_tools::Temp::new();
+        let icon = temp.0.join("player.png");
+        fs::write(&icon, b"fixture icon").expect("write the icon fixture");
+        let desktop = temp.0.join("org.example.Player.desktop");
+        fs::write(&desktop, format!(
+            "#{}\n[Desktop Entry]\nType=Application\nName=Player\nIcon={}\nComment=Plays local music\n",
+            " ".repeat(4096), icon.display()
+        )).expect("write the desktop-entry fixture");
+        let mut catalog = Catalog::default();
+        catalog.desktop(&desktop);
+        let application = package("flatpak", "org.example.Player");
+        let metadata = catalog.find(&application).expect("desktop metadata");
+        assert_eq!(metadata.description, "Plays local music");
+        assert_eq!(metadata.icon.as_ref(), Some(&icon));
     }
     #[test]
     fn remote_providers_are_source_scoped_and_reject_foreign_identities() {
