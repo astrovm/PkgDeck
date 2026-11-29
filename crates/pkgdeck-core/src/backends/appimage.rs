@@ -2585,6 +2585,8 @@ mod tests {
 
     #[test]
     fn appimages_that_need_fuse2_start_unpacked_without_it() {
+        use std::io::{Seek, SeekFrom, Write};
+
         let base = test_base("fuse");
         let uid = rustix::process::getuid().as_raw();
         let root = base.join("data/pkgdeck/appimages");
@@ -2641,6 +2643,18 @@ mod tests {
         fs::create_dir_all(library.parent().unwrap()).unwrap();
         fs::write(&library, "").unwrap();
         assert!(AppImage::fuse2_under(&host));
+
+        // Only the runtime at the front matters. A bundled library name
+        // well inside the app's data must not force an unpacked launch.
+        let modern = base.join("modern");
+        let mut runtime = fs::File::create(&modern).expect("create a modern runtime fixture");
+        runtime.set_len(1_048_576).expect("write the runtime");
+        runtime.seek(SeekFrom::End(0)).expect("append app contents");
+        runtime
+            .write_all(b"libfuse.so.2")
+            .expect("write the app contents");
+        assert!(!AppImage::needs_fuse2(&modern));
+        assert!(!AppImage::needs_fuse2(&base.join("missing")));
         fs::remove_dir_all(base).unwrap();
     }
 
@@ -3755,6 +3769,27 @@ esac
         // No usable Icon= in its entry, so the AppImage's own icon is shown.
         let icon = external.icon.clone().unwrap();
         assert_eq!(fs::read(&icon).unwrap(), DEMO_PNG);
+        for foreign in [
+            PackageId {
+                backend: "flatpak".into(),
+                ..external.id.clone()
+            },
+            PackageId {
+                scope: Scope::System,
+                ..external.id.clone()
+            },
+            PackageId {
+                remote: Some("elsewhere".into()),
+                ..external.id.clone()
+            },
+        ] {
+            assert!(matches!(
+                backend.execute(&Operation::Remove(foreign), &cancel, &mut ignore),
+                Err(EngineError::InvalidResponse { backend, .. }) if backend == "appimage"
+            ));
+            assert!(original.is_file());
+            assert!(applications.join("a.desktop").is_file());
+        }
         backend
             .execute(&Operation::Remove(external.id), &cancel, &mut ignore)
             .unwrap();

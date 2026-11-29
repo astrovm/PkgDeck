@@ -63,9 +63,11 @@ exclude_re = [
     '^crates/pkgdeck/src/ui/widgets\.rs:601:10: replace > with >= in paint_tick$',
     # These fixture functions already return the proposed replacement.
     '^crates/pkgdeck-app/src/controller\.rs:.*replace (?:no_driver|synthetic_natives::no_catalog) -> .* with Default::default\(\)$',
-    # Completion has no Default implementation. This replacement does not
-    # compile on macOS. Linux only reports it because this method is absent.
+    # Completion has no Default implementation. These replacements do not
+    # compile on macOS. Linux reports them because the methods are absent.
     '^crates/pkgdeck-core/src/backends/adopt\.rs:.*replace NativeAdopt::read -> Result<Completion, EngineError> with Ok\(Default::default\(\)\)$',
+    '^crates/pkgdeck-core/src/backends/mac_apps\.rs:.*replace NativeApps<R>::pkgutil -> Result<Completion, EngineError> with Ok\(Default::default\(\)\)$',
+    '^crates/pkgdeck-core/src/backends/mac_apps\.rs:.*replace <impl Commands for Host>::(?:read|brew) -> Result<Completion, ExecutionError> with Ok\(Default::default\(\)\)$',
     # The two hex digits set disjoint halves of the byte. OR and XOR agree.
     '^crates/pkgdeck-app/src/controller\.rs:.*replace \| with \^ in local_input_path$',
     '^crates/pkgdeck/src/backdrop\.rs:.*replace \| with \^ in file_path$',

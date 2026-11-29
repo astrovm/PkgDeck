@@ -671,6 +671,31 @@ fn a_transport_that_overrides_nothing_refreshes_nothing() {
 }
 
 #[test]
+fn apt_does_not_write_when_another_source_is_updated() {
+    let kit = Kit::new(Ok(false), "");
+    let mut apt = Apt::new(kit.clone());
+    let cancel = Cancellation::default();
+    let mut events = vec![];
+    let foreign = Operation::UpgradeAll {
+        backend: "flatpak".into(),
+    };
+    assert!(matches!(
+        apt.execute(&foreign, &cancel, &mut |event| events.push(event)),
+        Err(EngineError::InvalidResponse { backend, .. }) if backend == "apt"
+    ));
+    assert!(events.is_empty());
+    assert!(kit.ran().is_empty());
+
+    let own = Operation::UpgradeAll {
+        backend: "apt".into(),
+    };
+    apt.execute(&own, &cancel, &mut |event| events.push(event))
+        .expect("execute the reviewed APT update");
+    assert_eq!(kit.ran(), ["root apt UpgradeAll"]);
+    assert_eq!(events.len(), 1);
+}
+
+#[test]
 fn only_system_managers_refresh_as_root() {
     for id in ["apt", "dnf", "pacman", "zypper", "apk", "xbps", "macports"] {
         assert!(refresh_needs_root(id), "{id}");
