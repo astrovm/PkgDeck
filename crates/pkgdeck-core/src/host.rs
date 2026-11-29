@@ -342,26 +342,61 @@ mod askpass_tests {
     #[test]
     fn askpass_cancellation_is_private_and_never_reuses_an_existing_directory() {
         use std::os::unix::fs::PermissionsExt;
+        const FIXTURE: &str = "PKGDECK_TEST_ASKPASS_COLLISIONS";
+        if let Some(root) = std::env::var_os(FIXTURE).map(PathBuf::from) {
+            assert_eq!(root.parent(), Some(std::env::temp_dir().as_path()));
+            assert!(root
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("pkgdeck-askpass-scope-")));
+            let first = AskpassRun::create_in(&root).expect("prepare the first private directory");
+            assert_eq!(
+                fs::metadata(&first.0)
+                    .expect("read its permissions")
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o700
+            );
+            fs::write(first.0.join("cancelled"), "").expect("mark the old job as stopped");
+            let next = AskpassRun::create_in(&root).expect("skip the existing directory");
+            assert_ne!(first.0, next.0);
+            assert!(!next.0.join("cancelled").exists());
+            let path = first.0.clone();
+            drop(first);
+            assert!(!path.exists());
+            drop(next);
+            let file = root.join("file");
+            fs::write(&file, "fixture").expect("put a file where the directory should be");
+            let failure = AskpassRun::create_in(&file)
+                .err()
+                .expect("a file is not a parent directory");
+            assert_eq!(failure.kind(), std::io::ErrorKind::NotADirectory);
+            return;
+        }
         let root =
             std::env::temp_dir().join(format!("pkgdeck-askpass-scope-{}", std::process::id()));
-        fs::create_dir_all(&root).unwrap();
-        let first = AskpassRun::create_in(&root).unwrap();
-        assert_eq!(
-            fs::metadata(&first.0).unwrap().permissions().mode() & 0o777,
-            0o700
+        fs::create_dir(&root).expect("create a private fixture directory");
+        let mut child = std::process::Command::new(std::env::current_exe().expect("test binary"));
+        child.env(FIXTURE, &root).args([
+            "--exact",
+            "host::askpass_tests::askpass_cancellation_is_private_and_never_reuses_an_existing_directory",
+        ]);
+        let result = process::run(
+            child,
+            Limits {
+                timeout: std::time::Duration::from_secs(5),
+                ..Limits::default()
+            },
+            &Cancellation::default(),
+            false,
         );
-        fs::write(first.0.join("cancelled"), "").unwrap();
-        let next = AskpassRun::create_in(&root).unwrap();
-        assert_ne!(first.0, next.0);
-        assert!(!next.0.join("cancelled").exists());
-        let path = first.0.clone();
-        drop(first);
-        assert!(!path.exists());
-        drop(next);
-        let file = root.join("file");
-        fs::write(&file, "fixture").unwrap();
-        assert!(AskpassRun::create_in(&file).is_err());
-        fs::remove_dir_all(root).unwrap();
+        fs::remove_dir_all(root).expect("remove the isolated fixture");
+        let result = result.expect("the collision and invalid-parent checks must finish");
+        let summary = String::from_utf8_lossy(&result.stdout);
+        assert!(
+            result.code == Some(0) && summary.contains("1 passed; 0 failed"),
+            "{summary}"
+        );
     }
     #[test]
     fn homebrew_asks_for_passwords_with_the_bundled_dialog() {
@@ -422,6 +457,199 @@ mod askpass_tests {
         use_askpass(&mut none, None, &Cancellation::default()).unwrap();
         assert!(none.is_empty());
         fs::remove_dir_all(bundle.parent().unwrap().parent().unwrap()).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod host_output_tests {
+    use super::*;
+
+    #[test]
+    fn development_tool_output_and_environment_stay_with_one_invocation() {
+        let root =
+            std::env::temp_dir().join(format!("pkgdeck-development-output-{}", std::process::id()));
+        fs::create_dir(&root).expect("make the private tool directory");
+        crate::test_support::write_executable(
+            root.join("pkgdeck-fixture"),
+            "#!/bin/sh\nprintf '%s\\n' \"${PKGDECK_TEST_EXTRA-unset}\"\nprintf '%2097152s' x\n",
+        )
+        .expect("make a fake development tool");
+        let host = Host::new(
+            Runtime::Native,
+            BTreeMap::from([("PATH".into(), root.clone().into_os_string())]),
+        );
+        let cancel = Cancellation::default();
+        let tool = |env: &[(&str, OsString)]| {
+            host.dev_tool_with("pkgdeck-fixture", "Fixture", &[], env, &cancel, false)
+                .expect("read the output of the fake tool")
+        };
+        for (result, prefix) in [
+            (
+                tool(&[("PKGDECK_TEST_EXTRA", "scoped".into())]),
+                b"scoped\n".as_slice(),
+            ),
+            (tool(&[]), b"unset\n".as_slice()),
+        ] {
+            assert_eq!(result.stdout.len(), prefix.len() + 2_097_152);
+            assert!(result.stdout.starts_with(prefix));
+            assert!(!result.truncated);
+        }
+        fs::remove_dir_all(root).expect("remove the test tool");
+    }
+
+    #[test]
+    fn the_two_brew_installation_lists_cache_reads_but_never_writes() {
+        const FIXTURE: &str = "PKGDECK_TEST_BREW_LIST_CACHE";
+        if let Some(root) = std::env::var_os(FIXTURE).map(PathBuf::from) {
+            assert_eq!(root.parent(), Some(std::env::temp_dir().as_path()));
+            assert_eq!(
+                std::env::var_os("XDG_CACHE_HOME"),
+                Some(root.join("cache").into_os_string())
+            );
+            let host = Host::new(
+                Runtime::Native,
+                BTreeMap::from([
+                    ("HOME".into(), root.clone().into_os_string()),
+                    ("PATH".into(), root.join("bin").into_os_string()),
+                ]),
+            );
+            let cancel = Cancellation::default();
+            let run = |args: &[&str], write| {
+                let args: Vec<_> = args.iter().map(OsString::from).collect();
+                host.brew_asking(&args, &cancel, write, false)
+                    .expect("read the fake brew reply")
+            };
+            let large = run(&["large"], false);
+            assert_eq!(large.stdout.len(), 2_097_152);
+            assert!(!large.truncated);
+            for (args, changed) in [
+                (&["info", "--json=v2", "--installed"][..], "formula"),
+                (&["info", "--json=v2", "--cask", "--installed"][..], "cask"),
+            ] {
+                let report = root.join("live-listing");
+                fs::write(&report, "first\n").expect("set the initial fake inventory");
+                assert_eq!(run(args, false).stdout, b"first\n");
+                fs::write(&report, "changed\n").expect("make the next actual reply different");
+                assert_eq!(
+                    run(args, false).stdout,
+                    b"first\n",
+                    "the unchanged view uses its cache"
+                );
+                assert_eq!(
+                    run(args, true).stdout,
+                    b"changed\n",
+                    "a write bypasses the read cache"
+                );
+                fs::create_dir(root.join("Cellar").join(changed))
+                    .expect("change a watched install");
+                assert_eq!(
+                    run(args, false).stdout,
+                    b"changed\n",
+                    "a changed install invalidates the cache"
+                );
+            }
+            return;
+        }
+        let root =
+            std::env::temp_dir().join(format!("pkgdeck-brew-list-cache-{}", std::process::id()));
+        fs::create_dir(&root).expect("make the private brew fixture");
+        fs::create_dir(root.join("bin")).expect("make the fixture bin");
+        fs::create_dir(root.join("Cellar")).expect("make a watched install folder");
+        crate::test_support::write_executable(root.join("bin/brew"), "#!/bin/sh\nif [ \"$1\" = large ]; then printf '%2097152s' x; else /bin/cat \"$HOME/live-listing\"; fi\n")
+            .expect("make a fake brew executable");
+        let output = Command::new(std::env::current_exe().expect("test binary"))
+            .env(FIXTURE, &root)
+            .env("XDG_CACHE_HOME", root.join("cache"))
+            .env_remove("PKGDECK_NO_CACHE")
+            .args(["--exact", "host::host_output_tests::the_two_brew_installation_lists_cache_reads_but_never_writes"])
+            .output()
+            .expect("run the brew checks with an isolated cache");
+        fs::remove_dir_all(root).expect("remove the fixture");
+        let summary = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && summary.contains("1 passed; 0 failed"),
+            "{summary}"
+        );
+    }
+
+    #[test]
+    fn the_macos_tool_can_read_only_this_process_from_ps() {
+        let host = Host::new(Runtime::Native, BTreeMap::new());
+        let pid = std::process::id();
+        let result = host
+            .macos_tool(
+                Path::new("/bin/ps"),
+                &[
+                    "-p".into(),
+                    pid.to_string().into(),
+                    "-o".into(),
+                    "pid=".into(),
+                ],
+                &Cancellation::default(),
+                false,
+            )
+            .expect("read the PID of the test process");
+        assert_eq!(result.code, Some(0));
+        assert_eq!(
+            String::from_utf8_lossy(&result.stdout).trim().parse(),
+            Ok(pid)
+        );
+    }
+
+    #[test]
+    fn the_macos_tool_accepts_exactly_four_mib_before_truncating_output() {
+        let host = Host::new(Runtime::Native, BTreeMap::new());
+        let cancel = Cancellation::default();
+        for (length, truncated) in [(4_194_304_i32, false), (4_194_305, true)] {
+            let result = host
+                .macos_tool_using(
+                    Path::new("/bin/ps"),
+                    &[],
+                    &cancel,
+                    false,
+                    |launch, limits, token, write| {
+                        assert_eq!(launch.program(), std::ffi::OsStr::new("/bin/ps"));
+                        assert!(!write);
+                        let mut fixture = Command::new("/bin/sh");
+                        fixture.args(["-c", "printf '%*s' \"$1\" x", "sh", &length.to_string()]);
+                        process::run(fixture, limits, token, write)
+                    },
+                )
+                .expect("read the fixture at the macOS command's real limit");
+            assert_eq!(result.code, Some(0));
+            assert_eq!(result.stdout.len(), 4_194_304);
+            assert_eq!(result.truncated, truncated);
+        }
+    }
+
+    #[test]
+    fn an_updater_keeps_output_through_exactly_one_mib() {
+        let root =
+            std::env::temp_dir().join(format!("pkgdeck-standalone-output-{}", std::process::id()));
+        fs::create_dir(&root).expect("make the updater fixture directory");
+        let updater = root.join("updater");
+        crate::test_support::write_executable(&updater, "#!/bin/sh\nprintf '%*s' \"$1\" x\n")
+            .expect("make a fake updater");
+        let host = Host::new(
+            Runtime::Native,
+            BTreeMap::from([("HOME".into(), root.clone().into_os_string())]),
+        );
+        let cancel = Cancellation::default();
+        for (length, truncated) in [(1_048_576, false), (1_048_577, true)] {
+            let result = host
+                .standalone_write_within(
+                    &updater,
+                    &[length.to_string().into()],
+                    &[],
+                    std::time::Duration::from_secs(5),
+                    &cancel,
+                )
+                .expect("read from the fake updater");
+            assert_eq!(result.code, Some(0));
+            assert_eq!(result.stdout.len(), 1_048_576);
+            assert_eq!(result.truncated, truncated);
+        }
+        fs::remove_dir_all(root).expect("remove the private updater fixture");
     }
 }
 
@@ -964,6 +1192,17 @@ impl Host {
         cancel: &Cancellation,
         write: bool,
     ) -> Result<Completion, ExecutionError> {
+        self.macos_tool_using(executable, args, cancel, write, process::run)
+    }
+
+    fn macos_tool_using(
+        &self,
+        executable: &Path,
+        args: &[OsString],
+        cancel: &Cancellation,
+        write: bool,
+        run: impl FnOnce(Launch, Limits, &Cancellation, bool) -> Result<Completion, ExecutionError>,
+    ) -> Result<Completion, ExecutionError> {
         refuse_root(write)?;
         if !matches!(executable.to_str(), Some("/bin/ps" | "/usr/bin/trash")) {
             return Err(ExecutionError::Invalid(format!(
@@ -971,7 +1210,7 @@ impl Host {
                 executable.display()
             )));
         }
-        process::run(
+        run(
             self.command(executable, args)?,
             Limits {
                 timeout: std::time::Duration::from_secs(60),
