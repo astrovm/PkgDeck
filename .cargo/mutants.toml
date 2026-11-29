@@ -10,36 +10,53 @@ exclude_re = [
     '^crates/pkgdeck/src/ui/shade\.rs:.*(?: in |replace )(?:normals|pixel|fill|split|fan|gradient|lit|ellipse|tidy)(?:$| ->| with )',
     # XP caption and title textures. The hit boxes come from luna::captions.
     '^crates/pkgdeck/src/ui/luna\.rs:.*(?: in |replace )(?:recolor|title_stops|paint_frame|sample|image|paint_caption|symbol|luma)(?:$| ->| with )',
-    # Window decorations paint into bounds that the frame already chose.
-    # Keep caption placement, resize hit testing and wallpaper loading in scope.
+    # Adwaita and Fluent draw into the frame and caption rectangles. The
+    # painter output cannot change those rectangles or their input handling.
     '^crates/pkgdeck/src/ui/(?:adwaita|fluent)\.rs:.*(?: in |replace )(?:paint_frame|paint_caption)(?:$| with )',
+    # Aero draws glyphs, title glow and texture samples. Caption hit testing
+    # and wallpaper loading do not use the shapes or sampled texture coordinates.
     '^crates/pkgdeck/src/ui/aero\.rs:.*(?: in |replace )(?:symbol|paint_caption|paint_title_glow|wallpaper_uv|face_of|mix)(?:$| ->| with )',
+    # Gel images, light and glyphs only affect the painted title bar. They do
+    # not define where the window or its caption controls handle input.
     '^crates/pkgdeck/src/ui/gel\.rs:.*(?: in |replace )(?:shade|symbol|image|smoothstep|paint_light)(?:$| ->| with )',
+    # Liquid glyphs and lighting are drawn after caption placement. Neither
+    # caption hit testing nor frame layout reads their output.
     '^crates/pkgdeck/src/ui/liquid\.rs:.*(?: in |replace )(?:symbol|paint_light|rim_hue|hue)(?:$| ->| with )',
+    # Frame symbols and title colors do not set caption or resize hit areas.
     '^crates/pkgdeck/src/ui/frame\.rs:.*(?: in |replace )(?:plain_glyph|retro_glyph|chevron_glyph|paint_title|paint_caption|title_colors)(?:$| ->| with )',
     # The themed scrollbar renderer consumes the geometry from Parts and
     # Piece. Keep the geometry and the input handling in scope.
     '^crates/pkgdeck/src/ui/scrollbar\.rs:.*(?: in |replace )(?:arrow|dither|paint_dither|grip|paint|retro|luna|glass|gel)(?:$| ->| with )',
-    # Skin fills, strokes and text colors do not place widgets or handle
-    # input. Keep heading fonts and group layout in scope.
-    '^crates/pkgdeck/src/ui/skin\.rs:.*(?: in |replace )(?:paint_steps|fade_all|shadow|panel_radius|paint_panel|edge|sidebar_color|paint_sidebar|retro_edge|paint_selection|glass_selection|etched|row_stripe|paint_row_hover|on_fill|paint_row_selection|paint_title_strip|paint_column_band|gloss|gel_band|gel_sheen|paint_column_cell|pill|luna_line|paint_group|breeze_face|breeze_line|breeze_highlight|adwaita_sidebar|paint_button|paint_field|paint_check|paint_knob)(?:$| ->| with )',
+    # The skin draws into areas already placed by the caller. The band result
+    # selects text styling, not the sort targets. Panel radii and shadows only
+    # affect the outline. Keep the functions that place headings and groups.
+    '^crates/pkgdeck/src/ui/skin\.rs:.*(?: in |replace )(?:fade_all|shadow|panel_radius|paint_panel|edge|sidebar_color|paint_sidebar|retro_edge|paint_selection|glass_selection|etched|row_stripe|paint_row_hover|on_fill|paint_row_selection|paint_title_strip|paint_column_band|gloss|gel_band|gel_sheen|paint_column_cell|pill|luna_line|paint_group|breeze_face|breeze_line|breeze_highlight|adwaita_sidebar)(?:$| ->| with )',
+    # Button, field and checkbox skins decorate existing rectangles. Border
+    # insets do not move the hit areas, text entry or clear target. The return
+    # values are ink colors, not the enabled or checked state.
+    '^crates/pkgdeck/src/ui/skin\.rs:.*(?: in |replace )(?:paint_button|paint_field|paint_check)(?:$| ->| with )',
     # These icons are drawn inside a supplied rectangle, which remains
     # unchanged. Their geometry and gradients affect only the pixels.
     '^crates/pkgdeck/src/ui/theme\.rs:.*(?: in |replace )(?:paint_logo|icon_hue|paint_colour_icon|icon_tones|shaded_polygon|paint_colour_source_icon|ink_on_hue|icon_lines_wide|icon_fill|icon_fills)(?:$| ->| with )',
-    '^crates/pkgdeck/src/ui/theme\.rs:.* in logo_rgba$',
-    # Color chips and style previews paint samples in already placed cells.
+    # All three fixed logo faces have the same winding. They can only contain
+    # a sample in the first half-plane test. The reversed test is redundant.
+    '^crates/pkgdeck/src/ui/theme\.rs:.*replace <= with > in logo_rgba$',
+    # Style previews are pictures in a fixed clickable card. The color wheel
+    # is an icon in a fixed swatch, not the picker that sets the accent.
     '^crates/pkgdeck/src/ui/settings_page\.rs:.*(?: in |replace )(?:preview|paint_wheel)(?:$| ->| with )',
-    # Loading placeholders and batch mark dimensions do not place rows or
-    # change the batch state reported by the controller.
-    '^crates/pkgdeck/src/ui/list\.rs:.* in skeleton_rows$',
-    '^crates/pkgdeck/src/ui/list\.rs:.*replace \* with (?:\+|/) in paint_batch_state$',
-    # These render into bounds that the caller already allocated. Their
-    # results do not set hit areas, switch values, or tooltip eligibility.
-    '^crates/pkgdeck/src/ui/widgets\.rs:.*(?: in |replace )(?:paint_badge|paint_icon_button|paint_switch|paint_tick|paint_spinner_arc)(?:$| with )',
-    # Keep the loading decision and the call that draws the whole button.
-    '^crates/pkgdeck/src/ui/widgets\.rs:.* in Button<[^>]+>::paint_face$',
+    # The icon button's hover wash does not set its hit area or eligibility.
+    # The spinner arc is decoration in the reserved slot. The caller controls
+    # the spinner's visibility and whether to schedule another frame.
+    '^crates/pkgdeck/src/ui/widgets\.rs:.*(?: in |replace )(?:paint_icon_button|paint_spinner_arc)(?:$| with )',
     # These fixture functions already return the proposed replacement.
     '^crates/pkgdeck-app/src/controller\.rs:.*replace (?:no_driver|synthetic_natives::no_catalog) -> .* with Default::default\(\)$',
     # The two hex digits set disjoint halves of the byte. OR and XOR agree.
     '^crates/pkgdeck-app/src/controller\.rs:.*replace \| with \^ in local_input_path$',
+    '^crates/pkgdeck/src/backdrop\.rs:.*replace \| with \^ in file_path$',
+    # Offset decoding shifts the accumulator clear of the new byte. OR and
+    # XOR both insert that byte, with no overlapping bits.
+    '^crates/pkgdeck-core/src/flatpak_bundle\.rs:.*replace \| with \^ in (?:offset_at|read_from)$',
+    # The owner execute bit is known to be clear here. OR and XOR set it and
+    # preserve all other permission bits.
+    '^crates/pkgdeck-core/src/backends/appimage\.rs:.*replace \| with \^ in AppImage::run_command$',
 ]

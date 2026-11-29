@@ -89,6 +89,211 @@ fn compact_buttons_have_square_hit_areas_and_keep_the_full_width_for_layout() {
 }
 
 #[test]
+fn button_labels_and_icons_leave_room_for_trailing_controls() {
+    for (small, icon) in [(false, false), (false, true), (true, true)] {
+        let harness = draw(Rect::NOTHING, move |ui, rect| {
+            let mut button = Button::new(Look::Primary, "Inspect").trailing(32.0);
+            if icon {
+                button = button.icon("cancel");
+            }
+            if small {
+                button = button.small();
+            }
+            *rect = button.show(ui).rect;
+        });
+        let rect = harness.state().1;
+        let content = Rect::from_min_max(rect.min, rect.max - vec2(32.0, 0.0));
+        let shapes = &harness.output().shapes;
+        let label = shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text() == "Inspect" => {
+                Some(Rect::from_min_size(text.pos, text.galley.size()))
+            }
+            _ => None,
+        });
+        let label = label.expect("the button paints its label");
+        assert!(content.contains_rect(label));
+        assert!((label.center().y - content.center().y).abs() < 0.51);
+        if icon {
+            let path = shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Path(path) if path.points.len() == 2 => {
+                    Some(Rect::from_two_pos(path.points[0], path.points[1]))
+                }
+                _ => None,
+            });
+            let path = path.expect("the cancel icon paints a diagonal");
+            assert!(content.contains_rect(path));
+            assert!((path.center().y - content.center().y).abs() < 0.51);
+            // The diagonal spans the middle 14 of the icon's 24 design units.
+            assert!((path.width() - if small { 9.33 } else { 10.5 }).abs() < 0.02);
+            assert!((label.left() - path.right() - if small { 11.33 } else { 11.75 }).abs() < 0.51);
+            assert!((content.center().x - (label.right() + path.left()) / 2.0).abs() < 2.5);
+        } else {
+            assert!((label.center().x - content.center().x).abs() < 0.51);
+        }
+    }
+}
+
+#[test]
+fn a_pressed_button_moves_its_face_without_moving_the_click_target() {
+    for enabled in [true, false] {
+        let mut harness = draw((Rect::NOTHING, false, false), move |ui, state| {
+            let response = Button::new(Look::Primary, "Apply")
+                .enabled(enabled)
+                .show(ui);
+            *state = (
+                response.interact_rect,
+                response.hovered(),
+                response.is_pointer_button_down_on(),
+            );
+        });
+        let hit = harness.state().1 .0;
+        let face = |harness: &Harness<'_, (bool, (Rect, bool, bool))>| {
+            harness
+                .output()
+                .shapes
+                .iter()
+                .rev()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect)
+                        if (rect.rect.center() - hit.center()).length() < 0.01 =>
+                    {
+                        Some((rect.rect, rect.fill))
+                    }
+                    _ => None,
+                })
+                .expect("the button paints a filled face")
+        };
+        let (rest, fill) = face(&harness);
+        assert_eq!(rest, hit);
+        harness.hover_at(hit.center());
+        harness.run_steps(3);
+        let (_, hover_fill) = face(&harness);
+        assert_eq!(
+            hover_fill != fill,
+            enabled,
+            "face {fill:?} -> {hover_fill:?}, response {:?}",
+            harness.state().1
+        );
+        harness.event(egui::Event::PointerButton {
+            pos: hit.center(),
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.run_steps(3);
+        let (pressed, _) = face(&harness);
+        assert_eq!(harness.state().1 .0, hit);
+        assert_eq!(harness.state().1 .2, enabled);
+        let inset = if enabled { 0.6 } else { 0.0 };
+        assert!((pressed.left() - hit.left() - inset).abs() < 0.01);
+        assert!((pressed.top() - hit.top() - inset).abs() < 0.01);
+    }
+}
+
+#[test]
+fn a_switch_draws_the_knob_at_the_end_that_matches_its_state() {
+    let mut harness = draw((Rect::NOTHING, false), |ui, (rect, on)| {
+        *rect = switch(ui, on, true, "Automatic updates").rect;
+    });
+    let original = harness.state().1 .0;
+    let knob = |harness: &Harness<'_, (bool, (Rect, bool))>| {
+        harness
+            .output()
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Circle(circle) if circle.fill == Color32::WHITE => {
+                    Some((circle.center, circle.radius))
+                }
+                _ => None,
+            })
+            .expect("the switch paints a white thumb")
+    };
+    let (off, radius) = knob(&harness);
+    assert_eq!(off, Pos2::new(original.left() + 12.0, original.center().y));
+    assert_eq!(radius, 9.0);
+    click(&mut harness, original.center());
+    harness.run_steps(3);
+    let (on, radius) = knob(&harness);
+    assert_eq!(harness.state().1, (original, true));
+    assert_eq!(on, Pos2::new(original.right() - 12.0, original.center().y));
+    assert!((radius - 9.6).abs() < 0.01);
+}
+
+#[test]
+fn a_classic_switch_puts_its_check_on_the_right_but_clicks_on_either_side() {
+    let mut harness = draw((Rect::NOTHING, false), |ui, (rect, on)| {
+        let retro = theme::Skin {
+            style: crate::settings::Style::Retro,
+            ..theme::Skin::default()
+        };
+        *rect = theme::with_skin(retro, || switch(ui, on, true, "Automatic updates")).rect;
+    });
+    let check = |harness: &Harness<'_, (bool, (Rect, bool))>| {
+        harness
+            .output()
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Path(path) if path.points.len() == 3 => {
+                    Some(Rect::from_points(&path.points))
+                }
+                _ => None,
+            })
+    };
+    let (hit, on) = harness.state().1;
+    assert!(!on);
+    assert!(check(&harness).is_none());
+    click(&mut harness, hit.left_center() + vec2(2.0, 0.0));
+    assert_eq!(harness.state().1, (hit, true));
+    let tick = check(&harness).expect("a checked switch shows a tick");
+    assert!(hit.contains_rect(tick));
+    assert!(tick.left() > hit.center().x);
+    assert!(tick.width() > 6.0 && tick.width() < 14.0);
+    assert!((tick.center().y - hit.center().y).abs() < 2.0);
+    click(&mut harness, hit.right_center() - vec2(2.0, 0.0));
+    assert_eq!(harness.state().1, (hit, false));
+    assert!(check(&harness).is_none());
+}
+
+#[test]
+fn a_badge_grows_to_fit_its_text_and_stays_centered() {
+    let center = Pos2::new(80.0, 45.0);
+    for (text, scale) in [("", 0.0), ("1", 0.5), ("1", 1.0), ("10240", 1.0)] {
+        let harness = draw((), move |ui, ()| {
+            paint_badge(ui, center, text, Color32::BLUE, Color32::WHITE, scale);
+        });
+        let shapes = &harness.output().shapes;
+        let badge = shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect) if rect.fill == Color32::BLUE => Some(rect.rect),
+            _ => None,
+        });
+        if scale == 0.0 {
+            assert!(badge.is_none());
+            continue;
+        }
+        let badge = badge.expect("the count has a visible badge");
+        let label = shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(label) if label.galley.text() == text => {
+                    Some(Rect::from_min_size(label.pos, label.galley.size()))
+                }
+                _ => None,
+            })
+            .expect("the badge shows the count");
+        assert_eq!(badge.center(), center);
+        assert_eq!(badge.height(), if scale == 0.5 { 10.0 } else { 20.0 });
+        assert!((label.center() - center).length() < 0.75);
+        assert!(badge.contains_rect(label));
+        if text.len() > 1 {
+            assert!(badge.width() > 30.0);
+            assert!(badge.width() - label.width() >= 10.0);
+        }
+    }
+}
+
+#[test]
 fn controls_only_activate_when_enabled() {
     for enabled in [false, true] {
         let mut harness = draw(
@@ -352,6 +557,85 @@ fn stepped_slider_snaps_and_accepts_arrows_only_while_enabled_and_focused() {
             harness.key_press(egui::Key::ArrowLeft);
             harness.step();
             assert_eq!(harness.state().1, 4, "Tab must move focus off the slider");
+        }
+    }
+}
+
+#[test]
+fn each_slider_style_marks_the_step_chosen_with_the_pointer() {
+    use crate::settings::{Family, Style};
+
+    for style in Style::ALL {
+        let mut harness = draw(2, move |ui, index| {
+            theme::with_skin(
+                theme::Skin {
+                    style,
+                    ..theme::Skin::default()
+                },
+                || {
+                    steps(
+                        ui,
+                        Id::unique("styled-steps"),
+                        5,
+                        index,
+                        true,
+                        200.0,
+                        "Scale",
+                    );
+                },
+            );
+        });
+        let hit = harness.get_by_label("Scale").rect();
+        for (pointer_x, thumb_x, index) in [
+            (hit.left() + 2.0, hit.left() + 10.0, 0),
+            (hit.right() - 2.0, hit.right() - 10.0, 4),
+            (hit.center().x, hit.center().x, 2),
+        ] {
+            click(&mut harness, Pos2::new(pointer_x, hit.center().y));
+            harness.run_steps(3);
+            assert_eq!(harness.state().1, index, "{style:?}");
+            let thumb = harness
+                .output()
+                .shapes
+                .iter()
+                .find_map(|shape| match (style.family(), &shape.shape) {
+                    (
+                        Family::Modern
+                        | Family::Fluent
+                        | Family::Liquid
+                        | Family::Breeze
+                        | Family::Adwaita,
+                        egui::Shape::Circle(circle),
+                    ) if (8.9..=10.6).contains(&circle.radius) => Some(circle.center),
+                    (Family::Retro, egui::Shape::Path(path))
+                        if path.closed && path.points.len() == 5 =>
+                    {
+                        let tip = path.points[3];
+                        let bounds = Rect::from_points(&path.points);
+                        assert!((tip.x - bounds.center().x).abs() < 0.51, "{style:?}");
+                        assert_eq!(tip.y, bounds.bottom());
+                        Some(bounds.center() + vec2(0.0, 1.0))
+                    }
+                    (Family::Luna | Family::Glass, egui::Shape::Rect(rect))
+                        if rect.rect.size() == vec2(11.0, 20.0) =>
+                    {
+                        Some(rect.rect.center() + vec2(0.0, 1.0))
+                    }
+                    (Family::Gel, egui::Shape::Rect(rect))
+                        if rect.stroke.width > 0.0
+                            && (18.0..=19.0).contains(&rect.rect.height()) =>
+                    {
+                        Some(rect.rect.center())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{style:?} must draw the selected step"));
+            assert!((thumb.x - thumb_x).abs() < 0.51, "{style:?}: {thumb:?}");
+            // Adwaita draws a shadow within one point of the knob.
+            assert!(
+                (thumb.y - hit.center().y).abs() < 0.75,
+                "{style:?}: {thumb:?}"
+            );
         }
     }
 }

@@ -1687,6 +1687,12 @@ mod tests {
             .sum::<u64>()
             / drawn.len() as u64;
         assert!(off <= 2, "{off}");
+        // The tray uses these 64-pixel bounds. Check the edges and the
+        // partly covered pixels on each side of the centered top vertex.
+        let alpha_at = |x: usize, y: usize| drawn[(y * 64 + x) * 4 + 3];
+        assert_eq!((alpha_at(7, 32), alpha_at(8, 32)), (0, 255));
+        assert_eq!((alpha_at(55, 32), alpha_at(56, 32)), (255, 0));
+        assert_eq!((alpha_at(31, 4), alpha_at(32, 4)), (191, 191));
         // Corners stay clear; each face takes a shade of the accent.
         let green = logo_tint(Accent::Green, None);
         let pixels = logo_rgba(green, 128);

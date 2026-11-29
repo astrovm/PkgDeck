@@ -1844,6 +1844,80 @@ mod column_tests {
     }
 
     #[test]
+    fn list_columns_reserve_the_checkbox_icon_and_action_areas() {
+        let compact_updates = |width| {
+            columns(
+                row(width),
+                Width::Compact,
+                Page::Updates,
+                38.0,
+                Shares::default(),
+            )
+        };
+        let narrow = compact_updates(419.0);
+        let edge = compact_updates(420.0);
+        assert!(
+            narrow.icon.is_none(),
+            "leave room for the name below the width limit"
+        );
+        let tick = edge.tick.expect("updatable rows have a checkbox");
+        let icon = edge.icon.expect("an icon fits at the width limit");
+        assert_eq!(tick.x_range().span(), 26.0);
+        assert_eq!(tick.left(), 14.0);
+        assert_eq!(icon.left(), 46.0);
+        assert_eq!(icon.width(), 40.0);
+        assert_eq!(edge.name.left(), 98.0);
+        assert_eq!(edge.actions.left(), 372.0);
+        assert_eq!(edge.actions.right(), 410.0);
+        assert!(edge.name.right() < edge.actions.left());
+        assert!(edge.version.is_none() && edge.summary.is_none());
+
+        let cleanup = columns(
+            row(580.0),
+            Width::Medium,
+            Page::Clean,
+            76.0,
+            Shares::default(),
+        );
+        let size = cleanup.version.expect("medium rows keep the size column");
+        assert_eq!(cleanup.name.left(), 94.0);
+        assert_eq!(size.left(), 380.0);
+        assert_eq!(size.width(), 104.0);
+        assert!(cleanup.summary.is_none());
+        assert!(cleanup.name.right() < size.left() && size.right() < cleanup.actions.left());
+
+        let wide = columns(
+            row(1000.0),
+            Width::Wide,
+            Page::Installed,
+            38.0,
+            Shares::default(),
+        );
+        assert!(wide.tick.is_none());
+        assert_eq!(wide.name.left(), 62.0);
+        let version = wide.version.expect("wide rows keep the version");
+        assert!((version.left() - 377.12).abs() < 0.1);
+        let summary = wide.summary.expect("wide rows show a summary");
+        assert!((summary.left() - 557.52).abs() < 0.1);
+        assert_eq!(summary.right(), 904.0);
+
+        let resized = columns(
+            row(650.0),
+            Width::Wide,
+            Page::Installed,
+            38.0,
+            Shares {
+                name: 0.9,
+                version: 0.9,
+            },
+        );
+        assert!(
+            resized.summary.is_none(),
+            "a summary with just 40 points would not read well"
+        );
+    }
+
+    #[test]
     fn the_summary_fits_beside_the_list_of_a_4_by_3_window() {
         // The list in a 1040×780 window is about 700 wide.
         let cols = columns(
@@ -1996,6 +2070,76 @@ mod grid_tests {
         assert_ne!(passed, done);
         assert_ne!(passed, queued);
         assert_ne!(done, queued);
+    }
+
+    #[test]
+    fn the_batch_indicator_stays_inside_the_space_reserved_for_the_package_icon() {
+        let icon = Rect::from_min_size(pos2(20.0, 20.0), vec2(32.0, 32.0));
+        let shapes = super::theme::with_skin(super::theme::Skin::default(), || {
+            super::theme::painted(|ui| {
+                super::paint_batch_state(
+                    ui,
+                    icon,
+                    crate::model::RowState::Running,
+                    &super::Palette::current(ui.ctx()),
+                );
+            })
+        });
+        let backing = shapes
+            .iter()
+            .find_map(|shape| match shape {
+                egui::Shape::Rect(rect) if rect.rect == icon => Some(rect),
+                _ => None,
+            })
+            .expect("spinner has a backing that covers the icon");
+        assert_eq!(backing.corner_radius, egui::CornerRadius::same(8));
+        let spinner = shapes
+            .iter()
+            .find_map(|shape| match shape {
+                egui::Shape::Path(path) if path.points.len() > 16 => {
+                    Some(Rect::from_points(&path.points))
+                }
+                _ => None,
+            })
+            .expect("a running batch shows a spinner");
+        assert!(icon.shrink(7.0).contains_rect(spinner));
+        assert!((12.0..=15.0).contains(&spinner.width()));
+    }
+
+    #[test]
+    fn loading_placeholders_fit_to_the_edge_of_the_list_without_spilling() {
+        for (height, row_count) in [(67.0, 0), (68.0, 1), (187.0, 2), (188.0, 3)] {
+            let body = Rect::from_min_size(pos2(13.0, 23.0), vec2(200.0, height));
+            let shapes = super::theme::with_skin(super::theme::Skin::default(), || {
+                super::theme::painted(|ui| {
+                    super::set_reduce_motion(ui.ctx(), true);
+                    let palette = super::Palette::current(ui.ctx());
+                    super::skeleton_rows(ui, body, &palette);
+                })
+            });
+            let rects: Vec<_> = shapes
+                .into_iter()
+                .filter_map(|shape| match shape {
+                    egui::Shape::Rect(rect) if rect.fill != egui::Color32::TRANSPARENT => {
+                        Some(rect.rect)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(rects.len(), row_count * 3, "{height}: {rects:?}");
+            for (index, row) in rects.as_chunks::<3>().0.iter().enumerate() {
+                let top = [43.0, 103.0, 163.0][index];
+                let label_width = [88.0, 78.0, 100.0][index];
+                assert_eq!(row[0].min, pos2(33.0, top));
+                assert_eq!(row[0].size(), vec2(36.0, 36.0));
+                assert_eq!(row[1].min, pos2(83.0, top + 7.0));
+                assert_eq!(row[1].size(), vec2(label_width, 10.0));
+                assert_eq!(row[2].min, pos2(83.0, top + 23.0));
+                assert!((row[2].width() - 46.0).abs() < 0.01);
+                assert_eq!(row[2].height(), 8.0);
+                assert!(row.iter().all(|&area| body.contains_rect(area)));
+            }
+        }
     }
     #[test]
     fn card_body_stays_on_the_ui_grid_when_the_card_is_off_grid() {
