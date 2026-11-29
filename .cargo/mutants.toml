@@ -3,3 +3,29 @@
 # drives the acceptance runs: only E2E reaches it, and mutation testing runs
 # fast tests only.
 exclude_globs = ["crates/*/examples/**", "crates/*/build.rs", "crates/pkgdeck-tools/**"]
+
+exclude_re = [
+    # These build meshes and colors for drawing only. Hit tests and widget
+    # layout use the original rectangles, not the rendered outlines.
+    '^crates/pkgdeck/src/ui/shade\.rs:.*(?: in |replace )(?:normals|pixel|fill|split|fan|gradient|lit|ellipse|tidy)(?:$| ->| with )',
+    # XP caption and title textures. The hit boxes come from luna::captions.
+    '^crates/pkgdeck/src/ui/luna\.rs:.*(?: in |replace )(?:recolor|title_stops|paint_frame|sample|image|paint_caption|symbol|luma)(?:$| ->| with )',
+    # The themed scrollbar renderer consumes the geometry from Parts and
+    # Piece. Keep the geometry and the input handling in scope.
+    '^crates/pkgdeck/src/ui/scrollbar\.rs:.*(?: in |replace )(?:arrow|dither|paint_dither|grip|paint|retro|luna|glass|gel)(?:$| ->| with )',
+    # Skin fills, strokes and text colors do not place widgets or handle
+    # input. Keep heading fonts and group layout in scope.
+    '^crates/pkgdeck/src/ui/skin\.rs:.*(?: in |replace )(?:paint_steps|fade_all|shadow|panel_radius|paint_panel|edge|sidebar_color|paint_sidebar|retro_edge|paint_selection|glass_selection|etched|row_stripe|paint_row_hover|on_fill|paint_row_selection|paint_title_strip|paint_column_band|gloss|gel_band|gel_sheen|paint_column_cell|pill|luna_line|paint_group|breeze_face|breeze_line|breeze_highlight|adwaita_sidebar|paint_button|paint_field|paint_check|paint_knob)(?:$| ->| with )',
+    # These icons are drawn inside a supplied rectangle, which remains
+    # unchanged. Their geometry and gradients affect only the pixels.
+    '^crates/pkgdeck/src/ui/theme\.rs:.*(?: in |replace )(?:paint_logo|logo_rgba|icon_hue|paint_colour_icon|icon_tones|shaded_polygon|paint_colour_source_icon|ink_on_hue|icon_lines_wide|icon_fill|icon_fills)(?:$| ->| with )',
+    # Color chips and style previews paint samples in already placed cells.
+    '^crates/pkgdeck/src/ui/settings_page\.rs:.*(?: in |replace )(?:preview|paint_wheel)(?:$| ->| with )',
+    # These render into bounds that the caller already allocated. Their
+    # results do not set hit areas, switch values, or tooltip eligibility.
+    '^crates/pkgdeck/src/ui/widgets\.rs:.*(?: in |replace )(?:Button<[^>]+>::paint_face|paint_badge|paint_icon_button|paint_switch|paint_tick|paint_spinner_arc)(?:$| with )',
+    # These fixture functions already return the proposed replacement.
+    '^crates/pkgdeck-app/src/controller\.rs:.*replace (?:no_driver|synthetic_natives::no_catalog) -> .* with Default::default\(\)$',
+    # The two hex digits set disjoint halves of the byte. OR and XOR agree.
+    '^crates/pkgdeck-app/src/controller\.rs:.*replace \| with \^ in local_input_path$',
+]

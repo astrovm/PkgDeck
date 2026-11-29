@@ -3521,9 +3521,24 @@ fn jobs_route_to_their_own_sources_and_errors_have_a_kind() {
         backend: "flatpak".into(),
         key: "unused".into(),
     });
+    let install = Operation::Install(id.clone());
+    let mut old_cache = cleanup_item("cache");
+    old_cache.id.backend = "cargo".into();
     for (job, sources) in [
         (Job::RetryFailedUpdates(vec!["snap".into()]), vec!["snap"]),
         (Job::BackgroundUpdates(vec!["dnf".into()]), vec!["dnf"]),
+        (Job::PlanOperation(install.clone()), vec!["apt"]),
+        (Job::Write(install.clone(), None), vec!["apt"]),
+        (Job::PlanAdoptAll(vec![]), vec!["appimage"]),
+        (Job::UpgradeAll(vec![upgrade("npm")], None), vec!["npm"]),
+        (
+            Job::AutoUpgrade(vec![upgrade("cargo")], false),
+            vec!["cargo"],
+        ),
+        (Job::CleanAll(vec![clean.clone()]), vec!["flatpak"]),
+        (Job::PlanCleanup(old_cache.id.clone()), vec!["cargo"]),
+        (Job::RetryCleans(vec![old_cache]), vec!["cargo"]),
+        (Job::Load("Sources".into(), String::new()), vec![]),
         (Job::PlanCleanAll(vec![clean.clone()]), vec!["flatpak"]),
         (
             Job::ManifestPreview(PathBuf::from("inventory.json")),
@@ -3542,7 +3557,6 @@ fn jobs_route_to_their_own_sources_and_errors_have_a_kind() {
         assert_eq!(engine_source(&job, &filter), sources);
     }
 
-    let install = Operation::Install(id.clone());
     assert!(same_target(&install, &Operation::Remove(id.clone())));
     assert!(same_target(&clean, &clean.clone()));
     assert!(!same_target(
@@ -3673,13 +3687,16 @@ fn removal_confirmation_lists_the_selected_and_other_native_changes() {
 #[test]
 fn activity_reads_report_an_unreadable_lock() {
     let temp = pkgdeck_tools::Temp::new();
-    let file = temp.0.join("not-a-directory");
-    std::fs::write(&file, "").unwrap();
-    let error = read_activity(&file.join("activity.json")).unwrap_err();
-    assert_ne!(error.kind(), std::io::ErrorKind::NotFound);
-    assert!(read_activity(&temp.0.join("activity.json"))
-        .unwrap()
+    let activity = temp.0.join("activity.json");
+    assert!(read_activity(&activity)
+        .expect("missing history")
         .is_empty());
+    // The history is still missing, but reading its lock now fails with
+    // a symlink loop rather than NotFound. Do not hide that failure.
+    std::os::unix::fs::symlink("activity.lock", activity.with_extension("lock"))
+        .expect("create a loop in the lock path");
+    let error = read_activity(&activity).expect_err("the lock cannot be opened");
+    assert_ne!(error.kind(), std::io::ErrorKind::NotFound);
 }
 
 #[test]
@@ -3722,13 +3739,44 @@ fn superseded_search_drops_late_successful_payloads() {
 
 #[test]
 fn sections_preload_from_startup_in_order() {
-    let mut controller = Controller::default();
-    assert_eq!(controller.active_view, "Search");
-    let order: Vec<_> = std::iter::from_fn(|| controller.next_prefetch()).collect();
-    assert_eq!(order, ["Installed", "Updates", "Clean", "Sources"]);
-    assert!(controller.prefetch.is_empty());
-    controller.invalidate_prefetch();
-    assert_eq!(controller.prefetch.len(), 4);
+    let mut controller = ffi::create_synthetic_controller(|_, _, _, _| Ok(Engine::default()));
+    let mut controller = controller.pin_mut();
+    assert_eq!(controller.rust().active_view, "Search");
+    for view in ["Installed", "Updates", "Clean", "Sources"] {
+        controller.as_mut().poll_prefetch();
+        let worker = controller
+            .rust()
+            .prefetch_worker
+            .as_ref()
+            .expect("start next preload");
+        assert_eq!(worker.view, view);
+        let key = cache_key(view, "", &[], false);
+        assert!(controller.rust().awaits_prefetch(&key));
+        assert!(!controller.rust().awaits_prefetch("a different view"));
+        if let Some(worker) = &mut controller.as_mut().rust_mut().prefetch_worker {
+            worker.stale = true;
+        }
+        assert!(!controller.rust().awaits_prefetch(&key));
+        // Drop this worker before starting the next one so the assertions
+        // do not depend on when the fake engine finishes.
+        let worker = controller
+            .as_mut()
+            .rust_mut()
+            .prefetch_worker
+            .take()
+            .expect("running preload");
+        worker.handle.join().expect("preload exits");
+    }
+    controller.as_mut().poll_prefetch();
+    assert!(controller.rust().prefetch_worker.is_none());
+    controller.as_mut().rust_mut().invalidate_prefetch();
+    controller.as_mut().poll_prefetch();
+    let worker = controller
+        .rust()
+        .prefetch_worker
+        .as_ref()
+        .expect("restart preloads");
+    assert_eq!(worker.view, "Installed");
 }
 fn synthetic_package(name: &str, display_name: &str) -> Package {
     Package {
@@ -8774,6 +8822,11 @@ fn rows_made_on_the_worker_match_rows_made_here() {
     prepared.json = "[\"from the worker\"]".into();
     cache.insert(*prepared);
     assert_eq!(cache.json(&packages), "[\"from the worker\"]");
+    let mut replacement = PreparedRows::new(&packages);
+    replacement.json = "[\"newer work\"]".into();
+    cache.insert(*replacement);
+    assert_eq!(cache.json(&packages), "[\"newer work\"]");
+    assert_eq!(cache.0.len(), 1, "the old copy must not use a cache slot");
     let mut changed = packages.clone();
     changed[1].installed_version = Some("2".into());
     assert_ne!(cache.json(&changed), "[\"from the worker\"]");
@@ -8803,6 +8856,28 @@ fn rows_made_on_the_worker_match_rows_made_here() {
         r#"[1,{"kind":"failure"}]"#
     );
     assert_eq!(append_rows("[1]".into(), &[]), "[1]");
+}
+
+#[test]
+fn prepared_rows_keep_both_entries_at_the_budget_boundary() {
+    let fixture = synthetic_package("fixture", "Fixture");
+    let small = PreparedRows::new(&[fixture]);
+    let bytes_left = 64 * 1024 * 1024 - small.json.len() - std::mem::size_of::<Package>();
+    let mut cache = RowsCache::default();
+    cache.insert(*small);
+    cache.insert(PreparedRows {
+        packages: vec![],
+        json: format!("[]{}", " ".repeat(bytes_left - 2)),
+    });
+    assert_eq!(cache.0.len(), 2, "both entries fit exactly");
+    assert_eq!(cache.json(&[]).len(), bytes_left);
+
+    cache.insert(PreparedRows {
+        packages: vec![],
+        json: format!("[]{}", " ".repeat(bytes_left - 1)),
+    });
+    assert_eq!(cache.0.len(), 1, "one extra byte evicts the older entry");
+    assert_eq!(cache.json(&[]).len(), bytes_left + 1);
 }
 #[test]
 fn a_batch_of_partials_shows_only_the_newest() {
@@ -8901,6 +8976,12 @@ fn huge_searches_keep_only_the_best_matches() {
     assert_eq!(keep_best_matches(&mut small, "v"), 2);
     let names: Vec<_> = small.packages.iter().map(|p| p.id.name.as_str()).collect();
     assert_eq!(names, ["vlc", "v"]);
+
+    small
+        .packages
+        .extend((2..SEARCH_ROW_LIMIT).map(|index| package(format!("lib-{index:04}-v"))));
+    assert_eq!(keep_best_matches(&mut small, "v"), SEARCH_ROW_LIMIT);
+    assert_eq!(small.packages[0].id.name, "vlc");
 
     // The page says how many matched in all.
     let mut controller = synthetic_controller();
@@ -9739,6 +9820,12 @@ fn retry_runs_only_the_steps_that_failed() {
     assert!(retry_job(&job, &Err(EngineError::Cancelled)).is_none());
     // A step that finished has nothing to retry.
     assert!(retry_job(&job, &Ok(Payload::Written(OperationOutcome::default()))).is_none());
+    let single = Job::Write(Operation::Upgrade(fixture_row().id), None);
+    assert!(retry_job(&single, &Ok(ended(&[Outcome::Finished]))).is_none());
+    assert!(matches!(
+        retry_job(&single, &Ok(ended(&[Outcome::Failed]))),
+        Some(Job::Write(..))
+    ));
     assert_eq!(names(&None), 0);
     // Cleanups retry the same way.
     let cache = |backend: &str| {

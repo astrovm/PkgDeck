@@ -2190,10 +2190,6 @@ impl Default for Controller {
     }
 }
 impl Controller {
-    /// Sections preload on their own worker from startup, Search included.
-    fn next_prefetch(&mut self) -> Option<String> {
-        self.prefetch.pop()
-    }
     /// Forget cached details, and drop a details lookup still running so
     /// its older reply can't refill the cache after a reload or a write.
     fn invalidate_details(&mut self) {
@@ -8031,7 +8027,7 @@ impl ffi::PackageController {
         if writing {
             return;
         }
-        while let Some(view) = self.as_mut().rust_mut().next_prefetch() {
+        while let Some(view) = self.as_mut().rust_mut().prefetch.pop() {
             let key = cache_key(&view, "", &self.rust().source_filter, self.rust().sudo);
             let fresh = self.rust().view_cache.get(&key).is_some_and(|v| !v.stale())
                 || self
