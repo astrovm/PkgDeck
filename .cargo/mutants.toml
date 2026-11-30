@@ -155,6 +155,19 @@ exclude_re = [
     '^crates/pkgdeck/src/ui/page\.rs:802:30: replace && with \|\| in body$',
     '^crates/pkgdeck/src/ui/page\.rs:802:33: delete ! in body$',
     '^crates/pkgdeck/src/ui/page\.rs:842:45: replace \+ with (?:-|\*) in body$',
+    # Scroll bar: the arrows' hover and press look. A press exactly on the
+    # thumb's edge goes to the thumb, which sits over the track, so the track
+    # never pages from there. A bar that goes away clears its held timers
+    # early, but egui drops a press on a widget that went away and `push`
+    # clears a timer on the first frame its button is up, so no frame acts
+    # on a stale one.
+    '^crates/pkgdeck/src/ui/scrollbar\.rs:402:9: replace Piece::of -> Self with Default::default\(\)$',
+    '^crates/pkgdeck/src/ui/scrollbar\.rs:501:23: replace < with <= in drive$',
+    '^crates/pkgdeck/src/ui/scrollbar\.rs:503:30: replace > with >= in drive$',
+    '^crates/pkgdeck/src/ui/scrollbar\.rs:433:5: replace release with \(\)$',
+    # egui keeps a scrolled area at least 64 points long, and bars are 15 to
+    # 17 points wide, so a bar's thumb always has room to travel.
+    '^crates/pkgdeck/src/ui/scrollbar\.rs:530:80: replace > with >= in drive$',
     # These fixture functions already return the proposed replacement.
     '^crates/pkgdeck-app/src/controller\.rs:.*replace (?:no_driver|synthetic_natives::no_catalog) -> .* with Default::default\(\)$',
     # Fixture transport defaults already return these literal values. Keep
