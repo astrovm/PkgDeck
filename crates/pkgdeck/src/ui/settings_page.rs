@@ -2500,4 +2500,22 @@ mod tests {
             assert!(harness.query_by_label(hint).is_some(), "{hint}");
         }
     }
+
+    #[test]
+    fn the_custom_accent_is_chosen_only_when_it_is_the_accent() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        for (accent, chosen) in [(Accent::Custom, true), (Accent::ALL[0], false)] {
+            let mut app = app();
+            app.settings.accent = accent;
+            app.settings.custom_accent = "#ff8800".into();
+            let harness = draw(app, colours);
+            let node = harness.get_by_label("Custom accent");
+            let toggled = if chosen {
+                egui::accesskit::Toggled::True
+            } else {
+                egui::accesskit::Toggled::False
+            };
+            assert_eq!(node.accesskit_node().toggled(), Some(toggled), "{accent:?}");
+        }
+    }
 }
