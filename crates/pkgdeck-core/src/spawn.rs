@@ -526,4 +526,51 @@ mod tests {
             std::fs::remove_dir_all(dir).unwrap();
         }
     }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_host_command_inherits_each_stream_in_its_own_place() {
+        use std::os::fd::BorrowedFd;
+        // The test runs again in a child whose three streams are three
+        // different files, so a stream in the wrong place shows.
+        const CHILD: &str = "PKGDECK_HOST_STDIO_CHILD";
+        let identity = |fd: BorrowedFd<'_>| {
+            let stat = rustix::fs::fstat(fd).expect("read the stream's file");
+            (stat.st_dev, stat.st_ino)
+        };
+        if std::env::var_os(CHILD).is_some() {
+            let (_, remote) = host_stdio([Io::Inherit, Io::Inherit, Io::Inherit])
+                .expect("hand the host this process's streams");
+            let ours = [
+                io::stdin().as_fd(),
+                io::stdout().as_fd(),
+                io::stderr().as_fd(),
+            ]
+            .map(identity);
+            assert!(ours[0] != ours[1] && ours[1] != ours[2] && ours[0] != ours[2]);
+            assert_eq!(remote.each_ref().map(|fd| identity(fd.as_fd())), ours);
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("pkgdeck-host-stdio-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).expect("make the streams' folder");
+        let file = |name: &str| std::fs::File::create(dir.join(name)).expect("make a stream file");
+        let status = Command::new(std::env::current_exe().expect("test binary"))
+            .env(CHILD, "1")
+            .args([
+                "--exact",
+                "spawn::tests::a_host_command_inherits_each_stream_in_its_own_place",
+            ])
+            .stdin(file("in"))
+            .stdout(file("out"))
+            .stderr(file("err"))
+            .status()
+            .expect("run the check in a child");
+        let summary = std::fs::read_to_string(dir.join("out")).expect("read the child's summary");
+        std::fs::remove_dir_all(&dir).expect("remove the streams' folder");
+        assert!(
+            status.success() && summary.contains("1 passed; 0 failed"),
+            "{summary}"
+        );
+    }
 }
