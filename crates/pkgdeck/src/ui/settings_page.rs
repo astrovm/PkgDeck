@@ -2490,6 +2490,71 @@ mod tests {
     }
 
     #[test]
+    fn accent_dots_fill_lines_of_the_given_count_and_take_their_room() {
+        use egui_kittest::kittest::Queryable;
+        type State = (bool, egui::Pos2, Vec2);
+        let near = |a: egui::Pos2, b: egui::Pos2| (a - b).length() < 0.01;
+        // Ten accents and the custom one: three lines of four, or two of ten.
+        for (columns, custom, lines) in [(4, vec2(68.0, 68.0), 3.0), (10, vec2(0.0, 34.0), 2.0)] {
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(vec2(600.0, 400.0))
+                .build_ui_state(
+                    move |ui, (ready, origin, gap): &mut State| {
+                        if !*ready {
+                            crate::setup(ui.ctx(), Path::new("/"), None);
+                            *ready = true;
+                            return;
+                        }
+                        *origin = ui.cursor().min;
+                        *gap = ui.spacing().item_spacing;
+                        let mut settings = crate::settings::Settings::default();
+                        ui.horizontal_top(|ui| {
+                            swatches(ui, &mut settings, columns);
+                            ui.label("beside");
+                        });
+                        ui.label("below");
+                    },
+                    (false, egui::Pos2::ZERO, Vec2::ZERO),
+                );
+            harness.run_steps(2);
+            let (_, origin, gap) = *harness.state();
+            // A dot is 26 points, 8 apart, in a line 34 high.
+            let dot = |label: &str| harness.get_by_label(label).rect();
+            for (label, at) in [
+                (Accent::ALL[0].name(), vec2(0.0, 0.0)),
+                (Accent::ALL[1].name(), vec2(34.0, 0.0)),
+                (
+                    Accent::ALL[4].name(),
+                    if columns == 4 {
+                        vec2(0.0, 34.0)
+                    } else {
+                        vec2(136.0, 0.0)
+                    },
+                ),
+                ("Custom accent", custom),
+            ] {
+                let rect = dot(label);
+                assert!(
+                    near(rect.min, origin + at + vec2(0.0, 4.0)),
+                    "{columns} {label} {rect:?}"
+                );
+                assert_eq!(rect.size(), Vec2::splat(26.0), "{label}");
+            }
+            let width = columns as f32 * 34.0 - 8.0;
+            let beside = harness.get_by_label("beside").rect();
+            let below = harness.get_by_label("below").rect();
+            assert!(
+                (beside.left() - (origin.x + width + gap.x)).abs() < 0.01,
+                "{columns} {beside:?}"
+            );
+            assert!(
+                (below.top() - (origin.y + lines * 34.0 + gap.y)).abs() < 0.01,
+                "{columns} {below:?}"
+            );
+        }
+    }
+
+    #[test]
     fn roundness_names_square_and_the_default() {
         use egui_kittest::kittest::Queryable;
         for (roundness, hint) in [(0.0, "Square"), (1.0, "Default"), (0.5, "50%")] {
