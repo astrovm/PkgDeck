@@ -194,6 +194,21 @@ fn world() -> Vec<Package> {
     WORLD.lock().unwrap().clone()
 }
 
+#[cfg(debug_assertions)]
+#[test]
+fn the_debug_batch_helper_takes_priority_over_the_gui_version_flag() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_pkgdeck"))
+        .args(["--batch-runner", "--version"])
+        .output()
+        .expect("launch the debug binary with an invalid helper argument");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        output.stdout.is_empty(),
+        "the GUI version path must not run"
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("unknown runner arguments"));
+}
+
 #[test]
 fn installed_lists_selects_and_removes_with_review() {
     let (_turn, mut app) = start(vec![
@@ -284,15 +299,16 @@ fn search_debounces_ranks_and_installs() {
     // Quick install of one app runs without a dialog when nothing else changes.
     app.choose(0, false);
     app.run_row_action(0);
-    until(&mut app, "installed or reviewed", |app| {
-        world()[0].installed_version.is_some() || app.confirmation.is_some()
-    });
-    if app.confirmation.is_some() {
-        app.confirm(true);
-    }
-    until(&mut app, "installed", |_| {
-        world()[0].installed_version.is_some()
-    });
+    until(
+        &mut app,
+        "the quick installation completes or asks for review",
+        |app| world()[0].installed_version.is_some() || app.confirmation.is_some(),
+    );
+    assert!(
+        app.confirmation.is_none(),
+        "a single safe install is not left for review"
+    );
+    assert_eq!(world()[0].installed_version.as_deref(), Some("132"));
     idle(&mut app);
     // Clearing the search empties the page without a query.
     app.query.clear();

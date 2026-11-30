@@ -137,7 +137,10 @@ impl Row {
     }
     /// When this update stops waiting, if it's still too new.
     pub fn waiting_until(&self) -> Option<u64> {
-        let now = pkgdeck_core::release_wait::now();
+        self.waiting_until_at(pkgdeck_core::release_wait::now())
+    }
+
+    fn waiting_until_at(&self, now: u64) -> Option<u64> {
         self.waiting_until
             .filter(|until| self.has_update() && *until > now)
     }
@@ -202,7 +205,9 @@ impl Row {
 pub fn identity_of_row_value(value: &Value) -> String {
     let field = |key: &str| value.get(key).cloned().unwrap_or(Value::Null);
     let text = |key: &str| match field(key) {
-        Value::String(text) if !text.is_empty() => Value::String(text),
+        // identity_of normalizes the two optional strings, including
+        // literal empty strings from older clients.
+        Value::String(text) => Value::String(text),
         _ => Value::Null,
     };
     identity_of(&json!([
@@ -1521,16 +1526,14 @@ fn sort_key(row: &Row, column: Column) -> String {
 /// Which app and branch a Flatpak row is, whatever its scope. An offer's
 /// reference leaves out the `app/` an installed copy's has, and may say it
 /// adds a repository.
-fn flatpak_app(row: &Row) -> Option<(&str, &str, &str)> {
-    (row.source == "flatpak" && row.is_package()).then(|| {
-        let reference = row.reference.as_deref().unwrap_or_default();
-        let reference = reference
-            .strip_prefix(FLATPAK_NEW_REMOTE)
-            .or_else(|| reference.strip_prefix("app/"))
-            .or_else(|| reference.strip_prefix("runtime/"))
-            .unwrap_or(reference);
-        (row.name.as_str(), row.architecture.as_str(), reference)
-    })
+fn flatpak_app(row: &Row) -> (&str, &str, &str) {
+    let reference = row.reference.as_deref().unwrap_or_default();
+    let reference = reference
+        .strip_prefix(FLATPAK_NEW_REMOTE)
+        .or_else(|| reference.strip_prefix("app/"))
+        .or_else(|| reference.strip_prefix("runtime/"))
+        .unwrap_or(reference);
+    (row.name.as_str(), row.architecture.as_str(), reference)
 }
 
 /// The Flatpak group a row merges into: the same app from the same remote
@@ -1574,9 +1577,9 @@ fn flatpak_groups(rows: &[Row], items: &[Item]) -> HashMap<usize, String> {
     let mut apps: HashMap<(&str, &str, &str), Vec<usize>> = HashMap::new();
     for item in items {
         let row = &rows[item.raw];
-        if let (Some(group), Some(app)) = (flatpak_group(row), flatpak_app(row)) {
+        if let Some(group) = flatpak_group(row) {
             groups.insert(item.raw, group);
-            apps.entry(app).or_default().push(item.raw);
+            apps.entry(flatpak_app(row)).or_default().push(item.raw);
         }
     }
     for copies in apps.values() {

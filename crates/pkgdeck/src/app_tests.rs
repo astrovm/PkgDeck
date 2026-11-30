@@ -2320,3 +2320,72 @@ fn idle_choices_cover_the_branches_a_busy_window_skips() {
     assert!(app.scope_choices.is_empty());
     assert_eq!(app.settings.sort_column, "version");
 }
+
+#[test]
+fn a_hover_warms_only_a_new_visible_package_after_the_hover_delay() {
+    let mut app = app();
+    app.settings.background_mode = false;
+    app.page = Page::Installed;
+    rows(
+        &mut app,
+        json!([row("first", json!({})), row("second", json!({}))]),
+    );
+    app.hovered_row(Some(0));
+    let (_, entered) = app.hover_warm.expect("the pointer is over a package");
+
+    app.tick(entered + WARM_AFTER - Duration::from_nanos(1));
+    assert_eq!(
+        app.warmed, None,
+        "a pointer crossing a row does not prefetch it"
+    );
+
+    app.retained = Some(app.rows.clone());
+    app.tick(entered + WARM_AFTER);
+    assert_eq!(
+        app.warmed, None,
+        "rows retained during a reload are not prefetched"
+    );
+    assert!(app.hover_warm.is_some());
+
+    app.retained = None;
+    app.tick(entered + WARM_AFTER);
+    assert_eq!(
+        app.warmed,
+        Some(0),
+        "the same visible package can now be prefetched"
+    );
+    assert!(app.hover_warm.is_none());
+
+    let now = entered + WARM_AFTER * 2;
+    for raw in [app.rows.len(), app.rows.len() + 1] {
+        // A reply can replace the list between the hover and the next tick.
+        app.hover_warm = Some((raw, entered));
+        app.tick(now);
+        assert_eq!(
+            app.warmed,
+            Some(0),
+            "a vanished row is not a prefetch target"
+        );
+        assert!(app.hover_warm.is_none());
+    }
+
+    app.hover_warm = Some((1, entered));
+    app.tick(now);
+    assert_eq!(
+        app.warmed,
+        Some(1),
+        "a different visible package can be prefetched"
+    );
+}
+
+#[test]
+fn row_highlights_stop_at_the_end_of_the_visible_flash() {
+    let mut app = app();
+    app.settings.background_mode = false;
+    let shown = Instant::now();
+    app.flashes.insert("changed-package".into(), shown);
+    app.tick(shown + FLASH - Duration::from_nanos(1));
+    assert!(app.flashes.contains_key("changed-package"));
+    app.tick(shown + FLASH);
+    assert!(!app.flashes.contains_key("changed-package"));
+}

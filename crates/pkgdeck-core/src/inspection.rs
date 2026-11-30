@@ -102,6 +102,19 @@ pub fn inspect_with(
     source: &impl OwnershipSource,
     cancel: &Cancellation,
 ) -> Result<ExecutableReport, ExecutionError> {
+    inspect_with_access(host, command, installed, source, cancel, |path| {
+        rustix::fs::access(path, rustix::fs::Access::EXEC_OK).is_ok()
+    })
+}
+
+fn inspect_with_access(
+    host: &Host,
+    command: &str,
+    installed: &[Package],
+    source: &impl OwnershipSource,
+    cancel: &Cancellation,
+    can_execute: impl Fn(&Path) -> bool,
+) -> Result<ExecutableReport, ExecutionError> {
     validate_command(command)?;
     let path = host.var("PATH").unwrap_or_default();
     let mut report = ExecutableReport {
@@ -132,8 +145,7 @@ pub fn inspect_with(
                     Ok(info)
                         if info.is_file()
                             && info.permissions().mode() & 0o111 != 0
-                            && rustix::fs::access(&canonical, rustix::fs::Access::EXEC_OK)
-                                .is_ok() =>
+                            && can_execute(&canonical) =>
                     {
                         CandidateState::Executable
                     }
@@ -572,8 +584,9 @@ pub fn dpkg_residuals(status: &str, root: &Path) -> Vec<LeftoverData> {
             .get(&row.path)
             .is_some_and(|owners| owners.len() == 1)
     });
-    rows.dedup_by(|a, b| a.path == b.path && a.native_name == b.native_name);
+    // Repeated records need not be adjacent in the database.
     rows.sort_by(|a, b| a.path.cmp(&b.path));
+    rows.dedup_by(|a, b| a.path == b.path && a.native_name == b.native_name);
     rows
 }
 
@@ -587,12 +600,31 @@ pub fn native_leftovers(host: &Host) -> Vec<LeftoverData> {
 }
 /// Residual configuration recorded in the dpkg database under `root`.
 fn dpkg_leftovers(root: &Path) -> Vec<LeftoverData> {
+    #[cfg(test)]
+    let fixture = DPKG_FIXTURE_ROOTS.with(|roots| {
+        roots
+            .borrow()
+            .as_ref()
+            .and_then(|(native, flatpak)| match root.to_str()? {
+                "/" => Some(native.clone()),
+                "/run/host" => Some(flatpak.clone()),
+                _ => None,
+            })
+    });
+    #[cfg(test)]
+    let root = fixture.as_deref().unwrap_or(root);
     match fs::read(root.join("var/lib/dpkg/status")) {
         Ok(bytes) if bytes.len() <= 64 * 1024 * 1024 => {
             dpkg_residuals(&String::from_utf8_lossy(&bytes), root)
         }
         _ => vec![],
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static DPKG_FIXTURE_ROOTS: std::cell::RefCell<Option<(PathBuf, PathBuf)>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
@@ -743,6 +775,41 @@ mod tests {
             Runtime::Native,
             BTreeMap::from([(OsString::from("PATH"), OsString::from(path))]),
         )
+    }
+
+    #[test]
+    fn command_candidates_must_be_files_and_already_marked_as_executable() {
+        let temp = Temp::new();
+        let data_bin = temp.0.join("first");
+        let directory_bin = temp.0.join("second");
+        fs::create_dir(&data_bin).expect("create the first PATH directory");
+        let data = data_bin.join("tool");
+        fs::write(&data, b"not executable").expect("create the non-executable candidate");
+        fs::set_permissions(&data, fs::Permissions::from_mode(0o600))
+            .expect("clear executable permission before scanning");
+        fs::create_dir_all(directory_bin.join("tool")).expect("create a directory named tool");
+        let path = std::env::join_paths([data_bin, directory_bin]).expect("make the fixture PATH");
+        let host = host(path.to_str().expect("fixture PATH is text"));
+        let source = Fixture(BTreeMap::new());
+        let cancel = Cancellation::default();
+        let normal = inspect_with(&host, "tool", &[], &source, &cancel).expect("inspect the PATH");
+        let concurrent_change = inspect_with_access(&host, "tool", &[], &source, &cancel, |file| {
+            if file == data {
+                // A writer can grant execute permission between stat and access.
+                fs::set_permissions(file, fs::Permissions::from_mode(0o700))
+                    .expect("simulate a permission change after stat");
+            }
+            rustix::fs::access(file, rustix::fs::Access::EXEC_OK).is_ok()
+        })
+        .expect("inspect the PATH while the permissions can change");
+        for report in [normal, concurrent_change] {
+            assert!(report.resolved.is_none());
+            assert_eq!(report.candidates.len(), 2);
+            assert!(report
+                .candidates
+                .iter()
+                .all(|item| item.state == CandidateState::NotExecutable));
+        }
     }
     #[test]
     fn path_candidates_preserve_order_links_ambiguity_and_unknowns_without_running_targets() {
@@ -1056,6 +1123,57 @@ mod tests {
             ]
         );
     }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn owner_queries_require_complete_successful_replies_from_installed_managers() {
+        let temp = Temp::new();
+        let bin = temp.0.join("bin");
+        fs::create_dir(&bin).expect("create a fixture PATH");
+        crate::test_support::write_executable(bin.join("tool"), b"never executed")
+            .expect("create an inspected fixture");
+        let bridge = temp.0.join("spawn");
+        let mut installed = package("zypper", "owner", "fixture");
+        installed.id.architecture = "x86_64".into();
+        let mut not_installed = package("dnf", "owner", "fixture");
+        not_installed.installed_version = None;
+        let expected = installed.id.clone();
+        for (size, exit, claimed) in [(8192, 0, true), (8192, 7, false), (70_000, 0, false)] {
+            crate::test_support::write_executable(
+                &bridge,
+                format!(
+                    "#!/bin/sh\ncase \"$*\" in\n  */usr/bin/rpm*) printf 'owner|x86_64\\n%{size}s' x; exit {exit} ;;\nesac\n"
+                ),
+            )
+            .expect("write the fake package manager reply");
+            let host = flatpak_host(&bin, &bridge);
+            let report = inspect_native(
+                &host,
+                "tool",
+                &[installed.clone(), not_installed.clone()],
+                &Cancellation::default(),
+            )
+            .expect("inspect the synthetic executable");
+            let owners = &report.candidates[0].owners;
+            if claimed {
+                assert_eq!(owners.len(), 1);
+                assert_eq!(owners[0].state, OwnerState::Known);
+                assert_eq!(
+                    owners[0].packages.as_slice(),
+                    std::slice::from_ref(&expected)
+                );
+            } else {
+                assert_eq!(owners.len(), 1);
+                assert_eq!(
+                    owners[0].state,
+                    OwnerState::Unknown,
+                    "size {size}, exit {exit}: {owners:?}"
+                );
+                assert!(owners[0].packages.is_empty());
+            }
+        }
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn dpkg_leftovers_need_a_bounded_status_and_existing_files() {
@@ -1074,18 +1192,50 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].path, Path::new("/etc/kept.conf"));
         assert_eq!(rows[0].size_bytes, Some(1));
-        fs::OpenOptions::new()
+        let status_file = fs::OpenOptions::new()
             .write(true)
             .open(&status)
-            .unwrap()
-            .set_len(64 * 1024 * 1024 + 1)
-            .unwrap();
+            .expect("open the synthetic dpkg database");
+        status_file
+            .set_len(67_108_864)
+            .expect("fill through the database limit");
+        let rows = dpkg_leftovers(&temp.0);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].path, Path::new("/etc/kept.conf"));
+        status_file
+            .set_len(67_108_865)
+            .expect("extend past the database limit");
         assert!(dpkg_leftovers(&temp.0).is_empty());
-        let sandboxed = flatpak_host(Path::new("/usr/bin"), Path::new("/usr/bin/true"));
-        assert_eq!(
-            native_leftovers(&sandboxed),
-            dpkg_leftovers(Path::new("/run/host"))
-        );
+    }
+
+    #[test]
+    fn native_and_flatpak_leftovers_read_from_the_selected_filesystem() {
+        let temp = Temp::new();
+        let native = temp.0.join("native");
+        let flatpak = temp.0.join("flatpak");
+        for (root, name) in [(&native, "desktop"), (&flatpak, "host")] {
+            let database = root.join("var/lib/dpkg");
+            fs::create_dir_all(&database).expect("create the fixture database");
+            fs::create_dir(root.join("etc")).expect("create the fixture config directory");
+            fs::write(root.join("etc").join(name), name).expect("create the residual file");
+            fs::write(
+                database.join("status"),
+                format!("Package: gone\nStatus: deinstall ok config-files\nConffiles:\n /etc/{name} recorded\n"),
+            )
+            .expect("write the synthetic dpkg status");
+        }
+        DPKG_FIXTURE_ROOTS.with(|slot| {
+            slot.replace(Some((native, flatpak)));
+        });
+        let reports = [Runtime::Native, Runtime::Flatpak]
+            .map(|runtime| native_leftovers(&Host::new(runtime, BTreeMap::new())));
+        DPKG_FIXTURE_ROOTS.with(|slot| {
+            slot.take();
+        });
+        for (report, file) in reports.iter().zip(["/etc/desktop", "/etc/host"]) {
+            assert_eq!(report.len(), 1);
+            assert_eq!(report[0].path, Path::new(file));
+        }
     }
     #[test]
     fn audit_locations_require_an_explicit_appimage_identity() {
@@ -1129,6 +1279,47 @@ mod tests {
                 .location,
             None
         );
+
+        let mut unrelated = Vec::new();
+        for name in [
+            "else.AppImage",
+            "pkgdeck-archive.zip",
+            "pkgdeck-sub/nested.AppImage",
+        ] {
+            let mut item = package("appimage", name, "fixture");
+            item.id.scope = Scope::Environment {
+                path: "/synthetic/apps".into(),
+            };
+            unrelated.push(item);
+        }
+        let mut relative = package("appimage", "external.AppImage", "fixture");
+        relative.id.scope = Scope::User { uid: 1000 };
+        unrelated.push(relative);
+        let report = audit(&unrelated, vec![]);
+        assert_eq!(report.installed_copies.len(), 4);
+        assert!(report
+            .installed_copies
+            .iter()
+            .all(|copy| copy.location.is_none()));
+    }
+
+    #[test]
+    fn residual_files_ignore_other_fields_and_count_repeated_config_paths_once() {
+        let temp = Temp::new();
+        fs::create_dir(temp.0.join("etc")).expect("create the fixture directory");
+        for name in ["a", "b", "description", "summary"] {
+            fs::write(temp.0.join("etc").join(name), "fixture").expect("create a fixture file");
+        }
+        let status = concat!(
+            "Package: gone\n",
+            "Status: deinstall ok config-files\n",
+            "Summary: A package that was removed\n /etc/summary wrong-field\n",
+            "Conffiles:\n /etc/a recorded\n /etc/b recorded\n /etc/a repeated\n",
+            "Description: A package that was removed\n /etc/description wrong-field\n",
+        );
+        let actual = dpkg_residuals(status, &temp.0);
+        let paths: Vec<_> = actual.iter().map(|row| row.path.as_path()).collect();
+        assert_eq!(paths, [Path::new("/etc/a"), Path::new("/etc/b")]);
     }
     #[test]
     fn audit_keeps_exact_copies_and_only_dpkg_owned_residual_paths() {

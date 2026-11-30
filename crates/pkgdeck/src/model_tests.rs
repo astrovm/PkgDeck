@@ -32,6 +32,22 @@ fn only_an_update_still_too_new_waits() {
         waits(json!({"update": "current", "waiting_until": far})),
         None
     );
+    for deadline in [
+        None,
+        Some(0),
+        Some(99),
+        Some(100),
+        Some(101),
+        Some(u64::MAX),
+    ] {
+        let update = row(json!({"update": "available", "waiting_until": deadline}));
+        let expected = match deadline {
+            Some(101) => Some(101),
+            Some(u64::MAX) => Some(u64::MAX),
+            _ => None,
+        };
+        assert_eq!(update.waiting_until_at(100), expected, "{deadline:?}");
+    }
     let text = waiting_text(1_000_000_000);
     assert!(text.starts_with("Waiting until Sep "), "{text}");
     assert!(waiting_text(u64::MAX).starts_with("Waiting until later"));
@@ -75,6 +91,15 @@ fn rows_know_their_title_identity_and_state() {
     // An empty remote counts as none, as notices and progress send it.
     let target = json!({"source": "flatpak", "name": "org.mozilla.firefox", "architecture": "x86_64", "remote": "", "scope": "system", "reference": "app/org.mozilla.firefox/x86_64/stable"});
     assert_eq!(identity_of_row_value(&target), firefox.identity());
+    let empty_remote_and_reference = row(json!({"name": "fixture"})).identity_value();
+    let empty = identity_of(&empty_remote_and_reference);
+    for field in [Value::Null, json!(""), json!(5), json!({"invalid": true})] {
+        let notice = json!({
+            "source": "apt", "name": "fixture", "architecture": std::env::consts::ARCH,
+            "scope": "system", "remote": field, "reference": field,
+        });
+        assert_eq!(identity_of_row_value(&notice), empty);
+    }
     // The quick text is the same as the JSON one, with an empty
     // reference too.
     for value in [
@@ -131,6 +156,10 @@ fn panels_say_what_cleanups_failures_and_sources_are() {
 #[test]
 fn notices_choose_toast_or_banner_and_undo() {
     assert!(Notice::default().is_empty());
+    for data in [json!({"kind": "info"}), json!({"title": "Finished"})] {
+        let notice: Notice = serde_json::from_value(data).expect("read a partial notice");
+        assert!(!notice.is_empty());
+    }
     let success: Notice = serde_json::from_value(json!({"kind": "success", "title": "Installed", "undo": true, "undo_action": "remove", "target": {}})).unwrap();
     assert!(success.is_toast() && success.can_undo() && !success.is_empty());
     let info: Notice = serde_json::from_value(
@@ -415,11 +444,19 @@ fn activity_entries_say_what_happened() {
     let two_ops =
         entry(json!({"operations": [install, {"clean": {"backend": "apt", "key": "cache"}}]}));
     assert_eq!(two_ops.others(), ["Clean cache (APT)"]);
+    let mut one_label = two_ops;
+    one_label.labels.push("Install Krita".into());
+    assert_eq!(one_label.title(), "Install Krita");
+    assert_eq!(one_label.others(), ["Clean cache (APT)"]);
 }
 
 #[test]
 fn operations_read_in_plain_words() {
     let text = |value: Value| operation_text(&value);
+    assert_eq!(
+        text(json!({"install": {"backend": "apt", "name": "fixture", "scope": "legacy"}})),
+        "Install fixture (APT)"
+    );
     assert_eq!(
         text(json!({"upgrade_all": {"backend": "apt"}})),
         "Update all (APT)"
@@ -525,6 +562,14 @@ fn source_lines_say_where_a_row_comes_from() {
             false
         ),
         "AppImage, not managed"
+    );
+    assert_eq!(
+        line(json!({"source": "appimage", "scope_label": ""}), false),
+        "AppImage"
+    );
+    assert_eq!(
+        line(json!({"source": "apt", "adopt_with": "appimage"}), false),
+        "APT, System"
     );
     assert_eq!(
         line(json!({"kind": "cleanup", "scope_label": "System"}), false),
@@ -693,6 +738,8 @@ fn catalog() -> Vec<Source> {
 #[test]
 fn the_catalog_answers_for_missing_sources_too() {
     let entry = catalog_entry(&[], "apt");
+    assert_eq!(entry.source, "apt");
+    assert_eq!(entry.name, "APT");
     assert_eq!(entry.availability_kind, "checking");
     assert_eq!(entry.summary, "Checking availability…");
     let entry = catalog_entry(&catalog(), "pacman");
@@ -777,6 +824,7 @@ fn row_actions_follow_source_page_and_state() {
         assert!(
             !action.key().is_empty() && !action.label().is_empty() && !action.icon().is_empty()
         );
+        assert!(crate::ui::icons::drawn(action.icon()), "{action:?}");
         let _ = action.tone();
     }
     assert!(can_adopt(
@@ -805,6 +853,14 @@ fn search_ranks_exact_then_prefix_then_substring_then_summary() {
     assert_eq!(
         rank(json!({"name": "org.x.fire", "source": "flatpak", "candidate": "1"})),
         0
+    );
+    assert_eq!(
+        rank(json!({"name": "org.x.fire", "source": "apt", "candidate": "1"})),
+        2
+    );
+    assert_eq!(
+        rank(json!({"name": "org.x.water", "source": "flatpak", "candidate": "1"})),
+        5
     );
     assert_eq!(rank(json!({"name": "firefox", "candidate": "1"})), 1);
     assert_eq!(rank(json!({"name": "campfire", "candidate": "1"})), 2);
@@ -935,6 +991,107 @@ fn visible_rows_sort_by_column_relevance_or_name() {
     };
     assert_eq!(order(Column::Version, true), ["w/apt", "x/apt", "x/snap"]);
     assert_eq!(order(Column::Version, false), ["x/snap", "x/apt", "w/apt"]);
+}
+
+#[test]
+fn group_headings_appear_for_installed_or_unsorted_nonempty_search_only() {
+    let rows = [
+        row(json!({"name": "first", "candidate": "1", "same_app_group": "fixture"})),
+        row(json!({"name": "middle", "candidate": "1"})),
+        row(json!({"name": "third", "candidate": "1", "same_app_group": "fixture"})),
+    ];
+    for (page, query, sort, grouped) in [
+        (Page::Installed, "", Some((Column::Name, true)), true),
+        (Page::Search, "needle", None, true),
+        (Page::Search, "", None, false),
+        (Page::Search, "needle", Some((Column::Name, true)), false),
+        (Page::Updates, "needle", None, false),
+    ] {
+        let options = ViewOptions {
+            page: Some(page),
+            query,
+            sort,
+            ..ViewOptions::default()
+        };
+        let items = visible(&rows, &options);
+        assert_eq!(items.len(), 3);
+        let headers: Vec<_> = items.iter().filter(|item| item.group.is_some()).collect();
+        if grouped {
+            assert_eq!(headers.len(), 1);
+            assert_eq!(names(&rows, &items), ["first", "third", "middle"]);
+        } else {
+            assert!(headers.is_empty(), "{page:?}, {query:?}, {sort:?}");
+            assert_eq!(names(&rows, &items), ["first", "middle", "third"]);
+        }
+    }
+}
+
+#[test]
+fn flatpak_scope_merge_needs_packages_from_both_scopes() {
+    let flatpak = |kind, source, scope| {
+        row(json!({
+            "kind": kind, "source": source, "name": "org.example.Fixture", "candidate": "1",
+            "remote": "flathub", "scope": scope, "reference": "app/org.example.Fixture/x86_64/stable",
+        }))
+    };
+    let system = json!("system");
+    let user = json!({"user": {"uid": 1}});
+    let options = ViewOptions {
+        page: Some(Page::Installed),
+        ..ViewOptions::default()
+    };
+    for (first_kind, first_source, first, second_kind, second_source, second, merge) in [
+        (
+            "package",
+            "flatpak",
+            system.clone(),
+            "package",
+            "flatpak",
+            user.clone(),
+            true,
+        ),
+        (
+            "package",
+            "flatpak",
+            system.clone(),
+            "package",
+            "flatpak",
+            system.clone(),
+            false,
+        ),
+        (
+            "package",
+            "flatpak",
+            user.clone(),
+            "package",
+            "flatpak",
+            user.clone(),
+            false,
+        ),
+        (
+            "package",
+            "flatpak",
+            system.clone(),
+            "cleanup",
+            "flatpak",
+            user.clone(),
+            false,
+        ),
+        ("package", "flatpak", system, "package", "apt", user, false),
+    ] {
+        let rows = [
+            flatpak(first_kind, first_source, first),
+            flatpak(second_kind, second_source, second),
+        ];
+        let items = visible(&rows, &options);
+        if merge {
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0].variants.len(), 2);
+        } else {
+            assert_eq!(items.len(), 2);
+            assert!(items.iter().all(|item| item.variants.is_empty()));
+        }
+    }
 }
 
 #[test]
@@ -1224,6 +1381,17 @@ fn sources_are_listed_grouped_and_matched_to_files() {
     for expected in ["AppImage", "rpm", "zst", "snap", "ymp"] {
         assert!(patterns.contains(&expected), "{expected}");
     }
+    for (source, expected) in [
+        ("dnf", vec!["rpm", "repo"]),
+        ("zypper", vec!["rpm", "repo", "ymp"]),
+    ] {
+        let available = Source {
+            source: source.into(),
+            available: true,
+            ..Source::default()
+        };
+        assert_eq!(file_patterns(&[available]), expected);
+    }
     assert_eq!(file_patterns(&[]), AWAITING_CATALOG);
 }
 
@@ -1250,6 +1418,25 @@ fn the_search_hint_counts_what_can_search() {
     assert_eq!(
         search_hint(&catalog(), &HashSet::new(), ""),
         "No source can search. Turn one on in Settings."
+    );
+    let sources = [
+        Source {
+            source: "cargo".into(),
+            available: true,
+            capabilities: vec!["search".into()],
+            ..Source::default()
+        },
+        Source {
+            source: "apt".into(),
+            available: true,
+            capabilities: vec!["clean".into()],
+            ..Source::default()
+        },
+    ];
+    let enabled = HashSet::from(["apt".to_owned(), "cargo".to_owned()]);
+    assert_eq!(
+        search_hint(&sources, &enabled, ""),
+        "Searches Cargo as you type."
     );
 }
 
@@ -1347,6 +1534,7 @@ fn scopes_read_as_people_say_them() {
         friendly_scope("/usr/lib/node_modules", Some("/"), 1000),
         "/usr/lib/node_modules"
     );
+    assert_eq!(friendly_scope("/", Some("/"), 1000), "/");
     assert_eq!(
         friendly_scope("/home/fixture/.bun", None, 1000),
         "/home/fixture/.bun"

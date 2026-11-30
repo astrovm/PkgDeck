@@ -91,6 +91,15 @@ impl HostProgram {
     /// `retry`, a dropped bus connection is made again and the start tried
     /// again: fine for reads, but a write might have started already.
     pub(crate) fn start(&self, stdio: [OwnedFd; 3], retry: bool) -> io::Result<HostChild> {
+        self.start_with_wait(stdio, retry, std::thread::sleep)
+    }
+
+    fn start_with_wait(
+        &self,
+        stdio: [OwnedFd; 3],
+        retry: bool,
+        mut wait: impl FnMut(Duration),
+    ) -> io::Result<HostChild> {
         let mut attempt = 0;
         loop {
             let bus = self.portal.bus()?;
@@ -109,7 +118,7 @@ impl HostProgram {
                     if let zbus::Error::InputOutput(_) = error {
                         bus.lose();
                     }
-                    std::thread::sleep(Duration::from_millis(50 << attempt));
+                    wait(Duration::from_millis(50 << attempt));
                 }
                 Err(error) => return Err(io_error(error)),
             }
@@ -157,12 +166,22 @@ fn connect<F>(open: impl Fn() -> F) -> zbus::Result<Connection>
 where
     F: std::future::Future<Output = zbus::Result<Connection>>,
 {
+    connect_with_wait(open, std::thread::sleep)
+}
+
+fn connect_with_wait<F>(
+    open: impl Fn() -> F,
+    mut wait: impl FnMut(Duration),
+) -> zbus::Result<Connection>
+where
+    F: std::future::Future<Output = zbus::Result<Connection>>,
+{
     let mut attempt = 0;
     loop {
         match zbus::block_on(open()) {
             Err(error) if attempt < 5 && transient(&error) => {
                 attempt += 1;
-                std::thread::sleep(Duration::from_millis(20 << attempt));
+                wait(Duration::from_millis(20 << attempt));
             }
             result => return result,
         }
@@ -588,6 +607,7 @@ mod fake {
         children: &Children,
     ) {
         let mut refusals = refusals.into_iter();
+        let mut reported_missing_bridge = false;
         while let Some(message) = zbus::block_on(calls.next()) {
             let Ok(message) = message else { break };
             let header = message.header();
@@ -600,11 +620,21 @@ mod fake {
                     }
                     None => match start(connection, bridge, call, children) {
                         Ok(pid) => zbus::block_on(connection.reply(&header, &pid)),
-                        Err(error) => zbus::block_on(connection.reply_error(
-                            &header,
-                            "org.freedesktop.DBus.Error.Failed",
-                            &format!("Failed to start command: {error}"),
-                        )),
+                        Err(error) => {
+                            if error.kind() == io::ErrorKind::NotFound && !bridge.exists() {
+                                // Give the client the real spawn error once.
+                                // End the private bus if it retries a gone bridge.
+                                if reported_missing_bridge {
+                                    return;
+                                }
+                                reported_missing_bridge = true;
+                            }
+                            zbus::block_on(connection.reply_error(
+                                &header,
+                                "org.freedesktop.DBus.Error.Failed",
+                                &format!("Failed to start command: {error}"),
+                            ))
+                        }
                     },
                 }
             } else {
@@ -843,7 +873,11 @@ mod tests {
         let busy = "org.freedesktop.DBus.Error.LimitsExceeded";
 
         let again = portal(fake::Peer::new(&bridge, vec![busy, busy]));
-        let mut child = program(&again, "exit 3").start(null(), true).unwrap();
+        let mut waits = Vec::new();
+        let mut child = program(&again, "exit 3")
+            .start_with_wait(null(), true, |delay| waits.push(delay.as_millis()))
+            .expect("the third attempt starts the fixture child");
+        assert_eq!(waits, [100, 200]);
         assert_eq!(child.wait().unwrap().code(), Some(3));
 
         let once = portal(fake::Peer::new(&bridge, vec![busy]));
@@ -866,6 +900,40 @@ mod tests {
         assert_eq!(error.to_string(), "turned down");
         assert!(program(&final_answer, "exit 0").start(null(), true).is_ok());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_observed_read_can_retry_a_busy_start_but_a_write_cannot() {
+        use crate::{process, spawn::Launch};
+
+        let dir = dir();
+        let bridge = fake_bridge(&dir);
+        let busy = "org.freedesktop.DBus.Error.LimitsExceeded";
+        let cancel = process::Cancellation::default();
+        let limits = process::Limits::default();
+        let call = |route, write| {
+            process::run(
+                Launch::host(program(route, "printf 'the fake command ran\n'; exit 3")),
+                limits,
+                &cancel,
+                write,
+            )
+        };
+
+        let read = portal(fake::Peer::new(&bridge, vec![busy]));
+        let result = call(&read, false).expect("a read can try the host again");
+        assert_eq!(result.code, Some(3));
+        assert_eq!(result.stdout, b"the fake command ran\n");
+
+        let write = portal(fake::Peer::new(&bridge, vec![busy]));
+        let result = call(&write, true).expect_err("a write must never retry an ambiguous start");
+        assert!(
+            matches!(result, process::ExecutionError::Io(message) if message.contains("turned down"))
+        );
+        let next = call(&write, true).expect("a new write can use the same connection");
+        assert_eq!(next.code, Some(3));
+        assert_eq!(next.stdout, b"the fake command ran\n");
+        std::fs::remove_dir_all(dir).expect("remove the private fake portal");
     }
 
     #[test]
@@ -1108,23 +1176,38 @@ mod tests {
         assert_eq!(error.to_string(), UNAVAILABLE);
         assert_eq!(tries.get(), 6);
 
+        let refused = Cell::new(false);
         let error = share(&Mutex::new(None), &info, || {
-            std::future::ready(Err(zbus::Error::Unsupported))
+            std::future::ready(if refused.replace(true) {
+                Ok(fake::Peer::new(&bridge, Vec::new()).client)
+            } else {
+                Err(zbus::Error::Unsupported)
+            })
         })
         .err()
-        .unwrap();
+        .expect("a permanent rejection is not retried");
         assert_eq!(error.kind(), io::ErrorKind::NotConnected);
         assert!(error.to_string().starts_with(UNAVAILABLE), "{error}");
 
         let tries = Cell::new(0);
-        let error = connect(|| {
-            tries.set(tries.get() + 1);
-            std::future::ready(Err(broken()))
-        })
-        .err()
-        .unwrap();
+        let mut waits = Vec::new();
+        let error = connect_with_wait(
+            || {
+                tries.set(tries.get() + 1);
+                // A mutant that ignores the cap must stop at the fake's
+                // seventh answer so the test reports the unexpected success.
+                std::future::ready(if tries.get() == 7 {
+                    Ok(fake::Peer::new(&bridge, Vec::new()).client)
+                } else {
+                    Err(broken())
+                })
+            },
+            |delay| waits.push(delay.as_millis()),
+        )
+        .expect_err("the six failed attempts exhaust the connection retries");
         assert!(transient(&error));
         assert_eq!(tries.get(), 6);
+        assert_eq!(waits, [40, 80, 160, 320, 640]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

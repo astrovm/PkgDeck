@@ -2,15 +2,18 @@
 //! menu bar; a second launch hands its file or link to the running one.
 
 use pkgdeck::{app, opening, platform, settings, App, Window};
+#[cfg(target_os = "macos")]
+use std::ffi::OsString;
+#[cfg(target_os = "macos")]
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// Finder and the Dock start apps with only the system PATH, so add
 /// Homebrew's and MacPorts' folders for the managers they install.
 #[cfg(target_os = "macos")]
-fn prepare_macos_environment() {
-    let current =
-        std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin:/usr/sbin:/sbin".into());
-    let mut dirs: Vec<std::path::PathBuf> = std::env::split_paths(&current).collect();
+fn prepare_macos_environment(current: Option<OsString>, set_path: impl FnOnce(OsString)) {
+    let current = current.unwrap_or_else(|| "/usr/bin:/bin:/usr/sbin:/sbin".into());
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(&current).collect();
     for dir in [
         "/opt/local/sbin",
         "/opt/local/bin",
@@ -24,7 +27,7 @@ fn prepare_macos_environment() {
         }
     }
     if let Ok(path) = std::env::join_paths(dirs) {
-        std::env::set_var("PATH", path);
+        set_path(path);
     }
 }
 
@@ -32,9 +35,8 @@ fn prepare_macos_environment() {
 /// Notifications need the bundle's identifier, which a symlink hides, so
 /// run the binary from inside the bundle instead.
 #[cfg(target_os = "macos")]
-fn exec_from_bundle() {
-    use std::os::unix::process::CommandExt;
-    let Ok(executable) = std::env::current_exe() else {
+fn exec_from_bundle(executable: std::io::Result<PathBuf>, start: impl FnOnce(&Path)) {
+    let Ok(executable) = executable else {
         return;
     };
     let Ok(real) = executable.canonicalize() else {
@@ -46,10 +48,16 @@ fn exec_from_bundle() {
     if !in_bundle || real == executable {
         return;
     }
-    let error = std::process::Command::new(&real)
+    start(&real);
+}
+
+#[cfg(target_os = "macos")]
+fn start_bundle_executable(program: &Path) {
+    use std::os::unix::process::CommandExt;
+    let error = std::process::Command::new(program)
         .args(std::env::args_os().skip(1))
         .exec();
-    eprintln!("pkgdeck: cannot run {}: {error}", real.display());
+    eprintln!("pkgdeck: cannot run {}: {error}", program.display());
     std::process::exit(1);
 }
 
@@ -227,8 +235,10 @@ fn main() {
     }
     #[cfg(target_os = "macos")]
     {
-        exec_from_bundle();
-        prepare_macos_environment();
+        exec_from_bundle(std::env::current_exe(), start_bundle_executable);
+        prepare_macos_environment(std::env::var_os("PATH"), |path| {
+            std::env::set_var("PATH", path)
+        });
     }
     let launch = parse(&args);
     pkgdeck::ui::set_desktop(pkgdeck::ui::Desktop::detect());
@@ -372,9 +382,121 @@ fn main() {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn finder_launches_find_macos_package_managers_without_duplicate_paths() {
+        let configured = |path: Option<&str>| {
+            let mut result = None;
+            prepare_macos_environment(path.map(OsString::from), |path| result = Some(path));
+            std::env::split_paths(&result.expect("set the startup environment"))
+                .map(|path| {
+                    path.into_os_string()
+                        .into_string()
+                        .expect("an ASCII fixture path")
+                })
+                .collect::<Vec<_>>()
+        };
+        let inherited = configured(Some("/fixture/bin:/opt/homebrew/bin:/usr/bin"));
+        assert_eq!(
+            inherited,
+            [
+                "/opt/homebrew/sbin",
+                "/usr/local/bin",
+                "/usr/local/sbin",
+                "/opt/local/bin",
+                "/opt/local/sbin",
+                "/fixture/bin",
+                "/opt/homebrew/bin",
+                "/usr/bin"
+            ]
+        );
+        assert_eq!(
+            configured(None),
+            [
+                "/opt/homebrew/bin",
+                "/opt/homebrew/sbin",
+                "/usr/local/bin",
+                "/usr/local/sbin",
+                "/opt/local/bin",
+                "/opt/local/sbin",
+                "/usr/bin",
+                "/bin",
+                "/usr/sbin",
+                "/sbin"
+            ]
+        );
+        // An explicitly empty PATH still has its empty final component.
+        assert_eq!(configured(Some("")).last().map(String::as_str), Some(""));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_a_link_to_an_app_bundle_chooses_a_replacement_executable() {
+        use std::{fs, os::unix::fs::symlink};
+        struct Scratch(PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("current time after the Unix epoch")
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "pkgdeck-bundle-path-{}-{stamp}",
+            std::process::id()
+        ));
+        fs::create_dir(&path).expect("create the private bundle fixture");
+        let scratch = Scratch(path);
+        let root = scratch
+            .0
+            .canonicalize()
+            .expect("resolve the temporary directory");
+        let bundle = root.join("Fixture.app/Contents/MacOS");
+        fs::create_dir_all(&bundle).expect("create a fixture bundle");
+        let bundle_tool = bundle.join("pkgdeck");
+        let ordinary_tool = root.join("pkgdeck-ordinary");
+        fs::write(&bundle_tool, b"fake bundle executable").expect("create the bundled fixture");
+        fs::write(&ordinary_tool, b"fake standalone executable")
+            .expect("create the ordinary fixture");
+        let cask = root.join("cask-link");
+        symlink(&bundle_tool, &cask).expect("link a cask to the bundle");
+        let ordinary = root.join("ordinary-link");
+        symlink(ordinary_tool, &ordinary).expect("link to an ordinary executable");
+        let chosen = |executable| {
+            let mut target = None;
+            exec_from_bundle(executable, |path| target = Some(path.to_owned()));
+            target
+        };
+        assert_eq!(chosen(Ok(cask)), Some(bundle_tool.clone()));
+        assert_eq!(chosen(Ok(bundle_tool)), None);
+        assert_eq!(chosen(Ok(ordinary)), None);
+        assert_eq!(chosen(Ok(root.join("missing"))), None);
+        assert_eq!(chosen(Err(std::io::ErrorKind::NotFound.into())), None);
+    }
+
+    #[test]
+    fn the_launch_uses_sudo_only_when_asked_for_it() {
+        let launch = |args: &[&str]| {
+            parse(
+                &std::iter::once("pkgdeck")
+                    .chain(args.iter().copied())
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert!(launch(&["--auth", "sudo"]).sudo);
+        assert!(launch(&["--auth=sudo"]).sudo);
+        assert!(!launch(&["--auth", "polkit"]).sudo);
+        assert!(!launch(&["--auth"]).sudo);
+    }
+
     #[test]
     fn the_dock_keeps_the_bundled_icon() {
-        let icon = options(true, DEFAULT_SIZE, false).viewport.icon.unwrap();
+        let window = options(true, DEFAULT_SIZE, false);
+        assert!(window.run_and_return);
+        let icon = window.viewport.icon.unwrap();
         assert_eq!(
             *icon == eframe::egui::IconData::default(),
             cfg!(target_os = "macos")

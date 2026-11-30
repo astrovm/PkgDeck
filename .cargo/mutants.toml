@@ -5,6 +5,9 @@
 exclude_globs = ["crates/*/examples/**", "crates/*/build.rs", "crates/pkgdeck-tools/**"]
 
 exclude_re = [
+    # eframe 0.37.0 already defaults to run_and_return = true. Explicitly
+    # keep the window loop resumable after a close, including on updates.
+    '^crates/pkgdeck/src/main\.rs:\d+:9: delete field run_and_return from struct eframe::NativeOptions expression in options$',
     # These build meshes and colors for drawing only. Hit tests and widget
     # layout use the original rectangles, not the rendered outlines.
     '^crates/pkgdeck/src/ui/shade\.rs:.*(?: in |replace )(?:normals|pixel|fill|split|fan|gradient|lit|ellipse|tidy)(?:$| ->| with )',

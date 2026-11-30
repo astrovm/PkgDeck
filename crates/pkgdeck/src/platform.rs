@@ -1002,6 +1002,75 @@ mod tests {
         platform.refresh_permission();
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_tray_publishes_its_identity_and_routes_desktop_actions() {
+        use ksni::{menu::MenuItem, Tray as _};
+
+        // Isolate the real desktop event queue from other window tests.
+        const CHILD: &str = "PKGDECK_TEST_TRAY_ACTIONS";
+        if std::env::var_os(CHILD).is_none() {
+            let check = std::process::Command::new(
+                std::env::current_exe().expect("find the tray test binary"),
+            )
+            .args([
+                "--exact",
+                "platform::tests::the_tray_publishes_its_identity_and_routes_desktop_actions",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .expect("run the tray fixture with its own event queue");
+            assert!(
+                check.status.success(),
+                "tray fixture failed:\n{}\n{}",
+                String::from_utf8_lossy(&check.stdout),
+                String::from_utf8_lossy(&check.stderr)
+            );
+            return;
+        }
+        let mut platform = Platform::start(|| {});
+        let mut tray = linux::Tray {
+            icon: vec![ksni::Icon {
+                width: 1,
+                height: 1,
+                data: vec![255, 10, 20, 30],
+            }],
+            named: true,
+        };
+        assert_eq!(tray.id(), "io.github.astrovm.PkgDeck");
+        assert_eq!(tray.title(), "PkgDeck");
+        assert_eq!(tray.tool_tip().title, "PkgDeck");
+        assert_eq!(tray.icon_name(), "io.github.astrovm.PkgDeck");
+        tray.named = false;
+        assert!(
+            tray.icon_name().is_empty(),
+            "an accented icon sends its own pixels"
+        );
+        let icons = tray.icon_pixmap();
+        assert_eq!(icons.len(), 1);
+        assert_eq!((icons[0].width, icons[0].height), (1, 1));
+        assert_eq!(icons[0].data, [255, 10, 20, 30]);
+
+        tray.activate(0, 0);
+        assert_eq!(platform.events(), [Event::Toggle]);
+        let items = tray.menu();
+        let actions = [
+            ("Open", Event::Open),
+            ("Check now", Event::Check),
+            ("Quit", Event::Quit),
+        ];
+        assert_eq!(items.len(), actions.len());
+        for (item, (label, event)) in items.into_iter().zip(actions) {
+            let MenuItem::Standard(item) = item else {
+                panic!("the tray needs a menu action for {label}");
+            };
+            assert_eq!(item.label, label);
+            assert!(item.enabled && item.visible);
+            (item.activate)(&mut tray);
+            assert_eq!(platform.events(), [event]);
+        }
+    }
+
     #[test]
     fn links_open_without_the_bundled_libraries() {
         let appdir = std::path::Path::new("/tmp/.mount_PkgDeck");

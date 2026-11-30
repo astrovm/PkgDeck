@@ -50,8 +50,25 @@ pub fn refresh(source: &str, cancel: &Cancellation) -> Result<bool, ExecutionErr
     let contained = ["/run/.containerenv", "/.dockerenv"]
         .iter()
         .any(|marker| std::path::Path::new(marker).exists());
-    refresh_with(source, cancel, contained, Connection::system)
+    #[cfg(test)]
+    let fixture = SYSTEM_BUS_FIXTURE.with(std::cell::Cell::take);
+    #[cfg(test)]
+    let contained = contained && fixture.is_none();
+    refresh_with(source, cancel, contained, || async move {
+        #[cfg(test)]
+        if let Some(bus) = fixture {
+            return Ok(bus);
+        }
+        Connection::system().await
+    })
 }
+
+#[cfg(test)]
+thread_local! {
+    static SYSTEM_BUS_FIXTURE: std::cell::Cell<Option<Connection>> =
+        const { std::cell::Cell::new(None) };
+}
+
 /// [`refresh`], with the bus from `connect` unless `contained`.
 fn refresh_with<F>(
     source: &str,
@@ -220,6 +237,7 @@ fn failure(details: String) -> ExecutionError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::Shutdown;
     use std::os::unix::net::UnixStream;
     use std::sync::{Arc, Mutex};
     use zbus::connection::Builder;
@@ -244,6 +262,8 @@ mod tests {
         finish: Option<(u32, Option<&'static str>)>,
         /// Whether `Cancel` ends the refresh.
         honours_cancel: bool,
+        /// A refresh can already have committed when it answers `Cancel`.
+        cancel_exit: u32,
         /// A method that answers with an error.
         fails: &'static str,
         /// Whether the daemon goes away once the refresh starts.
@@ -261,6 +281,7 @@ mod tests {
                 authorize: AUTHORIZED,
                 finish: Some((SUCCESS, None)),
                 honours_cancel: true,
+                cancel_exit: CANCELLED,
                 fails: "",
                 hangs_up: false,
                 garbled_error: false,
@@ -272,6 +293,22 @@ mod tests {
     /// A client connected to a fake PackageKit, and the calls it got.
     fn serve(daemon: Daemon) -> (Connection, Arc<Mutex<Vec<String>>>) {
         let (client, server) = UnixStream::pair().unwrap();
+        let keep_open = if daemon.hangs_up {
+            None
+        } else {
+            // The fake owns this socket. End its connection even if a mutant
+            // ignores Finished, the deadline or the cancellation grace period.
+            let watchdog = server.try_clone().expect("watch the private daemon socket");
+            let (done, finished) = mpsc::channel::<()>();
+            std::thread::spawn(move || {
+                if finished.recv_timeout(Duration::from_secs(5))
+                    == Err(mpsc::RecvTimeoutError::Timeout)
+                {
+                    let _ = watchdog.shutdown(Shutdown::Both);
+                }
+            });
+            Some(done)
+        };
         let guid = zbus::Guid::generate();
         let server = std::thread::spawn(move || {
             zbus::block_on(Builder::unix_stream(server).server(guid).p2p().build()).unwrap()
@@ -282,6 +319,7 @@ mod tests {
         let seen = calls.clone();
         let mut messages = MessageStream::from(&server);
         std::thread::spawn(move || {
+            let _keep_open = keep_open;
             const TID: &str = "/1_abc";
             let finish = |exit: u32| {
                 let _ = zbus::block_on(server.emit_signal(
@@ -358,7 +396,7 @@ mod tests {
                     "Cancel" => {
                         let replied = zbus::block_on(server.reply(&header, &()));
                         if daemon.honours_cancel {
-                            finish(CANCELLED);
+                            finish(daemon.cancel_exit);
                         }
                         replied
                     }
@@ -373,11 +411,36 @@ mod tests {
         seen.lock().unwrap().clone()
     }
 
+    /// A changed refresh can ignore both its daemon and its own deadline.
+    /// The test still fails promptly instead of holding the entire test suite.
+    fn under_fixture_deadline<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> T {
+        let (returning, returned) = mpsc::sync_channel(1);
+        let worker = std::thread::spawn(move || {
+            let _ = returning.send(run());
+        });
+        let value = returned
+            .recv_timeout(Duration::from_secs(4))
+            .expect("the fake PackageKit refresh must finish within four seconds");
+        worker.join().expect("the fake PackageKit worker exited");
+        value
+    }
+
+    fn refresh_fixture(
+        bus: &Connection,
+        backend: &'static str,
+        cancel: &Cancellation,
+        timeout: Duration,
+    ) -> Result<bool, ExecutionError> {
+        let bus = bus.clone();
+        let cancel = cancel.clone();
+        under_fixture_deadline(move || refresh_on(&bus, backend, &cancel, timeout))
+    }
+
     #[test]
     fn a_refresh_runs_without_asking_and_succeeds() {
         let (bus, seen) = serve(Daemon::default());
         let cancel = Cancellation::default();
-        assert_eq!(refresh_on(&bus, "apt", &cancel, TIMEOUT), Ok(true));
+        assert_eq!(refresh_fixture(&bus, "apt", &cancel, TIMEOUT), Ok(true));
         assert_eq!(
             calls(&seen),
             [
@@ -397,7 +460,7 @@ mod tests {
             backend: "dnf",
             ..Daemon::default()
         });
-        assert_eq!(refresh_on(&bus, "apt", &cancel, TIMEOUT), Ok(false));
+        assert_eq!(refresh_fixture(&bus, "apt", &cancel, TIMEOUT), Ok(false));
         assert_eq!(calls(&seen), ["Get"]);
         // Over SSH polkit would ask (3), or refuse (2).
         for answer in [0, 2, 3] {
@@ -405,7 +468,7 @@ mod tests {
                 authorize: answer,
                 ..Daemon::default()
             });
-            assert_eq!(refresh_on(&bus, "apt", &cancel, TIMEOUT), Ok(false));
+            assert_eq!(refresh_fixture(&bus, "apt", &cancel, TIMEOUT), Ok(false));
             assert_eq!(calls(&seen), ["Get", "CanAuthorize"]);
         }
     }
@@ -416,7 +479,8 @@ mod tests {
             finish: Some((2, Some("Failed to fetch http://mirror/Release"))),
             ..Daemon::default()
         });
-        let error = refresh_on(&bus, "apt", &Cancellation::default(), TIMEOUT).unwrap_err();
+        let error = refresh_fixture(&bus, "apt", &Cancellation::default(), TIMEOUT)
+            .expect_err("a failed daemon refresh must be reported");
         assert!(
             error
                 .to_string()
@@ -438,7 +502,7 @@ mod tests {
             flag.store(true, std::sync::atomic::Ordering::Relaxed);
         });
         assert_eq!(
-            refresh_on(&bus, "apt", &cancel, TIMEOUT),
+            refresh_fixture(&bus, "apt", &cancel, Duration::from_secs(5)),
             Err(ExecutionError::Cancelled)
         );
         assert_eq!(calls(&seen).last().map(String::as_str), Some("Cancel"));
@@ -452,7 +516,7 @@ mod tests {
             ..Daemon::default()
         });
         let started = Instant::now();
-        let result = refresh_on(
+        let result = refresh_fixture(
             &bus,
             "apt",
             &Cancellation::default(),
@@ -469,7 +533,7 @@ mod tests {
             finish: None,
             ..Daemon::default()
         });
-        let result = refresh_on(
+        let result = refresh_fixture(
             &bus,
             "apt",
             &Cancellation::default(),
@@ -479,20 +543,46 @@ mod tests {
     }
 
     #[test]
-    fn outside_a_container_the_system_bus_is_asked() {
-        let cancel = Cancellation::default();
-        let fake = || std::future::ready(Ok(serve(Daemon::default()).0));
-        assert_eq!(refresh_with("apt", &cancel, false, fake), Ok(true));
-        // In a container the bus is the host's, and so are its lists.
-        assert_eq!(refresh_with("apt", &cancel, true, refuse_bus), Ok(false));
-        assert_eq!(
-            refresh_with("flatpak", &cancel, false, refuse_bus),
-            Ok(false)
+    fn a_refresh_committed_during_cancellation_still_reports_success() {
+        let (bus, seen) = serve(Daemon {
+            finish: None,
+            cancel_exit: SUCCESS,
+            ..Daemon::default()
+        });
+        let result = refresh_fixture(
+            &bus,
+            "apt",
+            &Cancellation::default(),
+            Duration::from_millis(50),
         );
-        let absent = || std::future::ready(Err(zbus::Error::Unsupported));
-        assert_eq!(refresh_with("apt", &cancel, false, absent), Ok(false));
-        // Sources PackageKit doesn't refresh never reach the bus.
-        assert_eq!(refresh("flatpak", &cancel), Ok(false));
+        assert_eq!(result, Ok(true));
+        assert_eq!(calls(&seen).last().map(String::as_str), Some("Cancel"));
+    }
+
+    #[test]
+    fn outside_a_container_the_system_bus_is_asked() {
+        under_fixture_deadline(|| {
+            let cancel = Cancellation::default();
+            let fake = || std::future::ready(Ok(serve(Daemon::default()).0));
+            assert_eq!(refresh_with("apt", &cancel, false, fake), Ok(true));
+            // In a container the bus is the host's, and so are its lists.
+            assert_eq!(refresh_with("apt", &cancel, true, refuse_bus), Ok(false));
+            assert_eq!(
+                refresh_with("flatpak", &cancel, false, refuse_bus),
+                Ok(false)
+            );
+            let absent = || std::future::ready(Err(zbus::Error::Unsupported));
+            assert_eq!(refresh_with("apt", &cancel, false, absent), Ok(false));
+            // Sources PackageKit doesn't refresh never reach the bus.
+            assert_eq!(refresh("flatpak", &cancel), Ok(false));
+            let (bus, seen) = serve(Daemon::default());
+            SYSTEM_BUS_FIXTURE.with(|slot| slot.set(Some(bus)));
+            assert_eq!(refresh("apt", &cancel), Ok(true));
+            assert_eq!(
+                calls(&seen).last().map(String::as_str),
+                Some("RefreshCache")
+            );
+        });
     }
 
     #[test]
@@ -503,7 +593,8 @@ mod tests {
                 fails: step,
                 ..Daemon::default()
             });
-            let error = refresh_on(&bus, "apt", &cancel, TIMEOUT).unwrap_err();
+            let error = refresh_fixture(&bus, "apt", &cancel, TIMEOUT)
+                .expect_err("a rejected transaction step must fail");
             assert!(error.to_string().contains("refused"), "{step}: {error}");
         }
         // Someone else cancelled it, say in another app.
@@ -512,7 +603,7 @@ mod tests {
             ..Daemon::default()
         });
         assert_eq!(
-            refresh_on(&bus, "apt", &cancel, TIMEOUT),
+            refresh_fixture(&bus, "apt", &cancel, TIMEOUT),
             Err(ExecutionError::Cancelled)
         );
     }
@@ -524,7 +615,7 @@ mod tests {
             ..Daemon::default()
         });
         let cancel = Cancellation::default();
-        assert_eq!(refresh_on(&bus, "apt", &cancel, TIMEOUT), Ok(true));
+        assert_eq!(refresh_fixture(&bus, "apt", &cancel, TIMEOUT), Ok(true));
         assert!(!calls(&seen).contains(&"Cancel".to_string()));
     }
 
@@ -534,7 +625,8 @@ mod tests {
             hangs_up: true,
             ..Daemon::default()
         });
-        let error = refresh_on(&bus, "apt", &Cancellation::default(), TIMEOUT).unwrap_err();
+        let error = refresh_fixture(&bus, "apt", &Cancellation::default(), TIMEOUT)
+            .expect_err("a lost daemon must be reported");
         assert!(error.to_string().contains("stopped answering"), "{error}");
     }
 
@@ -545,7 +637,7 @@ mod tests {
             ..Daemon::default()
         });
         assert!(matches!(
-            refresh_on(&bus, "apt", &Cancellation::default(), TIMEOUT),
+            refresh_fixture(&bus, "apt", &Cancellation::default(), TIMEOUT),
             Err(ExecutionError::Failed(_))
         ));
     }
@@ -558,7 +650,7 @@ mod tests {
             ..Daemon::default()
         });
         assert_eq!(
-            refresh_on(&bus, "apt", &Cancellation::default(), TIMEOUT),
+            refresh_fixture(&bus, "apt", &Cancellation::default(), TIMEOUT),
             Ok(true)
         );
     }
