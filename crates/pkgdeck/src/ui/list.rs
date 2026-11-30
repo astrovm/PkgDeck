@@ -694,8 +694,10 @@ fn rows(app: &mut App, ui: &mut Ui, body: Rect, width: Width) {
             let out = scroll.show_viewport(ui, |ui, viewport| {
                 ui.set_height(total);
                 let origin = ui.min_rect().top();
+                // Only rows that reach into the view: not one that ends
+                // where the view starts, nor one that starts where it ends.
                 let first = offsets
-                    .partition_point(|&o| o < viewport.top())
+                    .partition_point(|&o| o <= viewport.top())
                     .saturating_sub(1);
                 let last = offsets
                     .partition_point(|&o| o < viewport.bottom())
@@ -755,7 +757,8 @@ fn selection_highlight(app: &App, ui: &Ui, list_id: Id, offsets: &[f32], origin:
     let ctx = ui.ctx();
     let palette = Palette::current(ctx);
     let session_key = list_id.with("selection-session");
-    let selected = app.selected_index().filter(|&i| i + 1 < offsets.len());
+    // The selection is always one of the rows these offsets measure.
+    let selected = app.selected_index();
     let mut session = ctx
         .data(|d| d.get_temp::<(u64, bool)>(session_key))
         .unwrap_or((0, false));
@@ -3208,6 +3211,70 @@ mod grid_tests {
         // Past the top, the row comes in with 4 points over it.
         assert_eq!(press(&mut harness, egui::Key::ArrowUp, 1), Some(23));
         assert_eq!(at(&harness, 23).top(), top);
+    }
+
+    #[test]
+    fn rows_rise_into_place_one_after_another() {
+        let rows = (0..30)
+            .map(|index| installed_row(&format!("fixture-{index:02}"), "apt", "1.0"))
+            .collect();
+        let mut harness = installed_list(rows, 900.0);
+        let tops = |harness: &Harness<'_, (bool, App)>, rows: std::ops::Range<usize>| {
+            rows.map(|index| {
+                harness
+                    .get_by_label_contains(&format!("Installed. fixture-{index:02}"))
+                    .rect()
+                    .top()
+            })
+            .collect::<Vec<_>>()
+        };
+        let rising = tops(&harness, 0..6);
+        harness.run_steps(30);
+        let settled = tops(&harness, 0..6);
+        let below: Vec<f32> = rising.iter().zip(&settled).map(|(a, b)| a - b).collect();
+        // Each row starts up to 10 points low; later rows start later.
+        assert!(below[0] > 0.5, "{below:?}");
+        assert!(below.windows(2).all(|pair| pair[0] < pair[1]), "{below:?}");
+        assert!(below[5] <= 10.0, "{below:?}");
+        // Coming back to the page, the rows in view rise again, the top
+        // one first, wherever the list was scrolled.
+        harness.state_mut().1.ui.focus_list = true;
+        harness.run_steps(2);
+        harness.key_press(egui::Key::End);
+        harness.run_steps(10);
+        let settled = tops(&harness, 24..30);
+        harness.state_mut().1.page_changed = std::time::Instant::now();
+        harness.run_steps(2);
+        let rising = tops(&harness, 24..30);
+        let below: Vec<f32> = rising.iter().zip(&settled).map(|(a, b)| a - b).collect();
+        assert!(below[0] > 0.5 && below[0] < below[5], "{below:?}");
+        assert!(below.windows(2).all(|pair| pair[0] <= pair[1]), "{below:?}");
+    }
+
+    #[test]
+    fn only_rows_that_reach_into_the_view_are_drawn() {
+        let rows = (0..30)
+            .map(|index| installed_row(&format!("fixture-{index:02}"), "apt", "1.0"))
+            .collect();
+        let mut harness = installed_list(rows, 900.0);
+        harness.run_steps(30);
+        let drawn = |harness: &Harness<'_, (bool, App)>| {
+            (0..30)
+                .filter(|index| {
+                    harness
+                        .query_by_label_contains(&format!("Installed. fixture-{index:02}"))
+                        .is_some()
+                })
+                .collect::<Vec<_>>()
+        };
+        // Six rows fill the view; the seventh starts where it ends.
+        assert_eq!(drawn(&harness), (0..6).collect::<Vec<_>>());
+        // At the end, row 23 ends where the view starts.
+        harness.state_mut().1.ui.focus_list = true;
+        harness.run_steps(2);
+        harness.key_press(egui::Key::End);
+        harness.run_steps(10);
+        assert_eq!(drawn(&harness), (24..30).collect::<Vec<_>>());
     }
 
     /// The colours drawn inside `rect`.
