@@ -2958,7 +2958,35 @@ mod tests {
             );
             fs::remove_file(present).unwrap();
         }
+        // Both there, started by the entry, but with other contents: still
+        // in the way. With the reviewed contents it is the earlier import.
+        fs::write(&destination, "x").unwrap();
+        fs::write(
+            &entry,
+            format!("[Desktop Entry]\nExec=\"{}\" %U\n", destination.display()),
+        )
+        .unwrap();
+        let error = AppImage::existing_import(&destination, &entry, "ab")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("conflicts with an existing installation"),
+            "{error}"
+        );
+        let digest = AppImage::digest(&destination, &Cancellation::default()).unwrap();
+        assert!(AppImage::existing_import(&destination, &entry, &digest).unwrap());
+        // The same file started by another program is not the import.
+        fs::write(&entry, "[Desktop Entry]\nExec=/usr/bin/other %U\n").unwrap();
+        assert!(AppImage::existing_import(&destination, &entry, &digest).is_err());
         fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn an_external_icon_is_named_after_its_path() {
+        assert_eq!(
+            AppImage::external_icon_key(Path::new("/opt/apps/Demo.AppImage")),
+            "external-570ee64b38c1aab9"
+        );
     }
 
     /// A managed AppImage, imported from a fixture with `--no-sandbox %U`.
@@ -4468,6 +4496,21 @@ esac
             .unwrap();
         assert!(!external.exists());
         assert!(!desktop.exists());
+        // An entry that starts a file in PkgDeck's own folder is not external.
+        let inside = base.join(format!("owned/pkgdeck-{}.AppImage", "a".repeat(64)));
+        fs::create_dir_all(inside.parent().unwrap()).unwrap();
+        type2(&inside);
+        fs::write(
+            base.join("applications/inside.desktop"),
+            format!(
+                "[Desktop Entry]\nType=Application\nName=Inside Portable\nExec=\"{}\" %U\n",
+                inside.display()
+            ),
+        )
+        .unwrap();
+        let listed = backend.installed(&cancel).unwrap();
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(listed[0].adopt_with, None);
         fs::remove_dir_all(base).unwrap();
     }
 
@@ -4665,6 +4708,7 @@ esac
         assert!(backend
             .execute(&Operation::Install(unreviewed), &cancel, &mut |_| {})
             .is_err());
+        let candidate_id = candidate.id.clone();
         candidate.id.architecture = "aarch64".into();
         assert!(backend
             .execute(&Operation::Install(candidate.id), &cancel, &mut |_| {})
@@ -4680,9 +4724,38 @@ esac
             remote: None,
             reference: None,
         };
-        assert!(backend
-            .execute(&Operation::Install(foreign), &cancel, &mut |_| {})
-            .is_err());
+        let error = backend
+            .execute(&Operation::Install(foreign.clone()), &cancel, &mut |_| {})
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("expected an external absolute AppImage path"),
+            "{error}"
+        );
+        // Even reviewed, a file PkgDeck already manages is not imported.
+        let mut reviewed = foreign;
+        reviewed.reference = Some(AppImage::digest(&managed_source, &cancel).unwrap());
+        let error = backend
+            .execute(&Operation::Install(reviewed), &cancel, &mut |_| {})
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("expected an external absolute AppImage path"),
+            "{error}"
+        );
+        // A reviewed external file for another folder is not this import.
+        let mut elsewhere = candidate_id;
+        elsewhere.scope = Scope::Environment {
+            path: base.join("other"),
+        };
+        let error = backend
+            .execute(&Operation::Install(elsewhere), &cancel, &mut |_| {})
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("expected an AppImage import path"),
+            "{error}"
+        );
         fs::remove_dir_all(base).unwrap();
     }
 
