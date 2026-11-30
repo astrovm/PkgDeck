@@ -1192,11 +1192,6 @@ fn page_actions(app: &mut App, ui: &mut Ui) {
     match app.page {
         Page::Updates => {
             let rows = app.shown_rows();
-            let total = app
-                .items
-                .iter()
-                .filter(|i| rows[i.raw].selectable_update())
-                .count();
             let unchecked = app
                 .items
                 .iter()
@@ -1205,7 +1200,7 @@ fn page_actions(app: &mut App, ui: &mut Ui) {
                         && app.unchecked.contains(&rows[i.raw].identity())
                 })
                 .count();
-            let checked = total - unchecked;
+            // Every update that can be selected and isn't unchecked.
             let to_run = app.updates_to_run();
             let label = if unchecked == 0 {
                 "Update all".to_owned()
@@ -1214,11 +1209,11 @@ fn page_actions(app: &mut App, ui: &mut Ui) {
             } else {
                 format!("Update selected ({to_run})")
             };
-            if checked > 0
+            if to_run > 0
                 && Button::new(Look::Primary, &label)
                     .icon("updates")
                     .tooltip("Ctrl+Shift+U")
-                    .enabled(to_run > 0 && !app.checking_updates && !(app.busy && !app.writing))
+                    .enabled(!app.checking_updates && !(app.busy && !app.writing))
                     .show(ui)
                     .clicked()
             {
@@ -1236,7 +1231,7 @@ fn page_actions(app: &mut App, ui: &mut Ui) {
                 app.unchecked.clear();
             }
             if unchecked == 0
-                && checked > 0
+                && to_run > 0
                 && Button::new(Look::Secondary, "Select none")
                     .icon("cancel")
                     .icon_only(narrow)
@@ -2117,5 +2112,264 @@ mod header_tests {
             let icon = harness.output().platform_output.cursor_icon;
             assert_eq!(icon == CursorIcon::ResizeHorizontal, resize, "{x}");
         }
+    }
+
+    /// `page_actions` in a row `width` points wide.
+    fn actions_within(app: &mut App, ui: &mut Ui, width: f32) {
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, CONTROL_HEIGHT));
+        ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| page_actions(app, ui));
+    }
+
+    /// Whether a button with `label` shows, and with its label written out.
+    fn button(harness: &Harness<'_, (bool, App)>, label: &str) -> Option<bool> {
+        harness
+            .query_by_label(label)
+            .map(|node| node.rect().width() > CONTROL_HEIGHT)
+    }
+
+    #[test]
+    fn updates_actions_follow_what_is_checked() {
+        let draw_with = |unchecked: usize, rows: usize| {
+            let mut app = app(Page::Updates, rows);
+            for row in app.rows.clone().iter().take(unchecked) {
+                app.set_row_checked(row, false);
+            }
+            draw(app, |app, ui| actions_within(app, ui, 1000.0))
+        };
+        let shown = |harness: &Harness<'_, (bool, App)>| {
+            [
+                "Update all",
+                "Update selected (1)",
+                "Select all",
+                "Select none",
+            ]
+            .into_iter()
+            .filter(|label| harness.query_by_label(label).is_some())
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&draw_with(0, 2)), ["Update all", "Select none"]);
+        assert_eq!(
+            shown(&draw_with(1, 2)),
+            ["Update selected (1)", "Select all"]
+        );
+        assert_eq!(shown(&draw_with(2, 2)), ["Select all"]);
+        assert!(shown(&draw_with(0, 0)).is_empty());
+    }
+
+    #[test]
+    fn updates_actions_shorten_in_a_narrow_row() {
+        fn draw_at(paint: fn(&mut App, &mut Ui)) -> Harness<'static, (bool, App)> {
+            let mut app = app(Page::Updates, 2);
+            let first = app.rows[0].clone();
+            app.set_row_checked(&first, false);
+            draw(app, paint)
+        }
+        let wide = draw_at(|app, ui| actions_within(app, ui, 560.0));
+        assert!(wide.query_by_label("Update selected (1)").is_some());
+        assert_eq!(button(&wide, "Select all"), Some(true));
+        let narrower = draw_at(|app, ui| actions_within(app, ui, 559.0));
+        assert!(narrower.query_by_label("Update").is_some());
+        let edge = draw_at(|app, ui| actions_within(app, ui, 420.0));
+        assert_eq!(button(&edge, "Select all"), Some(true));
+        let narrow = draw_at(|app, ui| actions_within(app, ui, 419.0));
+        assert_eq!(button(&narrow, "Select all"), Some(false));
+    }
+
+    /// An app on Clean with these tasks, the first `unchecked` of them
+    /// unchecked. A "data" task starts unchecked by itself.
+    fn cleaning(tasks: &[&str], unchecked: usize) -> App {
+        let mut app = app(Page::Clean, 0);
+        app.rows = tasks
+            .iter()
+            .enumerate()
+            .map(|(i, kind)| {
+                serde_json::from_value(serde_json::json!({
+                    "kind": "cleanup", "name": format!("task-{i}"), "source": "apt",
+                    "cleanup_kind": kind, "cleanup_opt_in": *kind == "data",
+                }))
+                .unwrap()
+            })
+            .collect();
+        app.invalidate();
+        app.refresh_items();
+        for row in app.rows.clone().iter().take(unchecked) {
+            app.set_row_checked(row, false);
+        }
+        app
+    }
+
+    #[test]
+    fn select_all_on_clean_warns_when_it_leaves_tasks_unchecked() {
+        let tip = |app: App| {
+            let mut harness = draw(app, |app, ui| actions_within(app, ui, 1000.0));
+            harness.hover_at(harness.get_by_label("Select all").rect().center());
+            harness.run_steps(60);
+            harness
+                .query_by_label_contains("Tasks that start unchecked")
+                .is_some()
+        };
+        // Select all checks both.
+        assert!(!tip(cleaning(&["package_cache", "build_files"], 1)));
+        // It leaves the data task as it is.
+        assert!(tip(cleaning(&["package_cache", "data"], 1)));
+    }
+
+    #[test]
+    fn clean_offers_select_none_only_with_something_checked() {
+        let harness = draw(cleaning(&["data"], 0), |app, ui| {
+            actions_within(app, ui, 1000.0)
+        });
+        for label in ["Select all", "Select none"] {
+            assert!(harness.query_by_label(label).is_none(), "{label}");
+        }
+        let harness = draw(cleaning(&["package_cache"], 0), |app, ui| {
+            actions_within(app, ui, 1000.0)
+        });
+        assert!(harness.query_by_label("Select none").is_some());
+        let edge = draw(cleaning(&["package_cache"], 1), |app, ui| {
+            actions_within(app, ui, 420.0)
+        });
+        assert_eq!(button(&edge, "Select all"), Some(true));
+        let narrow = draw(cleaning(&["package_cache"], 1), |app, ui| {
+            actions_within(app, ui, 419.0)
+        });
+        assert_eq!(button(&narrow, "Select all"), Some(false));
+    }
+
+    /// The right edge of the side page's card: the one 500 points tall
+    /// right of the list's middle.
+    fn rightmost(harness: &Harness<'_, (bool, App)>) -> f32 {
+        fn walk(shape: &egui::Shape, out: &mut f32) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+                egui::Shape::Rect(rect)
+                    if rect.rect.top() == 0.0
+                        && rect.rect.bottom() == 500.0
+                        && rect.rect.left() > 500.0 =>
+                {
+                    *out = out.max(rect.rect.right())
+                }
+                _ => {}
+            }
+        }
+        let mut out = f32::MIN;
+        for clipped in &harness.output().shapes {
+            walk(&clipped.shape, &mut out);
+        }
+        out
+    }
+
+    #[test]
+    fn a_wide_windows_page_slides_in_from_24_points_right() {
+        let mut harness = draw(app(Page::Installed, 3), |app, ui| {
+            set_reduce_motion(ui.ctx(), false);
+            main_area(
+                app,
+                ui,
+                Rect::from_min_size(egui::Pos2::ZERO, vec2(1000.0, 500.0)),
+            );
+        });
+        harness.run_steps(10);
+        open_first(&mut harness, true);
+        harness.step();
+        let reach = rightmost(&harness);
+        assert!(reach > 1001.0 && reach < 1024.0, "{reach}");
+        harness.run_steps(30);
+        assert_eq!(rightmost(&harness), 1000.0);
+    }
+
+    /// The divider's lit bar: its colour, when drawn.
+    fn divider_bar(harness: &Harness<'_, (bool, App)>) -> Vec<Color32> {
+        fn walk(shape: &egui::Shape, out: &mut Vec<Color32>) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+                egui::Shape::Rect(rect) if rect.rect.size() == vec2(3.0, 44.0) => {
+                    out.push(rect.fill)
+                }
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for clipped in &harness.output().shapes {
+            walk(&clipped.shape, &mut out);
+        }
+        out
+    }
+
+    #[test]
+    fn dragging_the_divider_shares_the_window_between_list_and_page() {
+        let mut harness = draw(app(Page::Installed, 3), |app, ui| {
+            main_area(
+                app,
+                ui,
+                Rect::from_min_size(egui::Pos2::ZERO, vec2(1000.0, 500.0)),
+            );
+        });
+        open_first(&mut harness, true);
+        harness.run_steps(10);
+        assert!(divider_bar(&harness).is_empty());
+        let gap = pos2(1000.0 - 440.0 - 7.0, 250.0);
+        harness.hover_at(gap);
+        harness.run_steps(2);
+        let accent = Palette::current(&harness.ctx).accent;
+        assert_eq!(divider_bar(&harness), [accent]);
+        // The page takes what's right of the pointer.
+        for (to, share) in [(500.0, 0.5), (0.0, 0.65)] {
+            let from = harness.state().1.settings.details_width;
+            let at = if from > 0.0 {
+                1000.0 * (1.0 - from) - 7.0
+            } else {
+                gap.x
+            };
+            harness.drag_at(pos2(at, 250.0));
+            harness.step();
+            harness.hover_at(pos2(to, 250.0));
+            harness.run_steps(2);
+            harness.drop_at(pos2(to, 250.0));
+            harness.run_steps(2);
+            assert_eq!(harness.state().1.settings.details_width, share, "{to}");
+        }
+    }
+
+    #[test]
+    fn a_toast_sits_above_the_pages_action_bar() {
+        let bottom = |page: Page| {
+            let mut app = app(page, 2);
+            app.toast = Some(crate::app::Toast {
+                text: "Done".into(),
+                tone: model::Tone::Success,
+                action: None,
+                shown: std::time::Instant::now(),
+                lasts: std::time::Duration::from_secs(60),
+                from_notice: false,
+            });
+            let harness = draw(app, |app, ui| {
+                toasts(
+                    app,
+                    ui,
+                    Rect::from_min_size(egui::Pos2::ZERO, vec2(1000.0, 600.0)),
+                );
+            });
+            let surface = Palette::current(&harness.ctx).surface;
+            let mut found = Vec::new();
+            fn walk(shape: &egui::Shape, surface: Color32, out: &mut Vec<f32>) {
+                match shape {
+                    egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, surface, out)),
+                    egui::Shape::Rect(rect)
+                        if rect.fill == surface && rect.rect.width() == 460.0 =>
+                    {
+                        out.push(rect.rect.bottom())
+                    }
+                    _ => {}
+                }
+            }
+            for clipped in &harness.output().shapes {
+                walk(&clipped.shape, surface, &mut found);
+            }
+            found
+        };
+        // 24 points over the window's foot, and over Updates' bar too.
+        assert_eq!(bottom(Page::Installed), [576.0]);
+        assert_eq!(bottom(Page::Updates), [576.0 - CONTROL_HEIGHT - 12.0]);
     }
 }
