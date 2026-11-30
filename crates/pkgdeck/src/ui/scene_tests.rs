@@ -528,6 +528,15 @@ fn activity_and_progress_draw_the_reviewed_scene() {
         app.activity = entries();
         app.drawer_open = true;
         scenes.insert(format!("drawer {width}"), scene(app, size));
+        // An opened card turns its arrow up, and a long title stops short
+        // of the time.
+        let mut app = dark(Page::Updates);
+        app.activity = entries();
+        app.activity[2].labels[0] =
+            "Installing Maps, Weather, Clocks, Contacts, Calendar, Characters, Fonts, Logs, Disks, Boxes and Photos".into();
+        app.expanded.insert(2);
+        app.drawer_open = true;
+        scenes.insert(format!("opened {width}"), scene(app, size));
         let mut app = dark(Page::Updates);
         app.activity = entries();
         app.writing = true;

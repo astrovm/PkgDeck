@@ -32,6 +32,14 @@ exclude_re = [
     # from the answer, is tested with fake answers. The third desktop_blurs
     # is built only on systems other than Linux and macOS, where no tests run.
     '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace (?:desktop_blurs -> bool with (?:true|false)|kwin_blur_loaded -> Option<bool> with Some\((?:true|false)\)|kwin_blur_loaded -> Option<bool> with None)$',
+    # Activity drawer, timing only:
+    # - the chevron points up past half of its turn; ">=" differs only at
+    #   exactly 0.5, between two frames;
+    # - an opened card shows its details once it starts to fade in; ">="
+    #   differs only on a frame where they are drawn fully transparent.
+    # Tests cover the scrim, the drawer's width, folding, the log and the
+    # reviewed scenes with an opened card.
+    '^crates/pkgdeck/src/ui/activity\.rs:\d+:\d+: replace > with >= in entry_card$',
     # NativeTransport passes these calls to the real system: PackageKit over
     # D-Bus, the user's cache and the system's package index, and
     # /usr/bin/flatpak on this machine. The functions they call are tested

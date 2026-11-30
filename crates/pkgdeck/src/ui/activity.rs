@@ -33,9 +33,7 @@ pub fn drawer(app: &mut App, ui: &mut Ui, window: Rect) {
                 ui.painter().rect_filled(
                     rect,
                     super::frame::fit(ui.ctx(), rect),
-                    Color32::from_black_alpha(
-                        ((if palette.dark { 115.0 } else { 56.0 }) * shown) as u8,
-                    ),
+                    scrim(palette.dark, shown),
                 );
                 response
             });
@@ -82,6 +80,11 @@ pub fn drawer(app: &mut App, ui: &mut Ui, window: Rect) {
                 content(app, ui);
             });
         });
+}
+
+/// How dark the page goes behind the drawer, deepening as it slides in.
+fn scrim(dark: bool, shown: f32) -> Color32 {
+    Color32::from_black_alpha(((if dark { 115.0 } else { 56.0 }) * shown) as u8)
 }
 
 fn content(app: &mut App, ui: &mut Ui) {
@@ -467,7 +470,7 @@ fn entry_card(app: &mut App, ui: &mut Ui, entry: &Activity) {
 mod tests {
     use super::*;
     use crate::{app::Launch, platform::Platform, settings::Store};
-    use egui_kittest::Harness;
+    use egui_kittest::{kittest::Queryable, Harness};
     use pkgdeck_app::controller::ffi::create_synthetic_controller;
     use std::collections::HashMap;
 
@@ -604,5 +607,68 @@ mod tests {
         let left = panel(&harness).left();
         assert!(left > 410.0 && left < window.right(), "{left}");
         assert!(painted_inside(&harness, window));
+    }
+
+    #[test]
+    fn the_page_darkens_as_the_drawer_slides_in() {
+        assert_eq!(scrim(false, 0.0), Color32::from_black_alpha(0));
+        assert_eq!(scrim(false, 0.5), Color32::from_black_alpha(28));
+        assert_eq!(scrim(true, 0.5), Color32::from_black_alpha(57));
+        assert_eq!(scrim(true, 1.0), Color32::from_black_alpha(115));
+    }
+
+    #[test]
+    fn a_narrow_window_gives_the_drawer_all_but_a_margin() {
+        // 520 points wide and up, 48 stay for the page; below, all of it.
+        for (inset, width) in [
+            (190.0, 472.0),
+            (188.0, 476.0),
+            (215.0, 470.0),
+            (10.0, 480.0),
+        ] {
+            let mut app = app(0);
+            app.drawer_open = true;
+            let harness = harness(app, true, inset);
+            let panel = panel(&harness);
+            assert_eq!(panel.width(), width, "inset {inset}");
+            assert_eq!(panel.right(), 900.0 - inset, "inset {inset}");
+        }
+    }
+
+    #[test]
+    fn a_card_opens_to_its_log_and_closes_at_once() {
+        let mut app = app(1);
+        app.activity[0].labels.push("Install fixture extra".into());
+        app.activity[0].log = serde_json::json!(["Setting up fixture"]);
+        app.drawer_open = true;
+        let started = app.activity[0].started_at;
+        let mut harness = harness(app, false, 0.0);
+        let when = model::time_or_date(started, model::now());
+        // Folded, it counts what else it did and hides its log.
+        assert!(harness.query_by_label("and 1 more").is_some());
+        assert!(harness.query_by_label("Setting up fixture").is_none());
+        harness.get_by_label(&when).click();
+        harness.run_steps(30);
+        assert!(harness.state().1.expanded.contains(&1));
+        assert!(harness.query_by_label("and 1 more").is_none());
+        assert!(harness.query_by_label("Setting up fixture").is_some());
+        // Folding hides it on the next frame, without fading it out.
+        harness.get_by_label(&when).click();
+        harness.run_steps(2);
+        assert!(!harness.state().1.expanded.contains(&1));
+        assert!(harness.query_by_label("Setting up fixture").is_none());
+    }
+
+    #[test]
+    fn a_finished_card_opens_even_without_a_log() {
+        let mut app = app(1);
+        app.drawer_open = true;
+        let started = app.activity[0].started_at;
+        let mut harness = harness(app, true, 0.0);
+        harness
+            .get_by_label(&model::time_or_date(started, model::now()))
+            .click();
+        harness.run_steps(4);
+        assert!(harness.state().1.expanded.contains(&1));
     }
 }
