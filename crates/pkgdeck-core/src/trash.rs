@@ -145,9 +145,7 @@ mod tests {
         assert!(Trash::home(Some(Path::new("home")), None).is_none());
     }
 
-    #[test]
-    fn a_folder_moves_with_a_record_of_where_it_was() {
-        let root = scratch("move");
+    fn a_folder_moves_with_a_record_of_where_it_was(root: &Path) {
         let folder = root.join("app data/org.example App");
         fs::create_dir_all(folder.join("config")).unwrap();
         fs::write(folder.join("config/settings"), "kept").unwrap();
@@ -173,12 +171,9 @@ mod tests {
             "{date}"
         );
         assert_eq!(lines.next(), None);
-        fs::remove_dir_all(&root).unwrap();
     }
 
-    #[test]
-    fn a_name_already_in_the_trash_gets_a_number() {
-        let root = scratch("names");
+    fn a_name_already_in_the_trash_gets_a_number(root: &Path) {
         let trash = Trash::at(root.join("Trash"));
         for kept in ["first", "second", "third"] {
             fs::create_dir_all(root.join("app")).unwrap();
@@ -209,12 +204,9 @@ mod tests {
         );
         assert!(!root.join("Trash/info/app.4.trashinfo").exists());
         assert!(root.join("Trash/info/app.5.trashinfo").exists());
-        fs::remove_dir_all(&root).unwrap();
     }
 
-    #[test]
-    fn nothing_is_recorded_for_what_couldnt_move() {
-        let root = scratch("missing");
+    fn nothing_is_recorded_for_what_couldnt_move(root: &Path) {
         let trash = Trash::at(root.join("Trash"));
         let error = trash.put(&root.join("gone")).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
@@ -232,6 +224,57 @@ mod tests {
         fs::create_dir_all(&long).unwrap();
         assert!(trash.put(&long).is_err());
         assert!(long.is_dir());
-        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn moving_to_the_trash_finishes_and_keeps_the_right_record() {
+        use crate::process::{self, Cancellation, Limits};
+        use std::process::Command;
+        use std::time::Duration;
+
+        const FIXTURE: &str = "PKGDECK_TEST_TRASH_MOVES";
+        if let Some(root) = std::env::var_os(FIXTURE).map(PathBuf::from) {
+            assert_eq!(root.parent(), Some(std::env::temp_dir().as_path()));
+            assert!(root
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("pkgdeck-trash-bounded-")));
+            let (moves, names, refused) =
+                (root.join("moves"), root.join("names"), root.join("refused"));
+            for dir in [&moves, &names, &refused] {
+                fs::create_dir(dir).expect("create the private case folder");
+            }
+            a_folder_moves_with_a_record_of_where_it_was(&moves);
+            a_name_already_in_the_trash_gets_a_number(&names);
+            nothing_is_recorded_for_what_couldnt_move(&refused);
+            return;
+        }
+        // A broken name retry need not yield. Bound the actual file moves
+        // in a child that works only on paths in the test directory.
+        let root = scratch("bounded");
+        let mut child = Command::new(std::env::current_exe().expect("find the test executable"));
+        child
+            .args([
+                "--exact",
+                "trash::tests::moving_to_the_trash_finishes_and_keeps_the_right_record",
+            ])
+            .env(FIXTURE, &root);
+        let output = process::run(
+            child,
+            Limits {
+                timeout: Duration::from_secs(5),
+                ..Limits::default()
+            },
+            &Cancellation::default(),
+            false,
+        );
+        fs::remove_dir_all(root).expect("remove the private Trash paths");
+        let output = output.expect("moving to the Trash finished within the private deadline");
+        assert_eq!(
+            output.code,
+            Some(0),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 }

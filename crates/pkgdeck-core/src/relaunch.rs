@@ -460,6 +460,9 @@ mod tests {
         );
         crate::test_support::write_executable(&spawn, "#!/bin/sh\nexit 1\n").unwrap();
         assert_eq!(host_link(&spawn, Path::new("/x/active")), None);
+        crate::test_support::write_executable(&spawn, "#!/bin/sh\nprintf ' \\n'\n")
+            .expect("write the empty host reply");
+        assert_eq!(host_link(&spawn, Path::new("/x/active")), None);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -482,30 +485,57 @@ mod tests {
 
     #[test]
     fn the_relauncher_outlives_this_process_and_runs_the_program() {
+        const FIXTURE: &str = "PKGDECK_TEST_RELAUNCH_DIR";
+        if let Some(dir) = std::env::var_os(FIXTURE).map(PathBuf::from) {
+            assert_eq!(
+                dir.parent(),
+                Some(
+                    std::env::temp_dir()
+                        .canonicalize()
+                        .expect("resolve the temporary directory")
+                        .as_path()
+                )
+            );
+            assert!(dir.file_name().is_some_and(|name| name
+                .to_string_lossy()
+                .starts_with("pkgdeck-relaunch-spawn-")));
+            let install = Install::program(dir.join("program"));
+            install
+                .relaunch(true)
+                .expect("start the detached relauncher");
+            assert!(!dir.join("started").exists(), "it must wait until we exit");
+            return;
+        }
         let dir = scratch("spawn");
         let marker = dir.join("started");
         let program = dir.join("program");
         crate::test_support::write_executable(
             &program,
-            format!(
-                "#!/bin/sh\nsleep 0.2\necho \"$@\" > '{}'\n",
-                marker.display()
-            ),
-        )
-        .unwrap();
-        let install = Install::detect(&env(&[]), None, &program).unwrap();
-        // Waiting on this test's process, the program starts only after the
-        // test run ends; a missing program fails to spawn here.
-        install.relaunch(true).unwrap();
+            "#!/bin/sh\ndir=${0%/*}\nprintf '%s\\n' \"$@\" > \"$dir/written\" && mv \"$dir/written\" \"$dir/started\"\n",
+        ).expect("write the fake program");
         assert!(spawn_detached(&dir.join("missing"), &[]).is_err());
-        spawn_detached(&program, &["now".into()]).unwrap();
-        for _ in 0..200 {
-            if fs::read_to_string(&marker).is_ok_and(|text| text == "now\n") {
+        let parent = Command::new(std::env::current_exe().expect("find the test executable"))
+            .args([
+                "--exact",
+                "relaunch::tests::the_relauncher_outlives_this_process_and_runs_the_program",
+            ])
+            .env(FIXTURE, &dir)
+            .output()
+            .expect("start the temporary process that will relaunch");
+        assert!(
+            parent.status.success(),
+            "{}",
+            String::from_utf8_lossy(&parent.stdout)
+        );
+        for _ in 0..300 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            if marker.is_file() {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        assert_eq!(fs::read_to_string(&marker).unwrap(), "now\n");
+        let started = fs::read_to_string(marker);
+        fs::remove_dir_all(dir).expect("remove the private relaunch directory");
+        assert_eq!(started.expect("the detached program ran"), "--background\n");
         assert!(Install::current().is_some());
     }
 }
