@@ -693,16 +693,16 @@ fn header(app: &mut App, ui: &mut Ui) {
                 secs(ui.ctx(), REVEAL),
                 egui::emath::easing::back_out,
             );
-            if count > 0 || pop > 0.0 {
-                paint_badge(
-                    ui,
-                    response.rect.right_top() + vec2(-4.0, 4.0),
-                    &count.max(1).to_string(),
-                    palette.accent,
-                    palette.accent_ink,
-                    pop,
-                );
-            }
+            // Nothing shows at no size, so the badge shrinks away with its
+            // last count.
+            paint_badge(
+                ui,
+                response.rect.right_top() + vec2(-4.0, 4.0),
+                &count.max(1).to_string(),
+                palette.accent,
+                palette.accent_ink,
+                pop,
+            );
             // A failure waits in Activity: a dot until it is opened.
             let dot = ui.ctx().animate_bool_with_time_and_easing(
                 Id::unique("activity-failure"),
@@ -2765,6 +2765,173 @@ mod header_tests {
         let wide = left(|app, ui| content_ui(app, ui, page(596.0)));
         let narrow = left(|app, ui| content_ui(app, ui, page(595.0)));
         assert_eq!((narrow, wide), (14.0, 28.0));
+    }
+
+    fn moving(app: &mut App, ui: &mut Ui) {
+        set_reduce_motion(ui.ctx(), false);
+        header(app, ui);
+    }
+
+    #[test]
+    fn a_new_page_rises_10_points_from_a_third_opacity() {
+        fn title(harness: &Harness<'_, (bool, App)>) -> (f32, egui::Color32) {
+            harness
+                .output()
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text() == "Installed" => {
+                        Some((text.pos.y, text.fallback_color))
+                    }
+                    _ => None,
+                })
+                .unwrap_or_default()
+        }
+        let mut harness = draw(app(Page::Installed, 0), |app, ui| {
+            set_reduce_motion(ui.ctx(), false);
+            content_ui(
+                app,
+                ui,
+                Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0)),
+            );
+        });
+        let now = std::time::Instant::now();
+        harness.state_mut().1.page_changed = now - std::time::Duration::from_secs(1);
+        harness.step();
+        let settled = title(&harness);
+        // A change that hasn't begun yet: the page is where it starts.
+        harness.state_mut().1.page_changed = now + std::time::Duration::from_secs(60);
+        harness.step();
+        let entering = title(&harness);
+        assert_eq!(
+            (entering.0 - settled.0, entering.1),
+            (10.0, settled.1.gamma_multiply(0.35))
+        );
+    }
+
+    #[test]
+    fn the_clear_button_lights_when_hovered_and_its_divider_fades() {
+        let mut harness = draw(app(Page::Installed, 0), |_, ui| {
+            set_reduce_motion(ui.ctx(), false);
+            clear_filter_button(
+                ui,
+                Rect::from_min_size(egui::pos2(100.0, 100.0), vec2(200.0, 34.0)),
+            );
+        });
+        let accent = Palette::current(&harness.ctx).accent;
+        // The button is the chip's last 34 points; its divider is its left edge.
+        let marks = |harness: &Harness<'_, (bool, App)>| {
+            let (mut lit, mut divider) = (Vec::new(), Vec::new());
+            for clipped in &harness.output().shapes {
+                match &clipped.shape {
+                    egui::Shape::Rect(rect) if rect.fill == alpha(accent, 0.16) => {
+                        lit.push(rect.rect);
+                    }
+                    egui::Shape::LineSegment { points, stroke } if points[0].x == 266.0 => {
+                        divider.push((points[0].y, points[1].y, stroke.color));
+                    }
+                    _ => {}
+                }
+            }
+            (lit, divider)
+        };
+        harness.run_steps(30);
+        assert_eq!(
+            marks(&harness),
+            (vec![], vec![(109.0, 125.0, alpha(accent, 0.35))])
+        );
+        harness.hover_at(egui::pos2(283.0, 117.0));
+        harness.run_steps(30);
+        let lit = Rect::from_min_max(egui::pos2(271.0, 105.0), egui::pos2(295.0, 129.0));
+        assert_eq!(
+            marks(&harness),
+            (vec![lit], vec![(109.0, 125.0, egui::Color32::TRANSPARENT)])
+        );
+    }
+
+    #[test]
+    fn the_header_spins_while_a_list_with_rows_loads() {
+        let spins = |rows: usize, busy: bool, writing: bool, refreshing: bool| {
+            let mut app = app(Page::Installed, rows);
+            (app.busy, app.writing, app.refreshing) = (busy, writing, refreshing);
+            let harness = draw(app, moving);
+            // The one beside the title's line, not the one that may turn on
+            // a button at the right.
+            harness.output().shapes.iter().any(|clipped| {
+                matches!(&clipped.shape, egui::Shape::Path(path)
+                    if path.points.len() == 25 && path.points[0].x < 300.0)
+            })
+        };
+        assert!(spins(1, true, false, false));
+        assert!(spins(1, false, false, true));
+        assert!(!spins(1, true, true, false));
+        assert!(!spins(1, false, false, false));
+        assert!(!spins(0, true, false, true));
+    }
+
+    #[test]
+    fn duplicates_alone_are_a_filter_to_clear() {
+        let mut app = app(Page::Installed, 1);
+        app.duplicates_only = true;
+        let harness = draw(app, header);
+        assert!(harness.query_by_label("Duplicates").is_some());
+        assert!(harness.query_by_label("Clear filter").is_some());
+    }
+
+    #[test]
+    fn activity_shows_a_badge_while_work_waits_and_a_dot_for_an_unseen_failure() {
+        fn badge(harness: &Harness<'_, (bool, App)>) -> Option<egui::Pos2> {
+            harness
+                .output()
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text() == "1" => {
+                        Some(text.pos + text.galley.size() / 2.0)
+                    }
+                    _ => None,
+                })
+        }
+        let mut harness = draw(app(Page::Installed, 1), moving);
+        let palette = Palette::current(&harness.ctx);
+        let dots = |harness: &Harness<'_, (bool, App)>| {
+            let mut found = Vec::new();
+            for clipped in &harness.output().shapes {
+                if let egui::Shape::Circle(circle) = &clipped.shape {
+                    if [palette.surface, palette.warning].contains(&circle.fill) {
+                        found.push((circle.center, circle.radius, circle.fill));
+                    }
+                }
+            }
+            found
+        };
+        harness.run_steps(2);
+        assert_eq!(badge(&harness), None);
+        harness.state_mut().1.writing = true;
+        harness.run_steps(60);
+        let corner = harness.get_by_label("Working").rect().right_top();
+        let at = badge(&harness).unwrap_or(egui::Pos2::ZERO);
+        assert!((at - (corner + vec2(-4.0, 4.0))).length() < 0.5, "{at:?}");
+        harness.state_mut().1.writing = false;
+        harness.step();
+        assert!(badge(&harness).is_some(), "it shrinks away");
+        harness.run_steps(60);
+        assert_eq!(badge(&harness), None);
+        assert!(dots(&harness).is_empty());
+        harness.state_mut().1.failure_unseen = true;
+        harness.run_steps(60);
+        let center = harness.get_by_label("Activity").rect().right_top() + vec2(-6.0, 6.0);
+        assert_eq!(
+            dots(&harness),
+            [
+                (center, 6.0, palette.surface),
+                (center, 4.5, palette.warning)
+            ]
+        );
+        // While work waits, its badge stands in for the dot.
+        harness.state_mut().1.writing = true;
+        harness.run_steps(60);
+        assert!(dots(&harness).is_empty());
     }
 
     #[test]
