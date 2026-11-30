@@ -74,13 +74,25 @@ fn shape(clip_rect: Rect, shape: &egui::Shape, clip: &mut String, out: &mut Vec<
                 .map(|section| c(section.format.color))
                 .collect::<Vec<_>>()
                 .join(",");
-            let mut line = format!(
-                "text {:?} at {} size {},{} ink {colors}",
-                text.galley.text(),
-                p(text.pos),
-                n(text.galley.size().x),
-                n(text.galley.size().y),
-            );
+            let size = text.galley.size();
+            let mut line = if is_local_time(text.galley.text()) {
+                // The clock time depends on the time zone, and so does its
+                // width. Its right edge and line stay put.
+                format!(
+                    "text <local time> right {} y {} height {} ink {colors}",
+                    n(text.pos.x + size.x),
+                    n(text.pos.y),
+                    n(size.y),
+                )
+            } else {
+                format!(
+                    "text {:?} at {} size {},{} ink {colors}",
+                    text.galley.text(),
+                    p(text.pos),
+                    n(size.x),
+                    n(size.y),
+                )
+            };
             // Only what differs from a plain text shape.
             if colors != c(text.fallback_color) {
                 let _ = write!(line, " fallback {}", c(text.fallback_color));
@@ -226,7 +238,7 @@ pub fn capture<State>(harness: &Harness<'_, State>) -> Vec<String> {
     }
     for node in harness.root().children_recursive() {
         let access = node.accesskit_node();
-        let label = access.label().unwrap_or_default();
+        let label = without_local_time(&access.label().unwrap_or_default());
         let value = access.value().unwrap_or_default();
         if label.is_empty() && value.is_empty() {
             continue;
@@ -250,6 +262,40 @@ pub fn capture<State>(harness: &Harness<'_, State>) -> Vec<String> {
         out.push(line);
     }
     out
+}
+
+/// "14:05" or "Oct 8, 14:05", as `model::time_or_date` writes them.
+fn is_local_time(text: &str) -> bool {
+    let clock = |time: &str| {
+        let bytes = time.as_bytes();
+        bytes.len() == 5
+            && bytes[2] == b':'
+            && [0, 1, 3, 4].iter().all(|&at| bytes[at].is_ascii_digit())
+    };
+    match text.split_once(", ") {
+        Some((date, time)) => {
+            clock(time)
+                && date.len() >= 5
+                && date.split_once(' ').is_some_and(|(month, day)| {
+                    month.len() == 3 && !day.is_empty() && day.bytes().all(|b| b.is_ascii_digit())
+                })
+        }
+        None => clock(text),
+    }
+}
+
+/// A release wait names a local clock time, which depends on the machine's
+/// time zone. The wait itself still shows.
+fn without_local_time(label: &str) -> String {
+    const WAIT: &str = "Waiting until ";
+    match label.find(WAIT) {
+        Some(start) => {
+            let rest = &label[start + WAIT.len()..];
+            let end = rest.find(". ").unwrap_or(rest.len());
+            format!("{}{WAIT}<local time>{}", &label[..start], &rest[end..])
+        }
+        None => label.to_owned(),
+    }
 }
 
 fn tokens(line: &str) -> Vec<&str> {

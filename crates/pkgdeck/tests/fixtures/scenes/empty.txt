@@ -1101,7 +1101,7 @@ node Button "Activity" at 923.4,42.5..1027.0,78.5
 node Button "Refresh" at 808.3,42.5..913.4,78.5
 == Installed failed compact
 clip 0.0,0.0..520.0,760.0
-rect 8.0,8.0..498.0,486.2 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
+rect 8.0,8.0..498.0,468.2 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
 rect 8.0,8.0..512.0,752.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
 clip 8.0,8.0..76.0,752.0
 rect 8.0,8.0..76.0,752.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #1d1d1dff
@@ -1201,26 +1201,17 @@ text "" at 130.0,115.0 size 0.0,18.0 ink #ecececff
 clip 0.0,0.0..520.0,760.0
 rect 90.0,156.0..498.0,739.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #00000028 blur 6.0
 rect 90.0,155.0..498.0,738.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #1d1d1dff stroke 1.0/#1d1d1d1f Inside
-circle 294.0,352.2 radius 30.0 fill #1d180d1f stroke 0.0/#00000000
-circle 294.0,339.7 radius 1.1 fill #f2c56bff stroke 0.0/#00000000
-circle 294.0,339.7 radius 1.1 fill #f2c56bff stroke 0.0/#00000000
-path 4 closed false fill #00000000 stroke 2.1/#f2c56bff points 294.0,339.7 307.8,363.4 280.2,363.4 294.0,339.7
-circle 294.0,347.2 radius 1.1 fill #f2c56bff stroke 0.0/#00000000
-circle 294.0,354.7 radius 1.1 fill #f2c56bff stroke 0.0/#00000000
-path 2 closed false fill #00000000 stroke 2.1/#f2c56bff points 294.0,347.2 294.0,354.7
-circle 294.0,358.4 radius 1.1 fill #f2c56bff stroke 0.0/#00000000
-circle 294.0,359.7 radius 1.1 fill #f2c56bff stroke 0.0/#00000000
-path 2 closed false fill #00000000 stroke 2.1/#f2c56bff points 294.0,358.4 294.0,359.7
-text "Couldn't check Snap" at 211.3,388.2 size 165.4,20.0 ink #ecececff
-rect 229.0,450.2..327.9,486.2 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
-circle 252.0,467.4 radius 0.6 fill #ecececff stroke 0.0/#00000000
-circle 252.0,471.9 radius 0.6 fill #ecececff stroke 0.0/#00000000
-path 2 closed false fill #00000000 stroke 1.3/#ecececff points 252.0,467.4 252.0,471.9
-circle 252.0,464.4 radius 0.6 fill #ecececff stroke 0.0/#00000000
-circle 252.0,465.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
-path 2 closed false fill #00000000 stroke 1.3/#ecececff points 252.0,464.4 252.0,465.2
-path 33 closed false fill #00000000 stroke 1.3/#ecececff points 259.5,468.2 259.4,469.7 258.9,471.1 258.2,472.4 257.3,473.5 256.2,474.4 254.9,475.1 253.5,475.5 252.0,475.7 250.5,475.5 249.1,475.1 247.8,474.4 246.7,473.5 245.8,472.4 245.1,471.1 244.6,469.7 244.5,468.2 244.6,466.7 245.1,465.3 245.8,464.0 246.7,462.9 247.8,462.0 249.1,461.3 250.5,460.8 252.0,460.7 253.5,460.8 254.9,461.3 256.2,462.0 257.3,462.9 258.2,464.0 258.9,465.3 259.4,466.7 259.5,468.2
-text "Details" at 269.0,459.7 size 44.9,17.0 ink #ecececff override #ecececff
+circle 294.0,352.2 radius 30.0 fill #1414141f stroke 0.0/#00000000
+circle 282.8,345.9 radius 1.1 fill #a3a3a3ff stroke 0.0/#00000000
+circle 305.2,345.9 radius 1.1 fill #a3a3a3ff stroke 0.0/#00000000
+path 9 closed false fill #00000000 stroke 2.1/#a3a3a3ff points 282.8,345.9 294.0,339.7 305.2,345.9 305.2,358.4 294.0,364.7 282.8,358.4 282.8,345.9 294.0,352.2 305.2,345.9
+circle 294.0,352.2 radius 1.1 fill #a3a3a3ff stroke 0.0/#00000000
+circle 294.0,364.7 radius 1.1 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 2.1/#a3a3a3ff points 294.0,352.2 294.0,364.7
+circle 287.8,343.2 radius 1.1 fill #a3a3a3ff stroke 0.0/#00000000
+circle 299.0,349.4 radius 1.1 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 2.1/#a3a3a3ff points 287.8,343.2 299.0,349.4
+text "No installed packages" at 206.0,388.2 size 176.0,20.0 ink #ecececff
 node Button "Search" at 20.0,92.0..64.0,132.0 toggled False
 node Button "Installed" at 20.0,136.0..64.0,176.0 toggled True
 node Button "Updates" at 20.0,180.0..64.0,220.0 toggled False
@@ -1231,10 +1222,9 @@ node Label "" at 90.0,68.0..93.7,84.0 value " "
 node Button "All sources" at 462.0,42.5..498.0,78.5
 node Button "Activity" at 416.0,42.5..452.0,78.5
 node Button "Refresh" at 370.0,42.5..406.0,78.5
-node Button "Details" at 229.0,450.2..327.9,486.2
 == Installed failed medium
 clip 0.0,0.0..760.0,700.0
-rect 8.0,8.0..724.0,458.5 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
+rect 8.0,8.0..724.0,440.5 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
 rect 8.0,8.0..752.0,692.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
 clip 8.0,8.0..76.0,692.0
 rect 8.0,8.0..76.0,692.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #1d1d1dff
@@ -1337,26 +1327,17 @@ text "" at 144.0,115.0 size 0.0,18.0 ink #ecececff
 clip 0.0,0.0..760.0,700.0
 rect 104.0,156.0..724.0,673.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #00000028 blur 6.0
 rect 104.0,155.0..724.0,672.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #1d1d1dff stroke 1.0/#1d1d1d1f Inside
-circle 414.0,324.5 radius 30.0 fill #1d180d1f stroke 0.0/#00000000
-circle 414.0,312.0 radius 1.1 fill #f2c56bff stroke 0.0/#00000000
-circle 414.0,312.0 radius 1.1 fill #f2c56bff stroke 0.0/#00000000
-path 4 closed false fill #00000000 stroke 2.1/#f2c56bff points 414.0,312.0 427.8,335.7 400.2,335.7 414.0,312.0
-circle 414.0,319.5 radius 1.1 fill #f2c56bff stroke 0.0/#00000000
-circle 414.0,327.0 radius 1.1 fill #f2c56bff stroke 0.0/#00000000
-path 2 closed false fill #00000000 stroke 2.1/#f2c56bff points 414.0,319.5 414.0,327.0
-circle 414.0,330.7 radius 1.1 fill #f2c56bff stroke 0.0/#00000000
-circle 414.0,332.0 radius 1.1 fill #f2c56bff stroke 0.0/#00000000
-path 2 closed false fill #00000000 stroke 2.1/#f2c56bff points 414.0,330.7 414.0,332.0
-text "Couldn't check Snap" at 331.3,360.5 size 165.4,20.0 ink #ecececff
-rect 349.0,422.5..447.9,458.5 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
-circle 372.0,439.7 radius 0.6 fill #ecececff stroke 0.0/#00000000
-circle 372.0,444.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
-path 2 closed false fill #00000000 stroke 1.3/#ecececff points 372.0,439.7 372.0,444.2
-circle 372.0,436.7 radius 0.6 fill #ecececff stroke 0.0/#00000000
-circle 372.0,437.5 radius 0.6 fill #ecececff stroke 0.0/#00000000
-path 2 closed false fill #00000000 stroke 1.3/#ecececff points 372.0,436.7 372.0,437.5
-path 33 closed false fill #00000000 stroke 1.3/#ecececff points 379.5,440.5 379.4,441.9 378.9,443.3 378.2,444.6 377.3,445.8 376.2,446.7 374.9,447.4 373.5,447.8 372.0,448.0 370.5,447.8 369.1,447.4 367.8,446.7 366.7,445.8 365.8,444.6 365.1,443.3 364.6,441.9 364.5,440.5 364.6,439.0 365.1,437.6 365.8,436.3 366.7,435.2 367.8,434.2 369.1,433.5 370.5,433.1 372.0,433.0 373.5,433.1 374.9,433.5 376.2,434.2 377.3,435.2 378.2,436.3 378.9,437.6 379.4,439.0 379.5,440.5
-text "Details" at 389.0,432.0 size 44.9,17.0 ink #ecececff override #ecececff
+circle 414.0,324.5 radius 30.0 fill #1414141f stroke 0.0/#00000000
+circle 402.8,318.2 radius 1.1 fill #a3a3a3ff stroke 0.0/#00000000
+circle 425.2,318.2 radius 1.1 fill #a3a3a3ff stroke 0.0/#00000000
+path 9 closed false fill #00000000 stroke 2.1/#a3a3a3ff points 402.8,318.2 414.0,312.0 425.2,318.2 425.2,330.7 414.0,337.0 402.8,330.7 402.8,318.2 414.0,324.5 425.2,318.2
+circle 414.0,324.5 radius 1.1 fill #a3a3a3ff stroke 0.0/#00000000
+circle 414.0,337.0 radius 1.1 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 2.1/#a3a3a3ff points 414.0,324.5 414.0,337.0
+circle 407.8,315.5 radius 1.1 fill #a3a3a3ff stroke 0.0/#00000000
+circle 419.0,321.7 radius 1.1 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 2.1/#a3a3a3ff points 407.8,315.5 419.0,321.7
+text "No installed packages" at 326.0,360.5 size 176.0,20.0 ink #ecececff
 node Button "Search" at 20.0,92.0..64.0,132.0 toggled False
 node Button "Installed" at 20.0,136.0..64.0,176.0 toggled True
 node Button "Updates" at 20.0,180.0..64.0,220.0 toggled False
@@ -1367,10 +1348,9 @@ node Label "" at 104.0,68.0..107.7,84.0 value " "
 node Button "All sources" at 597.0,42.5..724.0,78.5
 node Button "Activity" at 483.4,42.5..587.0,78.5
 node Button "Refresh" at 368.3,42.5..473.4,78.5
-node Button "Details" at 349.0,422.5..447.9,458.5
 == Installed failed wide
 clip 0.0,0.0..1200.0,800.0
-rect 8.0,8.0..1164.0,500.5 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
+rect 8.0,8.0..1164.0,482.5 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
 rect 8.0,8.0..1192.0,792.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
 clip 8.0,8.0..232.0,792.0
 rect 8.0,8.0..232.0,792.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #1d1d1dff
@@ -1480,26 +1460,17 @@ text "" at 300.0,115.0 size 0.0,18.0 ink #ecececff
 clip 0.0,0.0..1200.0,800.0
 rect 260.0,156.0..1164.0,773.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #00000028 blur 6.0
 rect 260.0,155.0..1164.0,772.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #1d1d1dff stroke 1.0/#1d1d1d1f Inside
-circle 712.0,366.5 radius 30.0 fill #1d180d1f stroke 0.0/#00000000
-circle 712.0,354.0 radius 1.1 fill #f2c56bff stroke 0.0/#00000000
-circle 712.0,354.0 radius 1.1 fill #f2c56bff stroke 0.0/#00000000
-path 4 closed false fill #00000000 stroke 2.1/#f2c56bff points 712.0,354.0 725.8,377.7 698.2,377.7 712.0,354.0
-circle 712.0,361.5 radius 1.1 fill #f2c56bff stroke 0.0/#00000000
-circle 712.0,369.0 radius 1.1 fill #f2c56bff stroke 0.0/#00000000
-path 2 closed false fill #00000000 stroke 2.1/#f2c56bff points 712.0,361.5 712.0,369.0
-circle 712.0,372.7 radius 1.1 fill #f2c56bff stroke 0.0/#00000000
-circle 712.0,374.0 radius 1.1 fill #f2c56bff stroke 0.0/#00000000
-path 2 closed false fill #00000000 stroke 2.1/#f2c56bff points 712.0,372.7 712.0,374.0
-text "Couldn't check Snap" at 629.3,402.5 size 165.4,20.0 ink #ecececff
-rect 647.0,464.5..745.9,500.5 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
-circle 670.0,481.7 radius 0.6 fill #ecececff stroke 0.0/#00000000
-circle 670.0,486.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
-path 2 closed false fill #00000000 stroke 1.3/#ecececff points 670.0,481.7 670.0,486.2
-circle 670.0,478.7 radius 0.6 fill #ecececff stroke 0.0/#00000000
-circle 670.0,479.5 radius 0.6 fill #ecececff stroke 0.0/#00000000
-path 2 closed false fill #00000000 stroke 1.3/#ecececff points 670.0,478.7 670.0,479.5
-path 33 closed false fill #00000000 stroke 1.3/#ecececff points 677.5,482.5 677.4,483.9 676.9,485.3 676.2,486.6 675.3,487.8 674.2,488.7 672.9,489.4 671.5,489.8 670.0,490.0 668.5,489.8 667.1,489.4 665.8,488.7 664.7,487.8 663.8,486.6 663.1,485.3 662.6,483.9 662.5,482.5 662.6,481.0 663.1,479.6 663.8,478.3 664.7,477.2 665.8,476.2 667.1,475.5 668.5,475.1 670.0,475.0 671.5,475.1 672.9,475.5 674.2,476.2 675.3,477.2 676.2,478.3 676.9,479.6 677.4,481.0 677.5,482.5
-text "Details" at 687.0,474.0 size 44.9,17.0 ink #ecececff override #ecececff
+circle 712.0,366.5 radius 30.0 fill #1414141f stroke 0.0/#00000000
+circle 700.8,360.2 radius 1.1 fill #a3a3a3ff stroke 0.0/#00000000
+circle 723.2,360.2 radius 1.1 fill #a3a3a3ff stroke 0.0/#00000000
+path 9 closed false fill #00000000 stroke 2.1/#a3a3a3ff points 700.8,360.2 712.0,354.0 723.2,360.2 723.2,372.7 712.0,379.0 700.8,372.7 700.8,360.2 712.0,366.5 723.2,360.2
+circle 712.0,366.5 radius 1.1 fill #a3a3a3ff stroke 0.0/#00000000
+circle 712.0,379.0 radius 1.1 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 2.1/#a3a3a3ff points 712.0,366.5 712.0,379.0
+circle 705.8,357.5 radius 1.1 fill #a3a3a3ff stroke 0.0/#00000000
+circle 717.0,363.7 radius 1.1 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 2.1/#a3a3a3ff points 705.8,357.5 717.0,363.7
+text "No installed packages" at 624.0,402.5 size 176.0,20.0 ink #ecececff
 node Button "Search" at 24.0,92.0..216.0,132.0 toggled False
 node Button "Installed" at 24.0,136.0..216.0,176.0 toggled True
 node Button "Updates" at 24.0,180.0..216.0,220.0 toggled False
@@ -1510,7 +1481,6 @@ node Label "" at 260.0,68.0..263.7,84.0 value " "
 node Button "All sources" at 1037.0,42.5..1164.0,78.5
 node Button "Activity" at 923.4,42.5..1027.0,78.5
 node Button "Refresh" at 808.3,42.5..913.4,78.5
-node Button "Details" at 647.0,464.5..745.9,500.5
 == Installed filtered compact
 clip 0.0,0.0..520.0,760.0
 rect 8.0,8.0..498.0,486.2 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
@@ -2881,7 +2851,7 @@ circle 309.0,356.5 radius 1.4 fill #727272b3 stroke 0.0/#00000000
 path 2 closed false fill #00000000 stroke 2.8/#727272b3 points 299.0,346.5 309.0,356.5
 path 33 closed false fill #00000000 stroke 2.8/#727272b3 points 302.3,338.2 302.1,340.4 301.4,342.6 300.4,344.6 298.9,346.4 297.1,347.9 295.1,348.9 292.9,349.6 290.7,349.8 288.4,349.6 286.2,348.9 284.2,347.9 282.4,346.4 281.0,344.6 279.9,342.6 279.2,340.4 279.0,338.2 279.2,335.9 279.9,333.7 281.0,331.7 282.4,329.9 284.2,328.5 286.2,327.4 288.4,326.7 290.7,326.5 292.9,326.7 295.1,327.4 297.1,328.5 298.9,329.9 300.4,331.7 301.4,333.7 302.1,335.9 302.3,338.2
 text "Find apps and packages" at 194.4,371.0 size 199.3,21.0 ink #ecececff
-text "Searches your sources as you type." at 175.5,401.0 size 236.9,17.0 ink #a3a3a3ff
+text "Searches 2 sources as you type." at 186.0,401.0 size 215.9,17.0 ink #a3a3a3ff
 node Button "Search" at 20.0,92.0..64.0,132.0 toggled True
 node Button "Installed" at 20.0,136.0..64.0,176.0 toggled False
 node Button "Updates" at 20.0,180.0..64.0,220.0 toggled False
@@ -3011,7 +2981,7 @@ circle 429.0,331.4 radius 1.4 fill #727272b3 stroke 0.0/#00000000
 path 2 closed false fill #00000000 stroke 2.8/#727272b3 points 419.0,321.4 429.0,331.4
 path 33 closed false fill #00000000 stroke 2.8/#727272b3 points 422.3,313.1 422.1,315.4 421.4,317.6 420.4,319.6 418.9,321.3 417.1,322.8 415.1,323.9 412.9,324.5 410.7,324.8 408.4,324.5 406.2,323.9 404.2,322.8 402.4,321.3 401.0,319.6 399.9,317.6 399.2,315.4 399.0,313.1 399.2,310.8 399.9,308.6 401.0,306.6 402.4,304.8 404.2,303.4 406.2,302.3 408.4,301.6 410.7,301.4 412.9,301.6 415.1,302.3 417.1,303.4 418.9,304.8 420.4,306.6 421.4,308.6 422.1,310.8 422.3,313.1
 text "Find apps and packages" at 314.4,345.9 size 199.3,21.0 ink #ecececff
-text "Searches your sources as you type." at 295.5,375.9 size 236.9,17.0 ink #a3a3a3ff
+text "Searches 2 sources as you type." at 306.0,375.9 size 215.9,17.0 ink #a3a3a3ff
 node Button "Search" at 20.0,92.0..64.0,132.0 toggled True
 node Button "Installed" at 20.0,136.0..64.0,176.0 toggled False
 node Button "Updates" at 20.0,180.0..64.0,220.0 toggled False
@@ -3152,7 +3122,7 @@ circle 727.0,369.4 radius 1.4 fill #727272b3 stroke 0.0/#00000000
 path 2 closed false fill #00000000 stroke 2.8/#727272b3 points 717.0,359.4 727.0,369.4
 path 33 closed false fill #00000000 stroke 2.8/#727272b3 points 720.3,351.1 720.1,353.4 719.4,355.6 718.4,357.6 716.9,359.3 715.1,360.8 713.1,361.9 710.9,362.5 708.7,362.8 706.4,362.5 704.2,361.9 702.2,360.8 700.4,359.3 699.0,357.6 697.9,355.6 697.2,353.4 697.0,351.1 697.2,348.8 697.9,346.6 699.0,344.6 700.4,342.8 702.2,341.4 704.2,340.3 706.4,339.6 708.7,339.4 710.9,339.6 713.1,340.3 715.1,341.4 716.9,342.8 718.4,344.6 719.4,346.6 720.1,348.8 720.3,351.1
 text "Find apps and packages" at 612.4,383.9 size 199.3,21.0 ink #ecececff
-text "Searches your sources as you type." at 593.5,413.9 size 236.9,17.0 ink #a3a3a3ff
+text "Searches 2 sources as you type." at 604.0,413.9 size 215.9,17.0 ink #a3a3a3ff
 node Button "Search" at 24.0,92.0..216.0,132.0 toggled True
 node Button "Installed" at 24.0,136.0..216.0,176.0 toggled False
 node Button "Updates" at 24.0,180.0..216.0,220.0 toggled False
@@ -3503,7 +3473,7 @@ node Button "Activity" at 923.4,42.5..1027.0,78.5
 node Button "Refresh" at 808.3,42.5..913.4,78.5
 == Updates partly checked compact
 clip 0.0,0.0..520.0,760.0
-rect 8.0,8.0..498.0,457.2 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
+rect 8.0,8.0..498.0,439.2 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
 rect 8.0,8.0..512.0,752.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
 clip 8.0,8.0..76.0,752.0
 rect 8.0,8.0..76.0,752.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #1d1d1dff
@@ -3574,7 +3544,7 @@ circle 37.0,290.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
 path 5 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 37.0,290.5 37.0,295.5 40.3,295.5 40.3,290.5 37.0,290.5
 clip 0.0,0.0..520.0,760.0
 text "Updates" at 90.0,28.0 size 105.1,31.0 ink #ecececff
-text "Some sources couldn't be checked" at 90.0,68.0 size 216.5,16.0 ink #a3a3a3ff fallback #ecececff
+text " " at 90.0,68.0 size 3.7,16.0 ink #a3a3a3ff fallback #ecececff
 rect 462.0,42.5..498.0,78.5 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
 circle 473.2,55.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
 circle 473.2,55.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
@@ -3598,31 +3568,20 @@ circle 294.0,323.2 radius 30.0 fill #0d19121f stroke 0.0/#00000000
 circle 282.8,323.2 radius 1.1 fill #6fd39aff stroke 0.0/#00000000
 circle 305.2,314.4 radius 1.1 fill #6fd39aff stroke 0.0/#00000000
 path 3 closed false fill #00000000 stroke 2.1/#6fd39aff points 282.8,323.2 290.2,330.7 305.2,314.4
-text "APT and Flatpak are up to date" at 172.1,359.2 size 243.7,20.0 ink #ecececff
-text "Couldn't check Snap" at 227.7,387.2 size 132.7,16.0 ink #f2c56bff
-rect 229.0,421.2..327.9,457.2 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
-circle 252.0,438.4 radius 0.6 fill #ecececff stroke 0.0/#00000000
-circle 252.0,442.9 radius 0.6 fill #ecececff stroke 0.0/#00000000
-path 2 closed false fill #00000000 stroke 1.3/#ecececff points 252.0,438.4 252.0,442.9
-circle 252.0,435.4 radius 0.6 fill #ecececff stroke 0.0/#00000000
-circle 252.0,436.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
-path 2 closed false fill #00000000 stroke 1.3/#ecececff points 252.0,435.4 252.0,436.2
-path 33 closed false fill #00000000 stroke 1.3/#ecececff points 259.5,439.2 259.4,440.7 258.9,442.1 258.2,443.4 257.3,444.5 256.2,445.4 254.9,446.1 253.5,446.5 252.0,446.7 250.5,446.5 249.1,446.1 247.8,445.4 246.7,444.5 245.8,443.4 245.1,442.1 244.6,440.7 244.5,439.2 244.6,437.7 245.1,436.3 245.8,435.0 246.7,433.9 247.8,433.0 249.1,432.3 250.5,431.8 252.0,431.7 253.5,431.8 254.9,432.3 256.2,433.0 257.3,433.9 258.2,435.0 258.9,436.3 259.4,437.7 259.5,439.2
-text "Details" at 269.0,430.7 size 44.9,17.0 ink #ecececff override #ecececff
+text "You're up to date" at 226.3,359.2 size 135.4,20.0 ink #ecececff
 node Button "Search" at 20.0,92.0..64.0,132.0 toggled False
 node Button "Installed" at 20.0,136.0..64.0,176.0 toggled False
 node Button "Updates" at 20.0,180.0..64.0,220.0 toggled True
 node Button "Clean" at 20.0,224.0..64.0,264.0 toggled False
 node Button "Settings" at 20.0,268.0..64.0,308.0 toggled False
 node Label "" at 90.0,28.0..195.1,59.0 value "Updates"
-node Label "" at 90.0,68.0..306.5,84.0 value "Some sources couldn't be checked"
+node Label "" at 90.0,68.0..93.7,84.0 value " "
 node Button "All sources" at 462.0,42.5..498.0,78.5
 node Button "Activity" at 416.0,42.5..452.0,78.5
 node Button "Refresh" at 370.0,42.5..406.0,78.5
-node Button "Details" at 229.0,421.2..327.9,457.2
 == Updates partly checked medium
 clip 0.0,0.0..760.0,700.0
-rect 8.0,8.0..724.0,429.5 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
+rect 8.0,8.0..724.0,411.5 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
 rect 8.0,8.0..752.0,692.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
 clip 8.0,8.0..76.0,692.0
 rect 8.0,8.0..76.0,692.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #1d1d1dff
@@ -3693,7 +3652,7 @@ circle 37.0,290.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
 path 5 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 37.0,290.5 37.0,295.5 40.3,295.5 40.3,290.5 37.0,290.5
 clip 0.0,0.0..760.0,700.0
 text "Updates" at 104.0,28.0 size 105.1,31.0 ink #ecececff
-text "Some sources couldn't be checked" at 104.0,68.0 size 216.5,16.0 ink #a3a3a3ff fallback #ecececff
+text " " at 104.0,68.0 size 3.7,16.0 ink #a3a3a3ff fallback #ecececff
 rect 597.0,42.5..724.0,78.5 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
 circle 613.2,55.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
 circle 613.2,55.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
@@ -3720,31 +3679,20 @@ circle 414.0,295.5 radius 30.0 fill #0d19121f stroke 0.0/#00000000
 circle 402.8,295.5 radius 1.1 fill #6fd39aff stroke 0.0/#00000000
 circle 425.2,286.7 radius 1.1 fill #6fd39aff stroke 0.0/#00000000
 path 3 closed false fill #00000000 stroke 2.1/#6fd39aff points 402.8,295.5 410.2,303.0 425.2,286.7
-text "APT and Flatpak are up to date" at 292.1,331.5 size 243.7,20.0 ink #ecececff
-text "Couldn't check Snap" at 347.7,359.5 size 132.7,16.0 ink #f2c56bff
-rect 349.0,393.5..447.9,429.5 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
-circle 372.0,410.7 radius 0.6 fill #ecececff stroke 0.0/#00000000
-circle 372.0,415.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
-path 2 closed false fill #00000000 stroke 1.3/#ecececff points 372.0,410.7 372.0,415.2
-circle 372.0,407.7 radius 0.6 fill #ecececff stroke 0.0/#00000000
-circle 372.0,408.5 radius 0.6 fill #ecececff stroke 0.0/#00000000
-path 2 closed false fill #00000000 stroke 1.3/#ecececff points 372.0,407.7 372.0,408.5
-path 33 closed false fill #00000000 stroke 1.3/#ecececff points 379.5,411.5 379.4,412.9 378.9,414.3 378.2,415.6 377.3,416.8 376.2,417.7 374.9,418.4 373.5,418.8 372.0,419.0 370.5,418.8 369.1,418.4 367.8,417.7 366.7,416.8 365.8,415.6 365.1,414.3 364.6,412.9 364.5,411.5 364.6,410.0 365.1,408.6 365.8,407.3 366.7,406.2 367.8,405.2 369.1,404.5 370.5,404.1 372.0,404.0 373.5,404.1 374.9,404.5 376.2,405.2 377.3,406.2 378.2,407.3 378.9,408.6 379.4,410.0 379.5,411.5
-text "Details" at 389.0,403.0 size 44.9,17.0 ink #ecececff override #ecececff
+text "You're up to date" at 346.3,331.5 size 135.4,20.0 ink #ecececff
 node Button "Search" at 20.0,92.0..64.0,132.0 toggled False
 node Button "Installed" at 20.0,136.0..64.0,176.0 toggled False
 node Button "Updates" at 20.0,180.0..64.0,220.0 toggled True
 node Button "Clean" at 20.0,224.0..64.0,264.0 toggled False
 node Button "Settings" at 20.0,268.0..64.0,308.0 toggled False
 node Label "" at 104.0,28.0..209.1,59.0 value "Updates"
-node Label "" at 104.0,68.0..320.5,84.0 value "Some sources couldn't be checked"
+node Label "" at 104.0,68.0..107.7,84.0 value " "
 node Button "All sources" at 597.0,42.5..724.0,78.5
 node Button "Activity" at 483.4,42.5..587.0,78.5
 node Button "Refresh" at 368.3,42.5..473.4,78.5
-node Button "Details" at 349.0,393.5..447.9,429.5
 == Updates partly checked wide
 clip 0.0,0.0..1200.0,800.0
-rect 8.0,8.0..1164.0,471.5 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
+rect 8.0,8.0..1164.0,453.5 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
 rect 8.0,8.0..1192.0,792.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
 clip 8.0,8.0..232.0,792.0
 rect 8.0,8.0..232.0,792.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #1d1d1dff
@@ -3822,7 +3770,7 @@ path 5 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 43.0,290.5 43.0,2
 text "Settings" at 70.0,279.0 size 55.9,18.0 ink #cbcbcbff
 clip 0.0,0.0..1200.0,800.0
 text "Updates" at 260.0,28.0 size 105.1,31.0 ink #ecececff
-text "Some sources couldn't be checked" at 260.0,68.0 size 216.5,16.0 ink #a3a3a3ff fallback #ecececff
+text " " at 260.0,68.0 size 3.7,16.0 ink #a3a3a3ff fallback #ecececff
 rect 1037.0,42.5..1164.0,78.5 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
 circle 1053.2,55.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
 circle 1053.2,55.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
@@ -3849,25 +3797,14 @@ circle 712.0,337.5 radius 30.0 fill #0d19121f stroke 0.0/#00000000
 circle 700.8,337.5 radius 1.1 fill #6fd39aff stroke 0.0/#00000000
 circle 723.2,328.7 radius 1.1 fill #6fd39aff stroke 0.0/#00000000
 path 3 closed false fill #00000000 stroke 2.1/#6fd39aff points 700.8,337.5 708.2,345.0 723.2,328.7
-text "APT and Flatpak are up to date" at 590.1,373.5 size 243.7,20.0 ink #ecececff
-text "Couldn't check Snap" at 645.7,401.5 size 132.7,16.0 ink #f2c56bff
-rect 647.0,435.5..745.9,471.5 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
-circle 670.0,452.7 radius 0.6 fill #ecececff stroke 0.0/#00000000
-circle 670.0,457.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
-path 2 closed false fill #00000000 stroke 1.3/#ecececff points 670.0,452.7 670.0,457.2
-circle 670.0,449.7 radius 0.6 fill #ecececff stroke 0.0/#00000000
-circle 670.0,450.5 radius 0.6 fill #ecececff stroke 0.0/#00000000
-path 2 closed false fill #00000000 stroke 1.3/#ecececff points 670.0,449.7 670.0,450.5
-path 33 closed false fill #00000000 stroke 1.3/#ecececff points 677.5,453.5 677.4,454.9 676.9,456.3 676.2,457.6 675.3,458.8 674.2,459.7 672.9,460.4 671.5,460.8 670.0,461.0 668.5,460.8 667.1,460.4 665.8,459.7 664.7,458.8 663.8,457.6 663.1,456.3 662.6,454.9 662.5,453.5 662.6,452.0 663.1,450.6 663.8,449.3 664.7,448.2 665.8,447.2 667.1,446.5 668.5,446.1 670.0,446.0 671.5,446.1 672.9,446.5 674.2,447.2 675.3,448.2 676.2,449.3 676.9,450.6 677.4,452.0 677.5,453.5
-text "Details" at 687.0,445.0 size 44.9,17.0 ink #ecececff override #ecececff
+text "You're up to date" at 644.3,373.5 size 135.4,20.0 ink #ecececff
 node Button "Search" at 24.0,92.0..216.0,132.0 toggled False
 node Button "Installed" at 24.0,136.0..216.0,176.0 toggled False
 node Button "Updates" at 24.0,180.0..216.0,220.0 toggled True
 node Button "Clean" at 24.0,224.0..216.0,264.0 toggled False
 node Button "Settings" at 24.0,268.0..216.0,308.0 toggled False
 node Label "" at 260.0,28.0..365.1,59.0 value "Updates"
-node Label "" at 260.0,68.0..476.5,84.0 value "Some sources couldn't be checked"
+node Label "" at 260.0,68.0..263.7,84.0 value " "
 node Button "All sources" at 1037.0,42.5..1164.0,78.5
 node Button "Activity" at 923.4,42.5..1027.0,78.5
 node Button "Refresh" at 808.3,42.5..913.4,78.5
-node Button "Details" at 647.0,435.5..745.9,471.5

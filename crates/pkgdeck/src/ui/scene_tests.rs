@@ -13,7 +13,7 @@ use crate::{
     ui::SettingsTab,
 };
 use eframe::egui;
-use egui_kittest::Harness;
+use egui_kittest::{kittest::Queryable, Harness};
 use pkgdeck_app::controller::ffi::create_synthetic_controller;
 use serde_json::{json, Value};
 use std::{
@@ -26,6 +26,9 @@ const WIDE: egui::Vec2 = egui::vec2(1200.0, 800.0);
 const MEDIUM: egui::Vec2 = egui::vec2(760.0, 700.0);
 /// The compact list, one column of text per row.
 const COMPACT: egui::Vec2 = egui::vec2(520.0, 760.0);
+/// A named change to the app before it is drawn.
+type Change<'a> = (&'a str, &'a dyn Fn(&mut App));
+
 const SIZES: [(&str, egui::Vec2); 3] = [("wide", WIDE), ("medium", MEDIUM), ("compact", COMPACT)];
 
 fn package(name: &str, display: &str, extra: Value) -> Value {
@@ -182,7 +185,7 @@ fn app_with(page: Page, style: Style, appearance: Appearance, rows: Value) -> Ap
     app.react();
     app.page = page;
     app.invalidate();
-    app
+    with_catalog(app)
 }
 
 fn app(page: Page, style: Style, appearance: Appearance) -> App {
@@ -389,4 +392,290 @@ fn toasts_and_the_drawer_draw_the_reviewed_scene() {
         scenes.insert(format!("drawer {width}"), scene(app, size));
     }
     check("toasts", &scenes);
+}
+
+/// The sources a typical Linux desktop has, one of them missing.
+fn catalog() -> Vec<crate::model::Source> {
+    serde_json::from_value(json!([
+        {"source": "apt", "name": "APT", "summary": "Debian packages", "available": true,
+         "capabilities": ["search", "install", "remove", "update", "repositories"]},
+        {"source": "flatpak", "name": "Flatpak", "summary": "Sandboxed apps", "available": true,
+         "capabilities": ["search", "install", "remove", "update", "repositories"]},
+        {"source": "snap", "name": "Snap", "summary": "Snap packages", "available": false,
+         "availability_kind": "not_running", "check_failed": true,
+         "capabilities": ["search", "install"]},
+        {"source": "appimage", "name": "AppImage", "summary": "Portable apps", "available": true,
+         "capabilities": ["install", "remove", "update"]},
+    ]))
+    .expect("a catalog")
+}
+
+fn with_catalog(mut app: App) -> App {
+    app.catalog = catalog();
+    app.enabled = ["apt", "flatpak", "appimage"].map(str::to_owned).into();
+    app
+}
+
+#[test]
+fn dialogs_draw_the_reviewed_scene() {
+    let mut scenes = BTreeMap::new();
+    let dialog = |open: &dyn Fn(&mut App)| {
+        let mut app = dark(Page::Installed);
+        open(&mut app);
+        app
+    };
+    let states: [Change; 9] = [
+        ("confirm", &|app| {
+            app.confirmation = Some(
+                serde_json::from_value(json!({
+                    "action": "upgrade", "body": "Update 2 packages?",
+                    "summary": "2 updates, 12 MB to download", "details": "apt-get upgrade",
+                    "notes": ["The system restarts its services."],
+                    "changes": ["Restarts the web server"],
+                    "items": [
+                        {"group": "Update", "icon_name": "updates", "title": "htop",
+                         "from": "3.3", "to": "3.4", "size": "120 kB"},
+                        {"group": "Update", "icon_name": "updates", "title": "Maps",
+                         "from": "46", "to": "47", "size": "12 MB", "note": "User"},
+                        {"group": "Install", "icon_name": "install", "title": "libfoo",
+                         "to": "1.2", "preview": "A dependency"},
+                    ],
+                }))
+                .expect("a confirmation"),
+            );
+            app.confirm_open = true;
+        }),
+        ("open link", &|app| {
+            app.ui.open_dialog = true;
+            app.ui.open_link = "https://example.invalid/app.flatpakref".into();
+        }),
+        ("repositories", &|app| {
+            app.repositories = serde_json::from_value(json!({
+                "repositories": [
+                    {"backend": "apt", "name": "main", "title": "Debian main",
+                     "url": "https://deb.debian.org/debian", "scope": "system", "enabled": true,
+                     "priority": 500, "source_name": "APT"},
+                    {"backend": "apt", "name": "backports", "title": "Backports",
+                     "url": "https://deb.debian.org/debian", "scope": "system", "enabled": false,
+                     "source_name": "APT"},
+                    {"backend": "flatpak", "name": "flathub", "title": "Flathub",
+                     "url": "https://dl.flathub.org/repo/", "scope": "user", "enabled": true,
+                     "source_name": "Flatpak"},
+                ],
+                "errors": ["Snap: couldn't list stores"],
+                "features": {"flatpak_user": true, "flatpak_system": true, "apt_editor": true},
+            }))
+            .expect("repositories");
+            app.ui.repos_open = true;
+        }),
+        ("add repository", &|app| {
+            app.ui.add_repo = Some(super::dialogs::AddRepo {
+                name: "flathub beta".into(),
+                url: "https://example.invalid/beta.flatpakrepo".into(),
+                user: true,
+            });
+        }),
+        ("source checks", &|app| app.ui.checks_open = true),
+        ("setup", &|app| app.ui.setup_open = true),
+        ("picker", &|app| app.ui.picker_open = true),
+        ("screenshot", &|app| {
+            app.ui.screenshot = Some(("".into(), "A screenshot that didn't load".into()));
+        }),
+        ("dependencies", &|app| {
+            app.refresh_items();
+            app.choose(0, true);
+            app.details = crate::model::Details {
+                package: app.selected_row().cloned(),
+                dependencies: ["libc6", "libgtk-3-0", "libpng16"]
+                    .map(str::to_owned)
+                    .into(),
+                ..Default::default()
+            };
+            app.ui.dependencies_open = true;
+        }),
+    ];
+    for (name, open) in states {
+        for (width, size) in [("wide", WIDE), ("compact", COMPACT)] {
+            scenes.insert(format!("{name} {width}"), scene(dialog(open), size));
+        }
+    }
+    check("dialogs", &scenes);
+}
+
+#[test]
+fn activity_and_progress_draw_the_reviewed_scene() {
+    let mut scenes = BTreeMap::new();
+    let entries = || -> Vec<crate::model::Activity> {
+        serde_json::from_value(json!([
+            {"id": 3, "frontend": "gui", "state": "running", "started_at": 1_700_000_300,
+             "operations": [{"action": "upgrade", "target": {"source": "apt", "name": "htop"}}],
+             "labels": ["Updating htop"], "outcomes": [], "reasons": [], "log": [], "output": ""},
+            {"id": 2, "frontend": "gui", "state": "failed", "started_at": 1_700_000_100,
+             "finished_at": 1_700_000_160,
+             "operations": [{"action": "remove", "target": {"source": "apt", "name": "gimp"}}],
+             "labels": ["Removing GIMP"], "outcomes": ["failed"],
+             "reasons": ["The package is in use"], "log": [], "output": "E: dpkg was interrupted"},
+            {"id": 1, "frontend": "pkd", "state": "finished", "started_at": 1_700_000_000,
+             "finished_at": 1_700_000_030,
+             "operations": [{"action": "install", "target": {"source": "flatpak", "name": "org.gnome.Maps"}}],
+             "labels": ["Installing Maps"], "outcomes": ["finished"], "reasons": [null],
+             "log": [], "output": ""},
+        ]))
+        .expect("activity")
+    };
+    for (width, size) in [("wide", WIDE), ("compact", COMPACT)] {
+        let mut app = dark(Page::Updates);
+        app.activity = entries();
+        app.drawer_open = true;
+        scenes.insert(format!("drawer {width}"), scene(app, size));
+        let mut app = dark(Page::Updates);
+        app.activity = entries();
+        app.writing = true;
+        app.busy = true;
+        app.progress = serde_json::from_value(json!({
+            "activity_id": 3, "label": "Updating htop", "done": 1, "total": 3,
+            "transferred": 1_048_576u64, "transfer_total": 4_194_304u64, "fraction": 0.25,
+            "action": "upgrade", "sources": ["apt"],
+            "targets": [{"source": "apt", "name": "htop"}],
+            "current": {"source": "apt", "name": "htop"},
+        }))
+        .expect("progress");
+        scenes.insert(format!("progress {width}"), scene(app, size));
+        let mut app = dark(Page::Installed);
+        app.notice = serde_json::from_value(json!({
+            "kind": "error", "title": "Couldn't remove GIMP",
+            "detail": "The package is in use by another program.", "output": "E: in use",
+            "retry": true, "operation": "remove", "urgent": true,
+        }))
+        .expect("a notice");
+        app.notice_page = Page::Installed;
+        scenes.insert(format!("notice {width}"), scene(app, size));
+    }
+    check("activity", &scenes);
+}
+
+#[test]
+fn package_pages_draw_the_reviewed_scene() {
+    let mut scenes = BTreeMap::new();
+    let details = |name: &str| -> crate::model::Details {
+        serde_json::from_value(json!({
+            "description": format!("{name} does many things.\n\nIt has a second paragraph that runs long enough to wrap across the page at every width."),
+            "homepage": "https://example.invalid", "publisher": "Example Inc.",
+            "license": "GPL-3.0-or-later", "dependencies": ["libc6", "libgtk-3-0", "libpng16"],
+            "screenshots": [], "launchable": true,
+        }))
+        .expect("details")
+    };
+    for page in [Page::Installed, Page::Updates, Page::Search, Page::Clean] {
+        for (width, size) in SIZES {
+            let mut app = dark(page);
+            app.refresh_items();
+            app.choose(0, true);
+            let mut chosen = details("The first row");
+            chosen.package = app.selected_row().cloned();
+            app.details = chosen;
+            scenes.insert(format!("{page:?} {width}"), scene(app, size));
+        }
+    }
+    // A file or link opened from outside, over the list.
+    for (width, size) in SIZES {
+        let mut app = dark(Page::Search);
+        let mut opened = details("An opened bundle");
+        opened.package = app.rows.get(3).cloned();
+        opened.location = "/home/user/Downloads/krita.flatpakref".into();
+        app.opened = Some(opened);
+        scenes.insert(format!("opened {width}"), scene(app, size));
+    }
+    check("package-pages", &scenes);
+}
+
+#[test]
+fn look_settings_draw_the_reviewed_scene() {
+    use crate::settings::{Accent, Density, TextSize};
+    let mut scenes = BTreeMap::new();
+    let look = |change: &dyn Fn(&mut App)| {
+        let mut app = dark(Page::Updates);
+        change(&mut app);
+        app
+    };
+    let looks: [Change; 9] = [
+        ("purple", &|app| app.settings.accent = Accent::Purple),
+        ("graphite", &|app| app.settings.accent = Accent::Graphite),
+        ("custom", &|app| {
+            app.settings.accent = Accent::Custom;
+            app.settings.custom_accent = "#c0ffee".into();
+        }),
+        ("square", &|app| app.settings.roundness = 0.0),
+        ("round", &|app| app.settings.roundness = 2.0),
+        ("small text", &|app| {
+            app.settings.text_size = TextSize::Small
+        }),
+        ("larger text", &|app| {
+            app.settings.text_size = TextSize::Larger
+        }),
+        ("compact rows", &|app| {
+            app.settings.density = Density::Compact
+        }),
+        ("roomy rows", &|app| app.settings.density = Density::Roomy),
+    ];
+    for (name, change) in looks {
+        scenes.insert(name.into(), scene(look(change), WIDE));
+    }
+    check("looks", &scenes);
+}
+
+#[test]
+fn long_lists_and_pointer_feedback_draw_the_reviewed_scene() {
+    let mut scenes = BTreeMap::new();
+    let long = || {
+        let rows: Vec<Value> = (0..60)
+            .map(|n| {
+                package(
+                    &format!("package-{n:02}"),
+                    &format!("Package {n:02}"),
+                    json!({}),
+                )
+            })
+            .collect();
+        app_with(
+            Page::Installed,
+            Style::Modern,
+            Appearance::Dark,
+            Value::Array(rows),
+        )
+    };
+    for (width, size) in SIZES {
+        scenes.insert(format!("long {width}"), scene(long(), size));
+    }
+    for style in [
+        Style::Retro,
+        Style::Luna,
+        Style::Glass,
+        Style::Aqua,
+        Style::Liquid,
+        Style::Breeze,
+    ] {
+        let mut app = long();
+        app.settings.style = style;
+        scenes.insert(format!("long {style:?}"), scene(app, MEDIUM));
+    }
+    // Scrolled to the end with the keyboard, the last row chosen.
+    let mut focused = long();
+    focused.ui.focus_list = true;
+    let mut ended = harness(focused, WIDE);
+    ended.key_press(egui::Key::End);
+    ended.run_steps(6);
+    scenes.insert("long end".into(), capture(&ended));
+    // The pointer over a row, then over its button.
+    for (width, size) in SIZES {
+        let mut pointed = harness(dark(Page::Installed), size);
+        let row = pointed.get_by_label_contains("htop, APT").rect();
+        pointed.hover_at(row.center());
+        pointed.run_steps(6);
+        scenes.insert(format!("hover row {width}"), capture(&pointed));
+        pointed.hover_at(egui::pos2(row.right() - 24.0, row.center().y));
+        pointed.run_steps(6);
+        scenes.insert(format!("hover button {width}"), capture(&pointed));
+    }
+    check("lists", &scenes);
 }
