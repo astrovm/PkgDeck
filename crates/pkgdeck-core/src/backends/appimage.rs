@@ -4477,12 +4477,12 @@ esac
             ),
         )
         .unwrap();
-        let mut backend = AppImage::new(
-            base.join("owned"),
-            applications,
-            rustix::process::getuid().as_raw(),
-        );
         let cancel = Cancellation::default();
+        // Someone else's AppImage file is not offered.
+        let me = rustix::process::getuid().as_raw();
+        let mut other = AppImage::new(base.join("owned"), applications.clone(), me + 1);
+        assert!(other.search("audacity", &cancel).unwrap().is_empty());
+        let mut backend = AppImage::new(base.join("owned"), applications, me);
         let package = backend.search("audacity", &cancel).unwrap().remove(0);
         assert_eq!(package.display_name, "Audacity Portable");
         assert_eq!(package.installed_version.as_deref(), Some("4.0"));
