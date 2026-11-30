@@ -541,6 +541,48 @@ mod tests {
         if let Err(ExecutionError::Io(message)) = &grown { assert!(message.contains("os error 1"), "{message}"); plain().unwrap() } else { grown.unwrap() }
     }
     #[test]
+    fn a_signal_and_an_explicit_stop_reach_every_copy_of_their_job() {
+        let request = Cancellation::default();
+        let clone = request.clone();
+        let different_job = Cancellation::default();
+        assert!(!clone.requested());
+        request.flag().store(true, Ordering::Relaxed);
+        assert!(clone.requested(), "a signal stops the original job");
+        assert!(!different_job.requested(), "the other job keeps running");
+
+        let worker = different_job.clone();
+        worker.cancel();
+        assert!(different_job.requested(), "the worker can stop its caller");
+        assert!(different_job.flag().load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn setting_a_pipe_nonblocking_changes_the_actual_read_mode() {
+        use rustix::fs::{fcntl_getfl, OFlags};
+
+        let (reader, writer) = rustix::pipe::pipe().expect("create the private pipe");
+        set_nonblocking(&reader, true).expect("enable nonblocking reads");
+        assert!(fcntl_getfl(&reader)
+            .expect("read the OS pipe flags")
+            .contains(OFlags::NONBLOCK));
+        set_nonblocking(&reader, true).expect("leave nonblocking reads enabled");
+        assert!(fcntl_getfl(&reader)
+            .expect("read the OS pipe flags")
+            .contains(OFlags::NONBLOCK));
+        let mut byte = [0_u8; 1];
+        let error = rustix::io::read(&reader, &mut byte)
+            .expect_err("an empty open pipe must return immediately");
+        assert_eq!(error, rustix::io::Errno::AGAIN);
+        set_nonblocking(&reader, false).expect("restore blocking reads");
+        assert!(!fcntl_getfl(&reader)
+            .expect("read the restored pipe flags")
+            .contains(OFlags::NONBLOCK));
+        rustix::io::write(&writer, b"x").expect("write to the private pipe");
+        assert_eq!(rustix::io::read(&reader, &mut byte), Ok(1));
+        assert_eq!(byte, *b"x");
+    }
+
+    #[test]
     fn failures_read_as_one_plain_sentence() {
         let rustup = "error: rustup could not choose a version of cargo to run\nhelp: run 'rustup default stable'\n";
         assert_eq!(
@@ -582,6 +624,13 @@ mod tests {
         assert_eq!(
             failure_summary(long.as_bytes()).unwrap().chars().count(),
             301
+        );
+        let exact = "日".repeat(300);
+        assert_eq!(failure_summary(exact.as_bytes()), Some(exact.clone()));
+        let too_long = format!("{exact}月");
+        assert_eq!(
+            failure_summary(too_long.as_bytes()),
+            Some(format!("{exact}…"))
         );
         assert_eq!(failed(Some(2), None, "").outcome(), "exited with code 2");
         assert_eq!(

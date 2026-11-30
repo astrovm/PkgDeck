@@ -82,6 +82,10 @@ exclude_re = [
     '''^crates/pkgdeck-core/src/backends/projects\.rs:.*replace WorktreeProtection::kept_files -> &'static str with (?:""|"xyzzy")$''',
     # Empty bundle entries already return the same error before any I/O.
     '^crates/pkgdeck-core/src/flatpak_bundle\.rs:\d+:16: replace < with <= in read_from$',
+    # These exact Part 38 replacements cannot compile. Neither the generic
+    # serializer success type nor ExecutionError has a Default bound.
+    '^crates/pkgdeck-core/src/process\.rs:.*replace serialize_output -> Result<S::Ok, S::Error> with Ok\(Default::default\(\)\)$',
+    '^crates/pkgdeck-core/src/process\.rs:.*replace <impl From<io::Error> for ExecutionError>::from -> Self with Default::default\(\)$',
     # A private index copy and its open lock have no default. These exact
     # replacements fail to compile because neither Copy nor File has Default.
     '^crates/pkgdeck-core/src/private_index\.rs:.*replace Copy::unlocked -> Self with Default::default\(\)$',
