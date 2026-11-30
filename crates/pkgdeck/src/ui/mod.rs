@@ -2922,6 +2922,14 @@ mod header_tests {
         assert_eq!(badge(&harness), None);
         assert!(dots(&harness).is_empty());
         harness.state_mut().1.failure_unseen = true;
+        harness.step();
+        // It grows in, then overshoots a little: a 6-point ring round a
+        // 4.5-point dot, at their share.
+        let growing = dots(&harness);
+        assert_eq!(growing.len(), 2);
+        let (ring, dot) = (growing[0].1, growing[1].1);
+        assert!(ring > 0.0 && ring < 6.0, "{ring}");
+        assert!((dot - ring * 0.75).abs() < 1e-4, "{dot}");
         harness.run_steps(60);
         let center = harness.get_by_label("Activity").rect().right_top() + vec2(-6.0, 6.0);
         assert_eq!(
@@ -2960,6 +2968,31 @@ mod header_tests {
         assert_eq!(manage(Page::Updates, [true, true], false), None);
         // While a finished change's list is kept, the button waits.
         assert_eq!(manage(Page::Installed, [true, true], true), Some(false));
+    }
+
+    #[test]
+    fn an_opening_file_shows_a_row_to_cancel_it() {
+        let mut app = app(Page::Search, 0);
+        app.opening = true;
+        let harness = draw(app, |app, ui| {
+            content_ui(
+                app,
+                ui,
+                Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0)),
+            );
+        });
+        assert!(harness.query_by_label("Opening…").is_some());
+    }
+
+    #[test]
+    fn a_long_change_label_takes_at_most_42_percent_of_its_row() {
+        let label = "Installing ".repeat(40);
+        let mut app = app(Page::Installed, 0);
+        app.progress.label = label.clone();
+        let harness = draw(app, |app, ui| progress_card(app, ui, "test"));
+        let width = harness.get_by_label(&label).rect().width();
+        // The row is about 930 points wide inside its card.
+        assert!(width > 300.0 && width < 0.42 * 1000.0, "{width}");
     }
 
     #[test]
