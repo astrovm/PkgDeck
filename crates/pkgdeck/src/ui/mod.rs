@@ -2372,4 +2372,169 @@ mod header_tests {
         assert_eq!(bottom(Page::Installed), [576.0]);
         assert_eq!(bottom(Page::Updates), [576.0 - CONTROL_HEIGHT - 12.0]);
     }
+
+    /// Where the page's title starts: right of the sidebar.
+    fn title_x(harness: &Harness<'_, (bool, App)>) -> f32 {
+        fn walk(shape: &egui::Shape, out: &mut f32) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+                egui::Shape::Text(text) if text.galley.text() == "Installed" => {
+                    *out = out.max(text.pos.x)
+                }
+                _ => {}
+            }
+        }
+        let mut out = f32::MIN;
+        for clipped in &harness.output().shapes {
+            walk(&clipped.shape, &mut out);
+        }
+        out
+    }
+
+    #[test]
+    fn the_sidebar_names_its_pages_from_its_snap_width_in_a_wide_enough_window() {
+        let x = |window: f32, sidebar: f32| {
+            let mut app = app(Page::Installed, 1);
+            app.settings.sidebar_width = sidebar;
+            let mut harness = draw(app, draw_window);
+            harness.set_size(vec2(window, 600.0));
+            harness.run_steps(3);
+            title_x(&harness)
+        };
+        // The test root keeps 8 points round the window.
+        let named = x(RAIL_BELOW + 16.0, RAIL_SNAP);
+        assert_eq!(x(RAIL_BELOW + 16.0, SIDEBAR_FLOOR), named);
+        let rail = x(RAIL_BELOW + 16.0, RAIL_SNAP - 1.0);
+        assert_eq!(rail, named - (SIDEBAR_FLOOR - RAIL_WIDTH));
+        // A narrow window shows the rail whatever the width kept.
+        let wide = x(RAIL_BELOW + 16.0, SIDEBAR_DEFAULT);
+        assert!(x(RAIL_BELOW + 15.0, SIDEBAR_DEFAULT) < wide - 50.0);
+    }
+
+    #[test]
+    fn the_sidebar_glides_to_a_new_width_unless_dragged() {
+        let mut harness = draw(app(Page::Installed, 1), |app, ui| {
+            set_reduce_motion(ui.ctx(), false);
+            show(app, ui);
+        });
+        harness.run_steps(30);
+        let named = title_x(&harness);
+        harness.state_mut().1.settings.sidebar_width = RAIL_WIDTH;
+        harness.step();
+        let moving = title_x(&harness);
+        assert!(
+            moving < named && moving > named - (SIDEBAR_DEFAULT - RAIL_WIDTH) + 1.0,
+            "{moving}"
+        );
+        harness.run_steps(30);
+        assert_eq!(title_x(&harness), named - (SIDEBAR_DEFAULT - RAIL_WIDTH));
+    }
+
+    #[test]
+    fn a_new_sidebar_width_paints_again_for_the_title_bar() {
+        // A pass reports what the one before it asked for.
+        let asked = |harness: &Harness<'_, (bool, App)>| {
+            harness
+                .ctx
+                .repaint_causes()
+                .iter()
+                .any(|cause| cause.file.ends_with("ui/mod.rs"))
+        };
+        let mut harness = draw(app(Page::Installed, 1), draw_window);
+        let mut steady = false;
+        for _ in 0..5 {
+            harness.step();
+            steady |= asked(&harness);
+        }
+        assert!(!steady);
+        harness.state_mut().1.settings.sidebar_width = 300.0;
+        let mut changed = false;
+        for _ in 0..3 {
+            harness.step();
+            changed |= asked(&harness);
+        }
+        assert!(changed);
+    }
+
+    #[test]
+    fn page_keys_wait_while_a_dialog_is_open() {
+        let opens: [fn(&mut App); 8] = [
+            |app| app.confirm_open = true,
+            |app| app.ui.repos_open = true,
+            |app| app.ui.open_dialog = true,
+            |app| app.ui.checks_open = true,
+            |app| app.ui.setup_open = true,
+            |app| app.ui.screenshot = Some(Default::default()),
+            |app| app.ui.add_repo = Some(Default::default()),
+            |app| app.ui.picker_open = true,
+        ];
+        for (index, open) in opens.into_iter().enumerate() {
+            let mut app = app(Page::Installed, 1);
+            open(&mut app);
+            let mut harness = draw(app, |app, ui| keyboard(app, ui.ctx()));
+            harness.key_press_modifiers(egui::Modifiers::COMMAND, Key::Num3);
+            harness.run_steps(2);
+            assert_eq!(harness.state().1.page, Page::Installed, "{index}");
+        }
+        let mut harness = draw(app(Page::Installed, 1), |app, ui| keyboard(app, ui.ctx()));
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, Key::Num3);
+        harness.run_steps(2);
+        assert_eq!(harness.state().1.page, Page::ALL[2]);
+    }
+
+    #[test]
+    fn a_toast_rises_14_points_as_it_comes_in() {
+        let mut harness = draw(app(Page::Installed, 0), |app, ui| {
+            set_reduce_motion(ui.ctx(), false);
+            toasts(
+                app,
+                ui,
+                Rect::from_min_size(egui::Pos2::ZERO, vec2(1000.0, 600.0)),
+            );
+        });
+        harness.run_steps(5);
+        harness.state_mut().1.toast = Some(crate::app::Toast {
+            text: "Done".into(),
+            tone: model::Tone::Success,
+            action: None,
+            shown: std::time::Instant::now(),
+            lasts: std::time::Duration::from_secs(60),
+            from_notice: false,
+        });
+        let bottom = |harness: &Harness<'_, (bool, App)>| {
+            fn walk(shape: &egui::Shape, out: &mut Vec<f32>) {
+                match shape {
+                    egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+                    // Not its shadow, which blurs.
+                    egui::Shape::Rect(rect)
+                        if rect.rect.width() == 460.0 && rect.blur_width == 0.0 =>
+                    {
+                        out.push(rect.rect.bottom())
+                    }
+                    _ => {}
+                }
+            }
+            let mut out = Vec::new();
+            for clipped in &harness.output().shapes {
+                walk(&clipped.shape, &mut out);
+            }
+            out
+        };
+        harness.run_steps(2);
+        let [rising] = bottom(&harness)[..] else {
+            panic!("one toast: {:?}", bottom(&harness));
+        };
+        // From 14 points low, minus the first frame's share.
+        assert!(rising > 577.0 && rising < 590.0, "{rising}");
+        harness.run_steps(30);
+        assert_eq!(bottom(&harness), [576.0]);
+    }
+
+    #[test]
+    fn the_shell_takes_the_window_request_once() {
+        let mut app = app(Page::Installed, 0);
+        app.window_request = WindowRequest::Show;
+        assert_eq!(window_request(&mut app), WindowRequest::Show);
+        assert_eq!(app.window_request, WindowRequest::None);
+    }
 }
