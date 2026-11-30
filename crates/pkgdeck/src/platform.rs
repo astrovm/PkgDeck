@@ -989,6 +989,23 @@ fn wallpaper_setting(home: &std::path::Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn plasma_names_the_wallpaper_first() {
+        let home = std::env::temp_dir().join(format!("pkgdeck-plasma-{}", std::process::id()));
+        let config = home.join(".config");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(
+            config.join("plasma-org.kde.plasma.desktop-appletsrc"),
+            "[Containments][3][Wallpaper][org.kde.image][General]\nImage=/w/only.png\n",
+        )
+        .unwrap();
+        assert_eq!(
+            super::wallpaper_setting(&home).as_deref(),
+            Some("/w/only.png")
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
     fn blur_follows_the_desktop_unless_turned_off() {
         assert!(super::blur_wanted(None, || true));
         assert!(!super::blur_wanted(None, || false));

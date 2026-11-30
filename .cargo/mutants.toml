@@ -27,6 +27,11 @@ exclude_re = [
     # service on its own thread and waits for a click. Tests record
     # notifications in Platform::notify instead, which they cover.
     '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace linux::notify with \(\)$',
+    # desktop_blurs and kwin_blur_loaded ask the real KWin over the session
+    # bus whether its blur effect is on. backdrop::blurs_on, which decides
+    # from the answer, is tested with fake answers. The third desktop_blurs
+    # is built only on systems other than Linux and macOS, where no tests run.
+    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace (?:desktop_blurs -> bool with (?:true|false)|kwin_blur_loaded -> Option<bool> with Some\((?:true|false)\)|kwin_blur_loaded -> Option<bool> with None)$',
     # NativeTransport passes these calls to the real system: PackageKit over
     # D-Bus, the user's cache and the system's package index, and
     # /usr/bin/flatpak on this machine. The functions they call are tested

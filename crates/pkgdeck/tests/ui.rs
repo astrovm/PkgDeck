@@ -2448,3 +2448,38 @@ fn settings_pick_the_tray_icon_and_what_checks_do_with_updates() {
             >= 2
     );
 }
+
+#[test]
+fn the_failure_card_shows_its_detail_and_output_on_request() {
+    let mut app = app();
+    app.c().set_failure(
+        json!({"kind": "error", "title": "Install Vim failed", "detail": "Vim: the mirror is down",
+               "output": "E: 404 Not Found", "retry": true})
+        .to_string()
+        .into(),
+    );
+    app.react();
+    app.drawer_open = true;
+    let mut harness = harness(app);
+    harness.run_steps(4);
+    assert!(harness.query_by_label("Vim: the mirror is down").is_some());
+    assert!(!harness.get_by_label("Retry").accesskit_node().is_disabled());
+    // What it printed waits behind a button.
+    assert!(harness.query_by_label("E: 404 Not Found").is_none());
+    harness.get_by_label("Show output").click();
+    harness.run_steps(4);
+    assert!(harness.query_by_label("E: 404 Not Found").is_some());
+    harness.get_by_label("Hide output").click();
+    harness.run_steps(4);
+    assert!(harness.query_by_label("E: 404 Not Found").is_none());
+    // Without output there is nothing to show.
+    harness.state_mut().1.c().set_failure(
+        json!({"kind": "error", "title": "Install Vim failed", "detail": "", "retry": true})
+            .to_string()
+            .into(),
+    );
+    harness.state_mut().1.react();
+    harness.run_steps(4);
+    assert!(harness.query_by_label("Install Vim failed").is_some());
+    assert!(harness.query_by_label("Show output").is_none());
+}
