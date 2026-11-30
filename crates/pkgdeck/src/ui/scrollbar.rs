@@ -1327,6 +1327,17 @@ mod tests {
     }
 
     #[test]
+    fn content_as_long_as_its_view_needs_no_bar() {
+        let at = |content: f32| Last {
+            inner: Rect::from_min_size(Pos2::ZERO, vec2(100.0, 299.5)),
+            content,
+            offset: 0.0,
+        };
+        assert!(!at(300.0).needed(true));
+        assert!(at(300.5).needed(true));
+    }
+
+    #[test]
     fn the_thumb_shows_how_far_the_content_is_scrolled() {
         let thumb = |content: f32, offset: f32| {
             let at = Last {

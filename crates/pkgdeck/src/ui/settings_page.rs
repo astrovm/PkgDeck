@@ -2111,4 +2111,146 @@ mod tests {
             "/home/me/code"
         );
     }
+
+    fn app() -> App {
+        let (store, settings) = crate::settings::Store::open(None, None);
+        App::with_controller(
+            pkgdeck_app::controller::ffi::create_synthetic_controller(|_, _, _, _| {
+                Ok(pkgdeck_core::engine::Engine::default())
+            }),
+            settings,
+            store,
+            crate::platform::Platform::start(|| {}),
+            crate::app::Launch::default(),
+        )
+    }
+
+    fn sources(json: serde_json::Value) -> Vec<model::Source> {
+        serde_json::from_value(json).unwrap()
+    }
+
+    fn draw(app: App, show: fn(&mut App, &mut Ui)) -> egui_kittest::Harness<'static, (bool, App)> {
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(vec2(760.0, 900.0))
+            .build_ui_state(
+                move |ui, (ready, app): &mut (bool, App)| {
+                    if !*ready {
+                        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+                        crate::setup(ui.ctx(), &root, None);
+                        *ready = true;
+                        return;
+                    }
+                    show(app, ui);
+                },
+                (false, app),
+            );
+        harness.run_steps(4);
+        harness
+    }
+
+    #[test]
+    fn background_checks_off_also_stop_starting_at_login() {
+        let folder = std::env::temp_dir().join(format!("pkgdeck-autostart-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("pkgdeck.desktop");
+        std::fs::write(&file, "[Desktop Entry]\n").unwrap();
+        let mut on = app();
+        on.c().use_autostart_path(file.clone());
+        on.settings.background_mode = true;
+        on.settings.autostart = true;
+        assert!(set_background(&mut on, false));
+        assert!(!on.settings.background_mode);
+        assert!(!on.settings.autostart);
+        assert!(!file.exists());
+        // Turning them on leaves starting at login as it was.
+        on.settings.autostart = true;
+        assert!(set_background(&mut on, true));
+        assert!(on.settings.background_mode && on.settings.autostart);
+        std::fs::remove_dir_all(&folder).unwrap();
+        // Starting at login that can't be undone keeps the checks on.
+        let mut stuck = app();
+        stuck.settings.background_mode = true;
+        stuck.settings.autostart = true;
+        assert!(!set_background(&mut stuck, false));
+        assert!(stuck.settings.background_mode && stuck.settings.autostart);
+    }
+
+    #[test]
+    fn skip_the_password_stays_to_turn_off_once_automatic_updates_are() {
+        use egui_kittest::kittest::Queryable;
+        for (auto_update, approved, shown) in [
+            (true, false, true),
+            (false, true, true),
+            (false, false, false),
+        ] {
+            let mut app = app();
+            app.settings.auto_update = auto_update;
+            if approved {
+                app.settings.system_approval = "fixture".into();
+            }
+            let harness = draw(app, automatic_updates);
+            assert_eq!(
+                harness
+                    .query_by_role_and_label(egui::accesskit::Role::CheckBox, "Skip the password")
+                    .is_some(),
+                shown,
+                "{auto_update} {approved}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_found_turned_on_sources_that_update_and_can_wait_are_listed_by_name() {
+        let catalog = sources(serde_json::json!([
+            {"source":"snap", "available":true, "capabilities":["upgrade"]},
+            {"source":"flatpak", "available":true, "capabilities":["upgrade"]},
+            {"source":"apt", "available":true, "capabilities":["upgrade"]},
+            {"source":"npm", "available":true, "capabilities":["clean"]},
+            {"source":"pip", "available":true, "capabilities":["upgrade"]},
+            {"source":"brew", "available":false, "capabilities":["upgrade"]}
+        ]));
+        let enabled = ["snap", "flatpak", "apt", "npm", "brew"]
+            .map(String::from)
+            .into();
+        assert_eq!(waiting_sources(&catalog, &enabled), ["flatpak", "snap"]);
+    }
+
+    #[test]
+    fn each_source_that_can_wait_has_its_own_switch() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let mut waits = app();
+        waits.catalog = sources(serde_json::json!([
+            {"source":"flatpak", "available":true, "capabilities":["upgrade"]}
+        ]));
+        waits.release_wait.enabled = true;
+        let mut harness = draw(waits, new_releases);
+        assert!(harness.query_by_label("Wait for").is_some());
+        let toggled = |harness: &egui_kittest::Harness<'_, (bool, App)>| {
+            harness
+                .get_by_role_and_label(egui::accesskit::Role::CheckBox, "Flatpak")
+                .accesskit_node()
+                .toggled()
+        };
+        assert_eq!(toggled(&harness), Some(egui::accesskit::Toggled::True));
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::CheckBox, "Flatpak")
+            .click();
+        harness.run_steps(2);
+        assert_eq!(harness.state().1.release_wait.skipped, ["flatpak"]);
+        assert_eq!(toggled(&harness), Some(egui::accesskit::Toggled::False));
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::CheckBox, "Flatpak")
+            .click();
+        harness.run_steps(2);
+        assert!(harness.state().1.release_wait.skipped.is_empty());
+        // Nothing that can wait: no list to head.
+        let mut none = app();
+        none.catalog = sources(serde_json::json!([
+            {"source":"apt", "available":true, "capabilities":["upgrade"]}
+        ]));
+        none.release_wait.enabled = true;
+        assert!(draw(none, new_releases)
+            .query_by_label("Wait for")
+            .is_none());
+    }
 }
