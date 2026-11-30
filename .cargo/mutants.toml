@@ -160,7 +160,7 @@ exclude_re = [
     # The sidebar's names fade with the rail. They are drawn while more than
     # 2% shows, and the fade never stops at exactly 2%, where they are
     # invisible.
-    '^crates/pkgdeck/src/ui/mod\.rs:382:28: replace > with >= in sidebar_ui$',
+    '^crates/pkgdeck/src/ui/mod\.rs:385:28: replace > with >= in sidebar_ui$',
     # Styles on an app page: Launch is secondary beside another main action,
     # the main button's look and an opened file's update icon. The buttons,
     # their labels and what they do are pinned in page_tests.rs.
