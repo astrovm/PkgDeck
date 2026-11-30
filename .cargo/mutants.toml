@@ -289,6 +289,10 @@ exclude_re = [
     # A command report also has no Default value. Both exact generated
     # successful returns fail to compile in the historical process run.
     '^crates/pkgdeck-core/src/process\.rs:.*replace (?:run|run_observed) -> Result<Completion, ExecutionError> with Ok\(Default::default\(\)\)$',
+    # A stopped group gets its grace, then SIGKILL. Whether the loop also
+    # runs at the very nanosecond of the deadline only adds one 5 ms turn of
+    # waiting; the kill and the reap follow either way.
+    '^crates/pkgdeck-core/src/process\.rs:479:44: replace < with <= in stop_group$',
     # A blank or comment line cannot start a section or supply a known
     # field. The listing keeps the same repositories, URLs and enabled states.
     '^crates/pkgdeck-core/src/repositories\.rs:477:49: replace && with \|\| in list_selected_with_paths$',
