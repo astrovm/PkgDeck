@@ -685,6 +685,10 @@ mod tests {
         assert!(installed.root.join("home/.Trash/Alpha.app").is_dir());
     }
 
+    fn record_delays(delays: &mut Vec<Duration>) -> impl FnMut(Duration) + '_ {
+        move |delay| delays.push(delay)
+    }
+
     #[test]
     fn a_duplicate_app_store_id_elsewhere_does_not_delay_a_removal() {
         let installed = Installed::new();
@@ -696,7 +700,7 @@ mod tests {
                 &id("1"),
                 &Cancellation::default(),
                 &mut drop::<Progress>,
-                |delay| delays.push(delay),
+                record_delays(&mut delays),
             )
             .expect("the selected copy moved to Trash");
         assert!(delays.is_empty(), "an immediate recheck needs no wait");
@@ -717,7 +721,7 @@ mod tests {
                 &id("1"),
                 &Cancellation::default(),
                 &mut drop::<Progress>,
-                |delay| delays.push(delay),
+                record_delays(&mut delays),
             )
             .expect_err("Spotlight still reports the old path");
         assert_eq!(delays, vec![Duration::from_secs(1); 9]);
