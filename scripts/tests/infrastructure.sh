@@ -268,7 +268,10 @@ if command -v prlimit >/dev/null; then
     printf '[toolchain]\nchannel = "1.0.0"\n' >"$limit_repo/rust-toolchain.toml"
     cat >"$work/limit-bin/cargo" <<'CARGO'
 #!/bin/bash
-if [[ $1 == mutants && $2 == --version ]]; then echo "cargo-mutants 27.1.0"; exit 0; fi
+if [[ $1 == +* && $2 == install && $3 == --list ]]; then
+    echo "cargo-mutants v27.1.0 (https://github.com/sourcefrog/cargo-mutants?rev=6c720ae82a1784b84cfa06066f7b0d59ed1798d0#6c720ae8):"
+    exit 0
+fi
 env | grep '_RUNNER=' >"$RUNNER_ENV"
 CARGO
     chmod +x "$work/limit-bin/cargo"

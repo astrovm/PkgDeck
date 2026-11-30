@@ -14,12 +14,15 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 source scripts/dev-env.sh
 usage='Usage: scripts/mutants.sh diff BASE [K/N] | count BASE | shard K/N'
-version=27.1.0
+# Release 27.1.0 ignores exclude_re for mutants that delete a struct
+# literal's field. Upstream fixed it at this revision, not released yet.
+repository=https://github.com/sourcefrog/cargo-mutants
+revision=6c720ae82a1784b84cfa06066f7b0d59ed1798d0
 toolchain=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
-if [[ $(cargo mutants --version 2>/dev/null) != "cargo-mutants $version" ]]; then
+if ! cargo "+$toolchain" install --list 2>/dev/null | grep -qF "($repository?rev=$revision#"; then
     # Unlocked, so it builds with crossbeam-epoch 0.9.20 or later: its lock
     # file pins 0.9.18 (RUSTSEC-2026-0204).
-    cargo "+$toolchain" install cargo-mutants --version "$version"
+    cargo "+$toolchain" install --git "$repository" --rev "$revision" cargo-mutants
 fi
 # An exclusion pinned to a line and column must still name a mutant.
 scripts/check-mutant-exclusions.sh

@@ -608,7 +608,12 @@ mod fake {
     ) {
         let mut refusals = refusals.into_iter();
         let mut reported_missing_bridge = false;
-        while let Some(message) = zbus::block_on(calls.next()) {
+        // Set once the client retries a gone bridge: the private bus ends.
+        let mut retried_gone_bridge = false;
+        while let Some(message) = (!retried_gone_bridge)
+            .then(|| zbus::block_on(calls.next()))
+            .flatten()
+        {
             let Ok(message) = message else { break };
             let header = message.header();
             // Only HostCommand and HostCommandSignal get called.
@@ -621,14 +626,11 @@ mod fake {
                     None => match start(connection, bridge, call, children) {
                         Ok(pid) => zbus::block_on(connection.reply(&header, &pid)),
                         Err(error) => {
-                            if error.kind() == io::ErrorKind::NotFound && !bridge.exists() {
-                                // Give the client the real spawn error once.
-                                // End the private bus if it retries a gone bridge.
-                                if reported_missing_bridge {
-                                    return;
-                                }
-                                reported_missing_bridge = true;
-                            }
+                            // Give the client the real spawn error, and end
+                            // the private bus if it retries a gone bridge.
+                            let gone = error.kind() == io::ErrorKind::NotFound && !bridge.exists();
+                            retried_gone_bridge =
+                                gone && std::mem::replace(&mut reported_missing_bridge, true);
                             zbus::block_on(connection.reply_error(
                                 &header,
                                 "org.freedesktop.DBus.Error.Failed",
@@ -974,14 +976,12 @@ mod tests {
         // A broken listener must fail this test without stranding the fake
         // host command or waiting forever for a signal no one will send.
         let deadline = Instant::now() + Duration::from_secs(5);
-        let observed = loop {
-            match child.try_wait() {
-                Ok(None) if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                result => break result,
-            }
-        };
+        let observed = std::iter::repeat_with(|| {
+            std::thread::sleep(Duration::from_millis(5));
+            child.try_wait()
+        })
+        .find(|result| !matches!(result, Ok(None)) || Instant::now() >= deadline)
+        .expect("polling goes on until it finds an answer");
         fake::signal_child(&children, pid, rustix::process::Signal::KILL)
             .expect("stop the fake command");
         assert_eq!(child.pid, pid, "the portal returns the command it started");
@@ -1178,11 +1178,9 @@ mod tests {
 
         let refused = Cell::new(false);
         let error = share(&Mutex::new(None), &info, || {
-            std::future::ready(if refused.replace(true) {
-                Ok(fake::Peer::new(&bridge, Vec::new()).client)
-            } else {
-                Err(zbus::Error::Unsupported)
-            })
+            let retried = refused.replace(true);
+            let client = retried.then(|| fake::Peer::new(&bridge, Vec::new()).client);
+            std::future::ready(client.ok_or(zbus::Error::Unsupported))
         })
         .err()
         .expect("a permanent rejection is not retried");
@@ -1196,11 +1194,9 @@ mod tests {
                 tries.set(tries.get() + 1);
                 // A mutant that ignores the cap must stop at the fake's
                 // seventh answer so the test reports the unexpected success.
-                std::future::ready(if tries.get() == 7 {
-                    Ok(fake::Peer::new(&bridge, Vec::new()).client)
-                } else {
-                    Err(broken())
-                })
+                let client =
+                    (tries.get() == 7).then(|| fake::Peer::new(&bridge, Vec::new()).client);
+                std::future::ready(client.ok_or_else(broken))
             },
             |delay| waits.push(delay.as_millis()),
         )

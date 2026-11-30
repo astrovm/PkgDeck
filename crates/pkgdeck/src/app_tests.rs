@@ -2525,6 +2525,14 @@ fn memory_goes_back_only_when_work_has_just_ended() {
 // The tray loop shows the menu bar icon and waits on the NSApplication,
 // which tests don't have: these run on Linux.
 
+/// Stands in for starting fresh, which a test can't: the tray quits
+/// instead.
+#[cfg(target_os = "linux")]
+fn quit_instead(app: &mut App) -> std::io::Error {
+    app.window_request = WindowRequest::Quit;
+    std::io::Error::other("no new program image in a test")
+}
+
 /// Claims a listener for `app` and hands it `input` after `after`, so a
 /// tray that waits too long still returns.
 #[cfg(target_os = "linux")]
@@ -2557,12 +2565,10 @@ fn the_tray_returns_when_the_window_is_asked_for_or_quit() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_second_launch_shows_the_window_and_opens_only_a_real_input() {
+    // A tray that never hears the launch quits once it settled.
     let mut app = app();
     second_launch(&mut app, "show", "", Duration::ZERO);
-    assert_eq!(
-        app.wait_in_tray(false, |_| unreachable!("not idle long enough")),
-        TrayExit::Show
-    );
+    assert_eq!(app.wait_in_tray(true, quit_instead), TrayExit::Show);
     // Only showing the window is no request to open a file.
     assert!(!app.opening);
     assert_ne!(app.ctl.status().to_string(), "Choose an installation file.");
@@ -2573,11 +2579,24 @@ fn a_second_launch_shows_the_window_and_opens_only_a_real_input() {
         "/nonexistent/pkgdeck/x.deb",
         Duration::ZERO,
     );
-    assert_eq!(
-        app.wait_in_tray(false, |_| unreachable!("not idle long enough")),
-        TrayExit::Show
-    );
+    assert_eq!(app.wait_in_tray(true, quit_instead), TrayExit::Show);
     assert!(app.opening, "the file opens");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_tray_answers_its_menu_while_it_waits() {
+    // Tests start platforms in parallel and the newest one hears the
+    // tray, so this one claims it until its Quit arrives. A wait whose
+    // Quit another test's platform heard ends once it settled, without
+    // the menu's Quit.
+    let quit = (0..200).any(|_| {
+        let mut app = app();
+        crate::platform::send(Event::Quit);
+        app.wait_in_tray(true, quit_instead);
+        app.force_quit
+    });
+    assert!(quit, "the tray heard its Quit");
 }
 
 #[cfg(target_os = "linux")]
@@ -2590,8 +2609,7 @@ fn an_idle_tray_starts_fresh_once_it_settled() {
     let mut tries = 0;
     let exit = app.wait_in_tray(true, |app| {
         tries += 1;
-        app.window_request = WindowRequest::Quit;
-        std::io::Error::other("no new program image in a test")
+        quit_instead(app)
     });
     assert_eq!(exit, TrayExit::Quit);
     assert_eq!(tries, 1);

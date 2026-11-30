@@ -257,9 +257,9 @@ mod tests {
         // and the file already there is not PkgDeck's to remove.
         let path = temp("long").with_file_name("x".repeat(120));
         std::fs::write(&path, "someone else's").unwrap();
-        let Err(error) = claim(&path, "", false, || {}) else {
-            panic!("a path too long to bind is an error");
-        };
+        let error = claim(&path, "", false, || {})
+            .err()
+            .expect("a path too long to bind is an error");
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput, "{error}");
         assert!(path.exists());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());

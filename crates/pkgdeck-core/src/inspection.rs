@@ -602,14 +602,14 @@ pub fn native_leftovers(host: &Host) -> Vec<LeftoverData> {
 fn dpkg_leftovers(root: &Path) -> Vec<LeftoverData> {
     #[cfg(test)]
     let fixture = DPKG_FIXTURE_ROOTS.with(|roots| {
-        roots
-            .borrow()
-            .as_ref()
-            .and_then(|(native, flatpak)| match root.to_str()? {
-                "/" => Some(native.clone()),
-                "/run/host" => Some(flatpak.clone()),
-                _ => None,
-            })
+        roots.borrow().as_ref().map(|(native, flatpak)| {
+            // Only native_leftovers reads these, at either root.
+            if root == Path::new("/run/host") {
+                flatpak.clone()
+            } else {
+                native.clone()
+            }
+        })
     });
     #[cfg(test)]
     let root = fixture.as_deref().unwrap_or(root);
@@ -793,15 +793,15 @@ mod tests {
         let source = Fixture(BTreeMap::new());
         let cancel = Cancellation::default();
         let normal = inspect_with(&host, "tool", &[], &source, &cancel).expect("inspect the PATH");
+        // A writer can grant execute permission between stat and access:
+        // a candidate whose mode said no is never asked again.
+        let asked = std::cell::RefCell::new(Vec::new());
         let concurrent_change = inspect_with_access(&host, "tool", &[], &source, &cancel, |file| {
-            if file == data {
-                // A writer can grant execute permission between stat and access.
-                fs::set_permissions(file, fs::Permissions::from_mode(0o700))
-                    .expect("simulate a permission change after stat");
-            }
-            rustix::fs::access(file, rustix::fs::Access::EXEC_OK).is_ok()
+            asked.borrow_mut().push(file.to_path_buf());
+            true
         })
         .expect("inspect the PATH while the permissions can change");
+        assert_eq!(asked.into_inner(), Vec::<PathBuf>::new());
         for report in [normal, concurrent_change] {
             assert!(report.resolved.is_none());
             assert_eq!(report.candidates.len(), 2);

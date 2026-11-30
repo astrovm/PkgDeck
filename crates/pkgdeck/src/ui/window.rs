@@ -352,6 +352,9 @@ mod tests {
         TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// A window drawn by the test harness, and whether it was set up.
+    type Drawn<'a> = egui_kittest::Harness<'a, (bool, Window<'a>)>;
+
     /// A window around `app` as [`Window::new`] makes it, without asking
     /// the desktop for anything, and not a smoke test.
     fn window(app: &mut App) -> Window<'_> {
@@ -373,7 +376,7 @@ mod tests {
 
     /// Draws `window` one frame a step. The frame drawn as it opens only
     /// sets it up.
-    fn harness(window: Window<'_>) -> egui_kittest::Harness<'_, (bool, Window<'_>)> {
+    fn harness(window: Window<'_>) -> Drawn<'_> {
         let harness = egui_kittest::Harness::builder()
             .with_size(egui::vec2(900.0, 600.0))
             .build_ui_state(
@@ -396,10 +399,7 @@ mod tests {
     }
 
     /// Whether the last frame sent `command` to the window.
-    fn sent(
-        harness: &egui_kittest::Harness<'_, (bool, Window<'_>)>,
-        command: &ViewportCommand,
-    ) -> bool {
+    fn sent(harness: &Drawn<'_>, command: &ViewportCommand) -> bool {
         harness
             .output()
             .viewport_output
@@ -561,25 +561,17 @@ mod tests {
             .flatten();
         assert!(app.listener.is_some());
         let mut harness = harness(window(&mut app));
-        let shown = |harness: &egui_kittest::Harness<'_, (bool, Window<'_>)>| {
-            sent(harness, &ViewportCommand::Focus)
-        };
+        let shown = |harness: &Drawn<'_>| sent(harness, &ViewportCommand::Focus);
         harness.run_steps(3);
         assert!(!shown(&harness), "nothing asked for the window");
         /// Steps frame by frame until the listener hears the launch and
         /// `done`, or gives up.
-        fn step_until(
-            harness: &mut egui_kittest::Harness<'_, (bool, Window<'_>)>,
-            done: &dyn Fn(&egui_kittest::Harness<'_, (bool, Window<'_>)>) -> bool,
-        ) -> bool {
-            for _ in 0..500 {
-                harness.step();
-                if done(harness) {
-                    return true;
-                }
+        fn step_until(harness: &mut Drawn<'_>, done: &dyn Fn(&Drawn<'_>) -> bool) -> bool {
+            (0..500).any(|_| {
                 std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            false
+                harness.step();
+                done(harness)
+            })
         }
         assert!(crate::opening::forward(&path, ""));
         assert!(step_until(&mut harness, &shown));

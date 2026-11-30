@@ -2222,21 +2222,17 @@ mod tests {
                 .expect("search by display name");
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].display_name, name);
-            let mut last_message = None;
+            let mut last = None;
             backend
                 .execute(
                     &Operation::Upgrade(rows[0].id.clone()),
                     &cancel,
-                    &mut |event| {
-                        if let Progress::Message(message) = event {
-                            last_message = Some(message);
-                        }
-                    },
+                    &mut |event| last = Some(event),
                 )
                 .expect("upgrade the fake standalone tool");
             assert_eq!(
-                last_message.expect("report a finished upgrade"),
-                format!("{name} updated to 2.0.0. {next_step}"),
+                last.expect("report a finished upgrade"),
+                Progress::Message(format!("{name} updated to 2.0.0. {next_step}")),
             );
         }
     }

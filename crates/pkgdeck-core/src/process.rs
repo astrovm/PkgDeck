@@ -565,14 +565,15 @@ mod tests {
                 truncated: false,
                 cancellation_deferred: false,
             };
-            for _ in 0..4 {
-                if !drain_output(&mut stdout, &mut stderr, &mut completion, limit)
+            let ended = (0..4).any(|_| {
+                !drain_output(&mut stdout, &mut stderr, &mut completion, limit)
                     .expect("read the exited child's output")
-                {
-                    return completion;
-                }
-            }
-            panic!("the capture still asks for data after both streams ended");
+            });
+            assert!(
+                ended,
+                "the capture still asks for data after both streams ended"
+            );
+            completion
         }
 
         let limit = 131_072;

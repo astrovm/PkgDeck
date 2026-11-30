@@ -3265,15 +3265,21 @@ mod apt_upgrade_tests {
         );
         assert_eq!(outcomes.len(), 2);
         assert!(outcomes.iter().all(Result::is_err));
-        let mut started = Vec::new();
-        let mut finished = Vec::new();
-        for event in events {
-            match event {
-                Event::Started(operation) => started.push(operation),
-                Event::Finished { operation, .. } => finished.push(operation),
-                Event::Progress { .. } => {}
-            }
-        }
+        // Each kind of event skips the other.
+        let started: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                Event::Started(operation) => Some(operation.clone()),
+                _ => None,
+            })
+            .collect();
+        let finished: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                Event::Finished { operation, .. } => Some(operation.clone()),
+                _ => None,
+            })
+            .collect();
         assert_eq!(started, operations);
         assert_eq!(finished, operations);
     }

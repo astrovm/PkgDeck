@@ -387,10 +387,10 @@ fn snap_revision_file(name: &str, revision: &str) -> std::path::PathBuf {
 
 fn with_snap_metadata_root<R>(lookup: impl FnOnce(&std::path::Path) -> R) -> R {
     #[cfg(test)]
-    if let Some(root) = SNAP_METADATA_ROOT.with(|cell| cell.borrow().clone()) {
-        return lookup(&root);
-    }
-    lookup(std::path::Path::new("/"))
+    let root = SNAP_METADATA_ROOT.with(|cell| cell.borrow().clone());
+    #[cfg(not(test))]
+    let root: Option<std::path::PathBuf> = None;
+    lookup(root.as_deref().unwrap_or(std::path::Path::new("/")))
 }
 
 /// Revisions `snap list --all` marks disabled, with their versions: what

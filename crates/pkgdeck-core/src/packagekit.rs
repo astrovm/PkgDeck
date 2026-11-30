@@ -50,17 +50,12 @@ pub fn refresh(source: &str, cancel: &Cancellation) -> Result<bool, ExecutionErr
     let contained = ["/run/.containerenv", "/.dockerenv"]
         .iter()
         .any(|marker| std::path::Path::new(marker).exists());
+    // A test's own bus stands in for the system's, outside a container.
     #[cfg(test)]
-    let fixture = SYSTEM_BUS_FIXTURE.with(std::cell::Cell::take);
-    #[cfg(test)]
-    let contained = contained && fixture.is_none();
-    refresh_with(source, cancel, contained, || async move {
-        #[cfg(test)]
-        if let Some(bus) = fixture {
-            return Ok(bus);
-        }
-        Connection::system().await
-    })
+    if let Some(bus) = SYSTEM_BUS_FIXTURE.with(std::cell::Cell::take) {
+        return refresh_with(source, cancel, false, || std::future::ready(Ok(bus)));
+    }
+    refresh_with(source, cancel, contained, Connection::system)
 }
 
 #[cfg(test)]
@@ -301,11 +296,9 @@ mod tests {
             let watchdog = server.try_clone().expect("watch the private daemon socket");
             let (done, finished) = mpsc::channel::<()>();
             std::thread::spawn(move || {
-                if finished.recv_timeout(Duration::from_secs(5))
-                    == Err(mpsc::RecvTimeoutError::Timeout)
-                {
-                    let _ = watchdog.shutdown(Shutdown::Both);
-                }
+                let late = finished.recv_timeout(Duration::from_secs(5))
+                    == Err(mpsc::RecvTimeoutError::Timeout);
+                let _ = late.then(|| watchdog.shutdown(Shutdown::Both));
             });
             Some(done)
         };

@@ -3073,6 +3073,7 @@ mod tests {
         // Downloads stop above 2 GiB, and 2 GiB itself may download.
         let target = base.join("target.AppImage");
         backend.curl = Some(base.join("missing-curl"));
+        let verify = |_: &Path| Ok(());
         let size_error = |size| {
             backend
                 .replace_with_download(
@@ -3082,7 +3083,7 @@ mod tests {
                     size,
                     "x86_64",
                     &cancel,
-                    |_| Ok(()),
+                    verify,
                 )
                 .unwrap_err()
                 .to_string()
