@@ -182,6 +182,12 @@ impl ProjectSettings {
             None => Self::defaults(host),
         }
     }
+    /// Adds `folder` to look in, unless it is there already.
+    pub fn add_folder(&mut self, folder: PathBuf) {
+        if !self.folders.contains(&folder) {
+            self.folders.push(folder);
+        }
+    }
     pub fn save(&self, host: &Host) -> std::io::Result<()> {
         let path = Self::path(host)
             .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no home folder"))?;
@@ -2695,6 +2701,21 @@ mod tests {
         fs::write(home.join(".config"), "").unwrap();
         assert!(saved.save(&host).is_err());
         fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_folder_is_added_once() {
+        let mut settings = ProjectSettings::default();
+        settings.add_folder(PathBuf::from("/srv/projects"));
+        settings.add_folder(PathBuf::from("/home/me/code"));
+        settings.add_folder(PathBuf::from("/srv/projects"));
+        assert_eq!(
+            settings.folders,
+            [
+                PathBuf::from("/srv/projects"),
+                PathBuf::from("/home/me/code")
+            ]
+        );
     }
 
     #[test]

@@ -230,6 +230,21 @@ fn shape(clip_rect: Rect, shape: &egui::Shape, clip: &mut String, out: &mut Vec<
 }
 
 /// The frame the harness drew last, shapes first, then the controls.
+/// Every shape the last frame painted, with nested lists opened.
+pub fn shapes<State>(harness: &Harness<'_, State>) -> Vec<egui::Shape> {
+    fn walk(shape: &egui::Shape, out: &mut Vec<egui::Shape>) {
+        match shape {
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+            shape => out.push(shape.clone()),
+        }
+    }
+    let mut out = Vec::new();
+    for clipped in &harness.output().shapes {
+        walk(&clipped.shape, &mut out);
+    }
+    out
+}
+
 pub fn capture<State>(harness: &Harness<'_, State>) -> Vec<String> {
     let mut out = Vec::new();
     let mut clip = String::new();

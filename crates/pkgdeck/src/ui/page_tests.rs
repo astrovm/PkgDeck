@@ -1,5 +1,6 @@
 //! Exercise the page headers with the real widgets and synthetic controller.
 use super::*;
+use crate::ui::scene::shapes;
 use crate::{
     app::Launch,
     model::{Page, Source},
@@ -1098,20 +1099,6 @@ fn a_loaded_body_fades_in_from_55_percent() {
 }
 
 /// Every shape of `harness`'s last frame, nested ones included.
-fn shapes(harness: &Harness<'_, impl Sized>) -> Vec<egui::Shape> {
-    fn walk(shape: &egui::Shape, out: &mut Vec<egui::Shape>) {
-        match shape {
-            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
-            shape => out.push(shape.clone()),
-        }
-    }
-    let mut out = Vec::new();
-    for clipped in &harness.output().shapes {
-        walk(&clipped.shape, &mut out);
-    }
-    out
-}
-
 fn painted(harness: &Harness<'_, (bool, App)>) -> Vec<String> {
     shapes(harness)
         .iter()

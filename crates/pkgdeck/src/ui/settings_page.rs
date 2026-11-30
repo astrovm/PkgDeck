@@ -1650,9 +1650,7 @@ fn clean(app: &mut App, ui: &mut Ui) {
                 dialog = dialog.set_directory(home);
             }
             if let Some(folder) = dialog.pick_folder() {
-                if !projects.folders.contains(&folder) {
-                    projects.folders.push(folder);
-                }
+                projects.add_folder(folder);
             }
         }
         let error_id = Id::unique("project-settings-error");
@@ -1660,13 +1658,7 @@ fn clean(app: &mut App, ui: &mut Ui) {
             ui.label(egui::RichText::new(error).color(palette.danger));
         }
     });
-    if projects != before {
-        let error = projects.save(&Host::current()).err().map(|error| {
-            format!(
-                "Couldn't save: {}",
-                pkgdeck_core::process::without_os_code(&error.to_string())
-            )
-        });
+    if let Some(error) = save_changed(&Host::current(), &projects, &before) {
         ui.data_mut(|data| match error {
             Some(error) => {
                 data.insert_temp(Id::unique("project-settings-error"), error);
@@ -1675,6 +1667,23 @@ fn clean(app: &mut App, ui: &mut Ui) {
         });
     }
     ui.data_mut(|data| data.insert_temp(id, projects));
+}
+
+/// Saves `projects` when they differ from `before`. None when there is
+/// nothing to save, else why saving failed, if it did.
+fn save_changed(
+    host: &Host,
+    projects: &ProjectSettings,
+    before: &ProjectSettings,
+) -> Option<Option<String>> {
+    (projects != before).then(|| {
+        projects.save(host).err().map(|error| {
+            format!(
+                "Couldn't save: {}",
+                pkgdeck_core::process::without_os_code(&error.to_string())
+            )
+        })
+    })
 }
 
 /// What a finished worktree with uncommitted files needs before it goes:
@@ -2286,6 +2295,66 @@ mod tests {
                 .accesskit_node()
                 .is_disabled();
             assert_eq!(enabled, background && available, "{background}");
+        }
+    }
+
+    #[test]
+    fn project_settings_are_saved_only_when_changed_and_say_why_not() {
+        use pkgdeck_core::host::Runtime;
+        use std::collections::BTreeMap;
+        let config = std::env::temp_dir().join(format!("pkgdeck-clean-{}", std::process::id()));
+        let host = Host::new(
+            Runtime::Native,
+            BTreeMap::from([("XDG_CONFIG_HOME".into(), config.clone().into_os_string())]),
+        );
+        let before = ProjectSettings::default();
+        assert_eq!(save_changed(&host, &before, &before), None);
+        assert!(!config.exists());
+        let mut changed = before.clone();
+        changed.hours += 24;
+        assert_eq!(save_changed(&host, &changed, &before), Some(None));
+        assert_eq!(ProjectSettings::load(&host), changed);
+        std::fs::remove_dir_all(&config).unwrap();
+        // Without a home there is nowhere to keep them.
+        let homeless = Host::new(Runtime::Native, BTreeMap::new());
+        assert_eq!(
+            save_changed(&homeless, &changed, &before),
+            Some(Some("Couldn't save: no home folder".into()))
+        );
+    }
+
+    #[test]
+    fn a_choice_wraps_its_words_inside_its_row() {
+        use egui_kittest::kittest::Queryable;
+        let label = "A choice named with enough words to need a second line";
+        let hint = "And a line under it that is long enough to wrap more than once here";
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(vec2(220.0, 240.0))
+            .build_ui_state(
+                move |ui, ready: &mut bool| {
+                    if !*ready {
+                        crate::setup(ui.ctx(), Path::new("/"), None);
+                        *ready = true;
+                        return;
+                    }
+                    radio(ui, false, label, hint, egui::Color32::GRAY);
+                },
+                false,
+            );
+        harness.run_steps(2);
+        let row = harness.get_by_label(label).rect();
+        let texts: Vec<_> = crate::ui::scene::shapes(&harness)
+            .into_iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Text(text) => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts.len(), 2);
+        for text in texts {
+            assert!(text.galley.rows.len() > 1, "{}", text.galley.text());
+            let right = text.visual_bounding_rect().right();
+            assert!(right <= row.right() + 0.5, "{right} {row:?}");
         }
     }
 }
