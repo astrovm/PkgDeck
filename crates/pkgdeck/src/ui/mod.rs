@@ -377,7 +377,10 @@ fn sidebar_ui(app: &mut App, ui: &mut Ui, rect: Rect, rail: bool) {
     );
     theme::paint_logo(&painter, logo, &palette);
     let name_shown = ease(&ctx, Id::unique("sidebar-names"), !rail, LAYOUT);
-    if name_shown > 0.02 {
+    // The names, the app's and each section's, show while more than 2% of
+    // them does.
+    let names = name_shown > 0.02;
+    if names {
         painter.text(
             pos2(logo.right() + 10.0, logo.center().y),
             Align2::LEFT_CENTER,
@@ -449,7 +452,7 @@ fn sidebar_ui(app: &mut App, ui: &mut Ui, rect: Rect, rail: bool) {
             page.icon(),
             color,
         );
-        if name_shown > 0.02 {
+        if names {
             painter.text(
                 pos2(entry.left() + 46.0, entry.center().y),
                 Align2::LEFT_CENTER,
@@ -2628,15 +2631,19 @@ mod header_tests {
 
     #[test]
     fn the_close_window_key_is_for_macos_only() {
-        let mut harness = draw(app(Page::Installed, 1), |app, ui| keyboard(app, ui.ctx()));
+        // Each step runs one frame per queued event, so look in every frame.
+        let mut harness = Harness::builder().build_ui_state(
+            |ui, (app, closed): &mut (App, bool)| {
+                keyboard(app, ui.ctx());
+                *closed |= ui
+                    .ctx()
+                    .viewport(|viewport| viewport.commands.contains(&egui::ViewportCommand::Close));
+            },
+            (app(Page::Installed, 1), false),
+        );
         harness.key_press_modifiers(egui::Modifiers::COMMAND, Key::W);
-        harness.step();
-        let closes = harness
-            .output()
-            .viewport_output
-            .values()
-            .any(|viewport| viewport.commands.contains(&egui::ViewportCommand::Close));
-        assert_eq!(closes, cfg!(target_os = "macos"));
+        harness.run_steps(2);
+        assert_eq!(harness.state().1, cfg!(target_os = "macos"));
     }
 
     #[test]
@@ -2679,6 +2686,85 @@ mod header_tests {
         assert!(drop(vec!["/nonexistent/pkgdeck/x.deb"]));
         assert!(!drop(vec![""]));
         assert!(!drop(vec!["/nonexistent/a.deb", "/nonexistent/b.deb"]));
+    }
+
+    fn texts(harness: &Harness<'_, (bool, App)>) -> Vec<(String, egui::Pos2, egui::Color32)> {
+        fn walk(shape: &egui::Shape, out: &mut Vec<(String, egui::Pos2, egui::Color32)>) {
+            match shape {
+                egui::Shape::Text(text) => {
+                    out.push((text.galley.text().to_owned(), text.pos, text.fallback_color));
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for clipped in &harness.output().shapes {
+            walk(&clipped.shape, &mut out);
+        }
+        out
+    }
+
+    #[test]
+    fn a_hovered_section_lights_unless_it_is_the_current_one() {
+        let mut harness = draw(app(Page::Installed, 0), |app, ui| {
+            sidebar_ui(
+                app,
+                ui,
+                Rect::from_min_size(egui::Pos2::ZERO, vec2(224.0, 600.0)),
+                false,
+            );
+        });
+        let palette = Palette::current(&harness.ctx);
+        let lit = alpha(palette.ink, 0.05);
+        let lit_entries = |harness: &Harness<'_, (bool, App)>| {
+            let mut found = Vec::new();
+            for clipped in &harness.output().shapes {
+                if let egui::Shape::Rect(rect) = &clipped.shape {
+                    if rect.fill == lit {
+                        found.push(rect.rect);
+                    }
+                }
+            }
+            found
+        };
+        // Each section is 40 points tall with 4 between, from 84 down.
+        let entry = |index: f32| {
+            Rect::from_min_size(egui::pos2(16.0, 84.0 + index * 44.0), vec2(192.0, 40.0))
+        };
+        harness.hover_at(entry(0.0).center());
+        harness.run_steps(20);
+        assert_eq!(lit_entries(&harness), [entry(0.0)]);
+        let search = texts(&harness)
+            .into_iter()
+            .find(|(text, ..)| text == "Search")
+            .map(|(_, at, colour)| (at.x, colour));
+        assert_eq!(search, Some((16.0 + 46.0, palette.ink)));
+        let away = texts(&harness)
+            .into_iter()
+            .find(|(text, ..)| text == "Clean")
+            .map(|(_, _, colour)| colour);
+        assert_eq!(away, Some(mix(palette.muted, palette.ink, 0.55)));
+        harness.hover_at(entry(1.0).center());
+        harness.run_steps(20);
+        assert!(lit_entries(&harness).is_empty());
+    }
+
+    #[test]
+    fn a_page_under_596_points_wide_keeps_a_14_point_margin() {
+        let left = |paint: fn(&mut App, &mut Ui)| {
+            let harness = draw(app(Page::Installed, 0), paint);
+            texts(&harness)
+                .into_iter()
+                .map(|(_, at, _)| at.x)
+                .fold(f32::MAX, f32::min)
+        };
+        fn page(width: f32) -> Rect {
+            Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 600.0))
+        }
+        let wide = left(|app, ui| content_ui(app, ui, page(596.0)));
+        let narrow = left(|app, ui| content_ui(app, ui, page(595.0)));
+        assert_eq!((narrow, wide), (14.0, 28.0));
     }
 
     #[test]

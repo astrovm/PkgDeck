@@ -131,9 +131,10 @@ exclude_re = [
     # A row whose rise has ended draws in a child at no offset and full
     # opacity, the same place and look as drawing it in the list itself.
     '^crates/pkgdeck/src/ui/list\.rs:715:45: replace < with <= in rows$',
-    # The sidebar's name fades with the rail. It is drawn while more than 2%
-    # shows, and the fade never stops at exactly 2%, where it is invisible.
-    '^crates/pkgdeck/src/ui/mod\.rs:379:19: replace > with >= in sidebar_ui$',
+    # The sidebar's names fade with the rail. They are drawn while more than
+    # 2% shows, and the fade never stops at exactly 2%, where they are
+    # invisible.
+    '^crates/pkgdeck/src/ui/mod\.rs:382:28: replace > with >= in sidebar_ui$',
     # These fixture functions already return the proposed replacement.
     '^crates/pkgdeck-app/src/controller\.rs:.*replace (?:no_driver|synthetic_natives::no_catalog) -> .* with Default::default\(\)$',
     # Fixture transport defaults already return these literal values. Keep
