@@ -367,6 +367,8 @@ fn held_snaps(listing: &str) -> std::collections::BTreeSet<String> {
 thread_local! {
     static SNAP_REVISION_DIR: std::cell::RefCell<Option<std::path::PathBuf>> =
         const { std::cell::RefCell::new(None) };
+    static SNAP_METADATA_ROOT: std::cell::RefCell<Option<std::path::PathBuf>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
@@ -381,6 +383,14 @@ fn snap_revision_file(name: &str, revision: &str) -> std::path::PathBuf {
         return dir.join(format!("{name}_{revision}.snap"));
     }
     std::path::PathBuf::from(format!("/var/lib/snapd/snaps/{name}_{revision}.snap"))
+}
+
+fn with_snap_metadata_root<R>(lookup: impl FnOnce(&std::path::Path) -> R) -> R {
+    #[cfg(test)]
+    if let Some(root) = SNAP_METADATA_ROOT.with(|cell| cell.borrow().clone()) {
+        return lookup(&root);
+    }
+    lookup(std::path::Path::new("/"))
 }
 
 /// Revisions `snap list --all` marks disabled, with their versions: what
@@ -1004,14 +1014,15 @@ impl<T: Transport> SystemManager<T> {
     }
     fn snap_icon(&self, package: &mut Package) {
         if matches!(self.kind, ManagerKind::Snap) {
-            package.icon = snap_icon(std::path::Path::new("/"), &package.id.name);
+            package.icon = with_snap_metadata_root(|root| snap_icon(root, &package.id.name));
         }
     }
     /// Desktop-id stems shipped by an installed snap. CLI-only snaps expose
     /// no desktop entry and group with nothing.
     fn snap_components(&self, package: &mut Package) {
         if matches!(self.kind, ManagerKind::Snap) {
-            package.component_ids = snap_desktop_ids(std::path::Path::new("/"), &package.id.name);
+            package.component_ids =
+                with_snap_metadata_root(|root| snap_desktop_ids(root, &package.id.name));
         }
     }
 }
@@ -1595,6 +1606,250 @@ mod tests {
                 cancellation_deferred: false,
             })
         }
+    }
+
+    #[test]
+    fn malformed_alpine_and_void_rows_do_not_join_valid_packages() {
+        let alpine = SystemManager::apk(Bytes(vec![]));
+        let rows = alpine.parse(b"some-tool-1.2-r0 - Good package\ninvalid-1.2-bad - Bad release\ninvalid-v1-r0 - Bad version\n-1.2-r0 - No name\n".to_vec(), false).expect("read the Alpine listing");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id.name, "some-tool");
+        assert_eq!(rows[0].candidate_version.as_deref(), Some("1.2-r0"));
+
+        let void = SystemManager::xbps(Bytes(vec![]));
+        let rows = void.parse(b"[-] some-tool-1.2_1 Good package\n[-] invalid-1.2 No revision\n[-] -1.2_1 No name\n".to_vec(), false).expect("read the Void listing");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id.name, "some-tool");
+        assert_eq!(rows[0].candidate_version.as_deref(), Some("1.2_1"));
+    }
+
+    #[test]
+    fn update_lists_admit_only_complete_upgrades_for_the_manager() {
+        let cancel = Cancellation::default();
+        for (kind, text, version) in [
+            (ManagerKind::Apk, "( 1/4) Upgrading good@edge (1.0-r0 -> 2.0-r0)\n(2/4) Upgrading whitespace name (1.0-r0 -> 2.0-r0)\n(3/4) Upgrading missing (1.0-r0 -> )\n(4/4) Installing new (2.0-r0)\n", "2.0-r0"),
+            (ManagerKind::MacPorts, "good @1.0_0 < 2.0_0\nnewer @3.0_0 > 2.0_0\nequal @2.0_0 = 2.0_0\n", "2.0_0"),
+        ] {
+            let manager = SystemManager::new(kind, Bytes(text.as_bytes().to_vec()));
+            assert_eq!(manager.updates(&cancel).expect("read the fake updates"), Some(BTreeMap::from([("good".to_owned(), version.to_owned())])));
+        }
+    }
+
+    #[test]
+    fn snap_accepts_a_two_column_list_but_rejects_empty_or_invalid_identity_parts() {
+        let snap = SystemManager::snap(Bytes(vec![]));
+        let rows = snap
+            .parse(b"Name Version\nfixture 2.1\n".to_vec(), true)
+            .expect("a two-column list has a name and version");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].installed_version.as_deref(), Some("2.1"));
+        assert!(snap
+            .parse(b"Name Version\nfixture\n".to_vec(), true)
+            .is_err());
+        assert!(snap.package("fixture", "x86_64", "2.1", "Fixture").is_ok());
+        for (name, arch, version) in [
+            ("-invalid", "x86_64", "2.1"),
+            ("fixture", "", "2.1"),
+            ("fixture", "x86_64", ""),
+        ] {
+            assert!(
+                snap.package(name, arch, version, "Fixture").is_err(),
+                "invalid {name}/{arch}/{version}"
+            );
+        }
+    }
+
+    fn completion(code: i32, output: &[u8], deferred: bool) -> Completion {
+        Completion {
+            code: Some(code),
+            signal: None,
+            stdout: output.to_vec(),
+            stderr: Vec::new(),
+            truncated: false,
+            cancellation_deferred: deferred,
+        }
+    }
+
+    type NativeRequest = (String, Vec<OsString>, bool);
+    #[derive(Default)]
+    struct Scripted {
+        replies: std::sync::Mutex<std::collections::VecDeque<Result<Completion, ExecutionError>>>,
+        calls: std::sync::Mutex<Vec<NativeRequest>>,
+    }
+    impl Scripted {
+        fn new<const N: usize>(replies: [Result<Completion, ExecutionError>; N]) -> Self {
+            Self {
+                replies: std::sync::Mutex::new(replies.into()),
+                ..Self::default()
+            }
+        }
+    }
+    impl Transport for Scripted {
+        fn system_manager(
+            &self,
+            executable: &str,
+            args: &[OsString],
+            _: &Cancellation,
+            write: bool,
+        ) -> Result<Completion, ExecutionError> {
+            self.calls.lock().expect("record the native request").push((
+                executable.into(),
+                args.to_vec(),
+                write,
+            ));
+            self.replies
+                .lock()
+                .expect("get the next fake reply")
+                .pop_front()
+                .expect("only expected commands may run")
+        }
+    }
+
+    struct SnapPaths(std::path::PathBuf);
+    impl SnapPaths {
+        fn new(name: &str) -> Self {
+            let root =
+                std::env::temp_dir().join(format!("pkgdeck-snap-{name}-{}", std::process::id()));
+            let revisions = root.join("revisions");
+            std::fs::create_dir_all(&revisions).expect("create the fake Snap files directory");
+            set_snap_revision_dir(Some(revisions));
+            SNAP_METADATA_ROOT.with(|cell| *cell.borrow_mut() = Some(root.clone()));
+            Self(root)
+        }
+    }
+    impl Drop for SnapPaths {
+        fn drop(&mut self) {
+            set_snap_revision_dir(None);
+            SNAP_METADATA_ROOT.with(|cell| *cell.borrow_mut() = None);
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn installed_snaps_show_their_actual_icon_and_desktop_component() {
+        let root = SnapPaths::new("metadata");
+        let gui = root.0.join("snap/fixture/current/meta/gui");
+        std::fs::create_dir_all(&gui).expect("create the package metadata folder");
+        let icon = gui.join("icon.png");
+        std::fs::write(&icon, b"fixture image").expect("write a fake icon");
+        std::fs::write(
+            gui.join("org.example.Fixture.desktop"),
+            b"[Desktop Entry]\n",
+        )
+        .expect("write the desktop component");
+        let mut snap = SystemManager::snap(Scripted::new([
+            Ok(completion(0, b"Name Version\nfixture 2.1\n", false)),
+            Ok(completion(0, b"Name Version\nfixture 2.2\n", false)),
+            Ok(completion(0, b"Name Version\nfixture 2.1\n", false)),
+        ]));
+        let rows = snap
+            .installed(&Cancellation::default())
+            .expect("read the fake Snap inventory");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].icon.as_ref(), Some(&icon));
+        assert_eq!(rows[0].component_ids, ["org.example.Fixture"]);
+        assert_eq!(rows[0].update, UpdateAvailability::Available);
+        assert_eq!(rows[0].candidate_version.as_deref(), Some("2.2"));
+    }
+
+    #[test]
+    fn pacman_only_treats_status_one_with_no_output_as_no_foreign_packages() {
+        for (code, output, successful) in [
+            (1, b"".as_slice(), true),
+            (1, b"partial\n".as_slice(), false),
+            (2, b"".as_slice(), false),
+        ] {
+            let reply =
+                Scripted::new([Err(ExecutionError::Failed(completion(code, output, false)))]);
+            let pacman = SystemManager::pacman(reply);
+            let package = pacman
+                .package("fixture", "x86_64", "1.0", "Fixture")
+                .expect("build an installed package");
+            let mut inventory = vec![package.clone()];
+            let result = pacman.drop_foreign(&mut inventory, &Cancellation::default());
+            assert_eq!(result.is_ok(), successful);
+            assert_eq!(inventory, [package]);
+            assert_eq!(
+                *pacman
+                    .transport
+                    .calls
+                    .lock()
+                    .expect("recorded pacman requests"),
+                [("pacman".to_owned(), vec![OsString::from("-Qmq")], false)]
+            );
+        }
+    }
+
+    #[test]
+    fn pacman_does_not_collect_foreign_updates_for_one_transaction() {
+        let mut pacman = SystemManager::pacman(Scripted::default());
+        let native = pacman
+            .package("fixture", "x86_64", "1.0", "Fixture")
+            .expect("build an installed package")
+            .id;
+        let foreign = PackageId {
+            backend: "dnf".into(),
+            ..native.clone()
+        };
+        let cancel = Cancellation::default();
+        assert_eq!(
+            pacman.lockstep(&[Operation::Upgrade(foreign.clone())], &cancel),
+            Ok(vec![])
+        );
+        let batch = [Operation::Upgrade(native), Operation::Upgrade(foreign)];
+        let result = pacman
+            .execute_group(&batch, &cancel, &mut |_| {})
+            .expect("return a group refusal");
+        assert_eq!(result, Err(invalid("pacman", "mixed pacman batch")));
+        assert!(pacman
+            .transport
+            .calls
+            .lock()
+            .expect("recorded pacman requests")
+            .is_empty());
+    }
+
+    #[test]
+    fn old_snap_revisions_reject_invalid_ids_and_keep_a_deferred_result() {
+        let _root = SnapPaths::new("remove-results");
+        let mut snap = SystemManager::snap(Scripted::new([
+            Ok(completion(0, b"", true)),
+            Ok(completion(0, b"", false)),
+        ]));
+        let header = "Name Version Rev Tracking Publisher Notes\n";
+        let bad = format!("{header}fixture 1.0 invalid latest publisher disabled\n");
+        assert!(snap.old_revisions(&bad).is_none());
+        let listing = format!("{header}fixture 1.0 1 latest publisher disabled\nfixture 2.0 2 latest publisher disabled\nfixture 3.0 3 latest publisher active\n");
+        let item = snap
+            .old_revisions(&listing)
+            .expect("review the two disabled revisions");
+        let operation = Operation::Clean(item.id);
+        let completed = snap
+            .execute(&operation, &Cancellation::default(), &mut |_| {})
+            .expect("remove the two reviewed fake revisions");
+        assert!(completed.cancellation_deferred);
+        let calls = snap.transport.calls.lock().expect("recorded snap removals");
+        assert_eq!(calls.len(), 2);
+        assert_eq!(
+            calls[0],
+            (
+                "snap".to_owned(),
+                ["remove", "fixture", "--revision=1"]
+                    .map(OsString::from)
+                    .to_vec(),
+                true
+            )
+        );
+        assert_eq!(
+            calls[1],
+            (
+                "snap".to_owned(),
+                ["remove", "fixture", "--revision=2"]
+                    .map(OsString::from)
+                    .to_vec(),
+                true
+            )
+        );
     }
 
     #[test]
