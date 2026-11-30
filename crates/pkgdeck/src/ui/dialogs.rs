@@ -1157,107 +1157,113 @@ pub fn source_picker(app: &mut App, ui: &mut Ui, button: &Response) {
                         app.enabled_sources()
                     };
                     let ids = model::all_sources(&app.catalog);
-                    super::scrollbar::vertical()
-                        // Full width, so the bar sits on the card's edge.
-                        .auto_shrink([false, true])
-                        .max_height((ctx.content_rect().height() * 0.6).min(440.0))
-                        .show(ui, |ui| {
-                            let mut sections: Vec<(&str, Vec<String>)> =
-                                model::CATEGORIES.iter().map(|c| (*c, vec![])).collect();
-                            let mut unavailable = vec![];
-                            for id in ids {
-                                if !search.is_empty()
-                                    && !format!("{} {id}", model::source_name(&id))
-                                        .to_lowercase()
-                                        .contains(&search)
-                                {
-                                    continue;
-                                }
-                                if !app.available(&id) {
-                                    unavailable.push(id);
-                                    continue;
-                                }
-                                let category = model::category(&id);
-                                if let Some(section) =
-                                    sections.iter_mut().find(|(c, _)| *c == category)
-                                {
-                                    section.1.push(id);
-                                }
-                            }
-                            if app.ui.picker_unavailable {
-                                sections.push(("Unavailable", unavailable.clone()));
-                            }
-                            for (name, ids) in sections {
-                                if ids.is_empty() {
-                                    continue;
-                                }
-                                ui.add_space(4.0);
-                                caption(ui, name);
+                    // The list gets room of its own: the card's area offers
+                    // only last frame's size, which sources that load while
+                    // it's open outgrow.
+                    let room = (ctx.content_rect().height() * 0.6).min(440.0);
+                    ui.allocate_ui(vec2(ui.available_width(), room), |ui| {
+                        super::scrollbar::vertical()
+                            // Full width, so the bar sits on the card's edge.
+                            .auto_shrink([false, true])
+                            .max_height(room)
+                            .show(ui, |ui| {
+                                let mut sections: Vec<(&str, Vec<String>)> =
+                                    model::CATEGORIES.iter().map(|c| (*c, vec![])).collect();
+                                let mut unavailable = vec![];
                                 for id in ids {
-                                    let usable = app.usable(&id, page) && enabled.contains(&id);
-                                    let checked = app.ui.picker_draft.contains(&id);
-                                    let last = checked && app.ui.picker_draft.len() == 1;
-                                    let can = usable && !last;
-                                    let name = model::source_name(&id);
-                                    if picker_row(
-                                        ui,
-                                        &palette,
-                                        &id,
-                                        name,
-                                        checked,
-                                        can,
-                                        |ui, rect, color| {
-                                            theme::paint_source_icon(
-                                                ui.painter(),
-                                                rect,
-                                                &id,
-                                                color,
-                                            );
-                                        },
-                                    ) {
-                                        if checked {
-                                            app.ui.picker_draft.remove(&id);
-                                        } else {
-                                            app.ui.picker_draft.insert(id.clone());
+                                    if !search.is_empty()
+                                        && !format!("{} {id}", model::source_name(&id))
+                                            .to_lowercase()
+                                            .contains(&search)
+                                    {
+                                        continue;
+                                    }
+                                    if !app.available(&id) {
+                                        unavailable.push(id);
+                                        continue;
+                                    }
+                                    let category = model::category(&id);
+                                    if let Some(section) =
+                                        sections.iter_mut().find(|(c, _)| *c == category)
+                                    {
+                                        section.1.push(id);
+                                    }
+                                }
+                                if app.ui.picker_unavailable {
+                                    sections.push(("Unavailable", unavailable.clone()));
+                                }
+                                for (name, ids) in sections {
+                                    if ids.is_empty() {
+                                        continue;
+                                    }
+                                    ui.add_space(4.0);
+                                    caption(ui, name);
+                                    for id in ids {
+                                        let usable = app.usable(&id, page) && enabled.contains(&id);
+                                        let checked = app.ui.picker_draft.contains(&id);
+                                        let last = checked && app.ui.picker_draft.len() == 1;
+                                        let can = usable && !last;
+                                        let name = model::source_name(&id);
+                                        if picker_row(
+                                            ui,
+                                            &palette,
+                                            &id,
+                                            name,
+                                            checked,
+                                            can,
+                                            |ui, rect, color| {
+                                                theme::paint_source_icon(
+                                                    ui.painter(),
+                                                    rect,
+                                                    &id,
+                                                    color,
+                                                );
+                                            },
+                                        ) {
+                                            if checked {
+                                                app.ui.picker_draft.remove(&id);
+                                            } else {
+                                                app.ui.picker_draft.insert(id.clone());
+                                            }
+                                            changed = true;
                                         }
-                                        changed = true;
-                                    }
-                                    if !usable {
-                                        let reason = if !app.available(&id) {
-                                            model::catalog_entry(&app.catalog, &id).summary
-                                        } else if !enabled.contains(&id) {
-                                            "Turned off in Settings".into()
-                                        } else {
-                                            "Not supported in this view".into()
-                                        };
-                                        // Lined up with the name, just under it.
-                                        ui.add_space(-6.0);
-                                        ui.horizontal(|ui| {
-                                            ui.add_space(PICKER_TEXT_INSET);
-                                            ui.add(
-                                                egui::Label::new(
-                                                    egui::RichText::new(reason)
-                                                        .font(theme::font(12.0))
-                                                        .color(palette.muted),
-                                                )
-                                                .wrap(),
-                                            );
-                                        });
+                                        if !usable {
+                                            let reason = if !app.available(&id) {
+                                                model::catalog_entry(&app.catalog, &id).summary
+                                            } else if !enabled.contains(&id) {
+                                                "Turned off in Settings".into()
+                                            } else {
+                                                "Not supported in this view".into()
+                                            };
+                                            // Lined up with the name, just under it.
+                                            ui.add_space(-6.0);
+                                            ui.horizontal(|ui| {
+                                                ui.add_space(PICKER_TEXT_INSET);
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        egui::RichText::new(reason)
+                                                            .font(theme::font(12.0))
+                                                            .color(palette.muted),
+                                                    )
+                                                    .wrap(),
+                                                );
+                                            });
+                                        }
                                     }
                                 }
-                            }
-                            if !unavailable.is_empty() {
-                                ui.add_space(4.0);
-                                let label = if app.ui.picker_unavailable {
-                                    "Hide unavailable".to_owned()
-                                } else {
-                                    format!("Show unavailable ({})", unavailable.len())
-                                };
-                                if Button::new(Look::Flat, &label).small().show(ui).clicked() {
-                                    app.ui.picker_unavailable = !app.ui.picker_unavailable;
+                                if !unavailable.is_empty() {
+                                    ui.add_space(4.0);
+                                    let label = if app.ui.picker_unavailable {
+                                        "Hide unavailable".to_owned()
+                                    } else {
+                                        format!("Show unavailable ({})", unavailable.len())
+                                    };
+                                    if Button::new(Look::Flat, &label).small().show(ui).clicked() {
+                                        app.ui.picker_unavailable = !app.ui.picker_unavailable;
+                                    }
                                 }
-                            }
-                        });
+                            });
+                    });
                 });
         });
     if changed {
@@ -2114,18 +2120,45 @@ mod tests {
     }
 
     #[test]
-    fn a_short_window_scrolls_the_sources() {
-        let height = |size: Vec2| {
-            picker_harness_at(Page::Updates, false, size, true)
+    fn the_list_grows_when_sources_load_and_stops_at_most_of_the_window() {
+        let card = |harness: &egui_kittest::Harness<'_, (bool, App)>| {
+            harness
                 .ctx
                 .memory(|memory| memory.area_rect(Id::unique("source-picker")))
                 .expect("the picker was laid out")
-                .height()
         };
-        // At most 60% of the window: 90 points of a 150-point window.
-        let tall = height(vec2(600.0, 700.0));
-        let short = height(vec2(600.0, 150.0));
-        assert!(short < tall - 30.0, "{short} {tall}");
+        let more = [
+            "pacman", "zypper", "apk", "xbps", "snap", "homebrew", "docker",
+        ];
+        // Opened while the sources are checked: a spinner, then the list.
+        let picker = |size: Vec2| {
+            let mut harness = picker_harness_at(Page::Updates, false, size, true);
+            let mut catalog = std::mem::take(&mut harness.state_mut().1.catalog);
+            harness.run_steps(4);
+            catalog.extend(more.map(|source| model::Source {
+                source: source.into(),
+                available: true,
+                capabilities: vec!["upgrade".into()],
+                ..model::Source::default()
+            }));
+            harness.state_mut().1.catalog = catalog;
+            harness.run_steps(4);
+            harness
+        };
+        let checked = picker_harness(Page::Updates, false);
+        let late = picker(vec2(600.0, 700.0));
+        assert!(
+            card(&late).height() > card(&checked).height() + 100.0,
+            "{:?} {:?}",
+            card(&late),
+            card(&checked)
+        );
+        // The list takes at most 60% of the window, and 440 points at
+        // most; the field and the margins about 90 more.
+        let tall = card(&picker(vec2(600.0, 1000.0))).height();
+        let short = card(&picker(vec2(600.0, 600.0))).height();
+        assert!(tall > 440.0 && tall < 540.0, "{tall}");
+        assert!(short > 360.0 && short < 450.0, "{short}");
     }
 
     #[test]
