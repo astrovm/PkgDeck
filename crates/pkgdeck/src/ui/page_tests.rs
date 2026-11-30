@@ -945,3 +945,154 @@ fn a_long_chip_wraps_to_the_full_row() {
         chip.width()
     );
 }
+
+fn github(app: &mut App) {
+    app.update_source = crate::model::UpdateSource {
+        github: Some("owner/name".into()),
+        builtin: false,
+        editable: true,
+        error: None,
+    };
+}
+
+#[test]
+fn the_update_source_saves_only_once_edited_and_keeps_the_edit() {
+    let mut harness = appimage_page(github);
+    assert!(!enabled(&harness, "Save"));
+    field(&harness, "owner/name").click();
+    harness.run_steps(2);
+    harness.event(egui::Event::Text("x".into()));
+    harness.run_steps(2);
+    field(&harness, "owner/namex");
+    assert!(enabled(&harness, "Save"));
+    assert!(harness.state().1.ui.source_save_error.is_empty());
+}
+
+#[test]
+fn the_update_source_field_leaves_room_for_its_save_button() {
+    let harness = appimage_page(|app| {
+        launch(app);
+        github(app);
+    });
+    let width = |value: &str| field(&harness, value).rect().width() + 48.0;
+    let (arguments, source) = (width("--a"), width("owner/name"));
+    assert!(
+        (source - (arguments - 90.0)).abs() < 0.01,
+        "{source} {arguments}"
+    );
+}
+
+#[test]
+fn an_update_source_save_error_shows_under_it() {
+    let harness = appimage_page(|app| {
+        github(app);
+        app.ui.source_draft = Some((appimage_row().identity(), "owner/name".into()));
+        app.ui.source_save_error = "Not a GitHub project".into();
+    });
+    assert!(harness.query_by_label("Not a GitHub project").is_some());
+}
+
+#[test]
+fn only_an_installed_appimage_whose_file_was_found_can_launch() {
+    let found = |app: &mut App| app.app_file.path = "/apps/fixture.AppImage".into();
+    assert!(appimage_page(found).query_by_label("Launch").is_some());
+    assert!(appimage_page(|_| {}).query_by_label("Launch").is_none());
+    let broken = appimage_page(|app| {
+        app.app_file.path = "/apps/fixture.AppImage".into();
+        app.launch_settings.error = Some("Unreadable".into());
+    });
+    assert!(broken.query_by_label("Launch").is_none());
+    // A file read for an AppImage earlier doesn't make a package launchable.
+    let row = row("package");
+    let mut app = app(&row, Page::Installed);
+    found(&mut app);
+    let package = draw(app, row, 900.0, false, false);
+    assert!(package.query_by_label("Launch").is_none());
+}
+
+#[test]
+fn a_change_shows_its_progress_on_the_page_it_runs_for() {
+    let shown = |how: &str| {
+        let row = row("package");
+        let mut app = app(&row, Page::Installed);
+        app.writing = true;
+        app.progress.label = "Working on it".into();
+        match how {
+            "active" => {
+                app.active_rows.insert(row.identity());
+            }
+            "target" => {
+                app.progress.targets = vec![json!({"source": row.source, "name": row.name,
+                    "architecture": row.architecture, "scope": row.scope})];
+            }
+            _ => {}
+        }
+        let harness = draw(app, row, 900.0, false, how == "opened");
+        harness.query_by_label("Working on it").is_some()
+    };
+    for how in ["active", "target", "opened"] {
+        assert!(shown(how), "{how}");
+    }
+    assert!(!shown("elsewhere"));
+}
+
+#[test]
+fn the_body_waits_for_details_unless_a_description_is_ready() {
+    let body = |more: bool, description: &str| {
+        let row = row("package");
+        let mut details = fixture_details(&row);
+        details.more = more;
+        details.description = description.into();
+        details.publisher = "Fixture publisher".into();
+        let harness = draw_details(
+            app(&row, Page::Installed),
+            row,
+            details,
+            900.0,
+            false,
+            false,
+            false,
+        );
+        harness.query_by_label("Fixture publisher").is_some()
+    };
+    assert!(body(false, ""));
+    assert!(body(true, "Fixture description"));
+    assert!(!body(true, ""));
+}
+
+#[test]
+fn a_loaded_body_fades_in_from_55_percent() {
+    fn colour(harness: &Harness<'_, (bool, App)>) -> Option<egui::Color32> {
+        harness
+            .output()
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text() == "Fixture description" => {
+                    Some(text.fallback_color)
+                }
+                _ => None,
+            })
+    }
+    let row = row("package");
+    let details = fixture_details(&row);
+    let mut harness = draw_details(
+        app(&row, Page::Installed),
+        row,
+        details,
+        900.0,
+        false,
+        false,
+        false,
+    );
+    set_reduce_motion(&harness.ctx, false);
+    let now = std::time::Instant::now();
+    harness.state_mut().1.details_loaded = now - std::time::Duration::from_secs(1);
+    harness.step();
+    let settled = colour(&harness);
+    // Details that haven't arrived yet: the body is where its fade starts.
+    harness.state_mut().1.details_loaded = now + std::time::Duration::from_secs(60);
+    harness.step();
+    assert!(settled.is_some());
+    assert_eq!(colour(&harness), settled.map(|c| c.gamma_multiply(0.55)));
+}

@@ -135,6 +135,13 @@ exclude_re = [
     # 2% shows, and the fade never stops at exactly 2%, where they are
     # invisible.
     '^crates/pkgdeck/src/ui/mod\.rs:382:28: replace > with >= in sidebar_ui$',
+    # Styles on an app page: Launch is secondary beside another main action,
+    # the main button's look and an opened file's update icon. The buttons,
+    # their labels and what they do are pinned in page_tests.rs.
+    '^crates/pkgdeck/src/ui/page\.rs:362:48: replace \|\| with && in app_page$',
+    '^crates/pkgdeck/src/ui/page\.rs:362:60: replace \|\| with && in app_page$',
+    '^crates/pkgdeck/src/ui/page\.rs:395:45: replace == with != in app_page$',
+    '^crates/pkgdeck/src/ui/page\.rs:410:34: replace match guard launchable && !update_waits with false in app_page$',
     # These fixture functions already return the proposed replacement.
     '^crates/pkgdeck-app/src/controller\.rs:.*replace (?:no_driver|synthetic_natives::no_catalog) -> .* with Default::default\(\)$',
     # Fixture transport defaults already return these literal values. Keep
