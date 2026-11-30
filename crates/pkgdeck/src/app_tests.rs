@@ -272,7 +272,11 @@ fn changes_flash_the_rows_they_touched() {
         &mut app,
         json!([row("a", json!({"installed": "2"})), row("b", json!({}))]),
     );
-    assert_eq!(app.flashes.len(), 1);
+    assert_eq!(
+        app.flashes.keys().collect::<Vec<_>>(),
+        [&app.rows[0].identity()],
+        "only the row that changed flashes"
+    );
     assert_eq!(app.snapshot.len(), 2, "kept until the job ends");
     app.c().set_busy(false);
     app.react();
@@ -904,13 +908,15 @@ fn flatpak_copies_switch_scope_and_reselect_when_one_goes() {
     assert_eq!(app.scope_choices.len(), 1, "the copy chosen is remembered");
     let first = app.selected.clone().unwrap();
     app.choose_scope(1);
-    assert_ne!(app.selected.clone().unwrap(), first);
+    let second = app.selected.clone().unwrap();
+    assert_ne!(second, first);
     assert_eq!(app.scope_choices.len(), 1);
     // Out of range, nothing selected, or busy: nothing happens.
     app.choose_scope(5);
     app.c().set_busy(true);
     app.react();
     app.choose_scope(0);
+    assert_eq!(app.selected.as_deref(), Some(second.as_str()), "busy");
     app.c().set_busy(false);
     app.react();
     let chosen = app.selected.clone();
@@ -921,6 +927,11 @@ fn flatpak_copies_switch_scope_and_reselect_when_one_goes() {
     rows(&mut app, json!([system]));
     assert_eq!(app.selected.as_deref(), Some(first.as_str()));
     assert!(app.page_open);
+    // A copy alone is a plain row: there's no other scope to remember.
+    assert!(app.items[0].variants.is_empty());
+    app.scope_choices.clear();
+    app.choose(0, false);
+    assert!(app.scope_choices.is_empty());
 }
 
 #[test]
@@ -1023,6 +1034,7 @@ fn row_actions_need_a_row_an_action_and_a_free_controller() {
     app.selected = None;
     app.propose("adopt-all");
     assert_eq!(app.active_rows, HashSet::from([app.rows[1].identity()]));
+
     app.choose(0, false);
     // Updates with nothing checked do nothing.
     app.page = Page::Updates;
@@ -1052,10 +1064,22 @@ fn pages_load_what_they_show() {
     assert_eq!(app.sources_csv(Page::Installed), "apt");
     app.enabled = HashSet::from(["apt".to_owned(), "snap".to_owned()]);
     assert_eq!(app.sources_csv(Page::Updates), "apt,snap");
+    app.change_repository(json!({"backend": "flatpak"}));
+    assert!(
+        app.ctl
+            .status()
+            .to_string()
+            .starts_with("This repository change isn't valid"),
+        "{}",
+        app.ctl.status()
+    );
     app.change_repository(
         json!({"backend": "flatpak", "name": "x", "scope": "user", "action": "remove"}),
     );
+    assert!(app.confirmation.is_some(), "a removal is reviewed first");
+    app.opening = true;
     app.cancel();
+    assert!(!app.opening, "a cancel stops opening a file too");
 }
 
 #[test]
@@ -1530,6 +1554,11 @@ fn big_row_lists_come_back_the_same_from_memory() {
     // Back to one still kept.
     assert_eq!(show(&mut app, &list("d")), "d0");
     assert_eq!(app.rows.len(), 200);
+    assert_eq!(app.parsed.len(), 4);
+    // A list under 200 rows is parsed each time, not kept.
+    let small = Value::Array((0..199).map(|i| row(&format!("s{i}"), json!({}))).collect());
+    assert_eq!(show(&mut app, &small.to_string()), "s0");
+    assert!(app.parsed.iter().all(|(_, rows)| rows.len() == 200));
 }
 
 #[test]

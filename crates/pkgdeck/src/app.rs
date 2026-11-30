@@ -1630,7 +1630,7 @@ impl App {
         let raw = item.raw;
         let identity = self.rows[raw].identity();
         let group = shown_flatpak_group(&self.rows, item);
-        if let Some(group) = group.clone().filter(|_| item.variants.len() > 1) {
+        if let Some(group) = group.clone().filter(|_| !item.variants.is_empty()) {
             self.scope_choices.insert(group, identity.clone());
         }
         self.selected_group = group;
