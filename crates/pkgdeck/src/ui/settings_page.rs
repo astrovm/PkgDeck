@@ -2555,6 +2555,63 @@ mod tests {
     }
 
     #[test]
+    fn each_accent_dot_has_its_colour_and_only_the_chosen_one_is_ringed() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let chosen = Accent::ALL[2];
+        let mut app = app();
+        app.settings.accent = chosen;
+        let harness = draw(app, colours);
+        let dark = Palette::current(&harness.ctx).dark;
+        let shade = |accent| {
+            Palette::of(
+                theme::Scheme {
+                    accent,
+                    ..Default::default()
+                },
+                dark,
+            )
+            .accent
+        };
+        let circles: Vec<_> = crate::ui::scene::shapes(&harness)
+            .into_iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Circle(circle) => Some(circle),
+                _ => None,
+            })
+            .collect();
+        for accent in Accent::ALL {
+            let node = harness.get_by_label(accent.name());
+            let toggled = if accent == chosen {
+                egui::accesskit::Toggled::True
+            } else {
+                egui::accesskit::Toggled::False
+            };
+            assert_eq!(node.accesskit_node().toggled(), Some(toggled), "{accent:?}");
+            let center = node.rect().center();
+            let here: Vec<_> = circles
+                .iter()
+                .filter(|circle| (circle.center - center).length() < 0.01)
+                .collect();
+            assert!(
+                here.iter().any(|circle| circle.fill == shade(accent)),
+                "{accent:?} {here:?}"
+            );
+            let rings: Vec<_> = here
+                .iter()
+                .filter(|circle| circle.stroke.width > 0.0)
+                .collect();
+            if accent == chosen {
+                assert!(
+                    rings.len() == 1 && rings[0].stroke.color == shade(accent),
+                    "{rings:?}"
+                );
+            } else {
+                assert!(rings.is_empty(), "{accent:?} {rings:?}");
+            }
+        }
+    }
+
+    #[test]
     fn roundness_names_square_and_the_default() {
         use egui_kittest::kittest::Queryable;
         for (roundness, hint) in [(0.0, "Square"), (1.0, "Default"), (0.5, "50%")] {
