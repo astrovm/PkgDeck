@@ -2445,4 +2445,32 @@ mod tests {
         );
         assert!(near(after.top() - go.bottom(), below), "{after:?} {go:?}");
     }
+
+    #[test]
+    fn shortcuts_take_two_columns_from_620_points() {
+        use egui_kittest::kittest::Queryable;
+        let first = SHORTCUTS[0].0;
+        let second = SHORTCUTS[SHORTCUTS.len().div_ceil(2)].0;
+        for (width, columns) in [(760.0, 2), (560.0, 1)] {
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(vec2(width, 900.0))
+                .build_ui_state(
+                    |ui, ready: &mut bool| {
+                        if !*ready {
+                            crate::setup(ui.ctx(), Path::new("/"), None);
+                            *ready = true;
+                            return;
+                        }
+                        shortcuts(ui);
+                    },
+                    false,
+                );
+            harness.run_steps(2);
+            let (a, b) = (
+                harness.get_by_label(first).rect(),
+                harness.get_by_label(second).rect(),
+            );
+            assert_eq!(if a.top() == b.top() { 2 } else { 1 }, columns, "{width}");
+        }
+    }
 }
