@@ -2024,6 +2024,8 @@ mod column_tests {
         };
         let cols = columns(row(1000.0), Width::Wide, Page::Installed, 38.0, greedy);
         let version = cols.version.unwrap();
+        // The name leaves 200 points for the version and summary.
+        assert!((cols.name.width() - (cols.available - 200.0)).abs() < 0.5);
         assert!(cols.name.right() < version.left());
         assert!(cols.summary.is_none_or(|s| version.right() < s.left()));
         assert!(version.right() < cols.actions.left());
@@ -2035,6 +2037,11 @@ mod column_tests {
         let cols = columns(row(1000.0), Width::Wide, Page::Installed, 38.0, tiny);
         assert!(cols.name.width() >= 120.0);
         assert!(cols.version.unwrap().width() >= 80.0);
+        // A medium row's version takes at most 60% and the name the rest.
+        let cols = columns(row(700.0), Width::Medium, Page::Installed, 38.0, greedy);
+        let version = cols.version.unwrap();
+        assert!((version.width() - cols.available * 0.6).abs() < 0.5);
+        assert!((cols.name.width() + 12.0 + version.width() - cols.available).abs() < 0.5);
     }
 }
 
@@ -2983,6 +2990,155 @@ mod grid_tests {
         // The icon grows with the disc, inside it the whole way.
         assert!(popping > 1);
         assert_eq!(popping, near(&harness, center));
+    }
+
+    /// An update list of `names`, every one checked.
+    fn updates(names: &[&str]) -> Harness<'static, (bool, App)> {
+        let rows = names
+            .iter()
+            .map(|name| {
+                json!({
+                    "kind": "package", "name": name, "display_name": name, "source": "apt",
+                    "scope": "system", "installed": "1.0", "candidate": "2.0",
+                    "update": "available", "available": true, "summary": "Fixture summary",
+                    "capabilities": ["search", "upgrade"],
+                })
+            })
+            .collect();
+        let mut harness = list_on(Page::Updates, rows, 900.0);
+        let app = &mut harness.state_mut().1;
+        app.catalog = vec![crate::model::Source {
+            source: "apt".into(),
+            available: true,
+            capabilities: vec!["search".into(), "upgrade".into()],
+            ..crate::model::Source::default()
+        }];
+        app.invalidate();
+        app.refresh_items();
+        harness.run_steps(3);
+        harness
+    }
+
+    #[test]
+    fn the_select_all_box_says_all_some_or_none() {
+        use egui::accesskit::Toggled;
+        let mut harness = updates(&["one", "two"]);
+        let toggled = |harness: &Harness<'_, (bool, App)>| {
+            harness
+                .get_by_label("Select all tasks")
+                .accesskit_node()
+                .toggled()
+        };
+        assert_eq!(toggled(&harness), Some(Toggled::True));
+        let rows = harness.state().1.shown_rows().to_vec();
+        harness.state_mut().1.set_row_checked(&rows[0], false);
+        harness.run_steps(3);
+        assert_eq!(toggled(&harness), Some(Toggled::Mixed));
+        harness.state_mut().1.set_row_checked(&rows[1], false);
+        harness.run_steps(3);
+        assert_eq!(toggled(&harness), Some(Toggled::False));
+    }
+
+    /// The colour of the list panel's edge.
+    fn panel_edge(harness: &Harness<'_, (bool, App)>) -> egui::Color32 {
+        let card = Rect::from_min_size(pos2(20.0, 20.0), vec2(900.0, 400.0));
+        let mut found = Vec::new();
+        for clipped in &harness.output().shapes {
+            if let egui::Shape::Rect(rect) = &clipped.shape {
+                if rect.rect == card {
+                    found.push(rect.stroke.color);
+                }
+            }
+        }
+        let [edge] = found.as_slice() else {
+            panic!("one panel: {found:?}");
+        };
+        *edge
+    }
+
+    #[test]
+    fn the_list_lights_its_edge_only_while_keys_move_through_it() {
+        let mut harness = installed_list(vec![installed_row("tool", "apt", "1.0")], 900.0);
+        let palette = super::Palette::current(&harness.ctx);
+        let line = super::skin::panel_stroke(&palette).color;
+        assert_eq!(panel_edge(&harness), line);
+        // A click puts the focus in the list; the edge stays.
+        harness.state_mut().1.ui.focus_list = true;
+        harness.run_steps(30);
+        assert!(harness.state().1.ui.list_focused);
+        assert_eq!(panel_edge(&harness), line);
+        // A key moves the selection: the edge lights.
+        harness.key_press(egui::Key::ArrowDown);
+        harness.run_steps(30);
+        assert!(harness.state().1.ui.keyboard_nav);
+        assert_eq!(panel_edge(&harness), palette.accent);
+    }
+
+    /// Where a column title starting with `title` was drawn and its colour.
+    fn title_at(
+        harness: &Harness<'_, (bool, App)>,
+        title: &str,
+    ) -> Vec<(String, egui::Pos2, egui::Color32)> {
+        fn walk(
+            shape: &egui::Shape,
+            title: &str,
+            out: &mut Vec<(String, egui::Pos2, egui::Color32)>,
+        ) {
+            match shape {
+                egui::Shape::Text(text) if text.galley.text().starts_with(title) => out.push((
+                    text.galley.text().to_owned(),
+                    text.visual_bounding_rect().left_center(),
+                    text.fallback_color,
+                )),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, title, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for clipped in &harness.output().shapes {
+            walk(&clipped.shape, title, &mut out);
+        }
+        out
+    }
+
+    #[test]
+    fn a_column_title_sorts_by_its_column_and_then_the_other_way() {
+        use crate::model::Column;
+        let mut harness = installed_list(vec![installed_row("tool", "apt", "1.0")], 900.0);
+        let palette = super::Palette::current(&harness.ctx);
+        let [(_, name, color)] = title_at(&harness, "Name").try_into().expect("one Name");
+        assert_eq!(color, palette.muted);
+        // Just left of the title still counts.
+        press_list(&mut harness, name - vec2(2.0, 0.0));
+        harness.hover_at(pos2(500.0, 300.0));
+        harness.run_steps(3);
+        assert_eq!(harness.state().1.sort, Some((Column::Name, true)));
+        let titles: Vec<_> = ["Name", "Version", "Summary"]
+            .iter()
+            .flat_map(|title| title_at(&harness, title))
+            .map(|(text, _, color)| (text, color))
+            .collect();
+        assert_eq!(
+            titles,
+            [
+                ("Name  ▲".to_owned(), palette.ink),
+                ("Version".to_owned(), palette.muted),
+                ("Summary".to_owned(), palette.muted),
+            ]
+        );
+        press_list(&mut harness, name);
+        assert_eq!(harness.state().1.sort, Some((Column::Name, false)));
+        let [(_, version, _)] = title_at(&harness, "Version")
+            .try_into()
+            .expect("one Version");
+        harness.hover_at(version);
+        harness.run_steps(2);
+        let [(_, _, color)] = title_at(&harness, "Version")
+            .try_into()
+            .expect("one Version");
+        assert_eq!(color, palette.ink, "a title lights under the pointer");
+        press_list(&mut harness, version);
+        assert_eq!(harness.state().1.sort, Some((Column::Version, true)));
     }
 
     /// The colours drawn inside `rect`.
