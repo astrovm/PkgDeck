@@ -145,6 +145,9 @@ exclude_re = [
     # overshoots through it on the way to a fraction above 0. Then >= draws a
     # dot the bar's height for that frame instead of nothing: a look.
     '^crates/pkgdeck/src/ui/widgets\.rs:830:22: replace > with >= in paint_bar$',
+    # The clear button's circle: how dark it gets on hover and as it fades
+    # in. Only a colour.
+    "^crates/pkgdeck/src/ui/widgets\\.rs:761:(?:50|58): replace \\* with [+/] in Field<'a>::show$",
     # The steps knob lights up while hovered or dragged: a look.
     '^crates/pkgdeck/src/ui/widgets\.rs:1039:28: replace \|\| with && in steps$',
     # The easing and its reverse both compute 1 - x. Near 0.01, x is
