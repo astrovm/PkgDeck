@@ -58,7 +58,9 @@ jobs:
         # pull request in one job ran past its two hours and lost them all.
         id: plan
         run: |
-          count=$(scripts/mutants.sh count HEAD^1 | tail -n 1)
+          # Not through a pipe: a failed count stops here with its own error.
+          output=$(scripts/mutants.sh count HEAD^1)
+          count=${output##*$'\n'}
           [[ $count =~ ^[0-9]+$ ]] || { echo "Not a count: $count" >&2; exit 1; }
           parts=$(( (count + 99) / 100 ))
           parts=$(( parts < 1 ? 1 : parts > 10 ? 10 : parts ))
