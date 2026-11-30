@@ -743,10 +743,10 @@ impl Drop for Session {
             .take();
         // Also close a runner that sent a malformed Ready frame. A batch
         // error must never leave an elevated child waiting for more input.
+        // A runner that already ended ignores the kill: it is only waiting
+        // to be reaped, or it was reaped and its handle sends nothing.
         let child = self.child.get_mut().unwrap_or_else(PoisonError::into_inner);
-        if child.try_wait().ok().flatten().is_none() {
-            let _ = child.kill();
-        }
+        let _ = child.kill();
         let _ = child.wait();
         // Its output closed with it.
         if let Some(reader) = self

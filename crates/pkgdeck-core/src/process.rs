@@ -367,7 +367,11 @@ pub(crate) fn run_observed(
         loop {
             drain_output(&mut stdout, &mut stderr, &mut result, limits.output_bytes)?;
             report(&result.stdout, false);
-            if let Some(status) = child.try_wait()? {
+            #[cfg(all(test, target_os = "linux"))]
+            let status = child.checked_try_wait()?;
+            #[cfg(not(all(test, target_os = "linux")))]
+            let status = child.try_wait()?;
+            if let Some(status) = status {
                 reaped = true;
                 // A program that grew its pipe (uutils does) can leave far
                 // more behind than one tick reads.

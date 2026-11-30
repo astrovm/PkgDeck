@@ -171,6 +171,31 @@ impl Launch {
     }
 }
 
+/// Whether the local child `pid` exited and still waits to be reaped.
+#[cfg(all(test, target_os = "linux"))]
+fn exit_waiting(pid: u32) -> bool {
+    use rustix::process::{WaitId, WaitIdOptions};
+    let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG;
+    i32::try_from(pid)
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+        .is_some_and(|pid| {
+            matches!(
+                rustix::process::waitid(WaitId::Pid(pid), options),
+                Ok(Some(_))
+            )
+        })
+}
+
+/// Refuses a `try_wait` that saw no exit after the system already held one.
+#[cfg(all(test, target_os = "linux"))]
+fn missed_exit(exited: bool, status: Option<ExitStatus>) -> io::Result<Option<ExitStatus>> {
+    if exited && status.is_none() {
+        return Err(io::Error::other("try_wait missed an exit the system holds"));
+    }
+    Ok(status)
+}
+
 /// The ends a host command gets, and the ends of its pipes this side keeps.
 #[cfg(target_os = "linux")]
 type HostStdio = ([Option<OwnedFd>; 3], [OwnedFd; 3]);
@@ -239,6 +264,18 @@ impl Child {
             #[cfg(target_os = "linux")]
             Process::Host(child) => child.try_wait(),
         }
+    }
+
+    /// [`Child::try_wait`], and a check that it saw an exit the system
+    /// already holds. A test whose command ended then fails at once instead
+    /// of waiting for its timeout.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn checked_try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        let exited = match &self.process {
+            Process::Local(child) => exit_waiting(child.id()),
+            Process::Host(_) => false,
+        };
+        missed_exit(exited, self.try_wait()?)
     }
 
     pub(crate) fn wait(&mut self) -> io::Result<ExitStatus> {
@@ -524,6 +561,33 @@ mod tests {
             let mut child = launch(&portal, "exit 5").spawn().unwrap();
             assert_eq!(child.wait().unwrap().code(), Some(5));
             std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_test_sees_whether_an_exit_waits_and_refuses_a_poll_that_missed_it() {
+        use std::os::unix::process::ExitStatusExt;
+        let ended = ExitStatus::from_raw(0);
+        assert!(missed_exit(true, None).is_err());
+        assert_eq!(missed_exit(true, Some(ended)).unwrap(), Some(ended));
+        assert_eq!(missed_exit(false, None).unwrap(), None);
+        let mut running = Command::new("/bin/sleep").arg("10").spawn().unwrap();
+        assert!(!exit_waiting(running.id()));
+        running.kill().unwrap();
+        running.wait().unwrap();
+        let mut done = Command::new("/bin/true").spawn().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !exit_waiting(done.id()) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        // Asking leaves the exit for try_wait, which reaps it.
+        assert!(exit_waiting(done.id()));
+        assert!(done.try_wait().unwrap().is_some());
+        assert!(!exit_waiting(done.id()));
+        let mut child = Child::from(Command::new("/bin/true").spawn().unwrap());
+        while child.checked_try_wait().unwrap().is_none() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
     }
 
