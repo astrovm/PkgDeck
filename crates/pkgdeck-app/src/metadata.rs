@@ -585,7 +585,7 @@ impl Catalog {
             _ => None,
         }
     }
-    fn xml(&mut self, text: &str) {
+    pub(crate) fn xml(&mut self, text: &str) {
         let Ok(doc) = roxmltree::Document::parse(text) else {
             return;
         };
@@ -1569,6 +1569,11 @@ Description: '&invalid;'
             "Hello world"
         );
         assert!(description("<broken>").is_empty());
+        // A paragraph or a break inside a list item still parts the words.
+        assert_eq!(
+            description("<ul><li>One<p>two</p></li><li>three<br/>four</li></ul>"),
+            "• One two\n• three four"
+        );
     }
     #[test]
     fn detail_fallback_keeps_local_data_and_cancellation_stops_optional_requests() {

@@ -2807,6 +2807,25 @@ mod flatpak_bridge_tests {
             .unwrap(),
             Some(first.clone())
         );
+        // Without APT or a display there is nothing to open.
+        let without_apt = Host::new(
+            Runtime::Native,
+            [
+                ("PATH".into(), "/nonexistent/pkgdeck".into()),
+                ("DISPLAY".into(), ":91".into()),
+            ]
+            .into(),
+        );
+        let headless = Host::new(
+            Runtime::Native,
+            [("PATH".into(), directory.as_os_str().to_owned())].into(),
+        );
+        for host in [without_apt, headless] {
+            assert!(host
+                .source_editor_path_with(&authenticator, &env, &[&first])
+                .unwrap()
+                .is_none());
+        }
         std::fs::remove_file(&authenticator).unwrap();
         assert!(host
             .source_editor_path_with(&authenticator, &env, &[&first])
@@ -3954,6 +3973,7 @@ mod boundary_tests {
             &[("PATH", &root.join("bin")), ("DISPLAY", Path::new(":91"))],
         );
         host.set_bridge_for_tests(&bridge);
+        assert!(host.source_editor_available(Authorization::Polkit));
         assert!(host
             .source_editor_path_with(Path::new("/usr/bin/pkexec"), Path::new("/usr/bin/env"), &[])
             .unwrap()

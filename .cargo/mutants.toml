@@ -124,6 +124,13 @@ exclude_re = [
     # Authors and Downloads are distinct header names. They cannot start at
     # the same column, so allowing equality does not change parsed offers.
     '^crates/pkgdeck-core/src/backends/dotnet\.rs:.*replace > with >= in parse_search$',
+    # These read the real process: its effective user and the Flatpak
+    # session portal. Tests run as a normal user outside Flatpak, so no test
+    # can tell them from the replacements. refuse_root_as and
+    # flatpak_host_environment_from hold the logic, and tests drive them with
+    # both answers and with a fake portal.
+    '^crates/pkgdeck-core/src/host\.rs:.*replace refuse_root -> Result<\(\), ExecutionError> with Ok\(\(\)\)$',
+    '^crates/pkgdeck-core/src/host\.rs:.*replace flatpak_host_environment -> Option<BTreeMap<OsString, OsString>> with ',
     # The owner execute bit is known to be clear here. OR and XOR set it and
     # preserve all other permission bits.
     '^crates/pkgdeck-core/src/backends/appimage\.rs:.*replace \| with \^ in AppImage::run_command$',

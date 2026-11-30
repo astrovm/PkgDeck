@@ -15821,6 +15821,12 @@ fn proposals_review_native_plans_and_retry_failed_sources_first() {
         data["summary"],
         "Update 2 selected packages\nIf one update fails, the others can still finish."
     );
+    // One update has no others to finish.
+    controller
+        .as_mut()
+        .propose_checked(r#"[["fixture","synthetic","all",null,"system",null]]"#.into());
+    let data: Value = serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
+    assert_eq!(data["summary"], "Update 1 selected package");
 
     // The Software Sources editor opens without a confirmation.
     controller.as_mut().rust_mut().pending = None;
@@ -17230,4 +17236,573 @@ fn a_finished_refresh_records_its_time_even_without_a_readable_report_state() {
     let state: Value = serde_json::from_str(&controller.report_state().to_string()).unwrap();
     assert!(state["last_success"]["apt"].is_u64(), "{state}");
     settle(&mut controller);
+}
+
+fn cask_update(name: &str, display: &str, candidate: &str) -> Package {
+    let mut package = synthetic_package(name, display);
+    package.id.backend = "homebrew-cask".into();
+    package.installed_version = Some("1".into());
+    package.candidate_version = Some(candidate.into());
+    package.update = UpdateAvailability::Available;
+    package
+}
+#[test]
+fn an_automatic_run_keeps_a_cask_password_wait_and_names_only_what_it_runs() {
+    let waiting = cask_update("mail-app", "Mail App", "2");
+    let ready = cask_update("editor-app", "Editor App", "5");
+    let mut controller = synthetic_controller();
+    let mut controller = controller.pin_mut();
+    controller.as_mut().set_auto_update(true);
+    controller
+        .as_mut()
+        .rust_mut()
+        .needs_password
+        .remember(&[("mail-app".into(), "2".into())], &[]);
+    let report = PackageReport {
+        packages: vec![waiting.clone(), ready.clone()],
+        failures: vec![],
+        successful_sources: vec!["homebrew-cask".into()],
+    };
+    assert!(controller.as_mut().schedule_auto_update(&report).is_some());
+    // The cask still lists the version that asked for the password.
+    assert!(controller.rust().needs_password.skips("mail-app", "2"));
+    assert!(matches!(
+        &controller.rust().validated_confirmed,
+        Some(Confirmed { job: Job::AutoUpgrade(operations, _), .. })
+            if *operations == [Operation::Upgrade(ready.id.clone())]
+    ));
+    // Only the update that runs is named for its notice.
+    assert_eq!(
+        controller.rust().names.get(&ready.id).map(String::as_str),
+        Some("Editor App")
+    );
+    assert_eq!(controller.rust().names.get(&waiting.id), None);
+    controller.as_mut().rust_mut().validated_confirmed = None;
+}
+#[test]
+fn an_update_notice_nobody_saw_is_announced_again() {
+    let mut controller = synthetic_controller();
+    let mut controller = controller.pin_mut();
+    controller.as_mut().set_auto_update(false);
+    let report = PackageReport {
+        packages: vec![fixture_row()],
+        failures: vec![],
+        successful_sources: vec!["fixture".into()],
+    };
+    for _ in 0..2 {
+        controller.as_mut().finish_background_check(report.clone());
+        let state: Value =
+            serde_json::from_str(&controller.background_state().to_string()).unwrap();
+        assert_eq!(state["notify"], true);
+        assert!(!controller
+            .notification_history()
+            .to_string()
+            .contains("synthetic"));
+    }
+    controller.as_mut().acknowledge_notification();
+    assert!(controller
+        .notification_history()
+        .to_string()
+        .contains("synthetic"));
+}
+#[test]
+fn an_activity_read_that_ends_without_an_answer_is_let_go() {
+    let mut controller = idle_controller();
+    let mut controller = controller.pin_mut();
+    let (sender, receiver) = mpsc::channel();
+    drop(sender);
+    let handle = thread::spawn(|| {});
+    while !handle.is_finished() {
+        thread::yield_now();
+    }
+    controller.as_mut().rust_mut().activity_worker = Some(ActivityWorker { handle, receiver });
+    controller.as_mut().poll();
+    assert!(controller.rust().activity_worker.is_none());
+}
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn only_sudo_skips_the_password_dialog_on_linux() {
+    static ASKED: std::sync::Mutex<Vec<Authorization>> = std::sync::Mutex::new(Vec::new());
+    fn recording(
+        _: &[String],
+        _: bool,
+        authorization: Authorization,
+        _: &Cancellation,
+    ) -> Result<Engine, EngineError> {
+        ASKED.lock().unwrap().push(authorization);
+        Err(EngineError::NotFound)
+    }
+    let mut controller = synthetic_controller();
+    let mut controller = controller.pin_mut();
+    controller.as_mut().rust_mut().natives.engine = recording;
+    controller.as_mut().rust_mut().sudo = true;
+    controller
+        .as_mut()
+        .start(Job::Load("Installed".into(), String::new()));
+    settle(&mut controller);
+    // An automatic run uses the polkit rule on Linux.
+    controller.as_mut().rust_mut().sudo = false;
+    controller.as_mut().start(Job::AutoUpgrade(
+        vec![Operation::Upgrade(fixture_row().id)],
+        false,
+    ));
+    settle(&mut controller);
+    assert!(matches!(
+        ASKED.lock().unwrap().as_slice(),
+        [Authorization::SudoNonInteractive, Authorization::Polkit]
+    ));
+}
+#[test]
+fn worker_replies_carry_rows_previews_and_catalog_names() {
+    const CHILD: &str = "PKGDECK_CONTROLLER_METADATA_FIXTURE";
+    if std::env::var_os(CHILD).is_none() {
+        // The catalog cache is process-wide, and other tests drop it. Keep
+        // this fixture catalog in a fresh child.
+        let result = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "controller::tests::worker_replies_carry_rows_previews_and_catalog_names",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .expect("start isolated controller test");
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        assert!(
+            result.status.success() && stdout.contains("1 passed"),
+            "{stdout}{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        return;
+    }
+    fn player() -> Package {
+        let mut package = synthetic_package("org.example.Player", "player-bin");
+        package.id.backend = "flatpak".into();
+        package.id.remote = Some("flathub".into());
+        package
+    }
+    struct Listing;
+    impl Backend for Listing {
+        fn id(&self) -> &str {
+            "flatpak"
+        }
+        fn capabilities(&self) -> &[Capability] {
+            &[Capability::Installed, Capability::Details]
+        }
+        fn detect(&mut self, _: &Cancellation) -> Result<Availability, EngineError> {
+            Ok(Availability::Available)
+        }
+        fn search(&mut self, _: &str, _: &Cancellation) -> Result<Vec<Package>, EngineError> {
+            Ok(vec![player()])
+        }
+        fn installed(&mut self, _: &Cancellation) -> Result<Vec<Package>, EngineError> {
+            Ok(vec![player()])
+        }
+        fn details(
+            &mut self,
+            _: &PackageId,
+            _: &Cancellation,
+        ) -> Result<PackageDetails, EngineError> {
+            Ok(PackageDetails {
+                package: player(),
+                description: String::new(),
+                homepage: None,
+                dependencies: vec![],
+                data: None,
+            })
+        }
+    }
+    fn listing(
+        _: &[String],
+        _: bool,
+        _: Authorization,
+        _: &Cancellation,
+    ) -> Result<Engine, EngineError> {
+        let mut engine = Engine::default();
+        engine.register(Listing)?;
+        Ok(engine)
+    }
+    fn catalog() -> crate::metadata::Catalog {
+        let mut catalog = crate::metadata::Catalog::default();
+        catalog.xml(
+            r#"<components><component type="desktop-application"><id>org.example.Player</id>
+            <name>Example Player</name><screenshots><screenshot><image>https://example.invalid/player.png</image></screenshot></screenshots>
+            </component></components>"#,
+        );
+        catalog
+    }
+    let sources = crate::metadata::Sources {
+        catalog,
+        fetch: offline,
+    };
+    crate::metadata::warm(sources);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while crate::metadata::cached_info(&player()).is_none() {
+        assert!(Instant::now() < deadline, "the catalog never loaded");
+        thread::yield_now();
+    }
+    let mut controller = synthetic_controller();
+    let mut controller = controller.pin_mut();
+    controller.as_mut().rust_mut().natives.engine = listing;
+    controller.as_mut().rust_mut().natives.metadata = sources;
+    let mut replies = |job: Job| -> Vec<Reply> {
+        controller.as_mut().start(job);
+        let worker = controller
+            .as_mut()
+            .rust_mut()
+            .worker
+            .take()
+            .expect("the job runs");
+        worker.handle.join().unwrap();
+        worker.receiver.try_iter().collect()
+    };
+    let named = |packages: &[Package]| {
+        packages
+            .iter()
+            .map(|package| package.display_name.clone())
+            .collect::<Vec<_>>()
+    };
+    // A section's rows are made on the worker, with the catalog's names.
+    let loaded = replies(Job::Load("Installed".into(), String::new()));
+    assert!(loaded.iter().any(|reply| matches!(reply, Reply::Rows(rows)
+        if named(&rows.packages) == ["Example Player"])));
+    assert!(loaded.iter().any(
+        |reply| matches!(reply, Reply::Done(Ok(Payload::Packages(report)))
+        if named(&report.packages) == ["Example Player"])
+    ));
+    let retried = replies(Job::RetrySource(
+        "Installed".into(),
+        String::new(),
+        "flatpak".into(),
+    ));
+    assert!(retried.iter().any(|reply| matches!(reply,
+        Reply::Done(Ok(Payload::RetryPackages(_, report))) if named(&report.packages) == ["Example Player"])));
+    let retried = replies(Job::RetryFailedUpdates(vec!["flatpak".into()]));
+    assert!(retried
+        .iter()
+        .any(|reply| matches!(reply, Reply::Done(Ok(Payload::RetryFailedUpdates(_, _))))));
+    // Details show the catalog's part at once, before any lookup online.
+    let details = replies(Job::Details(player().id));
+    assert!(details
+        .iter()
+        .any(|reply| matches!(reply, Reply::DetailsPreview(details)
+        if details.package.display_name == "Example Player")));
+    assert!(details.iter().any(
+        |reply| matches!(reply, Reply::Done(Ok(Payload::Details(details)))
+        if details.package.display_name == "Example Player")
+    ));
+}
+#[test]
+fn a_forced_reload_holds_rows_only_while_something_is_on_screen() {
+    let mut controller = synthetic_controller();
+    let mut controller = controller.pin_mut();
+    controller.as_mut().rust_mut().active_view = "Installed".into();
+    controller.as_mut().set_rows("[]".into());
+    // A reload that already finished left nothing on screen to keep.
+    controller.as_mut().rust_mut().hold_partials = true;
+    controller
+        .as_mut()
+        .load("Installed".into(), "".into(), "".into(), false, true);
+    assert!(!controller.rust().hold_partials);
+    settle(&mut controller);
+}
+#[test]
+fn an_empty_search_clears_the_rows_on_screen() {
+    let mut controller = synthetic_controller();
+    let mut controller = controller.pin_mut();
+    controller.as_mut().rust_mut().packages = vec![fixture_row()];
+    controller.as_mut().set_rows(r#"[{"name":"shown"}]"#.into());
+    controller
+        .as_mut()
+        .load("Search".into(), "".into(), "".into(), false, false);
+    assert_eq!(controller.rows().to_string(), "[]");
+    assert!(controller.rust().packages.is_empty());
+}
+#[test]
+fn a_fresh_snapshot_stops_the_read_running_behind_it() {
+    for refreshing in [false, true] {
+        let mut controller = synthetic_controller();
+        let mut controller = controller.pin_mut();
+        controller
+            .as_mut()
+            .rust_mut()
+            .view_cache
+            .insert(cache_key("Installed", "", &[], false), cached_view("fresh"));
+        let (_sender, receiver) = mpsc::channel();
+        let cancel = Cancellation::default();
+        controller.as_mut().rust_mut().worker = Some(Worker {
+            handle: thread::spawn(|| {}),
+            receiver,
+            cancel: cancel.clone(),
+            job: Job::Load("Installed".into(), String::new()),
+        });
+        controller.as_mut().set_refreshing(refreshing);
+        controller
+            .as_mut()
+            .load("Installed".into(), "".into(), "".into(), false, false);
+        assert!(controller.rows().to_string().contains("fresh"));
+        assert!(cancel.requested(), "refreshing: {refreshing}");
+        assert!(controller.rust().background);
+        controller.as_mut().rust_mut().worker = None;
+    }
+}
+#[test]
+fn a_section_nobody_preloads_starts_loading_at_once() {
+    let mut controller = synthetic_controller();
+    let mut controller = controller.pin_mut();
+    controller
+        .as_mut()
+        .load("Installed".into(), "".into(), "".into(), false, false);
+    assert!(!controller.rust().awaiting_prefetch);
+    assert!(matches!(
+        &controller.rust().worker,
+        Some(worker) if matches!(&worker.job, Job::Load(view, _) if view == "Installed")
+    ));
+    settle(&mut controller);
+}
+#[test]
+fn moving_all_appimages_in_takes_only_installed_ones_pkgdeck_can_adopt() {
+    let appimage = |name: &str, adopt: Option<&str>, installed: bool| {
+        let mut package = synthetic_package(name, name);
+        package.id.backend = "appimage".into();
+        package.adopt_with = adopt.map(str::to_owned);
+        if !installed {
+            package.installed_version = None;
+        }
+        package
+    };
+    let adoptable = appimage("adoptable", Some("appimage"), true);
+    let mut controller = synthetic_controller();
+    let mut controller = controller.pin_mut();
+    controller.as_mut().rust_mut().packages = vec![
+        synthetic_package("apt-tool", "APT tool"),
+        appimage("kept", None, true),
+        adoptable.clone(),
+        appimage("gone", Some("appimage"), false),
+    ];
+    controller.as_mut().propose("adopt-all".into(), 0);
+    assert!(matches!(
+        &controller.rust().worker,
+        Some(worker) if matches!(&worker.job, Job::PlanAdoptAll(apps) if *apps == [adoptable.clone()])
+    ));
+    settle(&mut controller);
+}
+#[test]
+fn an_adoption_names_the_checked_copy_over_its_cask() {
+    let mut controller = idle_controller();
+    let mut controller = controller.pin_mut();
+    let mut other = adoptable_app();
+    other.id.name = "/Applications/Other.app".into();
+    other.display_name = "Other".into();
+    controller.as_mut().rust_mut().packages = vec![other, adoptable_app()];
+    let mut cask = obsidian_cask();
+    cask.display_name = "Obsidian (cask)".into();
+    let operation = Operation::Install(cask.id.clone());
+    let plan = TransactionPlan {
+        operation: operation.clone(),
+        native_preview: "Obsidian is already in /Applications.".into(),
+        changes: vec![],
+        download_bytes: None,
+        disk_bytes: None,
+        restart_required: None,
+        adopts: Some("/Applications/Obsidian.app".into()),
+    };
+    let summary = |controller: &mut Pin<&mut ffi::PackageController>| {
+        controller.as_mut().apply(Ok(Payload::AdoptionPreview(
+            Box::new(cask.clone()),
+            operation.clone(),
+            Box::new(plan.clone()),
+        )));
+        let data: Value =
+            serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
+        controller.as_mut().confirm(false);
+        data["summary"].as_str().unwrap().to_owned()
+    };
+    assert!(summary(&mut controller).starts_with("Manage Obsidian with Homebrew"));
+    // A checked copy without a name goes by its cask's.
+    controller.as_mut().rust_mut().packages[1]
+        .display_name
+        .clear();
+    assert!(summary(&mut controller).starts_with("Manage Obsidian (cask) with Homebrew"));
+}
+#[test]
+fn a_details_preview_fills_the_page_before_the_lookup_ends() {
+    let mut controller = idle_controller();
+    let mut controller = controller.pin_mut();
+    let package = fixture_row();
+    controller.as_mut().rust_mut().packages = vec![package.clone()];
+    controller.as_mut().rust_mut().selected = Some(package.id.clone());
+    let (sender, receiver) = mpsc::channel();
+    sender
+        .send(Reply::DetailsPreview(Box::new(PackageDetails {
+            package: package.clone(),
+            description: "From the preview".into(),
+            homepage: None,
+            dependencies: vec![],
+            data: None,
+        })))
+        .unwrap();
+    let (gate, wait) = mpsc::channel::<()>();
+    controller.as_mut().rust_mut().details_worker = Some(DetailsWorker {
+        handle: thread::spawn(move || {
+            let _ = wait.recv();
+            drop(sender);
+        }),
+        receiver,
+        cancel: Cancellation::default(),
+        id: package.id.clone(),
+    });
+    controller.as_mut().poll_details();
+    assert!(controller
+        .details()
+        .to_string()
+        .contains("From the preview"));
+    drop(gate);
+    settle(&mut controller);
+}
+#[test]
+fn a_details_failure_for_another_selection_changes_nothing() {
+    let mut controller = idle_controller();
+    let mut controller = controller.pin_mut();
+    let first = fixture_row();
+    let mut second = fixture_row();
+    second.id.name = "second".into();
+    controller.as_mut().rust_mut().packages = vec![first.clone(), second.clone()];
+    controller.as_mut().rust_mut().selected = Some(second.id.clone());
+    controller.as_mut().set_details("{}".into());
+    controller
+        .as_mut()
+        .show_details_error(&first.id, &EngineError::NotFound);
+    assert_eq!(controller.details().to_string(), "{}");
+    // The open package says why its details are missing.
+    controller
+        .as_mut()
+        .show_details_error(&second.id, &EngineError::NotFound);
+    assert!(controller
+        .details()
+        .to_string()
+        .contains("Details couldn't be loaded."));
+}
+/// A worker still running, which answered `replies` so far.
+fn running_worker(job: Job, replies: Vec<Reply>) -> (Worker, mpsc::Sender<()>) {
+    let (sender, receiver) = mpsc::channel();
+    for reply in replies {
+        sender.send(reply).unwrap();
+    }
+    let (gate, wait) = mpsc::channel::<()>();
+    let worker = Worker {
+        handle: thread::spawn(move || {
+            let _ = wait.recv();
+            drop(sender);
+        }),
+        receiver,
+        cancel: Cancellation::default(),
+        job,
+    };
+    (worker, gate)
+}
+#[test]
+fn a_read_in_the_background_shows_no_sources_it_waits_for() {
+    let mut controller = synthetic_controller();
+    let mut controller = controller.pin_mut();
+    let (worker, gate) = running_worker(
+        Job::Load("Installed".into(), String::new()),
+        vec![Reply::Asked(vec!["fixture".into()])],
+    );
+    controller.as_mut().rust_mut().worker = Some(worker);
+    controller.as_mut().rust_mut().background = true;
+    controller.as_mut().set_asked(vec!["apt".into()]);
+    controller.as_mut().poll();
+    assert!(controller.rust().asked.is_empty());
+    drop(gate);
+    settle(&mut controller);
+}
+#[test]
+fn rows_a_live_read_made_are_kept_for_its_section() {
+    let mut controller = synthetic_controller();
+    let mut controller = controller.pin_mut();
+    let (worker, gate) = running_worker(
+        Job::Load("Installed".into(), String::new()),
+        vec![Reply::Rows(PreparedRows::new(&[fixture_row()]))],
+    );
+    controller.as_mut().rust_mut().worker = Some(worker);
+    controller.as_mut().poll();
+    assert_eq!(controller.rust().prepared_rows.0.len(), 1);
+    drop(gate);
+    settle(&mut controller);
+}
+#[test]
+fn a_cleanup_retry_that_cannot_start_leaves_the_check_state_alone() {
+    let mut controller = synthetic_controller();
+    let mut controller = controller.pin_mut();
+    controller
+        .as_mut()
+        .set_background_state(r#"{"available":3}"#.into());
+    controller.as_mut().rust_mut().background = true;
+    controller.as_mut().rust_mut().worker = Some(fake_worker(
+        Job::RetryCleans(vec![]),
+        vec![Reply::Done(Err(EngineError::NotFound))],
+    ));
+    controller.as_mut().poll();
+    assert_eq!(
+        controller.background_state().to_string(),
+        r#"{"available":3}"#
+    );
+}
+#[test]
+fn a_finished_read_is_kept_unless_a_newer_load_is_waiting() {
+    let report = || PackageReport {
+        packages: vec![fixture_row()],
+        failures: vec![],
+        successful_sources: vec!["fixture".into()],
+    };
+    let installed = cache_key("Installed", "", &[], false);
+    let updates = cache_key("Updates", "", &[], false);
+    let finish = |job: Job, payload: Payload, queued: Option<Job>| {
+        let mut controller = synthetic_controller();
+        let mut controller = controller.pin_mut();
+        controller.as_mut().rust_mut().active_view = "Installed".into();
+        controller.as_mut().rust_mut().queued = queued;
+        controller.as_mut().rust_mut().worker =
+            Some(fake_worker(job, vec![Reply::Done(Ok(payload))]));
+        controller.as_mut().poll();
+        let kept =
+            [&installed, &updates].map(|key| controller.rust().view_cache.get(key).is_some());
+        settle(&mut controller);
+        kept
+    };
+    let load = || Job::Load("Installed".into(), String::new());
+    let newer = || Some(Job::Load("Search".into(), "tool".into()));
+    assert_eq!(
+        finish(load(), Payload::Packages(report()), None),
+        [true, false]
+    );
+    assert_eq!(
+        finish(load(), Payload::Packages(report()), newer()),
+        [false, false]
+    );
+    let retry = || Job::RetryFailedUpdates(vec!["fixture".into()]);
+    let retried = || Payload::RetryFailedUpdates(vec!["fixture".into()], report());
+    assert_eq!(finish(retry(), retried(), None), [false, true]);
+    assert_eq!(finish(retry(), retried(), newer()), [false, false]);
+}
+#[test]
+fn a_replaced_quiet_reload_keeps_its_spinner_for_the_next_one() {
+    let mut controller = synthetic_controller();
+    let mut controller = controller.pin_mut();
+    controller.as_mut().rust_mut().active_view = "Installed".into();
+    controller.as_mut().set_refreshing(true);
+    controller.as_mut().rust_mut().background = true;
+    controller.as_mut().rust_mut().queued = Some(Job::Load("Installed".into(), String::new()));
+    controller.as_mut().rust_mut().worker = Some(fake_worker(
+        Job::Load("Installed".into(), String::new()),
+        vec![Reply::Done(Ok(Payload::Packages(PackageReport::default())))],
+    ));
+    controller.as_mut().poll();
+    assert!(*controller.refreshing());
+    assert!(matches!(
+        &controller.rust().worker,
+        Some(worker) if matches!(&worker.job, Job::Load(view, _) if view == "Installed")
+    ));
+    settle(&mut controller);
+    assert!(!*controller.refreshing());
 }
