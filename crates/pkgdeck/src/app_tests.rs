@@ -247,6 +247,24 @@ fn rows_stay_on_screen_while_the_same_list_reloads() {
     app.react();
     assert!(app.retained.is_none());
     assert_eq!(app.items.len(), 1);
+    // Once nothing runs, any new list replaces the old one, even a shorter one.
+    app.retained = Some(
+        app.rows
+            .clone()
+            .into_iter()
+            .chain(app.rows.clone())
+            .collect(),
+    );
+    rows(&mut app, json!([row("c", json!({}))]));
+    assert!(app.retained.is_none(), "an idle reload of fewer rows");
+    // While busy, a list at least as long as the old one replaces it.
+    app.c().set_busy(true);
+    app.react();
+    app.retained = Some(app.rows.clone());
+    rows(&mut app, json!([row("a", json!({})), row("b", json!({}))]));
+    assert!(app.retained.is_none(), "a busy reload of more rows");
+    app.c().set_busy(false);
+    app.react();
     // A search narrows retained rows by what's typed.
     app.page = Page::Search;
     app.query = "zz".into();
@@ -2836,6 +2854,8 @@ fn a_failure_reason_comes_from_that_sources_failure_row() {
         &mut app,
         json!([
             row("a", json!({"summary": "An app"})),
+            // A package from that source is not its failure.
+            row("b", json!({"source": "snap", "summary": "A snap"})),
             row(
                 "snap",
                 json!({"kind": "failure", "source": "snap", "summary": "snapd is not running"})
