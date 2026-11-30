@@ -465,6 +465,38 @@ mod host_output_tests {
     use super::*;
 
     #[test]
+    fn package_and_container_commands_preserve_large_but_complete_replies() {
+        let root =
+            std::env::temp_dir().join(format!("pkgdeck-engine-and-venv-{}", std::process::id()));
+        let bin = root.join("bin");
+        let venv = root.join("venv");
+        fs::create_dir_all(&bin).expect("make the fake container tool directory");
+        fs::create_dir_all(venv.join("bin")).expect("make the fake interpreter directory");
+        fs::write(venv.join("pyvenv.cfg"), "home = /usr/bin\n").expect("mark the fake venv");
+        let stdout = "#!/bin/sh\nprintf '%2097152s' x\n";
+        crate::test_support::write_executable(bin.join("pkgdeck-container-fixture"), stdout)
+            .expect("fake container tool");
+        crate::test_support::write_executable(venv.join("bin/python"), stdout)
+            .expect("fake python tool");
+        let host = Host::new(
+            Runtime::Native,
+            BTreeMap::from([("PATH".into(), bin.into_os_string())]),
+        );
+        let cancel = Cancellation::default();
+        for output in [
+            host.container_engine("pkgdeck-container-fixture", "Fixture", &[], &cancel, false),
+            host.venv_pip(&venv, &["list".into()], &cancel, false),
+            host.refresh_index("pkgdeck-container-fixture", &[], &cancel),
+        ] {
+            let result = output.expect("read a complete report from the fake tool");
+            assert_eq!(result.stdout.len(), 2_097_152);
+            assert_eq!(result.stdout.last(), Some(&b'x'));
+            assert!(!result.truncated);
+        }
+        fs::remove_dir_all(root).expect("remove the fixtures");
+    }
+
+    #[test]
     fn development_tool_output_and_environment_stay_with_one_invocation() {
         let root =
             std::env::temp_dir().join(format!("pkgdeck-development-output-{}", std::process::id()));
@@ -708,7 +740,7 @@ fn repository_install_args(
         _ => {
             return Err(ExecutionError::Invalid(
                 "unsupported repository format".into(),
-            ))
+            ));
         }
     };
     let destination = Path::new(directory).join(format!("pkgdeck-{digest}.{suffix}"));
@@ -1671,12 +1703,18 @@ impl Host {
         {
             return true;
         }
-        // Same file as podman (hardlink or chained symlinks). Path
-        // canonicalization is meaningless across the Flatpak host boundary.
-        let canonical = |path: &Path| fs::canonicalize(path).ok();
+        // A path can have different names on disk. The device and inode
+        // identify hard links and symlink chains that lead to the same file.
+        // Only compare them when both programs are in this filesystem view.
+        use std::os::unix::fs::MetadataExt;
+        let identity = |path: &Path| {
+            fs::metadata(path)
+                .ok()
+                .map(|metadata| (metadata.dev(), metadata.ino()))
+        };
         if self.runtime != Runtime::Flatpak
             && self.resolve("podman").ok().flatten().is_some_and(|podman| {
-                canonical(&podman).is_some_and(|p| canonical(&path) == Some(p))
+                identity(&podman).is_some_and(|id| identity(&path) == Some(id))
             })
         {
             return true;
@@ -1906,6 +1944,22 @@ const FLATPAK_QUERY_LIMITS: Limits = Limits {
 #[cfg(test)]
 mod flatpak_limit_tests {
     use super::*;
+
+    #[test]
+    fn flatpak_query_limits_keep_a_large_catalog_reply_complete() {
+        let mut fixture = Command::new("/bin/sh");
+        fixture.args(["-c", "printf '%2097152s' x"]);
+        let result = process::run(
+            fixture,
+            FLATPAK_QUERY_LIMITS,
+            &Cancellation::default(),
+            false,
+        )
+        .expect("read the catalog fixture at the production transfer limit");
+        assert_eq!(result.stdout.len(), 2_097_152);
+        assert_eq!(result.stdout.last(), Some(&b'x'));
+        assert!(!result.truncated);
+    }
 
     #[test]
     fn flatpak_queries_allow_more_time_and_output_than_plain_reads() {
@@ -2366,6 +2420,36 @@ mod brew_cache_tests {
 #[cfg(test)]
 mod administrator_tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_native_polkit_routes_to_the_macos_administrator_dialog() {
+        let cancel = Cancellation::default();
+        cancel.cancel();
+        let executable = Path::new("/usr/bin/true");
+        let invalid = ["cannot cross the shell\0boundary".into()];
+        for (runtime, authorization, expects_text_validation) in [
+            (Runtime::Native, Authorization::Polkit, true),
+            (Runtime::Native, Authorization::SudoNonInteractive, false),
+            (Runtime::AppImage, Authorization::Polkit, false),
+            (Runtime::Snap, Authorization::Polkit, false),
+        ] {
+            let host = Host::new(runtime, BTreeMap::new());
+            let result = host.privileged(executable, &invalid, authorization, &cancel);
+            if expects_text_validation {
+                assert!(
+                    matches!(result, Err(ExecutionError::Invalid(ref error))
+                        if error == "administrator command arguments must be text"),
+                    "{runtime:?} should validate the AppleScript arguments: {result:?}"
+                );
+            } else {
+                assert!(
+                    matches!(result, Err(ExecutionError::Cancelled)),
+                    "{result:?}"
+                );
+            }
+        }
+    }
 
     /// The administrator command survives quotes, spaces and backslashes:
     /// the real shell gets back exactly the arguments, and on macOS the real
@@ -2901,6 +2985,16 @@ mod docker_shim_tests {
     }
 
     #[test]
+    fn a_docker_hard_link_to_podman_does_not_open_a_second_store() {
+        let (host, root) = host_with_bin(&[("podman", "#!/bin/sh\nexit 0\n")]);
+        fs::hard_link(root.join("bin/podman"), root.join("bin/docker"))
+            .expect("make the synthetic Docker alias");
+        let shim = host.docker_is_podman_shim();
+        fs::remove_dir_all(root).expect("remove the fake bin directory");
+        assert!(shim);
+    }
+
+    #[test]
     fn docker_wrapper_script_execing_podman_is_a_shim() {
         let (host, root) = host_with_bin(&[
             ("podman", "#!/bin/sh\nexit 0\n"),
@@ -3378,6 +3472,56 @@ mod boundary_tests {
     }
 
     #[test]
+    fn conda_family_executables_can_live_outside_the_desktop_path() {
+        let root = scratch("conda-family");
+        let path = root.join("empty-path");
+        let home = root.join("home");
+        let conda = root.join("tools/bin/conda");
+        let mamba = conda.with_file_name("mamba");
+        let micromamba = root.join("mamba/bin/micromamba");
+        fs::create_dir_all(&path).expect("create an empty desktop PATH");
+        for tool in [&conda, &mamba, &micromamba] {
+            executable(tool, "exit 0");
+        }
+
+        let configured = host(
+            Runtime::Native,
+            &[
+                ("PATH", &path),
+                ("HOME", &home),
+                ("CONDA_EXE", &conda),
+                ("MAMBA_EXE", &micromamba),
+            ],
+        );
+        for (name, expected) in [
+            ("conda", conda),
+            ("mamba", mamba),
+            ("micromamba", micromamba),
+        ] {
+            assert_eq!(
+                configured.find(name).expect("discover the named tool"),
+                Some(expected)
+            );
+        }
+
+        let under_home = host(Runtime::Native, &[("PATH", &path), ("HOME", &home)]);
+        for (name, relative) in [
+            ("conda", "miniforge3/bin/conda"),
+            ("mamba", "mambaforge/bin/mamba"),
+            ("micromamba", ".local/bin/micromamba"),
+        ] {
+            assert_eq!(under_home.find(name).expect("check before install"), None);
+            let expected = home.join(relative);
+            executable(&expected, "exit 0");
+            assert_eq!(
+                under_home.find(name).expect("discover the installed tool"),
+                Some(expected)
+            );
+        }
+        fs::remove_dir_all(root).expect("remove the developer tool fixtures");
+    }
+
+    #[test]
     fn official_installer_locations_are_found_off_path() {
         let root = scratch("user-install");
         let home = root.join("home");
@@ -3564,6 +3708,25 @@ mod boundary_tests {
             Err(ExecutionError::Failed(result)) if result.code == Some(3) && result.stderr == b"broken\n"
         ));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn only_small_wrappers_that_exec_podman_are_shims() {
+        let root = scratch("docker-wrapper");
+        let bin = root.join("bin");
+        fs::create_dir_all(&bin).expect("create the fixture tool directory");
+        let host = host(Runtime::Native, &[("PATH", &bin)]);
+        let docker = bin.join("docker");
+        let header = b"#!/bin/sh\nexec \"/fixture/podman\" \"$@\"\n# ";
+        for (length, expected) in [(65_535, true), (65_536, false), (65_537, false)] {
+            let mut bytes = header.to_vec();
+            bytes.resize(length, b'x');
+            crate::test_support::write_executable(&docker, bytes).expect("write the wrapper");
+            assert_eq!(host.docker_is_podman_shim(), expected, "length {length}");
+        }
+        executable(&docker, "exec /fixture/not-podman");
+        assert!(!host.docker_is_podman_shim());
+        fs::remove_dir_all(root).expect("remove the fixture tool directory");
     }
 
     #[test]

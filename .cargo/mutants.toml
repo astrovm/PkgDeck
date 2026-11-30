@@ -68,6 +68,7 @@ exclude_re = [
     '^crates/pkgdeck-core/src/backends/adopt\.rs:.*replace NativeAdopt::read -> Result<Completion, EngineError> with Ok\(Default::default\(\)\)$',
     '^crates/pkgdeck-core/src/backends/mac_apps\.rs:.*replace NativeApps<R>::pkgutil -> Result<Completion, EngineError> with Ok\(Default::default\(\)\)$',
     '^crates/pkgdeck-core/src/backends/mac_apps\.rs:.*replace <impl Commands for Host>::(?:read|brew) -> Result<Completion, ExecutionError> with Ok\(Default::default\(\)\)$',
+    '^crates/pkgdeck-core/src/host\.rs:.*replace Host::macos_administrator -> Result<Completion, ExecutionError> with Ok\(Default::default\(\)\)$',
     # Availability has no Default implementation. The App Store backend
     # cannot return this generated value on either platform.
     '^crates/pkgdeck-core/src/backends/mas\.rs:.*replace <impl Backend for MacAppStore<T>>::detect -> Result<Availability, EngineError> with Ok\(Default::default\(\)\)$',
