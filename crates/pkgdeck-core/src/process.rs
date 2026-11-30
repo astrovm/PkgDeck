@@ -524,10 +524,14 @@ mod tests {
                 truncated: false,
                 cancellation_deferred: false,
             };
-            while drain_output(&mut stdout, &mut stderr, &mut completion, limit)
-                .expect("read the exited child's output")
-            {}
-            completion
+            for _ in 0..4 {
+                if !drain_output(&mut stdout, &mut stderr, &mut completion, limit)
+                    .expect("read the exited child's output")
+                {
+                    return completion;
+                }
+            }
+            panic!("the capture still asks for data after both streams ended");
         }
 
         let limit = 131_072;
