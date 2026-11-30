@@ -1046,3 +1046,49 @@ pub fn steps(
     }
     *index != before
 }
+
+/// The button that shows or hides what a change printed, when it printed
+/// anything. `labels` name it to show and to hide.
+pub fn output_toggle(ui: &mut Ui, shown: &mut bool, output: &str, labels: [&str; 2]) {
+    if output.is_empty() {
+        return;
+    }
+    let label = if *shown { labels[1] } else { labels[0] };
+    if Button::new(Look::Flat, label).small().show(ui).clicked() {
+        *shown = !*shown;
+    }
+}
+
+/// What a change printed, while shown: monospace and selectable, scrolling
+/// past 200 points, with Copy under it.
+pub fn output_box(ui: &mut Ui, shown: bool, output: &str, id_salt: &str) {
+    if !shown || output.is_empty() {
+        return;
+    }
+    let palette = Palette::current(ui.ctx());
+    ui.add_space(4.0);
+    Frame::new()
+        .fill(palette.canvas)
+        .stroke(Stroke::new(1.0, palette.line))
+        .corner_radius(theme::round(8))
+        .inner_margin(Margin::same(10))
+        .show(ui, |ui| {
+            super::scrollbar::vertical()
+                .max_height(200.0)
+                .id_salt(id_salt)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(output)
+                                .font(theme::mono(12.5))
+                                .color(palette.ink),
+                        )
+                        .selectable(true),
+                    );
+                });
+        });
+    if Button::new(Look::Flat, "Copy").small().show(ui).clicked() {
+        ui.ctx().copy_text(output.to_owned());
+    }
+}

@@ -212,16 +212,12 @@ fn failure_card(app: &mut App, ui: &mut Ui) {
                     app.c().retry_change();
                     app.react();
                 }
-                if !failure.output.is_empty() {
-                    let label = if app.ui.notice_output {
-                        "Hide output"
-                    } else {
-                        "Show output"
-                    };
-                    if Button::new(Look::Flat, label).small().show(ui).clicked() {
-                        app.ui.notice_output = !app.ui.notice_output;
-                    }
-                }
+                output_toggle(
+                    ui,
+                    &mut app.ui.notice_output,
+                    &failure.output,
+                    ["Show output", "Hide output"],
+                );
                 if Button::new(Look::Flat, "Dismiss")
                     .small()
                     .show(ui)
@@ -232,32 +228,7 @@ fn failure_card(app: &mut App, ui: &mut Ui) {
                     app.ui.notice_output = false;
                 }
             });
-            if app.ui.notice_output && !failure.output.is_empty() {
-                egui::Frame::new()
-                    .fill(palette.canvas)
-                    .stroke(Stroke::new(1.0, palette.line))
-                    .corner_radius(theme::round(8))
-                    .inner_margin(egui::Margin::same(10))
-                    .show(ui, |ui| {
-                        super::scrollbar::vertical()
-                            .max_height(200.0)
-                            .id_salt("failure-output")
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(&failure.output)
-                                            .font(theme::mono(12.5))
-                                            .color(palette.ink),
-                                    )
-                                    .selectable(true),
-                                );
-                            });
-                    });
-                if Button::new(Look::Flat, "Copy").small().show(ui).clicked() {
-                    ui.ctx().copy_text(failure.output.clone());
-                }
-            }
+            output_box(ui, app.ui.notice_output, &failure.output, "failure-output");
         });
     ui.add_space(10.0);
 }

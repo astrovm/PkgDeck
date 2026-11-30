@@ -1022,45 +1022,15 @@ fn notice_banner(app: &mut App, ui: &mut Ui) {
                         app.c().retry_change();
                         app.react();
                     }
-                    if !notice.output.is_empty() {
-                        let label = if app.ui.notice_output {
-                            "Hide details"
-                        } else {
-                            "Show details"
-                        };
-                        if Button::new(Look::Flat, label).small().show(ui).clicked() {
-                            app.ui.notice_output = !app.ui.notice_output;
-                        }
-                    }
+                    output_toggle(
+                        ui,
+                        &mut app.ui.notice_output,
+                        &notice.output,
+                        ["Show details", "Hide details"],
+                    );
                 },
             );
-            if app.ui.notice_output && !notice.output.is_empty() {
-                ui.add_space(4.0);
-                egui::Frame::new()
-                    .fill(palette.canvas)
-                    .stroke(Stroke::new(1.0, palette.line))
-                    .corner_radius(theme::round(8))
-                    .inner_margin(egui::Margin::same(10))
-                    .show(ui, |ui| {
-                        scrollbar::vertical()
-                            .max_height(200.0)
-                            .id_salt("notice-output")
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(&notice.output)
-                                            .font(theme::mono(12.5))
-                                            .color(palette.ink),
-                                    )
-                                    .selectable(true),
-                                );
-                            });
-                    });
-                if Button::new(Look::Flat, "Copy").small().show(ui).clicked() {
-                    ui.ctx().copy_text(notice.output.clone());
-                }
-            }
+            output_box(ui, app.ui.notice_output, &notice.output, "notice-output");
         });
 }
 
@@ -1114,11 +1084,12 @@ fn main_area(app: &mut App, ui: &mut Ui, rect: Rect) {
             ui.scope_builder(
                 UiBuilder::new().max_rect(page_rect).id_salt("narrow-page"),
                 |ui| {
+                    // The page and its cover fade in together, once.
                     ui.multiply_opacity(open);
                     ui.painter().rect_filled(
                         page_rect,
                         theme::round(12),
-                        alpha(Palette::current(&ctx).canvas, open),
+                        Palette::current(&ctx).canvas,
                     );
                     if wants_side {
                         page::side(app, ui, page_rect, true);
@@ -1585,6 +1556,7 @@ mod header_tests {
     fn draw(app: App, paint: fn(&mut App, &mut Ui)) -> Harness<'static, (bool, App)> {
         let mut harness = Harness::builder()
             .with_size(vec2(1000.0, 600.0))
+            .with_step_dt(1.0 / 60.0)
             .build_ui_state(
                 move |ui, (ready, app): &mut (bool, App)| {
                     if !*ready {
@@ -2000,5 +1972,150 @@ mod header_tests {
         harness.run_steps(2);
         assert!(!harness.state().1.ui.focus_list);
         assert!(harness.state().1.selected.is_none());
+    }
+
+    /// An app on `page` whose APT check failed, with one row besides.
+    fn failed_check(page: Page) -> App {
+        let mut app = app(page, 1);
+        app.rows.push(
+            serde_json::from_value(serde_json::json!({"kind": "failure", "name": "apt",
+                "source": "apt", "failure_kind": "unavailable", "summary": "apt is broken"}))
+            .unwrap(),
+        );
+        app.invalidate();
+        app.refresh_items();
+        app
+    }
+
+    #[test]
+    fn the_failed_checks_button_shows_only_beside_a_list_with_rows() {
+        let shown = |app: App| {
+            let harness = draw(app, header);
+            harness.query_by_label("Couldn't check APT").is_some()
+        };
+        assert!(shown(failed_check(Page::Installed)));
+        // Settings lists nothing, even with rows from before.
+        let mut settings = failed_check(Page::Installed);
+        settings.page = Page::Settings;
+        assert!(!shown(settings));
+        // A page opened over the list hides it.
+        let mut opened = failed_check(Page::Installed);
+        opened.opened = Some(model::Details::default());
+        assert!(!shown(opened));
+        // An empty list says so in its own place.
+        let mut empty = failed_check(Page::Installed);
+        empty.rows.retain(|row| row.kind == "failure");
+        empty.invalidate();
+        empty.refresh_items();
+        assert!(!shown(empty));
+    }
+
+    #[test]
+    fn on_updates_the_failed_checks_button_says_update_all_retries() {
+        for (page, retries) in [(Page::Updates, true), (Page::Installed, false)] {
+            let mut harness = draw(failed_check(page), header);
+            harness.hover_at(harness.get_by_label("Couldn't check APT").rect().center());
+            harness.run_steps(60);
+            let tip = harness
+                .query_by_label_contains("Update all will retry the check")
+                .is_some();
+            assert_eq!(tip, retries, "{page:?}");
+        }
+    }
+
+    /// The page's cover in the main area: its left edge and how solid it is.
+    fn cover(harness: &Harness<'_, (bool, App)>, size: Vec2) -> Vec<(f32, f32)> {
+        fn walk(shape: &egui::Shape, canvas: Color32, size: Vec2, out: &mut Vec<(f32, f32)>) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, canvas, size, out)),
+                egui::Shape::Rect(rect) if rect.rect.size() == size && rect.fill.a() > 0 => {
+                    let share = rect.fill.a() as f32 / canvas.a() as f32;
+                    let like = canvas.gamma_multiply(share);
+                    if rect.fill.r().abs_diff(like.r()) <= 1
+                        && rect.fill.b().abs_diff(like.b()) <= 1
+                    {
+                        out.push((rect.rect.left(), share));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let canvas = Palette::current(&harness.ctx).canvas;
+        let mut out = Vec::new();
+        for clipped in &harness.output().shapes {
+            walk(&clipped.shape, canvas, size, &mut out);
+        }
+        out
+    }
+
+    fn list_drawn(harness: &Harness<'_, (bool, App)>) -> bool {
+        harness
+            .query_by_label_contains("Installed. fixture-0")
+            .is_some()
+    }
+
+    fn open_first(harness: &mut Harness<'_, (bool, App)>, open: bool) {
+        let app = &mut harness.state_mut().1;
+        app.selected = Some(app.rows[0].identity());
+        app.page_open = open;
+    }
+
+    #[test]
+    fn a_narrow_window_slides_the_page_over_the_list_and_back() {
+        let mut harness = draw(app(Page::Installed, 3), |app, ui| {
+            set_reduce_motion(ui.ctx(), false);
+            main_area(
+                app,
+                ui,
+                Rect::from_min_size(egui::Pos2::ZERO, vec2(500.0, 500.0)),
+            );
+        });
+        let size = vec2(500.0, 500.0);
+        harness.run_steps(10);
+        assert!(cover(&harness, size).is_empty());
+        assert!(list_drawn(&harness));
+        // Opening, the page comes in from 40 points right, over the list.
+        open_first(&mut harness, true);
+        harness.step();
+        let [(left, open), ..] = cover(&harness, size)[..] else {
+            panic!("a cover: {:?}", cover(&harness, size));
+        };
+        assert!(open > 0.0 && open < 0.9, "{open}");
+        assert!((left - (1.0 - open) * 40.0).abs() < 0.5, "{left} {open}");
+        assert!(list_drawn(&harness));
+        harness.run_steps(30);
+        assert_eq!(cover(&harness, size), vec![(0.0, 1.0)]);
+        assert!(!list_drawn(&harness));
+        // Closing, it fades out over the list before it goes.
+        open_first(&mut harness, false);
+        harness.step();
+        let [(_, open), ..] = cover(&harness, size)[..] else {
+            panic!("a cover: {:?}", cover(&harness, size));
+        };
+        assert!(open > 0.0 && open < 1.0, "{open}");
+        assert!(list_drawn(&harness));
+        harness.run_steps(30);
+        assert!(cover(&harness, size).is_empty());
+    }
+
+    #[test]
+    fn a_wide_windows_divider_sits_in_the_gap_between_list_and_page() {
+        let mut harness = draw(app(Page::Installed, 3), |app, ui| {
+            main_area(
+                app,
+                ui,
+                Rect::from_min_size(egui::Pos2::ZERO, vec2(1000.0, 500.0)),
+            );
+        });
+        open_first(&mut harness, true);
+        harness.run_steps(10);
+        // The page takes 44%, and 14 points keep them apart.
+        let gap = 1000.0 - 440.0 - 7.0;
+        for (x, resize) in [(gap, true), (gap - 14.0, false)] {
+            harness.hover_at(pos2(x, 250.0));
+            harness.run_steps(2);
+            let icon = harness.output().platform_output.cursor_icon;
+            assert_eq!(icon == CursorIcon::ResizeHorizontal, resize, "{x}");
+        }
     }
 }

@@ -982,3 +982,34 @@ fn an_icon_names_its_image() {
         assert_eq!(image_uri(Some(url)).as_deref(), Some(url));
     }
 }
+
+#[test]
+fn a_changes_output_shows_and_hides_with_its_button_and_copies() {
+    let copied = |harness: &Harness<'_, (bool, (bool, String))>| {
+        harness.output().platform_output.commands.iter().any(
+            |command| matches!(command, egui::OutputCommand::CopyText(text) if text == "one\ntwo"),
+        )
+    };
+    let mut harness = draw((false, "one\ntwo".to_owned()), |ui, (shown, output)| {
+        output_toggle(ui, shown, output, ["Show output", "Hide output"]);
+        output_box(ui, *shown, output, "output");
+    });
+    assert!(harness.query_by_label("Copy").is_none());
+    harness.get_by_label("Show output").click();
+    harness.run_steps(2);
+    assert!(harness.state().1 .0);
+    assert!(harness.query_by_label_contains("two").is_some());
+    harness.get_by_label("Copy").click();
+    harness.step();
+    assert!(copied(&harness));
+    harness.get_by_label("Hide output").click();
+    harness.run_steps(2);
+    assert!(!harness.state().1 .0);
+    assert!(harness.query_by_label("Copy").is_none());
+    // Nothing printed: no button and no box, even when asked to show.
+    harness.state_mut().1 = (true, String::new());
+    harness.run_steps(2);
+    for label in ["Show output", "Hide output", "Copy"] {
+        assert!(harness.query_by_label(label).is_none(), "{label}");
+    }
+}
