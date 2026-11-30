@@ -617,6 +617,16 @@ fn rows(app: &mut App, ui: &mut Ui, body: Rect, width: Width) {
     let focused = list_focus.has_focus();
     app.ui.list_focused = focused;
     if focused && !app.items.is_empty() {
+        // Up and Down select rows. Let Tab and Escape leave the list.
+        ui.memory_mut(|memory| {
+            memory.set_focus_lock_filter(
+                list_focus.id,
+                egui::EventFilter {
+                    vertical_arrows: true,
+                    ..Default::default()
+                },
+            );
+        });
         let current = app.selected_index();
         let mut target: Option<usize> = None;
         let count = app.items.len();
@@ -2299,6 +2309,102 @@ mod grid_tests {
             "update": "current", "available": true, "summary": "Fixture summary",
             "reference": "example.org/box:latest", "capabilities": ["search", "remove"],
         })
+    }
+
+    #[test]
+    fn keyboard_navigation_selects_visible_rows_only_after_the_list_has_focus() {
+        let rows = (0..30)
+            .map(|index| installed_row(&format!("fixture-{index:02}"), "apt", "1.0"))
+            .collect();
+        let mut harness = installed_list(rows, 900.0);
+        let selected = |harness: &Harness<'_, (bool, App)>| {
+            harness.state().1.selected_row().map(|row| row.name.clone())
+        };
+        assert!(harness
+            .query_by_label_contains("Installed. fixture-00")
+            .is_some());
+        assert!(harness
+            .query_by_label_contains("Installed. fixture-29")
+            .is_none());
+        harness.key_press(egui::Key::ArrowDown);
+        harness.step();
+        assert!(selected(&harness).is_none(), "keys need focus");
+
+        harness.state_mut().1.ui.focus_list = true;
+        harness.run_steps(2);
+        assert!(harness.state().1.ui.list_focused);
+        assert!(selected(&harness).is_none(), "focus alone selects nothing");
+        for (key, index) in [
+            (egui::Key::ArrowDown, 0),
+            (egui::Key::ArrowDown, 1),
+            (egui::Key::ArrowDown, 2),
+            (egui::Key::PageDown, 12),
+            (egui::Key::PageDown, 22),
+            (egui::Key::End, 29),
+            (egui::Key::ArrowDown, 29),
+            (egui::Key::ArrowUp, 28),
+            (egui::Key::PageUp, 18),
+            (egui::Key::Home, 0),
+            (egui::Key::ArrowUp, 0),
+            (egui::Key::PageUp, 0),
+        ] {
+            harness.key_press(key);
+            harness.run_steps(2);
+            let name = format!("fixture-{index:02}");
+            assert_eq!(
+                selected(&harness).as_deref(),
+                Some(name.as_str()),
+                "{key:?}"
+            );
+            let rect = harness
+                .get_by_label_contains(&format!("Installed. {name}"))
+                .rect();
+            assert!(
+                rect.top() >= 49.0 && rect.bottom() <= 417.0,
+                "{key:?}: {rect:?}"
+            );
+            assert!(
+                !harness.state().1.page_open,
+                "movement must not open details"
+            );
+        }
+        harness.key_press(egui::Key::Tab);
+        harness.run_steps(2);
+        assert!(!harness.state().1.ui.list_focused, "Tab leaves the list");
+    }
+
+    #[test]
+    fn only_unmodified_enter_reviews_the_selected_row() {
+        use crate::app::ReviewOn;
+        let mut harness = installed_list(vec![installed_row("tool", "apt", "1.0")], 900.0);
+        harness.state_mut().1.ui.focus_list = true;
+        harness.run_steps(2);
+        harness.key_press(egui::Key::ArrowDown);
+        harness.step();
+        harness.key_press(egui::Key::Space);
+        harness.step();
+        assert!(harness.state().1.page_open);
+        let page = harness.state().1.page_key().expect("open the selected row");
+
+        let modifiers = egui::Modifiers::CTRL;
+        let enter = |pressed| egui::Event::Key {
+            key: egui::Key::Enter,
+            pressed,
+            modifiers,
+            repeat: false,
+            physical_key: None,
+        };
+        harness.event(egui::Event::ModifiersChanged(modifiers));
+        harness.event(enter(true));
+        harness.step();
+        assert_eq!(harness.state().1.review_on, ReviewOn::Dialog);
+        harness.event(enter(false));
+        harness.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+        harness.step();
+
+        harness.key_press(egui::Key::Enter);
+        harness.step();
+        assert_eq!(harness.state().1.review_on, ReviewOn::Page(page));
     }
 
     #[test]
