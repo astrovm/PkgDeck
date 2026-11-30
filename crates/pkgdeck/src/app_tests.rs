@@ -2592,8 +2592,13 @@ fn the_tray_answers_its_menu_while_it_waits() {
     // the menu's Quit.
     let quit = (0..200).any(|_| {
         let mut app = app();
-        crate::platform::send(Event::Quit);
+        // The menu answers while the tray waits for its next event.
+        let menu = std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(50));
+            crate::platform::send(Event::Quit);
+        });
         app.wait_in_tray(true, quit_instead);
+        menu.join().expect("the menu's thread ends");
         app.force_quit
     });
     assert!(quit, "the tray heard its Quit");

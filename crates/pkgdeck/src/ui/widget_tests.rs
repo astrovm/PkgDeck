@@ -928,6 +928,14 @@ fn a_progress_bar_fills_from_the_left_or_sweeps_within_its_track() {
     let later = draw_fill(None, false, 0.55);
     assert!(later.left() > start.left());
     assert_eq!(later.right(), bounds.right());
+    // A sweep takes 1.25 seconds and starts 35% in, so 0.1875 seconds later
+    // it is half way through its ease, in the middle of the track.
+    let middle = draw_fill(None, false, 0.1875);
+    assert!(
+        (middle.center().x - bounds.center().x).abs() < 0.01
+            && (middle.width() - 30.0).abs() < 0.01,
+        "{middle:?}"
+    );
     assert!(
         later.width() < still.width(),
         "the track clips the sweeping segment"

@@ -2340,7 +2340,7 @@ mod tests {
             );
         harness.run_steps(2);
         let row = harness.get_by_label(label).rect();
-        let texts: Vec<_> = crate::ui::scene::shapes(&harness)
+        let texts: Vec<_> = crate::ui::painted::shapes(&harness)
             .into_iter()
             .filter_map(|shape| match shape {
                 egui::Shape::Text(text) => Some(text),
@@ -2560,7 +2560,7 @@ mod tests {
             )
             .accent
         };
-        let circles: Vec<_> = crate::ui::scene::shapes(&harness)
+        let circles: Vec<_> = crate::ui::painted::shapes(&harness)
             .into_iter()
             .filter_map(|shape| match shape {
                 egui::Shape::Circle(circle) => Some(circle),
@@ -2649,7 +2649,7 @@ mod tests {
                 segmented_sized(ui, Id::unique("choices"), &labels, 1, &widths);
             });
             let palette = Palette::current(&harness.ctx);
-            let shapes = crate::ui::scene::shapes(&harness);
+            let shapes = crate::ui::painted::shapes(&harness);
             let text = |label: &str| {
                 shapes
                     .iter()

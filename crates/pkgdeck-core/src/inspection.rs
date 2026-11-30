@@ -782,33 +782,38 @@ mod tests {
         let temp = Temp::new();
         let data_bin = temp.0.join("first");
         let directory_bin = temp.0.join("second");
+        let program_bin = temp.0.join("third");
         fs::create_dir(&data_bin).expect("create the first PATH directory");
+        fs::create_dir(&program_bin).expect("create the third PATH directory");
         let data = data_bin.join("tool");
         fs::write(&data, b"not executable").expect("create the non-executable candidate");
         fs::set_permissions(&data, fs::Permissions::from_mode(0o600))
             .expect("clear executable permission before scanning");
         fs::create_dir_all(directory_bin.join("tool")).expect("create a directory named tool");
-        let path = std::env::join_paths([data_bin, directory_bin]).expect("make the fixture PATH");
+        let program = program_bin.join("tool");
+        crate::test_support::write_executable(&program, b"not run").expect("create the program");
+        let path = std::env::join_paths([data_bin, directory_bin, program_bin])
+            .expect("make the fixture PATH");
         let host = host(path.to_str().expect("fixture PATH is text"));
         let source = Fixture(BTreeMap::new());
         let cancel = Cancellation::default();
         let normal = inspect_with(&host, "tool", &[], &source, &cancel).expect("inspect the PATH");
         // A writer can grant execute permission between stat and access:
-        // a candidate whose mode said no is never asked again.
+        // only a candidate whose mode said yes is asked.
         let asked = std::cell::RefCell::new(Vec::new());
         let concurrent_change = inspect_with_access(&host, "tool", &[], &source, &cancel, |file| {
             asked.borrow_mut().push(file.to_path_buf());
             true
         })
         .expect("inspect the PATH while the permissions can change");
-        assert_eq!(asked.into_inner(), Vec::<PathBuf>::new());
+        assert_eq!(asked.into_inner(), [fs::canonicalize(&program).unwrap()]);
         for report in [normal, concurrent_change] {
-            assert!(report.resolved.is_none());
-            assert_eq!(report.candidates.len(), 2);
-            assert!(report
-                .candidates
+            assert_eq!(report.resolved, Some(program.clone()));
+            assert_eq!(report.candidates.len(), 3);
+            assert!(report.candidates[..2]
                 .iter()
                 .all(|item| item.state == CandidateState::NotExecutable));
+            assert_eq!(report.candidates[2].state, CandidateState::Executable);
         }
     }
     #[test]

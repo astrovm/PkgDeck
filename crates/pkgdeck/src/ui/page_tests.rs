@@ -1,6 +1,6 @@
 //! Exercise the page headers with the real widgets and synthetic controller.
 use super::*;
-use crate::ui::scene::shapes;
+use crate::ui::painted::shapes;
 use crate::{
     app::Launch,
     model::{Page, Source},

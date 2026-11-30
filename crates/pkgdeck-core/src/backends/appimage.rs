@@ -3070,10 +3070,17 @@ mod tests {
             backend.update(&elsewhere, &cancel),
             Err(EngineError::NotFound)
         );
-        // Downloads stop above 2 GiB, and 2 GiB itself may download.
+        // Downloads stop above 2 GiB, and 2 GiB itself downloads and is
+        // checked. This curl only creates the file it is told to write.
         let target = base.join("target.AppImage");
-        backend.curl = Some(base.join("missing-curl"));
-        let verify = |_: &Path| Ok(());
+        let curl = base.join("curl");
+        crate::test_support::write_executable(
+            &curl,
+            "#!/bin/sh\nwhile [ \"$1\" != --output ]; do shift; done\n: > \"$2\"\n",
+        )
+        .unwrap();
+        backend.curl = Some(curl);
+        let verify = |file: &Path| Err(AppImage::invalid(format!("checked {}", file.exists())));
         let size_error = |size| {
             backend
                 .replace_with_download(
@@ -3089,7 +3096,8 @@ mod tests {
                 .to_string()
         };
         assert!(size_error(MAX_IMPORT_BYTES + 1).contains("larger than 2 GiB"));
-        assert!(!size_error(MAX_IMPORT_BYTES).contains("larger than 2 GiB"));
+        assert!(size_error(MAX_IMPORT_BYTES).contains("checked true"));
+        assert!(!target.exists());
         fs::remove_dir_all(base).unwrap();
     }
 
