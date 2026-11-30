@@ -226,6 +226,9 @@ fn setting_row(ui: &mut Ui, label: &str, hint: &str, size: Vec2, control: impl F
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
         control,
     );
+    // Each scope above moves on from its own bottom; a control centred
+    // beside taller text ends above the row, so go on from the row's.
+    ui.advance_cursor_after_rect(rect);
     // Clearly more than the gap between lines, so wrapped rows stay apart.
     ui.add_space(14.0);
 }
@@ -2356,5 +2359,90 @@ mod tests {
             let right = text.visual_bounding_rect().right();
             assert!(right <= row.right() + 0.5, "{right} {row:?}");
         }
+    }
+
+    /// A setting row in a window `width` wide, with a long title, a hint,
+    /// a 40 by 24 control and a label after it. The state keeps where the
+    /// row started.
+    fn row_in(width: f32) -> egui_kittest::Harness<'static, (bool, egui::Rect)> {
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(vec2(width, 400.0))
+            .build_ui_state(
+                |ui, (ready, start): &mut (bool, egui::Rect)| {
+                    if !*ready {
+                        crate::setup(ui.ctx(), Path::new("/"), None);
+                        *ready = true;
+                        return;
+                    }
+                    *start = ui.available_rect_before_wrap();
+                    setting_row(ui, &"ab ".repeat(60), "A hint", vec2(40.0, 24.0), |ui| {
+                        let (_, go) = ui.allocate_exact_size(ui.available_size(), Sense::click());
+                        go.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::Role::Button, true, "Go")
+                        });
+                    });
+                    ui.label("After");
+                },
+                (false, egui::Rect::NOTHING),
+            );
+        harness.run_steps(2);
+        harness
+    }
+
+    #[test]
+    fn a_setting_row_puts_its_control_beside_the_text_with_room_else_under() {
+        use egui_kittest::kittest::Queryable;
+        let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+        let title = "ab ".repeat(60);
+        // Wide: the control on the right, centred on the text, which wraps
+        // in what's left beside it.
+        let wide = row_in(480.0);
+        let start = wide.state().1;
+        let (text, hint, go, after) = (
+            wide.get_by_label(&title).rect(),
+            wide.get_by_label("A hint").rect(),
+            wide.get_by_label("Go").rect(),
+            wide.get_by_label("After").rect(),
+        );
+        assert!(start.width() - 60.0 >= 200.0, "{start:?}");
+        assert!(text.height() > 30.0, "{text:?}");
+        assert!(near(text.top(), start.top()) && near(text.left(), start.left()));
+        assert!(
+            text.right() <= start.right() - 60.0 + 0.5,
+            "{text:?} {start:?}"
+        );
+        assert!(near(hint.top() - text.bottom(), 2.0), "{hint:?} {text:?}");
+        assert_eq!(go.size(), vec2(40.0, 24.0));
+        assert!(near(go.right(), start.right()), "{go:?} {start:?}");
+        assert!(
+            near(go.center().y, (text.top() + hint.bottom()) / 2.0),
+            "{go:?}"
+        );
+        // The next item starts under the text, not under the control.
+        let below = after.top() - hint.bottom();
+        assert!(below > 14.0, "{after:?} {hint:?}");
+        // Narrow: under the text, which takes the whole width.
+        let narrow = row_in(240.0);
+        let start = narrow.state().1;
+        let (text, hint, go, after) = (
+            narrow.get_by_label(&title).rect(),
+            narrow.get_by_label("A hint").rect(),
+            narrow.get_by_label("Go").rect(),
+            narrow.get_by_label("After").rect(),
+        );
+        assert!(start.width() - 60.0 < 200.0, "{start:?}");
+        assert!(
+            text.right() > start.right() - 60.0 + 0.5,
+            "{text:?} {start:?}"
+        );
+        assert!(text.right() <= start.right() + 0.5, "{text:?} {start:?}");
+        assert!(near(text.top(), start.top()));
+        assert!(near(hint.top() - text.bottom(), 2.0));
+        assert_eq!(go.size(), vec2(40.0, 24.0));
+        assert!(
+            near(go.left(), start.left()) && near(go.top(), hint.bottom() + 8.0),
+            "{go:?}"
+        );
+        assert!(near(after.top() - go.bottom(), below), "{after:?} {go:?}");
     }
 }
