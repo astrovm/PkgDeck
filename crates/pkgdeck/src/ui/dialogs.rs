@@ -515,7 +515,27 @@ fn link_valid(text: &str) -> bool {
         .is_some_and(|tail| !tail.is_empty() && !tail.chars().any(char::is_whitespace))
 }
 
+struct InstallFileFilter<'a> {
+    label: &'static str,
+    patterns: &'a [&'static str],
+}
+
 fn open_link(app: &mut App, ctx: &egui::Context) {
+    open_link_with(app, ctx, |title, filter| {
+        let dialog = rfd::FileDialog::new().set_title(title);
+        let dialog = match filter {
+            Some(filter) => dialog.add_filter(filter.label, filter.patterns),
+            None => dialog,
+        };
+        dialog.pick_file()
+    });
+}
+
+fn open_link_with(
+    app: &mut App,
+    ctx: &egui::Context,
+    pick_file: impl FnOnce(&'static str, Option<InstallFileFilter<'_>>) -> Option<std::path::PathBuf>,
+) {
     let open = app.ui.open_dialog;
     let mut close = false;
     let mut choose_file = false;
@@ -531,8 +551,9 @@ fn open_link(app: &mut App, ctx: &egui::Context) {
         )
         .icon("external")
         .show(ui);
-        if ui.ctx().animate_bool(Id::unique("open-link-focus"), true) < 0.5 {
+        if open && field.response.enabled() && !app.ui.open_link_focused {
             field.response.request_focus();
+            app.ui.open_link_focused = true;
         }
         let valid = link_valid(app.ui.open_link.trim());
         preview = field.submitted && valid;
@@ -565,13 +586,16 @@ fn open_link(app: &mut App, ctx: &egui::Context) {
     if choose_file {
         app.ui.open_dialog = false;
         let patterns = model::file_patterns(&app.catalog);
-        let mut dialog = rfd::FileDialog::new().set_title("Open installation file");
-        if !patterns.is_empty() {
-            dialog = dialog.add_filter("Packages and sources", &patterns);
-        }
-        if let Some(path) = dialog.pick_file() {
+        let filter = (!patterns.is_empty()).then_some(InstallFileFilter {
+            label: "Packages and sources",
+            patterns: &patterns,
+        });
+        if let Some(path) = pick_file("Open installation file", filter) {
             app.open_file(&path);
         }
+    }
+    if !app.ui.open_dialog {
+        app.ui.open_link_focused = false;
     }
 }
 
@@ -1356,6 +1380,235 @@ mod tests {
                 .unwrap_or_else(|| panic!("{style:?}: no dimmed page"));
             let corners = theme::with_skin(skin, || super::super::frame::window_corners(false));
             assert_eq!(dim, corners, "{style:?}");
+        }
+    }
+
+    fn modal_frame(
+        ctx: &egui::Context,
+        screen: Rect,
+        time: f64,
+        open: bool,
+        events: Vec<egui::Event>,
+    ) -> (bool, Option<Response>) {
+        let mut stays_open = false;
+        let mut button = None;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                time: Some(time),
+                events,
+                ..egui::RawInput::default()
+            },
+            |ui| {
+                stays_open = modal(ui.ctx(), "sized modal fixture", open, 680.0, |ui| {
+                    button =
+                        Some(ui.add_sized(ui.available_size(), egui::Button::new("Apply fixture")));
+                });
+            },
+        );
+        output.textures_delta.clear();
+        (stays_open, button)
+    }
+
+    #[test]
+    fn a_wide_modal_fits_a_small_window_and_keeps_its_action_clickable() {
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(320.0, 250.0));
+        let ctx = egui::Context::default();
+        set_reduce_motion(&ctx, true);
+        for time in [0.0, 0.02] {
+            modal_frame(&ctx, screen, time, true, Vec::new());
+        }
+        let (open, button) = modal_frame(&ctx, screen, 0.04, true, Vec::new());
+        let button = button.expect("the real modal lays out its contents");
+        assert!(open);
+        assert!(
+            (230.0..260.0).contains(&button.rect.width()),
+            "{:?}",
+            button.rect
+        );
+        assert!(
+            (150.0..200.0).contains(&button.rect.height()),
+            "{:?}",
+            button.rect
+        );
+        assert!(
+            screen.shrink(15.0).contains_rect(button.rect),
+            "{:?}",
+            button.rect
+        );
+        assert!(
+            button.rect.center().distance(screen.center()) < 2.0,
+            "{:?}",
+            button.rect
+        );
+
+        let near_edge = button.rect.right_center() - vec2(6.0, 0.0);
+        let press = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            pressed,
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        };
+        modal_frame(
+            &ctx,
+            screen,
+            0.06,
+            true,
+            vec![egui::Event::PointerMoved(near_edge)],
+        );
+        modal_frame(&ctx, screen, 0.08, true, vec![press(near_edge, true)]);
+        let (open, button) = modal_frame(&ctx, screen, 0.10, true, vec![press(near_edge, false)]);
+        assert!(open && button.expect("still render the modal").clicked());
+
+        let outside = pos2(5.0, 5.0);
+        modal_frame(
+            &ctx,
+            screen,
+            0.12,
+            true,
+            vec![egui::Event::PointerMoved(outside)],
+        );
+        modal_frame(&ctx, screen, 0.14, true, vec![press(outside, true)]);
+        let (open, button) = modal_frame(&ctx, screen, 0.16, true, vec![press(outside, false)]);
+        assert!(!open);
+        assert!(!button.expect("release outside the modal").clicked());
+    }
+
+    #[test]
+    fn the_modal_slides_into_place_and_disables_actions_while_it_fades() {
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 460.0));
+        let ctx = egui::Context::default();
+        modal_frame(&ctx, screen, 0.0, false, Vec::new());
+        modal_frame(&ctx, screen, 0.020, true, Vec::new());
+        let (_, opening) = modal_frame(&ctx, screen, 0.035, true, Vec::new());
+        let (_, still) = modal_frame(&ctx, screen, 0.4, true, Vec::new());
+        let opening = opening.expect("the entrance is in progress");
+        let still = still.expect("the modal is fully shown");
+        assert!(
+            opening.rect.center().y > still.rect.center().y + 3.0,
+            "opening: {:?}, settled: {:?}",
+            opening.rect,
+            still.rect,
+        );
+        assert!(still.enabled());
+        let (_, closing) = modal_frame(&ctx, screen, 0.415, false, Vec::new());
+        assert!(!closing
+            .expect("the modal is still drawn as it fades")
+            .enabled());
+        let (open, hidden) = modal_frame(&ctx, screen, 0.8, false, Vec::new());
+        assert!(!open && hidden.is_none());
+    }
+
+    fn opened_link_fixture() -> App {
+        use crate::{app::Launch, platform::Platform, settings::Store};
+        use pkgdeck_app::controller::ffi::create_synthetic_controller;
+        let (store, settings) = Store::open(None, None);
+        let mut app = App::with_controller(
+            create_synthetic_controller(|_, _, _, _| Ok(pkgdeck_core::engine::Engine::default())),
+            settings,
+            store,
+            Platform::start(|| {}),
+            Launch::default(),
+        );
+        app.ui.open_dialog = true;
+        app
+    }
+
+    fn ready_for_link_modal(ui: &mut Ui, ready: &mut bool) -> bool {
+        if !*ready {
+            crate::setup(ui.ctx(), std::path::Path::new("/"), None);
+            set_reduce_motion(ui.ctx(), true);
+            *ready = true;
+            return false;
+        }
+        true
+    }
+
+    #[test]
+    fn opening_the_link_dialog_focuses_the_field_each_time() {
+        use egui_kittest::{
+            kittest::{NodeT, Queryable},
+            Harness,
+        };
+        let mut harness = Harness::builder()
+            .with_size(vec2(700.0, 600.0))
+            .build_ui_state(
+                |ui, (ready, app): &mut (bool, App)| {
+                    if ready_for_link_modal(ui, ready) {
+                        open_link(app, &ui.ctx().clone());
+                    }
+                },
+                (false, opened_link_fixture()),
+            );
+        harness.run_steps(4);
+        harness.event(egui::Event::Text("first".into()));
+        harness.step();
+        assert_eq!(harness.state().1.ui.open_link, "first");
+        assert!(harness
+            .get_by_label("Preview link")
+            .accesskit_node()
+            .is_disabled());
+        harness.key_press(egui::Key::Tab);
+        harness.step();
+        harness.event(egui::Event::Text("not for the field".into()));
+        harness.step();
+        assert_eq!(harness.state().1.ui.open_link, "first");
+
+        harness.get_by_label("Close (Esc)").click();
+        harness.run_steps(3);
+        assert!(!harness.state().1.ui.open_dialog);
+        harness.state_mut().1.ui.open_link.clear();
+        harness.state_mut().1.ui.open_dialog = true;
+        harness.run_steps(3);
+        harness.event(egui::Event::Text("second".into()));
+        harness.step();
+        assert_eq!(harness.state().1.ui.open_link, "second");
+        harness.key_press(egui::Key::Enter);
+        harness.step();
+        assert!(
+            harness.state().1.ui.open_dialog,
+            "an invalid link cannot close the dialog"
+        );
+    }
+
+    #[test]
+    fn the_link_dialog_passes_only_available_formats_to_the_file_chooser() {
+        use egui_kittest::{kittest::Queryable, Harness};
+        type FileRequest = (&'static str, Option<(&'static str, Vec<&'static str>)>);
+
+        for available in [false, true] {
+            let mut app = opened_link_fixture();
+            app.catalog = vec![model::Source {
+                source: "flatpak".into(),
+                available,
+                ..model::Source::default()
+            }];
+            let mut harness = Harness::builder()
+                .with_size(vec2(700.0, 600.0))
+                .build_ui_state(
+                    |ui, (ready, app, requests): &mut (bool, App, Vec<FileRequest>)| {
+                        if ready_for_link_modal(ui, ready) {
+                            open_link_with(app, &ui.ctx().clone(), |title, filter| {
+                                requests
+                                    .push((title, filter.map(|f| (f.label, f.patterns.to_vec()))));
+                                None
+                            });
+                        }
+                    },
+                    (false, app, Vec::new()),
+                );
+            harness.run_steps(4);
+            harness.get_by_label("Choose file…").click();
+            harness.run_steps(3);
+            let (_, app, requests) = harness.state();
+            let expected = available.then(|| {
+                (
+                    "Packages and sources",
+                    vec!["flatpak", "flatpakref", "flatpakrepo"],
+                )
+            });
+            assert_eq!(requests, &[("Open installation file", expected)]);
+            assert!(!app.ui.open_dialog);
         }
     }
 

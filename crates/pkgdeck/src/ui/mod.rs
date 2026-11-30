@@ -49,6 +49,8 @@ pub struct State {
     pub picker_duplicates: bool,
     pub open_dialog: bool,
     pub open_link: String,
+    /// The URL field asks for focus once, after the dialog becomes interactive.
+    open_link_focused: bool,
     pub repos_open: bool,
     pub add_repo: Option<dialogs::AddRepo>,
     pub checks_open: bool,
