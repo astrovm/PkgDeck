@@ -281,6 +281,20 @@ fn drain(
     Ok(true)
 }
 
+fn drain_output(
+    stdout: &mut impl Read,
+    stderr: &mut impl Read,
+    result: &mut Completion,
+    limit: usize,
+) -> io::Result<bool> {
+    let out = drain(stdout, &mut result.stdout, limit, &mut result.truncated)?;
+    let err = drain(stderr, &mut result.stderr, limit, &mut result.truncated)?;
+    // When a stream is exactly full, one more tick may prove that it was
+    // truncated. Once that's known, only keep draining to fill the other stream.
+    let needs_more = |pending, kept| pending && (kept < limit || !result.truncated);
+    Ok(needs_more(out, result.stdout.len()) || needs_more(err, result.stderr.len()))
+}
+
 pub(crate) fn run(
     command: impl Into<Launch>,
     limits: Limits,
@@ -347,21 +361,14 @@ pub(crate) fn run_observed(
         }
         set_nonblocking(&stdout, true)?;
         set_nonblocking(&stderr, true)?;
-        let cap = limits.output_bytes;
-        // Whether either stream may hold more that would still be kept.
-        let mut drain_both = |result: &mut Completion| -> io::Result<bool> {
-            let out = drain(&mut stdout, &mut result.stdout, cap, &mut result.truncated)?;
-            let err = drain(&mut stderr, &mut result.stderr, cap, &mut result.truncated)?;
-            Ok(out && result.stdout.len() < cap || err && result.stderr.len() < cap)
-        };
         loop {
-            drain_both(&mut result)?;
+            drain_output(&mut stdout, &mut stderr, &mut result, limits.output_bytes)?;
             report(&result.stdout, false);
             if let Some(status) = child.try_wait()? {
                 reaped = true;
                 // A program that grew its pipe (uutils does) can leave far
                 // more behind than one tick reads.
-                while drain_both(&mut result)? {}
+                while drain_output(&mut stdout, &mut stderr, &mut result, limits.output_bytes)? {}
                 report(&result.stdout, true);
                 result.code = status.code();
                 result.signal = status.signal();
@@ -503,6 +510,45 @@ mod tests {
         assert_eq!(output.len(), 32 * 4096);
         assert!(!drain(&mut pipe, &mut output, usize::MAX, &mut truncated).unwrap());
         assert_eq!((output.len(), truncated), (200_000, false));
+    }
+    #[test]
+    fn a_full_capture_checks_for_a_leftover_byte_on_either_stream() {
+        fn capture(stdout_size: usize, stderr_size: usize, limit: usize) -> Completion {
+            let mut stdout = io::repeat(b'o').take(stdout_size as u64);
+            let mut stderr = io::repeat(b'e').take(stderr_size as u64);
+            let mut completion = Completion {
+                code: Some(0),
+                signal: None,
+                stdout: vec![],
+                stderr: vec![],
+                truncated: false,
+                cancellation_deferred: false,
+            };
+            while drain_output(&mut stdout, &mut stderr, &mut completion, limit)
+                .expect("read the exited child's output")
+            {}
+            completion
+        }
+
+        let limit = 131_072;
+        for (stdout, stderr, truncated) in [
+            (limit, 0, false),
+            (limit + 1, 0, true),
+            (0, limit, false),
+            (0, limit + 1, true),
+            (limit, limit + 1, true),
+        ] {
+            let completion = capture(stdout, stderr, limit);
+            assert_eq!(completion.stdout, vec![b'o'; stdout.min(limit)]);
+            assert_eq!(completion.stderr, vec![b'e'; stderr.min(limit)]);
+            assert_eq!(completion.truncated, truncated, "{stdout} / {stderr}");
+        }
+        // A truncated channel must not make the other channel lose useful bytes.
+        let limit = 262_144;
+        let completion = capture(limit + 1, limit - 1, limit);
+        assert_eq!(completion.stdout, vec![b'o'; limit]);
+        assert_eq!(completion.stderr, vec![b'e'; limit - 1]);
+        assert!(completion.truncated);
     }
     #[cfg(target_os = "linux")]
     #[test]
