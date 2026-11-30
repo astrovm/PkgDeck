@@ -55,11 +55,14 @@ fn read_at(reader: &mut (impl Read + Seek), at: u64, len: u64) -> Result<Vec<u8>
 }
 
 fn offset_at(reader: &mut (impl Read + Seek), at: u64, size: u64) -> Result<u64, String> {
-    let bytes = read_at(reader, at, size)?;
-    Ok(bytes
-        .iter()
-        .rev()
-        .fold(0, |value, byte| value << 8 | u64::from(*byte)))
+    Ok(decode_offset(&read_at(reader, at, size)?))
+}
+
+fn decode_offset(bytes: &[u8]) -> u64 {
+    let mut padded = [0; 8];
+    let size = bytes.len().min(padded.len());
+    padded[..size].copy_from_slice(&bytes[..size]);
+    u64::from_le_bytes(padded)
 }
 
 fn malformed() -> String {
@@ -89,10 +92,7 @@ pub(crate) fn read_from(reader: &mut (impl Read + Seek), len: u64) -> Result<Bun
     let (mut reference, mut appdata) = (None, None);
     let mut start = 0;
     for offset in offsets.chunks(size as usize) {
-        let end = offset
-            .iter()
-            .rev()
-            .fold(0, |value, byte| value << 8 | u64::from(*byte));
+        let end = decode_offset(offset);
         let entry = align8(start);
         if end < entry || end > table {
             return Err(malformed());
@@ -203,14 +203,11 @@ pub(crate) fn component_release(xml: &str, id: &str) -> Option<String> {
 
 /// The version of the first `<release>` in AppStream XML.
 fn first_release(xml: &str) -> Option<String> {
-    let mut rest = xml;
-    let tag = loop {
-        let at = rest.find("<release")?;
-        rest = &rest[at + "<release".len()..];
-        if rest.starts_with(|c: char| c.is_whitespace() || c == '>' || c == '/') {
-            break &rest[..rest.find('>')?];
-        }
-    };
+    let rest = xml
+        .match_indices("<release")
+        .map(|(at, prefix)| &xml[at + prefix.len()..])
+        .find(|rest| rest.starts_with(|c: char| c.is_whitespace() || c == '>' || c == '/'))?;
+    let tag = &rest[..rest.find('>')?];
     let mut words = tag;
     while let Some(at) = words.find("version") {
         let before = &words[..at];
@@ -372,8 +369,11 @@ pub(crate) mod tests {
         ));
         std::fs::write(&path, app("app/org.example.Disk/x86_64/stable", Some("1"))).unwrap();
         let bundle = read(&path);
-        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, b"not a bundle").expect("write an unreadable bundle");
+        let rejected = read(&path);
+        std::fs::remove_file(&path).expect("remove the private bundle fixture");
         assert_eq!(bundle.unwrap().id, "org.example.Disk");
+        assert_eq!(rejected, Err("not a Flatpak bundle".into()));
         assert!(read(Path::new("/nonexistent/pkgdeck.flatpak")).is_err());
     }
 
@@ -411,6 +411,12 @@ pub(crate) mod tests {
             (r#"<release version=7/>"#, None),
             (r#"<release version="8"#, None),
             ("<release", None),
+            (r#"é<release version="9"/>"#, Some("9")),
+            (
+                r#"<release_name version="1"/><release version="2"/>"#,
+                Some("2"),
+            ),
+            (r#"<release version="3" <release version="4">"#, Some("3")),
         ] {
             assert_eq!(release_version(&gzip(xml)).as_deref(), expected, "{xml}");
         }
@@ -540,6 +546,13 @@ pub(crate) mod tests {
             read_version(&gzip_with_length(4_194_304)).as_deref(),
             Some("2.1")
         );
+        // The framed bytes include the separator and the two-byte type.
+        // This payload uses exactly the available space including those bytes.
+        assert_eq!(
+            read_version(&gzip_with_length(4_194_317)).as_deref(),
+            Some("2.1")
+        );
+        assert_eq!(read_version(&gzip_with_length(4_194_318)), None);
         assert_eq!(read_version(&gzip_with_length(4_194_368)), None);
 
         let mut xml = " ".repeat(16_777_216 - release.len());
@@ -553,5 +566,129 @@ pub(crate) mod tests {
     fn a_bundle_shorter_than_its_stated_size_is_malformed() {
         let mut short = Cursor::new(vec![0_u8; 4]);
         assert_eq!(read_from(&mut short, 100).err(), Some(malformed()));
+    }
+
+    #[test]
+    fn framing_offsets_stay_little_endian_at_each_width() {
+        for (bytes, expected) in [
+            (&b""[..], 0),
+            (&b"\xff"[..], 0xff),
+            (&b"\x12\x34"[..], 0x3412),
+            (&b"\x12\x34\x56\x78"[..], 0x7856_3412),
+            (
+                &b"\x12\x34\x56\x78\x90\xab\xcd\xef"[..],
+                0xefcd_ab90_7856_3412,
+            ),
+            (
+                &b"\x12\x34\x56\x78\x90\xab\xcd\xef\x42"[..],
+                0xefcd_ab90_7856_3412,
+            ),
+        ] {
+            assert_eq!(
+                offset_at(&mut Cursor::new(bytes), 0, bytes.len() as u64),
+                Ok(expected)
+            );
+        }
+    }
+
+    struct TraceReader {
+        input: Cursor<Vec<u8>>,
+        seeks: Vec<SeekFrom>,
+    }
+    impl TraceReader {
+        fn new(input: Vec<u8>) -> Self {
+            Self {
+                input: Cursor::new(input),
+                seeks: Vec::new(),
+            }
+        }
+    }
+    impl Read for TraceReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.input.read(buf)
+        }
+    }
+    impl Seek for TraceReader {
+        fn seek(&mut self, position: SeekFrom) -> std::io::Result<u64> {
+            self.seeks.push(position);
+            self.input.seek(position)
+        }
+    }
+
+    #[test]
+    fn the_dictionary_may_end_at_its_frame_but_not_past_it() {
+        let reference = entry("ref", "s", b"app/org.example.AtFrame/aarch64/stable\0");
+        let dict = framed(&reference, &[reference.len() as u64]);
+        let header_only = framed(&dict, &[dict.len() as u64]);
+        assert_eq!(
+            parse(&header_only)
+                .expect("read a dictionary up to its frame")
+                .id,
+            "org.example.AtFrame"
+        );
+        for end in [1, 6] {
+            let mut reader = TraceReader::new(vec![0, 0, 0, 0, 0, end]);
+            let reason = read_from(&mut reader, 6).expect_err("reject the invalid dictionary");
+            assert!(!reason.is_empty(), "the file-open error needs a reason");
+            assert_eq!(reader.seeks, [SeekFrom::Start(5)], "dictionary end {end}");
+        }
+    }
+
+    #[test]
+    fn extra_payload_does_not_need_to_end_at_a_four_byte_boundary() {
+        let reference = entry("ref", "s", b"app/org.example.OddTable/aarch64/stable\0");
+        for size in [65_539, 65_540, 65_541, 65_542] {
+            let opaque = entry("delta", "ay", &vec![b'x'; size]);
+            let parsed = parse(&framed_bundle(&[reference.clone(), opaque], 0))
+                .expect("the opaque entry can end at any offset");
+            assert_eq!(parsed.id, "org.example.OddTable");
+        }
+    }
+
+    #[test]
+    fn an_opaque_key_can_fill_the_entry_without_reading_outside_it() {
+        let reference = entry("ref", "s", b"app/org.example.KeyEdge/aarch64/stable\0");
+        let opaque = framed(b"tag\0", &[4]);
+        let actual = parse(&framed_bundle(&[opaque, reference], 0))
+            .expect("an opaque entry does not need a value");
+        assert_eq!(actual.id, "org.example.KeyEdge");
+        for end in [0, 5] {
+            let mut reader = TraceReader::new(vec![b't', b'a', b'g', 0, end]);
+            assert!(entry_value(&mut reader, 0, 5).is_err());
+            assert_eq!(reader.seeks, [SeekFrom::Start(4)], "opaque key end {end}");
+        }
+    }
+
+    #[test]
+    fn an_empty_entry_cannot_read_from_the_offset_table() {
+        let opaque = framed(b"tag\0", &[4]);
+        let bytes = framed_bundle(&[opaque, Vec::new()], 0);
+        let len = bytes.len() as u64;
+        let mut reader = TraceReader::new(bytes);
+        assert_eq!(
+            read_from(&mut reader, len),
+            Err("not a Flatpak bundle".into())
+        );
+        assert_eq!(reader.seeks, [15, 9, 8, 4, 0].map(SeekFrom::Start));
+    }
+
+    #[test]
+    fn a_known_key_with_no_value_space_is_distinct_from_an_empty_variant() {
+        let reference = entry("ref", "s", b"app/org.example.FrameValue/aarch64/stable\0");
+        // With no room for alignment, the key is readable but there is
+        // no value. The following valid reference still names the app.
+        let unpadded = framed(b"ref\0", &[4]);
+        assert_eq!(
+            parse(&framed_bundle(&[unpadded, reference.clone()], 0))
+                .expect("skip the value that does not fit")
+                .id,
+            "org.example.FrameValue"
+        );
+        // Alignment fits exactly, but leaves an empty variant with no
+        // separator or type. It is malformed, not an absent value.
+        let empty = framed(b"ref\0\0\0\0\0", &[4]);
+        let error =
+            parse(&framed_bundle(&[empty, reference], 0)).expect_err("reject the empty variant");
+        assert_eq!(error, malformed());
     }
 }

@@ -80,6 +80,8 @@ exclude_re = [
     # This is wording for an already protected worktree. The file checks
     # choose whether it stays before this text is read.
     '''^crates/pkgdeck-core/src/backends/projects\.rs:.*replace WorktreeProtection::kept_files -> &'static str with (?:""|"xyzzy")$''',
+    # Empty bundle entries already return the same error before any I/O.
+    '^crates/pkgdeck-core/src/flatpak_bundle\.rs:\d+:16: replace < with <= in read_from$',
     # A private index copy and its open lock have no default. These exact
     # replacements fail to compile because neither Copy nor File has Default.
     '^crates/pkgdeck-core/src/private_index\.rs:.*replace Copy::unlocked -> Self with Default::default\(\)$',
@@ -97,9 +99,6 @@ exclude_re = [
     # The two hex digits set disjoint halves of the byte. OR and XOR agree.
     '^crates/pkgdeck-app/src/controller\.rs:.*replace \| with \^ in local_input_path$',
     '^crates/pkgdeck/src/backdrop\.rs:.*replace \| with \^ in file_path$',
-    # Offset decoding shifts the accumulator clear of the new byte. OR and
-    # XOR both insert that byte, with no overlapping bits.
-    '^crates/pkgdeck-core/src/flatpak_bundle\.rs:.*replace \| with \^ in (?:offset_at|read_from)$',
     # Authors and Downloads are distinct header names. They cannot start at
     # the same column, so allowing equality does not change parsed offers.
     '^crates/pkgdeck-core/src/backends/dotnet\.rs:.*replace > with >= in parse_search$',
