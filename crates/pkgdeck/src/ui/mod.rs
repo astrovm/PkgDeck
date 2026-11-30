@@ -1519,7 +1519,10 @@ mod toast_tests {
 mod header_tests {
     use super::*;
     use crate::{app::Launch, model::Source, platform::Platform, settings::Store};
-    use egui_kittest::{kittest::Queryable, Harness};
+    use egui_kittest::{
+        kittest::{NodeT, Queryable},
+        Harness,
+    };
     use pkgdeck_app::controller::ffi::create_synthetic_controller;
 
     fn app(page: Page, rows: usize) -> App {
@@ -2932,6 +2935,31 @@ mod header_tests {
         harness.state_mut().1.writing = true;
         harness.run_steps(60);
         assert!(dots(&harness).is_empty());
+    }
+
+    #[test]
+    fn installed_offers_to_manage_two_or_more_appimages_at_once() {
+        fn manage(page: Page, adopt: [bool; 2], retained: bool) -> Option<bool> {
+            let mut app = app(page, 2);
+            for (row, adopt) in app.rows.iter_mut().zip(adopt) {
+                row.source = "appimage".into();
+                row.adopt_with = adopt.then(|| "appimage".into());
+            }
+            if retained {
+                app.retained = Some(Vec::new());
+            }
+            app.invalidate();
+            app.refresh_items();
+            let harness = draw(app, header);
+            harness
+                .query_by_label("Manage 2 AppImages")
+                .map(|button| !button.accesskit_node().is_disabled())
+        }
+        assert_eq!(manage(Page::Installed, [true, true], false), Some(true));
+        assert_eq!(manage(Page::Installed, [true, false], false), None);
+        assert_eq!(manage(Page::Updates, [true, true], false), None);
+        // While a finished change's list is kept, the button waits.
+        assert_eq!(manage(Page::Installed, [true, true], true), Some(false));
     }
 
     #[test]
