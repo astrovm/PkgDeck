@@ -1535,5 +1535,12 @@ mod tests {
         ))
         .search_scope("app", &cancel, true)
         .is_err());
+        // A branch that could leave the reference is refused, even with a
+        // good remote.
+        assert!(Flatpak::new(Searched(
+            b"App\tDoes things\torg.example.App\t1.0\tstable/x\tflathub\n",
+        ))
+        .search_scope("app", &cancel, true)
+        .is_err());
     }
 }
