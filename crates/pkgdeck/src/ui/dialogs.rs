@@ -929,46 +929,40 @@ fn screenshot(app: &mut App, ctx: &egui::Context) {
     let (url, caption) = held(ctx, "screenshot", app.ui.screenshot.clone());
     let mut close = false;
     let screen = ctx.content_rect();
-    let still = modal(
-        ctx,
-        "screenshot",
-        open,
-        1040.0,
-        |ui| {
-            let palette = Palette::current(ui.ctx());
-            if title(
-                ui,
-                if caption.is_empty() {
-                    "Screenshot"
-                } else {
-                    &caption
-                },
-            ) {
-                close = true;
+    let still = modal(ctx, "screenshot", open, 1040.0, |ui| {
+        let palette = Palette::current(ui.ctx());
+        if title(
+            ui,
+            if caption.is_empty() {
+                "Screenshot"
+            } else {
+                &caption
+            },
+        ) {
+            close = true;
+        }
+        let max = vec2(ui.available_width(), (screen.height() - 160.0).min(680.0));
+        let image = egui::Image::new(url.clone())
+            .max_size(max)
+            .corner_radius(theme::round(8));
+        match image.load_for_size(ui.ctx(), max) {
+            Ok(egui::load::TexturePoll::Ready { .. }) => {
+                ui.vertical_centered(|ui| {
+                    ui.add(image);
+                });
             }
-            let max = vec2(ui.available_width(), (screen.height() - 160.0).min(680.0));
-            let image = egui::Image::new(url.clone())
-                .max_size(max)
-                .corner_radius(theme::round(8));
-            match image.load_for_size(ui.ctx(), max) {
-                Ok(egui::load::TexturePoll::Ready { .. }) => {
-                    ui.vertical_centered(|ui| {
-                        ui.add(image);
-                    });
-                }
-                Ok(_) => {
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(max.y / 2.0 - 20.0);
-                        spinner(ui, 28.0, palette.accent);
-                        ui.add_space(max.y / 2.0 - 20.0);
-                    });
-                }
-                Err(_) => {
-                    ui.label(egui::RichText::new("Screenshot unavailable").color(palette.muted));
-                }
+            Ok(_) => {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(max.y / 2.0 - 20.0);
+                    spinner(ui, 28.0, palette.accent);
+                    ui.add_space(max.y / 2.0 - 20.0);
+                });
             }
-        },
-    );
+            Err(_) => {
+                ui.label(egui::RichText::new("Screenshot unavailable").color(palette.muted));
+            }
+        }
+    });
     if open && (!still || close) {
         app.ui.screenshot = None;
     }
@@ -2621,7 +2615,11 @@ mod tests {
         harness.run_steps(2);
         assert!(!harness.state().1.ui.checks_open);
         let mut harness = checks_harness(Page::Installed, |_| {});
-        harness.query_all_by_label("Turn off").nth(1).unwrap().click();
+        harness
+            .query_all_by_label("Turn off")
+            .nth(1)
+            .unwrap()
+            .click();
         harness.run_steps(2);
         let app = &harness.state().1;
         assert!(!app.ui.checks_open);
@@ -2645,10 +2643,7 @@ mod tests {
             match uri {
                 "test://pending" => Ok(egui::load::ImagePoll::Pending { size: None }),
                 "test://tall" => Ok(egui::load::ImagePoll::Ready {
-                    image: std::sync::Arc::new(egui::ColorImage::filled(
-                        [200, 2000],
-                        Color32::RED,
-                    )),
+                    image: std::sync::Arc::new(egui::ColorImage::filled([200, 2000], Color32::RED)),
                 }),
                 _ => Err(egui::load::LoadError::NotSupported),
             }

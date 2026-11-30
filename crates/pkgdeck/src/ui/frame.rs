@@ -1250,6 +1250,131 @@ mod tests {
     }
 
     #[test]
+    fn an_edge_stops_where_its_reach_ends() {
+        // Retro reaches 5 points in from each side, 15 along from a corner.
+        let at = |x, y| edge_at(Style::Retro, window(), pos2(x, y));
+        assert_eq!(at(635.0, 200.0), None);
+        assert_eq!(at(320.0, 395.0), None);
+        assert_eq!(at(15.0, 1.0), Some(ResizeDirection::North));
+        assert_eq!(at(625.0, 399.0), Some(ResizeDirection::South));
+        assert_eq!(at(1.0, 15.0), Some(ResizeDirection::West));
+        assert_eq!(at(1.0, 385.0), Some(ResizeDirection::West));
+    }
+
+    /// One frame of the edges with the pointer at `pointer`, and the
+    /// pointer it shows.
+    fn edge_cursor(pointer: egui::Pos2) -> CursorIcon {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            events: vec![egui::Event::PointerMoved(pointer)],
+            ..Default::default()
+        };
+        let mut output = in_style(Style::Retro, || {
+            ctx.run_ui(input, |ui| edges_on(ui, window(), false, Desktop::Other))
+        });
+        output.textures_delta.clear();
+        output.platform_output.cursor_icon
+    }
+
+    #[test]
+    fn the_pointer_shows_which_way_an_edge_resizes() {
+        let cases = [
+            ((320.0, 1.0), CursorIcon::ResizeNorth),
+            ((320.0, 399.0), CursorIcon::ResizeSouth),
+            ((639.0, 200.0), CursorIcon::ResizeEast),
+            ((1.0, 200.0), CursorIcon::ResizeWest),
+            ((639.0, 1.0), CursorIcon::ResizeNorthEast),
+            ((1.0, 1.0), CursorIcon::ResizeNorthWest),
+            ((639.0, 399.0), CursorIcon::ResizeSouthEast),
+            ((1.0, 399.0), CursorIcon::ResizeSouthWest),
+            ((320.0, 200.0), CursorIcon::Default),
+        ];
+        for ((x, y), icon) in cases {
+            assert_eq!(edge_cursor(pos2(x, y)), icon, "{x} {y}");
+        }
+    }
+
+    #[test]
+    fn full_screen_counts_as_maximized() {
+        let state = |maximized: Option<bool>, fullscreen: Option<bool>| {
+            let ctx = egui::Context::default();
+            let mut input = egui::RawInput::default();
+            let viewport = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+            viewport.maximized = maximized;
+            viewport.fullscreen = fullscreen;
+            let mut state = None;
+            ctx.run_ui(input, |ui| state = Some(WindowState::of(ui.ctx())))
+                .textures_delta
+                .clear();
+            state.unwrap().maximized
+        };
+        assert!(!state(None, None));
+        assert!(!state(Some(false), Some(false)));
+        assert!(state(Some(true), Some(false)));
+        assert!(state(Some(false), Some(true)));
+    }
+
+    /// The window commands a double click on the title bar sends.
+    fn double_click_title(maximized: bool) -> Vec<ViewportCommand> {
+        let palette = palette(Style::Retro, false);
+        let ctx = egui::Context::default();
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        crate::setup(&ctx, &fixtures, None);
+        let metrics = metrics(Style::Retro).unwrap();
+        let point = layout(metrics, window(), maximized).0.center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos: point,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let frames = [
+            vec![egui::Event::PointerMoved(point)],
+            vec![button(true)],
+            vec![button(false)],
+            vec![button(true)],
+            vec![button(false)],
+            vec![],
+        ];
+        let mut commands = Vec::new();
+        for (frame, events) in frames.into_iter().enumerate() {
+            let mut input = egui::RawInput {
+                time: Some(frame as f64 * 0.05),
+                events,
+                ..Default::default()
+            };
+            let viewport = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+            viewport.maximized = Some(maximized);
+            let mut output = in_style(Style::Retro, || {
+                ctx.run_ui(input, |ui| {
+                    show_on(ui, window(), "PkgDeck", &palette, Desktop::Other);
+                })
+            });
+            output.textures_delta.clear();
+            commands.extend(
+                output
+                    .viewport_output
+                    .into_values()
+                    .flat_map(|viewport| viewport.commands)
+                    .filter(|command| matches!(command, ViewportCommand::Maximized(_))),
+            );
+        }
+        commands
+    }
+
+    #[test]
+    fn a_double_click_on_the_title_bar_maximizes_or_restores() {
+        assert_eq!(
+            double_click_title(false),
+            [ViewportCommand::Maximized(true)]
+        );
+        assert_eq!(
+            double_click_title(true),
+            [ViewportCommand::Maximized(false)]
+        );
+    }
+
+    #[test]
     fn title_bar_buttons_in_the_edge_still_click() {
         // Windows 7 hangs its from the top, inside the resize border.
         for style in Style::ALL {
@@ -1324,6 +1449,23 @@ mod tests {
                 })
             });
         }
+    }
+
+    #[test]
+    fn only_what_meets_a_window_corner_follows_it() {
+        let palette = palette(Style::Liquid, false);
+        in_style(Style::Liquid, || {
+            theme::painted(|ui| {
+                let ctx = ui.ctx().clone();
+                // A window away from the screen's corner.
+                let full = window().translate(vec2(10.0, 20.0));
+                show(ui, full, "PkgDeck", &palette);
+                assert_eq!(fit(&ctx, full), CornerRadius::same(26));
+                // Along the left side but 5 points down: below the curve.
+                let lower = Rect::from_min_max(full.min + vec2(0.0, 5.0), full.max);
+                assert_eq!((fit(&ctx, lower).nw, fit(&ctx, lower).ne), (0, 0));
+            })
+        });
     }
 
     #[test]
