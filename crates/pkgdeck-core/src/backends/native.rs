@@ -582,6 +582,15 @@ mod tests {
             native.authorization(),
             Authorization::SudoNonInteractive
         ));
+        assert_eq!(native.env("HOME"), Some(base.clone().into_os_string()));
+        assert_eq!(native.env("PKGDECK_UNSET_FOR_TEST"), None);
+        // Each container engine is named in its own words.
+        for (executable, name) in [("docker", "Docker"), ("podman", "Podman")] {
+            assert!(matches!(
+                native.container(executable, &[], &cancel, false),
+                Err(ExecutionError::Disabled(reason)) if reason == format!("{name} not found")
+            ));
+        }
         // No apt-get on PATH: no Software Sources editor.
         assert!(!native.repository_editor_available());
         assert!(matches!(
