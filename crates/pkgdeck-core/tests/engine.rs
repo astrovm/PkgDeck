@@ -1161,6 +1161,31 @@ fn installed_stream_reports_cumulative_partials_equal_to_the_sync_query() {
 }
 
 #[test]
+fn an_update_check_stream_keeps_installed_rows_and_source_failures() {
+    let mut ready = Synthetic::new("update-stream-fixture", Fault::None);
+    for item in ready.packages.values_mut() {
+        item.installed_version = Some("1.0".into());
+    }
+    let mut engine = Engine::default();
+    engine
+        .register(ready)
+        .expect("register the available fixture");
+    engine
+        .register(Synthetic::new("update-stream-broken", Fault::Query))
+        .expect("register the failing fixture");
+    let mut emitted = Vec::new();
+    let cancel = Cancellation::default();
+    let report = engine.installed_for_updates_stream(&cancel, &mut |row| emitted.push(row));
+    assert_eq!(emitted.len(), 2);
+    assert_eq!(emitted.last(), Some(&report));
+    assert_eq!(report.packages.len(), 1);
+    assert_eq!(report.packages[0].id.backend, "update-stream-fixture");
+    assert_eq!(report.failures.len(), 1);
+    assert_eq!(report.failures[0].backend, "update-stream-broken");
+    assert_eq!(engine.installed_for_updates(&cancel), report);
+}
+
+#[test]
 fn cleanup_revalidates_confirmed_preview_before_writing() {
     let mut engine = Engine::default();
     engine.register(Cleaner).unwrap();
@@ -1504,7 +1529,11 @@ fn exact_apt_group_reports_missing_failed_and_successful_native_transactions() {
 }
 
 /// pacman, counting the transactions it's asked for and their size.
-struct PacmanGroup(std::sync::Arc<std::sync::Mutex<Vec<usize>>>);
+#[derive(Default)]
+struct PacmanGroup {
+    transactions: Arc<std::sync::Mutex<Vec<usize>>>,
+    lockstep_calls: Arc<AtomicUsize>,
+}
 impl Backend for PacmanGroup {
     fn id(&self) -> &str {
         "pacman"
@@ -1521,7 +1550,7 @@ impl Backend for PacmanGroup {
         _: &Cancellation,
         _: &mut dyn FnMut(Progress),
     ) -> Result<OperationOutcome, EngineError> {
-        self.0.lock().unwrap().push(1);
+        self.transactions.lock().unwrap().push(1);
         Ok(OperationOutcome::default())
     }
     fn execute_group(
@@ -1530,7 +1559,7 @@ impl Backend for PacmanGroup {
         _: &Cancellation,
         _: &mut dyn FnMut(Progress),
     ) -> Option<Result<Vec<OperationOutcome>, EngineError>> {
-        self.0.lock().unwrap().push(operations.len());
+        self.transactions.lock().unwrap().push(operations.len());
         Some(Ok(vec![OperationOutcome::default(); operations.len()]))
     }
     /// systemd-sysvcompat needs the systemd it was built with.
@@ -1539,6 +1568,7 @@ impl Backend for PacmanGroup {
         operations: &[Operation],
         _: &Cancellation,
     ) -> Result<Vec<Operation>, EngineError> {
+        self.lockstep_calls.fetch_add(1, Ordering::Relaxed);
         let has = |name: &str| {
             operations
                 .iter()
@@ -1577,7 +1607,10 @@ fn pacman_updates_in_a_batch_run_as_one_transaction() {
     let transactions = std::sync::Arc::default();
     let mut engine = Engine::default();
     engine
-        .register(PacmanGroup(std::sync::Arc::clone(&transactions)))
+        .register(PacmanGroup {
+            transactions: Arc::clone(&transactions),
+            ..PacmanGroup::default()
+        })
         .unwrap();
     engine
         .register(Synthetic::new("synthetic", Fault::None))
@@ -1610,7 +1643,10 @@ fn an_update_brings_along_what_needs_the_version_it_replaces() {
     let transactions = std::sync::Arc::default();
     let mut engine = Engine::default();
     engine
-        .register(PacmanGroup(std::sync::Arc::clone(&transactions)))
+        .register(PacmanGroup {
+            transactions: Arc::clone(&transactions),
+            ..PacmanGroup::default()
+        })
         .unwrap();
     engine
         .register(Synthetic::new("synthetic", Fault::None))
@@ -1669,6 +1705,123 @@ fn an_update_brings_along_what_needs_the_version_it_replaces() {
     let listed = engine.with_lockstep(&operations, &cancel);
     assert_eq!(engine.execute_batch(&listed, &cancel, &mut |_| {}).len(), 3);
     assert_eq!(*transactions.lock().unwrap(), [2]);
+}
+
+#[test]
+fn a_single_upgrade_without_partners_checks_the_plan_once() {
+    let group = PacmanGroup::default();
+    let lockstep = Arc::clone(&group.lockstep_calls);
+    let transactions = Arc::clone(&group.transactions);
+    let mut engine = Engine::default();
+    engine.register(group).expect("register pacman fixture");
+    let operation = pacman_update("zlib");
+    let mut events = Vec::new();
+    engine
+        .execute(&operation, &Cancellation::default(), &mut |event| {
+            events.push(event)
+        })
+        .expect("run the one change");
+    assert_eq!(lockstep.load(Ordering::Relaxed), 1);
+    assert_eq!(*transactions.lock().expect("recorded transactions"), [1]);
+    assert_eq!(
+        events,
+        [
+            Event::Started(operation.clone()),
+            Event::Finished {
+                operation,
+                result: Ok(OperationOutcome::default())
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_single_reviewed_upgrade_does_not_run_a_batch_preflight() {
+    struct Reviewed(Arc<AtomicUsize>);
+    impl Backend for Reviewed {
+        fn id(&self) -> &str {
+            "reviewed-fixture"
+        }
+        fn capabilities(&self) -> &[Capability] {
+            &[Capability::Upgrade]
+        }
+        fn detect(&mut self, _: &Cancellation) -> Result<Availability, EngineError> {
+            Ok(Availability::Available)
+        }
+        fn operation_plan(
+            &mut self,
+            operation: &Operation,
+            _: &Cancellation,
+        ) -> Result<Option<TransactionPlan>, EngineError> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(Some(TransactionPlan {
+                operation: operation.clone(),
+                native_preview: "the reviewed fixture".into(),
+                changes: vec![],
+                download_bytes: None,
+                disk_bytes: None,
+                restart_required: None,
+                adopts: None,
+            }))
+        }
+        fn execute(
+            &mut self,
+            _: &Operation,
+            _: &Cancellation,
+            _: &mut dyn FnMut(Progress),
+        ) -> Result<OperationOutcome, EngineError> {
+            Ok(OperationOutcome::default())
+        }
+    }
+
+    let checks = Arc::new(AtomicUsize::new(0));
+    let mut engine = Engine::default();
+    engine
+        .register(Reviewed(Arc::clone(&checks)))
+        .expect("register the reviewed fixture");
+    // This backend has no privileged commands. Its review never needs a helper.
+    engine.enable_batch_authorization(
+        Host::new(Runtime::Native, Default::default()),
+        Authorization::Polkit,
+    );
+    let operation = Operation::Upgrade(id("reviewed-fixture"));
+    let cancel = Cancellation::default();
+    let plan = engine
+        .plan_operation(&operation, &cancel)
+        .expect("preview the upgrade")
+        .expect("the fixture has a native plan");
+    assert_eq!(checks.load(Ordering::Relaxed), 1);
+    engine.remember_operation_plan(plan);
+    assert_eq!(
+        engine.execute(&operation, &cancel, &mut |_| {}),
+        Ok(OperationOutcome::default())
+    );
+    assert_eq!(
+        checks.load(Ordering::Relaxed),
+        2,
+        "the direct write checks the preview once"
+    );
+}
+
+#[test]
+fn joining_updates_do_not_repeat_an_explicit_or_previously_joined_update() {
+    let mut engine = Engine::default();
+    engine
+        .register(PacmanGroup::default())
+        .expect("register pacman fixture");
+    let update = pacman_update("systemd");
+    let partner = pacman_update("systemd-sysvcompat");
+    let unrelated = Operation::Refresh {
+        backend: "fixture".into(),
+    };
+    let explicit = [update.clone(), unrelated.clone(), partner.clone()];
+    let inferred = [update.clone(), unrelated.clone(), update.clone()];
+    let cancel = Cancellation::default();
+    assert_eq!(engine.with_lockstep(&explicit, &cancel), explicit);
+    assert_eq!(
+        engine.with_lockstep(&inferred, &cancel),
+        [update.clone(), partner, unrelated, update]
+    );
 }
 
 #[test]
@@ -1989,10 +2142,21 @@ fn optional_sources_stay_quiet_when_cancelled_before_detection() {
 }
 
 /// Changes in flight, the most there ever were, and who started each.
-#[derive(Default)]
 struct Meetings {
+    wait_for: usize,
     state: std::sync::Mutex<(usize, usize, Vec<&'static str>)>,
+    runner: std::sync::Mutex<Option<std::thread::ThreadId>>,
     ready: std::sync::Condvar,
+}
+impl Meetings {
+    fn new(wait_for: usize) -> Self {
+        Self {
+            wait_for,
+            state: Default::default(),
+            runner: Default::default(),
+            ready: Default::default(),
+        }
+    }
 }
 struct Meeting(&'static str, Arc<Meetings>);
 impl Backend for Meeting {
@@ -2012,16 +2176,19 @@ impl Backend for Meeting {
         _: &mut dyn FnMut(Progress),
     ) -> Result<OperationOutcome, EngineError> {
         let meetings = &self.1;
+        *meetings.runner.lock().expect("record the fixture thread") =
+            Some(std::thread::current().id());
         let mut state = meetings.state.lock().unwrap();
         state.0 += 1;
         state.1 = state.1.max(state.0);
         state.2.push(self.0);
         meetings.ready.notify_all();
-        // The first three wait for each other, so they surely overlap.
+        // Use a bounded wait so a regression that runs changes one at a
+        // time fails an assertion instead of hanging the fixture.
         let (mut state, _) = meetings
             .ready
             .wait_timeout_while(state, std::time::Duration::from_secs(10), |state| {
-                state.2.len() < 3
+                state.2.len() < meetings.wait_for
             })
             .unwrap();
         state.0 -= 1;
@@ -2031,7 +2198,7 @@ impl Backend for Meeting {
 
 #[test]
 fn different_managers_change_at_once_and_each_one_in_order() {
-    let meetings = Arc::new(Meetings::default());
+    let meetings = Arc::new(Meetings::new(3));
     let mut engine = Engine::default();
     let backends = ["apt", "homebrew", "flatpak", "homebrew-cask", "snap"];
     for backend in backends {
@@ -2074,6 +2241,44 @@ fn different_managers_change_at_once_and_each_one_in_order() {
     for backend in backends {
         assert!(engine.supports(backend, Capability::Refresh), "{backend}");
     }
+}
+
+#[test]
+fn two_independent_managers_still_run_in_parallel() {
+    let meetings = Arc::new(Meetings::new(2));
+    let mut engine = Engine::default();
+    // These two names have separate manager locks. Unknown names share
+    // the fallback lane, so they would not exercise the worker pool.
+    let backends = ["apt", "flatpak"];
+    for backend in backends {
+        engine
+            .register(Meeting(backend, Arc::clone(&meetings)))
+            .expect("register the fake manager");
+    }
+    let operations = backends.map(|backend| Operation::Refresh {
+        backend: backend.into(),
+    });
+    let outcomes = engine.execute_batch(&operations, &Cancellation::default(), &mut |_| {});
+    assert_eq!(outcomes, vec![Ok(OperationOutcome::default()); 2]);
+    assert_eq!(meetings.state.lock().expect("recorded concurrency").1, 2);
+}
+
+#[test]
+fn one_manager_runs_on_the_calling_thread() {
+    let meetings = Arc::new(Meetings::new(1));
+    let mut engine = Engine::default();
+    engine
+        .register(Meeting("apt", Arc::clone(&meetings)))
+        .expect("register the fake manager");
+    let operations = [Operation::Refresh {
+        backend: "apt".into(),
+    }];
+    let outcomes = engine.execute_batch(&operations, &Cancellation::default(), &mut |_| {});
+    assert_eq!(outcomes, [Ok(OperationOutcome::default())]);
+    assert_eq!(
+        *meetings.runner.lock().expect("recorded thread"),
+        Some(std::thread::current().id())
+    );
 }
 
 #[test]
