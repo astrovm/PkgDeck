@@ -270,7 +270,8 @@ fn keyboard(app: &mut App, ctx: &egui::Context) {
     if command(Key::R) && app.page.lists() {
         app.refresh_page();
     }
-    let can_change = !app.checking_updates && (!app.busy || app.writing);
+    // Proposals and Update all also wait while updates are checked.
+    let can_change = !app.busy || app.writing;
     if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::U))
         && app.page == Page::Updates
         && can_change
@@ -2480,6 +2481,204 @@ mod header_tests {
         harness.key_press_modifiers(egui::Modifiers::COMMAND, Key::Num3);
         harness.run_steps(2);
         assert_eq!(harness.state().1.page, Page::ALL[2]);
+    }
+
+    fn press(app: App, modifiers: egui::Modifiers, key: Key) -> App {
+        let mut harness = draw(app, |app, ui| keyboard(app, ui.ctx()));
+        harness.key_press_modifiers(modifiers, key);
+        harness.run_steps(2);
+        harness.into_state().1
+    }
+
+    fn with(page: Page, rows: usize, change: fn(&mut App)) -> App {
+        let mut app = app(page, rows);
+        change(&mut app);
+        app
+    }
+
+    #[test]
+    fn the_find_key_goes_where_each_page_searches() {
+        let command = egui::Modifiers::COMMAND;
+        let installed = press(app(Page::Installed, 1), command, Key::F);
+        assert_eq!(installed.page, Page::Installed);
+        assert!(installed.ui.focus_filter && !installed.ui.focus_search);
+        let settings = press(app(Page::Settings, 1), command, Key::F);
+        assert_eq!(settings.page, Page::Search);
+        assert!(settings.ui.focus_search);
+        let updates = press(app(Page::Updates, 1), command, Key::F);
+        assert_eq!(updates.page, Page::Updates);
+        assert!(updates.ui.picker_open);
+    }
+
+    #[test]
+    fn the_list_key_focuses_only_a_list_with_rows() {
+        let command = egui::Modifiers::COMMAND;
+        let mut harness = draw(app(Page::Installed, 1), |app, ui| keyboard(app, ui.ctx()));
+        harness.run_steps(2);
+        assert!(!harness.state().1.ui.focus_list);
+        assert!(
+            press(app(Page::Installed, 1), command, Key::L)
+                .ui
+                .focus_list
+        );
+        assert!(
+            !press(app(Page::Installed, 0), command, Key::L)
+                .ui
+                .focus_list
+        );
+    }
+
+    #[test]
+    fn the_update_all_key_runs_only_when_pressed() {
+        let mut harness = draw(app(Page::Updates, 2), |app, ui| keyboard(app, ui.ctx()));
+        harness.run_steps(2);
+        assert!(harness.state().1.active_rows.is_empty());
+        let shift = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
+        assert_eq!(
+            press(app(Page::Updates, 2), shift, Key::U)
+                .active_rows
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn the_remove_key_proposes_only_when_pressed() {
+        let selected = |app: &mut App| app.selected = Some(app.rows[0].identity());
+        let mut harness = draw(with(Page::Installed, 1, selected), |app, ui| {
+            keyboard(app, ui.ctx());
+        });
+        harness.run_steps(2);
+        assert!(harness.state().1.active_rows.is_empty());
+        let command = egui::Modifiers::COMMAND;
+        let removing = press(with(Page::Installed, 1, selected), command, Key::D);
+        assert_eq!(removing.active_rows.len(), 1);
+    }
+
+    #[test]
+    fn change_keys_wait_while_updates_are_checked() {
+        let checking = |app: &mut App| {
+            app.selected = Some(app.rows[0].identity());
+            app.checking_updates = true;
+        };
+        let shift = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
+        let command = egui::Modifiers::COMMAND;
+        for (page, modifiers, key) in [
+            (Page::Updates, shift, Key::U),
+            (Page::Installed, command, Key::I),
+            (Page::Installed, command, Key::D),
+            (Page::Updates, command, Key::U),
+        ] {
+            let app = press(with(page, 1, checking), modifiers, key);
+            assert!(app.active_rows.is_empty(), "{key:?}");
+        }
+    }
+
+    #[test]
+    fn back_closes_an_open_page() {
+        let open = |app: &mut App| app.page_open = true;
+        let alt = press(
+            with(Page::Installed, 1, open),
+            egui::Modifiers::ALT,
+            Key::ArrowLeft,
+        );
+        assert!(!alt.page_open && alt.ui.focus_list);
+        // Command and [ goes back on macOS only.
+        let bracket = press(
+            with(Page::Installed, 1, open),
+            egui::Modifiers::COMMAND,
+            Key::OpenBracket,
+        );
+        assert_eq!(bracket.page_open, !cfg!(target_os = "macos"));
+        let mut harness = draw(with(Page::Installed, 1, open), |app, ui| {
+            keyboard(app, ui.ctx());
+        });
+        harness.event(egui::Event::PointerButton {
+            pos: egui::pos2(10.0, 10.0),
+            button: egui::PointerButton::Extra1,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.run_steps(2);
+        assert!(!harness.state().1.page_open);
+    }
+
+    #[test]
+    fn escape_steps_back_one_layer() {
+        let none = egui::Modifiers::NONE;
+        let open = press(
+            with(Page::Installed, 1, |app| app.page_open = true),
+            none,
+            Key::Escape,
+        );
+        assert!(!open.page_open);
+        let search = press(
+            with(Page::Search, 0, |app| app.query = "vim".into()),
+            none,
+            Key::Escape,
+        );
+        assert_eq!(search.query, "");
+        let installed = press(
+            with(Page::Installed, 0, |app| app.query = "vim".into()),
+            none,
+            Key::Escape,
+        );
+        assert_eq!(installed.query, "vim");
+    }
+
+    #[test]
+    fn the_close_window_key_is_for_macos_only() {
+        let mut harness = draw(app(Page::Installed, 1), |app, ui| keyboard(app, ui.ctx()));
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, Key::W);
+        harness.step();
+        let closes = harness
+            .output()
+            .viewport_output
+            .values()
+            .any(|viewport| viewport.commands.contains(&egui::ViewportCommand::Close));
+        assert_eq!(closes, cfg!(target_os = "macos"));
+    }
+
+    #[test]
+    fn a_page_key_focuses_the_list_but_not_on_settings() {
+        let command = egui::Modifiers::COMMAND;
+        let updates = press(app(Page::Installed, 1), command, Key::Num3);
+        assert_eq!(updates.page, Page::Updates);
+        assert!(updates.ui.focus_list);
+        let settings = press(app(Page::Installed, 1), command, Key::Num5);
+        assert_eq!(settings.page, Page::Settings);
+        assert!(!settings.ui.focus_list && !settings.ui.focus_search);
+    }
+
+    #[derive(Debug)]
+    struct Dropped(&'static str);
+
+    impl egui::DroppedFile for Dropped {
+        fn path(&self) -> &std::path::Path {
+            std::path::Path::new(self.0)
+        }
+
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            Err("not read".into())
+        }
+    }
+
+    #[test]
+    fn one_dropped_file_opens() {
+        let drop = |files: Vec<&'static str>| {
+            let mut harness = draw(app(Page::Installed, 0), |app, ui| {
+                dropped_files(app, ui.ctx());
+            });
+            harness.input_mut().dropped_files = files
+                .into_iter()
+                .map(|path| -> egui::DroppedFileHandle { std::sync::Arc::new(Dropped(path)) })
+                .collect();
+            harness.step();
+            harness.state().1.opening
+        };
+        assert!(drop(vec!["/nonexistent/pkgdeck/x.deb"]));
+        assert!(!drop(vec![""]));
+        assert!(!drop(vec!["/nonexistent/a.deb", "/nonexistent/b.deb"]));
     }
 
     #[test]
