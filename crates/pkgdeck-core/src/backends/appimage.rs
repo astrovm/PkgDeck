@@ -290,7 +290,7 @@ impl AppImage {
     ) -> Result<Vec<u8>, EngineError> {
         let mut file = fs::File::open(path).map_err(|e| Self::invalid(e.to_string()))?;
         let mut hash = D::new();
-        let mut buffer = [0_u8; 64 * 1024];
+        let mut buffer = [0_u8; crate::READ_CHUNK];
         let mut total = 0_u64;
         loop {
             if cancel.requested() {
@@ -327,7 +327,7 @@ impl AppImage {
         cancel: &Cancellation,
     ) -> Result<(), EngineError> {
         let mut copied = 0_u64;
-        let mut buffer = [0_u8; 64 * 1024];
+        let mut buffer = [0_u8; crate::READ_CHUNK];
         loop {
             if cancel.requested() {
                 return Err(EngineError::Cancelled);
@@ -2546,6 +2546,9 @@ mod tests {
         let command = backend.run_command(&file, uid).unwrap();
         assert_eq!(command.program, file.display().to_string());
         assert!(command.arguments.is_empty() && command.environment.is_empty());
+        // A newer runtime starts the usual way, with or without FUSE 2.
+        backend.fuse2 = Some(false);
+        assert!(backend.run_command(&file, uid).unwrap().environment.is_empty());
         // Allowed to run, as a file manager does, and nothing more.
         assert_eq!(mode(&file), 0o744);
         assert!(!base.join("root").exists());
@@ -3407,7 +3410,16 @@ esac
         let mut record: serde_json::Value =
             serde_json::from_slice(&fs::read(&kept).unwrap()).unwrap();
         assert_eq!(record["etag"], "\"v1\"");
-        record["fetched"] = 0.into();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        // An answer 14 minutes old is still used; one 15 minutes old isn't.
+        record["fetched"] = (now - 14 * 60).into();
+        fs::write(&kept, record.to_string()).unwrap();
+        backend.installed(&cancel).unwrap();
+        assert_eq!(calls(), 1);
+        record["fetched"] = (now - 15 * 60).into();
         fs::write(&kept, record.to_string()).unwrap();
         fs::write(
             server.join("releases.json"),

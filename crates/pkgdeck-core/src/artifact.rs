@@ -157,7 +157,7 @@ fn hash(path: &Path, cancel: &Cancellation) -> Result<String, EngineError> {
     }
     let mut file = fs::File::open(path).map_err(invalid)?;
     let mut hash = Sha256::new();
-    let mut buffer = [0_u8; 64 * 1024];
+    let mut buffer = [0_u8; crate::READ_CHUNK];
     loop {
         if cancel.requested() {
             return Err(EngineError::Cancelled);
@@ -226,7 +226,7 @@ fn copy(
         .open(destination)
         .map_err(invalid)?;
     let mut total = 0_u64;
-    let mut buffer = [0_u8; 64 * 1024];
+    let mut buffer = [0_u8; crate::READ_CHUNK];
     loop {
         if cancel.requested() {
             return Err(EngineError::Cancelled);

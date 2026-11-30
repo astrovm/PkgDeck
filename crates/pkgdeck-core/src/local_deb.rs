@@ -49,7 +49,7 @@ fn digest_body(
     hash.update(magic);
     // Bytes past the limit, if the file grows meanwhile, are never read.
     let mut file = file.take(MAX_BYTES - 8);
-    let mut buffer = [0_u8; 64 * 1024];
+    let mut buffer = [0_u8; crate::READ_CHUNK];
     loop {
         if cancel.requested() {
             return Err(EngineError::Cancelled);
@@ -290,7 +290,7 @@ fn copy_reviewed(
 ) -> Result<(), EngineError> {
     let mut input = input.take(MAX_BYTES);
     let mut hash = Sha256::new();
-    let mut buffer = [0_u8; 64 * 1024];
+    let mut buffer = [0_u8; crate::READ_CHUNK];
     loop {
         if cancel.requested() {
             return Err(EngineError::Cancelled);
