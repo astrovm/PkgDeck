@@ -433,14 +433,13 @@ impl Palette {
             _ => rgb(if dark { on_dark } else { on_light }),
         };
         // A grey accent fills title bars and selections as dark as a dark
-        // window itself; lift it until the fill stands out, white text
-        // still reading on it.
+        // window itself; lift it until the fill stands out. Every dark
+        // canvas is dark enough that the fill stands out before white text
+        // stops reading on it.
         let deep = if dark {
             (0..=6)
                 .map(|step| over(deep, Color32::WHITE, step as f32 * 0.05))
-                .find(|fill| {
-                    contrast(*fill, canvas) >= 1.25 || contrast(Color32::WHITE, *fill) < 4.5
-                })
+                .find(|fill| contrast(*fill, canvas) >= 1.25)
                 .unwrap_or(deep)
         } else {
             deep
@@ -1930,6 +1929,153 @@ mod tests {
         set_scheme(&ctx, Scheme::default());
         assert_eq!(skin().style, Style::Modern);
         assert_eq!(super::round(12), CornerRadius::same(12));
+    }
+
+    #[test]
+    fn a_style_loads_its_own_face_only_when_the_face_changes_and_text_size_zooms() {
+        let ctx = egui::Context::default();
+        let root = std::env::temp_dir().join(format!("pkgdeck-faces-{}", std::process::id()));
+        set_font_root(&ctx, &root);
+        // Whether the window's fonts have a style's own face, once bound.
+        let styled = |ctx: &egui::Context| {
+            ctx.run_ui(egui::RawInput::default(), |_| {})
+                .textures_delta
+                .clear();
+            ctx.fonts(|fonts| fonts.definitions().font_data.contains_key("style"))
+        };
+        let with = |style, text_size| Scheme {
+            style,
+            text_size,
+            ..Scheme::default()
+        };
+        // The window starts with Inter: Modern loads nothing.
+        set_scheme(&ctx, with(Style::Modern, TextSize::Normal));
+        ctx.run_ui(egui::RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
+        assert!(ctx.fonts(|fonts| !fonts.definitions().font_data.contains_key("inter")));
+        // Windows 98 loads its face at once and keeps it while only the
+        // text size changes; Modern goes back to Inter.
+        let ctx = egui::Context::default();
+        set_font_root(&ctx, &root);
+        set_scheme(&ctx, with(Style::Retro, TextSize::Normal));
+        assert!(styled(&ctx));
+        assert!((ctx.zoom_factor() - 1.0).abs() < 1e-6);
+        set_scheme(&ctx, with(Style::Retro, TextSize::Large));
+        assert!(styled(&ctx));
+        assert!((ctx.zoom_factor() - TextSize::Large.zoom()).abs() < 1e-6);
+        set_scheme(&ctx, with(Style::Modern, TextSize::Large));
+        assert!(!styled(&ctx));
+        set_scheme(&ctx, Scheme::default());
+        assert!(!styled(&ctx));
+        assert!((ctx.zoom_factor() - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_window_shows_through_only_while_set_to() {
+        for on in [true, false] {
+            set_see_through(on);
+            assert_eq!(see_through(), on);
+        }
+    }
+
+    #[test]
+    fn brightness_runs_from_black_to_white() {
+        assert_eq!(luminance(Color32::BLACK), 0.0);
+        assert!((luminance(Color32::WHITE) - 1.0).abs() < 1e-6);
+        // sRGB's mid grey is a fifth as bright as white.
+        assert!((luminance(Color32::from_gray(128)) - 0.2158).abs() < 1e-3);
+        assert!((contrast(Color32::WHITE, Color32::BLACK) - 21.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_picked_accent_changes_only_as_much_as_it_needs_to_read() {
+        let yellow = rgb(0xffe066);
+        let navy = rgb(0x102060);
+        for (color, canvas, dark) in [(yellow, Color32::WHITE, false), (navy, rgb(0x1e1e1e), true)]
+        {
+            let readable = readable_accent(color, canvas, dark);
+            let reads = contrast(readable, canvas);
+            // It reads, but only just, still near the colour picked.
+            assert!((3.0..4.0).contains(&reads), "{dark} {readable:?} {reads}");
+            let moved = |pick: fn(Color32) -> u8| pick(readable).abs_diff(pick(color));
+            let most = [moved(|c| c.r()), moved(|c| c.g()), moved(|c| c.b())]
+                .into_iter()
+                .max()
+                .unwrap();
+            assert!(most < 160, "{dark} {readable:?}");
+        }
+        // One that reads already stays.
+        let blue = rgb(0x0050c8);
+        assert_eq!(readable_accent(blue, Color32::WHITE, false), blue);
+    }
+
+    #[test]
+    fn text_on_a_picked_accent_is_whichever_of_white_or_dark_reads_better() {
+        let of = |accent, custom_accent| {
+            Palette::of(
+                Scheme {
+                    accent,
+                    custom_accent,
+                    ..Scheme::default()
+                },
+                false,
+            )
+            .accent_ink
+        };
+        assert_eq!(of(Accent::Custom, Some(rgb(0xffe066))), Color32::BLACK);
+        assert_eq!(of(Accent::Custom, Some(rgb(0x102060))), Color32::WHITE);
+        // A preset's own text colour, even on a light one.
+        assert_eq!(of(Accent::Lavender, None), Color32::WHITE);
+    }
+
+    #[test]
+    fn the_palette_follows_the_window_into_dark_and_back() {
+        let ctx = egui::Context::default();
+        for (theme, dark) in [(egui::Theme::Dark, true), (egui::Theme::Light, false)] {
+            ctx.set_theme(theme);
+            assert_eq!(Palette::current(&ctx).dark, dark);
+        }
+    }
+
+    #[test]
+    fn every_dark_canvas_is_too_dark_for_a_fill_white_text_fails_on_to_blend_in() {
+        // A fill white text reads on below 4.5 is at least 18.3% bright;
+        // to stand out less than 1.25 from it, a canvas needs 13.6%. So
+        // in a dark window the lift stops at standing out first.
+        use crate::settings::DarkTheme;
+        let picks = [
+            None,
+            Some(Color32::WHITE),
+            Some(rgb(0x808080)),
+            Some(Color32::BLACK),
+        ];
+        for dark in [DarkTheme::Charcoal, DarkTheme::Black, DarkTheme::Slate] {
+            for style in Style::ALL {
+                for tint_backgrounds in [false, true] {
+                    let accents = Accent::ALL.map(|accent| (accent, None));
+                    let custom = picks.map(|pick| (Accent::Custom, pick));
+                    for (accent, custom_accent) in accents.into_iter().chain(custom) {
+                        let palette = Palette::of(
+                            Scheme {
+                                dark,
+                                style,
+                                accent,
+                                custom_accent,
+                                tint_backgrounds,
+                                ..Scheme::default()
+                            },
+                            true,
+                        );
+                        assert!(
+                            luminance(palette.canvas) < 0.136,
+                            "{dark:?} {style:?} {accent:?} {:?}",
+                            palette.canvas
+                        );
+                    }
+                }
+            }
+        }
     }
 
     fn paint(paint: impl FnOnce(&Painter)) -> Vec<Shape> {

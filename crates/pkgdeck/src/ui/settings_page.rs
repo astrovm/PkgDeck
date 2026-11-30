@@ -2845,6 +2845,65 @@ mod tests {
     }
 
     #[test]
+    fn each_source_installs_automatically_by_its_switch_and_system_ones_need_the_password_skipped()
+    {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        type Harness = egui_kittest::Harness<'static, (bool, App)>;
+        let catalog = || {
+            sources(serde_json::json!([
+                {"source":"apt", "available":true, "capabilities":["upgrade"]},
+                {"source":"npm", "available":true, "capabilities":["upgrade"]}
+            ]))
+        };
+        let (apt, npm) = (model::source_name("apt"), model::source_name("npm"));
+        let switch = |harness: &Harness, name: &str| {
+            let node = harness.get_by_role_and_label(egui::accesskit::Role::CheckBox, name);
+            let node = node.accesskit_node();
+            (
+                !node.is_disabled(),
+                node.toggled() == Some(egui::accesskit::Toggled::True),
+            )
+        };
+        for approved in [false, true] {
+            let mut each = app();
+            each.catalog = catalog();
+            each.settings.auto_update = true;
+            if approved {
+                each.settings.system_approval = "fixture".into();
+            }
+            let harness = draw(each, install_from);
+            assert!(harness.query_by_label("Install from").is_some());
+            // A system manager can't until the password is skipped, and
+            // shows off meanwhile.
+            assert_eq!(switch(&harness, apt), (approved, approved), "{approved}");
+            assert_eq!(switch(&harness, npm), (true, true), "{approved}");
+            assert_eq!(
+                harness.query_by_label("Needs Skip the password").is_some(),
+                !approved
+            );
+        }
+        // Turning one off leaves it for updating by hand.
+        let mut by_hand = app();
+        by_hand.catalog = catalog();
+        by_hand.settings.auto_update = true;
+        let mut harness = draw(by_hand, install_from);
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::CheckBox, npm)
+            .click();
+        harness.run_steps(2);
+        assert_eq!(harness.state().1.settings.manual_sources, ["npm"]);
+        assert_eq!(switch(&harness, npm), (true, false));
+        // Nothing to install from: no list.
+        let mut none = app();
+        none.catalog = sources(serde_json::json!([
+            {"source":"npm", "available":true, "capabilities":["clean"]}
+        ]));
+        assert!(draw(none, install_from)
+            .query_by_label("Install from")
+            .is_none());
+    }
+
+    #[test]
     fn roundness_names_square_and_the_default() {
         use egui_kittest::kittest::Queryable;
         for (roundness, hint) in [(0.0, "Square"), (1.0, "Default"), (0.5, "50%")] {
