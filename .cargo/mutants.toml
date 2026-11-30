@@ -145,6 +145,15 @@ exclude_re = [
     # overshoots through it on the way to a fraction above 0. Then >= draws a
     # dot the bar's height for that frame instead of nothing: a look.
     '^crates/pkgdeck/src/ui/widgets\.rs:830:22: replace > with >= in paint_bar$',
+    # A sweep segment clipped to exactly no width paints nothing, drawn or
+    # not.
+    '^crates/pkgdeck/src/ui/widgets\.rs:851:32: replace > with >= in paint_bar$',
+    # How strongly a loading placeholder breathes: its opacity. Only a look.
+    '^crates/pkgdeck/src/ui/widgets\.rs:864:\d+: replace [-+*/] with [-+*/%] in paint_skeleton$',
+    # A glide stops once it is closer than a fraction of a pixel. "<="
+    # differs only when it is exactly that close, and then stops one frame
+    # sooner at the same place.
+    '^crates/pkgdeck/src/ui/widgets\.rs:105:21: replace < with <= in glide$',
     # The clear button's circle: how dark it gets on hover and as it fades
     # in. Only a colour.
     "^crates/pkgdeck/src/ui/widgets\\.rs:761:(?:50|58): replace \\* with [+/] in Field<'a>::show$",
