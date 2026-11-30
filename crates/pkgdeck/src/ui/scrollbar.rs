@@ -1315,6 +1315,18 @@ mod tests {
     }
 
     #[test]
+    fn arrows_in_a_short_bar_share_it_and_leave_4_points_between() {
+        let at = Last {
+            inner: Rect::from_min_size(Pos2::ZERO, vec2(100.0, 24.0)),
+            content: 1000.0,
+            offset: 0.0,
+        };
+        let parts = Parts::of(Family::Retro, true, at, 16.0, 1.0);
+        assert_eq!((parts.back.height(), parts.forward.height()), (10.0, 10.0));
+        assert_eq!(parts.forward.top() - parts.back.bottom(), 4.0);
+    }
+
+    #[test]
     fn a_long_row_gives_up_the_bars_height() {
         let long = Window::new(Style::Retro, false, 2000.0);
         let short = Window::new(Style::Retro, false, 50.0);
