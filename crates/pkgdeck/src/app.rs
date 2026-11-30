@@ -577,6 +577,19 @@ impl App {
         self.listener.as_ref()?.inputs.try_recv().ok()
     }
 
+    /// Opens what second launches sent; one that sent nothing only asks
+    /// for the window. True when any launch asked for the window.
+    pub fn take_inputs(&mut self) -> bool {
+        let mut asked = false;
+        while let Some(input) = self.next_input() {
+            if !input.is_empty() {
+                self.open_input(&input);
+            }
+            asked = true;
+        }
+        asked
+    }
+
     pub fn handle(&mut self, event: Event) {
         self.platform_event(event);
     }
@@ -2007,13 +2020,7 @@ impl App {
         loop {
             let now = Instant::now();
             let wait = self.tick(now).min(Duration::from_millis(500));
-            let mut show = false;
-            while let Some(input) = self.next_input() {
-                if !input.is_empty() {
-                    self.open_input(&input);
-                }
-                show = true;
-            }
+            let mut show = self.take_inputs();
             match std::mem::take(&mut self.window_request) {
                 WindowRequest::Show => show = true,
                 WindowRequest::Quit => {
@@ -2178,6 +2185,24 @@ fn csv(text: &str) -> HashSet<String> {
         .filter(|id| !id.is_empty())
         .map(str::to_owned)
         .collect()
+}
+
+/// An app around an empty synthetic controller, for tests of what it
+/// shows. Its menu bar icon stays off: macOS makes one only for a running
+/// NSApplication, which tests don't have.
+#[cfg(test)]
+pub fn test_app(launch: Launch) -> App {
+    let (store, mut settings) = Store::open(None, None);
+    settings.tray_icon = crate::settings::TrayIcon::Never;
+    App::with_controller(
+        pkgdeck_app::controller::ffi::create_synthetic_controller(|_, _, _, _| {
+            Ok(pkgdeck_core::engine::Engine::default())
+        }),
+        settings,
+        store,
+        Platform::start(|| {}),
+        launch,
+    )
 }
 
 #[cfg(test)]

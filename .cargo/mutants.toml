@@ -285,4 +285,14 @@ exclude_re = [
     # The owner execute bit is known to be clear here. OR and XOR set it and
     # preserve all other permission bits.
     '^crates/pkgdeck-core/src/backends/appimage\.rs:.*replace \| with \^ in AppImage::run_command$',
+    # These talk to the real window through eframe's Frame: asking the
+    # desktop to blur, filling the window behind its content, running under
+    # the Mac's title bar, and doing it only when the answer changes. Tests
+    # have no window and can't make a Frame. Look::of and backdrop decide
+    # what to ask, and tests drive them.
+    '^crates/pkgdeck/src/ui/window\.rs:.*: replace (?:ask_blur with \(\)|unify_title_bar -> bool with (?:true|false)|fill_window -> bool with (?:true|false))$',
+    '^crates/pkgdeck/src/ui/window\.rs:.*: delete match arm RawWindowHandle::(?:Xlib|Xcb)\(handle\) in ask_blur$',
+    "^crates/pkgdeck/src/ui/window\\.rs:.*(?: in |replace )<impl eframe::App for Window<'_>>::ui(?:$| with \\(\\)$)",
+    # The window already clears to see-through black, all zeroes.
+    "^crates/pkgdeck/src/ui/window\\.rs:.*: replace <impl eframe::App for Window<'_>>::clear_color -> \\[f32; 4\\] with \\[0\\.0; 4\\]$",
 ]

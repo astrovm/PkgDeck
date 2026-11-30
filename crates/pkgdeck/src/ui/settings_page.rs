@@ -2147,19 +2147,7 @@ mod tests {
     }
 
     fn app() -> App {
-        let (store, mut settings) = crate::settings::Store::open(None, None);
-        // macOS makes the menu bar icon only for a running NSApplication,
-        // which tests don't have.
-        settings.tray_icon = crate::settings::TrayIcon::Never;
-        App::with_controller(
-            pkgdeck_app::controller::ffi::create_synthetic_controller(|_, _, _, _| {
-                Ok(pkgdeck_core::engine::Engine::default())
-            }),
-            settings,
-            store,
-            crate::platform::Platform::start(|| {}),
-            crate::app::Launch::default(),
-        )
+        crate::app::test_app(crate::app::Launch::default())
     }
 
     fn sources(json: serde_json::Value) -> Vec<model::Source> {
