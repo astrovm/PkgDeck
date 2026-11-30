@@ -1321,3 +1321,103 @@ fn a_review_on_the_page_names_the_change_and_lists_what_it_does() {
     assert!(harness.query_by_label("Install?").is_some());
     assert!(harness.query_by_label("Install fixture 1.0").is_some());
 }
+
+#[test]
+fn a_cleanup_title_leaves_room_for_clean_only_when_it_shows() {
+    let title = "A cleanup task with a long name that wraps over several lines here";
+    let width = |selected: bool| {
+        let mut row = row("cleanup");
+        row.display_name = title.into();
+        let mut app = app(&row, Page::Clean);
+        if !selected {
+            app.selected = None;
+        }
+        let harness = draw(app, row, 600.0, false, false);
+        assert_eq!(harness.query_by_label("Clean").is_some(), selected);
+        harness.get_by_label(title).rect().width()
+    };
+    let (with_clean, without) = (width(true), width(false));
+    assert!(without - with_clean > 100.0, "{with_clean} {without}");
+}
+
+#[test]
+fn a_description_that_repeats_the_summary_shows_once_and_only_when_opened() {
+    let shown = |opened: bool, description: &str| {
+        let row = row("package");
+        let details = Details {
+            description: description.into(),
+            ..fixture_details(&row)
+        };
+        let harness = draw_details(
+            app(&row, Page::Installed),
+            row,
+            details,
+            900.0,
+            false,
+            opened,
+            false,
+        );
+        let texts = painted(&harness);
+        ["Fixture summary", "Fixture description"]
+            .map(|text| texts.iter().filter(|t| t.as_str() == text).count())
+    };
+    // The list already shows the summary beside a page that isn't opened.
+    assert_eq!(shown(false, "Fixture summary"), [0, 0]);
+    assert_eq!(shown(true, "Fixture summary"), [1, 0]);
+    assert_eq!(shown(false, "Fixture description"), [1, 1]);
+}
+
+#[test]
+fn only_an_appimage_names_its_own_file() {
+    let file = |source: &str| {
+        let mut row = row("package");
+        row.source = source.into();
+        let details = Details {
+            location: "/usr/share/fixture".into(),
+            ..fixture_details(&row)
+        };
+        let mut harness = draw_details(
+            app(&row, Page::Installed),
+            row,
+            details,
+            900.0,
+            false,
+            false,
+            false,
+        );
+        harness.state_mut().1.app_file.path = "/apps/fixture.AppImage".into();
+        harness.run_steps(4);
+        let texts = painted(&harness);
+        ["/apps/fixture.AppImage", "/usr/share/fixture"]
+            .map(|path| texts.iter().any(|t| t.contains(path)))
+    };
+    assert_eq!(file("appimage"), [true, false]);
+    assert_eq!(file("apt"), [false, true]);
+}
+
+#[test]
+fn moving_data_to_the_trash_waits_for_a_retained_list() {
+    let row = row("package");
+    let details = Details {
+        data: Some(crate::model::AppData {
+            folder: "/home/fixture/.local/share/fixture".into(),
+            shown: "~/.local/share/fixture".into(),
+            size: "1 MB".into(),
+        }),
+        ..fixture_details(&row)
+    };
+    let mut harness = draw_details(
+        app(&row, Page::Installed),
+        row,
+        details,
+        700.0,
+        false,
+        false,
+        false,
+    );
+    assert!(enabled(&harness, "Move data to Trash"));
+    let rows = harness.state().1.rows.clone();
+    harness.state_mut().1.retained = Some(rows);
+    harness.run_steps(2);
+    assert!(!enabled(&harness, "Move data to Trash"));
+}

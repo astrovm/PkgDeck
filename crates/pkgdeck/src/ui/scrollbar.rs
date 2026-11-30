@@ -1315,6 +1315,38 @@ mod tests {
     }
 
     #[test]
+    fn a_long_row_gives_up_the_bars_height() {
+        let long = Window::new(Style::Retro, false, 2000.0);
+        let short = Window::new(Style::Retro, false, 50.0);
+        assert!(long.last().needed(false));
+        assert!((short.inner.height() - long.inner.height() - long.thick()).abs() < 1.0);
+    }
+
+    #[test]
+    fn a_bar_waits_for_its_room_when_egui_wont_lay_out_again() {
+        let ctx = egui::Context::default();
+        ctx.options_mut(|options| options.max_passes = std::num::NonZeroUsize::MIN);
+        let shapes = || {
+            theme::with_skin(skin(Style::Retro), || {
+                let input = RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300.0, 300.0))),
+                    ..RawInput::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    vertical().auto_shrink([false, false]).show(ui, |ui| {
+                        ui.allocate_space(vec2(10.0, 2000.0));
+                    });
+                });
+                output.textures_delta.clear();
+                output.shapes.len()
+            })
+        };
+        // The first frame has no room for the bar, so it would cover content.
+        let (first, second) = (shapes(), shapes());
+        assert!(first < second, "{first} {second}");
+    }
+
+    #[test]
     fn modern_keeps_eguis_floating_bar() {
         let long = Window::new(Style::Modern, true, 2000.0);
         let short = Window::new(Style::Modern, true, 50.0);
@@ -1394,6 +1426,10 @@ mod tests {
             (6.0 + drawn.len() as f32) * 20.0 + (294.0 - drawn.len() as f32) * 10.0
         );
         assert_eq!(heights.len(), 6 + drawn.len());
+        // An item that only touches the view counts as in it, at the top
+        // as at the bottom.
+        let (drawn, _) = frame(20.0, &mut heights);
+        assert_eq!(drawn, (0..=6).collect::<Vec<_>>());
     }
 
     #[test]

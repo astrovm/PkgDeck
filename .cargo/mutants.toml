@@ -151,6 +151,10 @@ exclude_re = [
     '^crates/pkgdeck/src/ui/page\.rs:691:22: replace == with != in scope_switch$',
     '^crates/pkgdeck/src/ui/page\.rs:735:33: replace \* with (?:\+|/) in review_card$',
     '^crates/pkgdeck/src/ui/page\.rs:736:52: replace \* with (?:\+|/) in review_card$',
+    # Screenshot thumbnail sizes and their hover outline's width.
+    '^crates/pkgdeck/src/ui/page\.rs:802:30: replace && with \|\| in body$',
+    '^crates/pkgdeck/src/ui/page\.rs:802:33: delete ! in body$',
+    '^crates/pkgdeck/src/ui/page\.rs:842:45: replace \+ with (?:-|\*) in body$',
     # These fixture functions already return the proposed replacement.
     '^crates/pkgdeck-app/src/controller\.rs:.*replace (?:no_driver|synthetic_natives::no_catalog) -> .* with Default::default\(\)$',
     # Fixture transport defaults already return these literal values. Keep
