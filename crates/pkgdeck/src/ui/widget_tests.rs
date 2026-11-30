@@ -922,3 +922,16 @@ fn color_transitions_keep_both_endpoints_and_blend_premultiplied_channels() {
     assert_eq!(alpha(end, 0.5).to_array(), [40, 12, 25, 100]);
     assert_eq!(alpha(end, 1.0), end);
 }
+
+#[test]
+fn an_icon_names_its_image() {
+    assert_eq!(image_uri(None), None);
+    assert_eq!(image_uri(Some("")), None);
+    assert_eq!(
+        image_uri(Some("/usr/share/icons/demo.png")).as_deref(),
+        Some("file:///usr/share/icons/demo.png")
+    );
+    for url in ["https://example.com/demo.png", "file:///tmp/demo.png"] {
+        assert_eq!(image_uri(Some(url)).as_deref(), Some(url));
+    }
+}

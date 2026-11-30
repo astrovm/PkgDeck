@@ -1306,18 +1306,7 @@ pub fn package_icon(app: &App, ui: &mut Ui, rect: Rect, row: &Row, in_batch: boo
             theme::paint_colour_source_icon(ui.painter(), mark, &row.source, palette.accent);
         }
     };
-    let uri = row
-        .icon
-        .as_deref()
-        .filter(|icon| !icon.is_empty())
-        .map(|icon| {
-            if icon.starts_with("https://") || icon.starts_with("file://") {
-                icon.to_owned()
-            } else {
-                format!("file://{icon}")
-            }
-        });
-    match uri.filter(|uri| !app.ui.failed_images.contains(uri)) {
+    match image_uri(row.icon.as_deref()).filter(|uri| !app.ui.failed_images.contains(uri)) {
         Some(uri) => {
             let image = egui::Image::new(uri.clone())
                 .fit_to_exact_size(rect.size())

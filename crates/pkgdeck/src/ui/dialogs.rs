@@ -208,12 +208,7 @@ fn confirm(app: &mut App, ctx: &egui::Context) {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    if let Some(icon) = data.icon.as_deref().filter(|i| !i.is_empty()) {
-                        let uri = if icon.starts_with("https://") || icon.starts_with("file://") {
-                            icon.to_owned()
-                        } else {
-                            format!("file://{icon}")
-                        };
+                    if let Some(uri) = image_uri(data.icon.as_deref()) {
                         ui.add(
                             egui::Image::new(uri)
                                 .fit_to_exact_size(Vec2::splat(44.0))
@@ -414,12 +409,7 @@ fn detail_row(ui: &mut Ui, item: &model::ConfirmItem, grouped: bool, palette: &P
             if grouped {
                 ui.add_space(22.0);
             }
-            if let Some(icon) = item.icon.as_deref().filter(|icon| !icon.is_empty()) {
-                let uri = if icon.starts_with("https://") || icon.starts_with("file://") {
-                    icon.to_owned()
-                } else {
-                    format!("file://{icon}")
-                };
+            if let Some(uri) = image_uri(item.icon.as_deref()) {
                 ui.add(
                     egui::Image::new(uri)
                         .fit_to_exact_size(Vec2::splat(18.0))
@@ -1094,10 +1084,9 @@ pub fn source_picker(app: &mut App, ui: &mut Ui, button: &Response) {
     let palette = Palette::current(&ctx);
     let page = app.page;
     // Sources come and go while it's open, and Ctrl+F opens it on any
-    // page, so the ticks follow the page instead of being kept.
-    if app.ui.picker_open {
-        app.ui.picker_draft = picker_sources(app, page);
-    }
+    // page, so the ticks follow the page instead of being kept. Only
+    // sources it can tick are in it.
+    app.ui.picker_draft = picker_sources(app, page);
     let width = 340.0f32.min(ctx.content_rect().width() - 24.0);
     let pos = egui::pos2(
         button.rect.right() - width,
@@ -1215,7 +1204,7 @@ pub fn source_picker(app: &mut App, ui: &mut Ui, button: &Response) {
                                         &palette,
                                         &id,
                                         name,
-                                        checked && usable,
+                                        checked,
                                         can,
                                         |ui, rect, color| {
                                             theme::paint_source_icon(
@@ -1763,47 +1752,72 @@ mod tests {
         assert!(app.settings.setup_asked);
     }
 
+    /// The review of `confirmation`, open.
+    fn confirm_harness(
+        confirmation: model::Confirmation,
+    ) -> egui_kittest::Harness<'static, (bool, App)> {
+        use crate::{app::Launch, platform::Platform, settings::Store};
+        use pkgdeck_app::controller::ffi::create_synthetic_controller;
+        let (store, settings) = Store::open(None, None);
+        let mut app = App::with_controller(
+            create_synthetic_controller(|_, _, _, _| Ok(pkgdeck_core::engine::Engine::default())),
+            settings,
+            store,
+            Platform::start(|| {}),
+            Launch::default(),
+        );
+        app.confirmation = Some(confirmation);
+        app.confirm_open = true;
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(vec2(700.0, 600.0))
+            .build_ui_state(
+                |ui, (ready, app): &mut (bool, App)| {
+                    if !*ready {
+                        crate::setup(ui.ctx(), std::path::Path::new("/"), None);
+                        set_reduce_motion(ui.ctx(), true);
+                        *ready = true;
+                        return;
+                    }
+                    confirm(app, &ui.ctx().clone());
+                },
+                (false, app),
+            );
+        harness.run_steps(4);
+        harness
+    }
+
+    #[test]
+    fn alt_and_a_letter_of_the_verb_answers_the_review() {
+        // Alt+C is Cancel, so a verb that starts with C takes its next
+        // letter.
+        for (action, key, approved) in [
+            ("Install", Key::I, true),
+            ("Clean up", Key::L, true),
+            ("Install", Key::C, false),
+            ("Clean up", Key::C, false),
+        ] {
+            let mut harness = confirm_harness(model::Confirmation {
+                action: action.into(),
+                ..model::Confirmation::default()
+            });
+            harness.state_mut().1.active_rows.insert("row".into());
+            harness.key_press_modifiers(Modifiers::ALT, key);
+            harness.run_steps(2);
+            let app = &harness.state().1;
+            assert!(!app.confirm_open, "{action} {key:?}");
+            assert_eq!(app.active_rows.is_empty(), !approved, "{action} {key:?}");
+        }
+    }
+
     #[test]
     fn the_review_of_an_opened_flatpak_chooses_where_it_installs() {
-        use crate::{app::Launch, platform::Platform, settings::Store};
-        use egui_kittest::{
-            kittest::{NodeT, Queryable},
-            Harness,
-        };
-        use pkgdeck_app::controller::ffi::create_synthetic_controller;
+        use egui_kittest::kittest::{NodeT, Queryable};
         let review = |scope: &str| {
-            let (store, settings) = Store::open(None, None);
-            let mut app = App::with_controller(
-                create_synthetic_controller(|_, _, _, _| {
-                    Ok(pkgdeck_core::engine::Engine::default())
-                }),
-                settings,
-                store,
-                Platform::start(|| {}),
-                Launch::default(),
-            );
-            app.confirmation = Some(model::Confirmation {
+            confirm_harness(model::Confirmation {
                 action: "Install".into(),
                 flatpak_scope: scope.into(),
                 ..model::Confirmation::default()
-            });
-            app.confirm_open = true;
-            let mut harness = Harness::builder()
-                .with_size(vec2(700.0, 600.0))
-                .build_ui_state(
-                    |ui, (ready, app): &mut (bool, App)| {
-                        if !*ready {
-                            crate::setup(ui.ctx(), std::path::Path::new("/"), None);
-                            set_reduce_motion(ui.ctx(), true);
-                            *ready = true;
-                            return;
-                        }
-                        confirm(app, &ui.ctx().clone());
-                    },
-                    (false, app),
-                );
-            harness.run_steps(4);
-            harness
+            })
         };
         // Nothing to choose for anything else.
         let harness = review("");
@@ -2016,6 +2030,124 @@ mod tests {
         assert!(top > 44.0 && top < 49.0, "{top}");
         moving.run_steps(30);
         assert_eq!(card(&moving).top(), 50.0);
+    }
+
+    #[test]
+    fn the_picker_finds_sources_by_name_and_ticks_only_the_chosen() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let mut harness = picker_harness(Page::Updates, false);
+        harness.state_mut().1.ui.picker_search = " FLAT ".into();
+        harness.step();
+        assert!(harness.query_by_label(model::source_name("apt")).is_none());
+        assert!(harness.query_by_label(model::source_name("dnf")).is_none());
+        harness.get_by_label(model::source_name("flatpak")).click();
+        harness.run_steps(2);
+        harness.state_mut().1.ui.picker_search.clear();
+        harness.step();
+        let ticked = |harness: &egui_kittest::Harness<'_, (bool, App)>, id: &str| {
+            harness
+                .get_by_label(model::source_name(id))
+                .accesskit_node()
+                .toggled()
+        };
+        assert_eq!(
+            ticked(&harness, "flatpak"),
+            Some(egui::accesskit::Toggled::False)
+        );
+        assert_eq!(
+            ticked(&harness, "apt"),
+            Some(egui::accesskit::Toggled::True)
+        );
+    }
+
+    #[test]
+    fn clean_offers_sources_turned_off_in_settings() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        for (page, offered) in [(Page::Clean, true), (Page::Updates, false)] {
+            let mut harness = picker_harness(page, false);
+            let app = &mut harness.state_mut().1;
+            for source in &mut app.catalog {
+                source.capabilities.push("clean".into());
+            }
+            app.enabled = HashSet::from(["apt".to_owned(), "dnf".to_owned()]);
+            harness.run_steps(2);
+            let flatpak = harness.get_by_label(model::source_name("flatpak"));
+            assert_eq!(!flatpak.accesskit_node().is_disabled(), offered, "{page:?}");
+            assert_eq!(
+                harness.query_by_label("Turned off in Settings").is_none(),
+                offered,
+                "{page:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn unavailable_sources_show_on_request() {
+        use egui_kittest::kittest::Queryable;
+        let mut harness = picker_harness(Page::Updates, false);
+        harness.state_mut().1.catalog.push(model::Source {
+            source: "snap".into(),
+            available: false,
+            summary: "Unavailable: not installed".into(),
+            capabilities: vec!["upgrade".into()],
+            ..model::Source::default()
+        });
+        harness.run_steps(2);
+        assert!(harness.query_by_label(model::source_name("snap")).is_none());
+        let app = &harness.state().1;
+        let hidden = model::all_sources(&app.catalog)
+            .iter()
+            .filter(|id| !app.available(id))
+            .count();
+        assert!(hidden > 1);
+        harness
+            .get_by_label(&format!("Show unavailable ({hidden})"))
+            .click();
+        harness.run_steps(2);
+        assert!(harness.query_by_label(model::source_name("snap")).is_some());
+        assert!(harness
+            .query_by_label("Unavailable: not installed")
+            .is_some());
+        harness.get_by_label("Hide unavailable").click();
+        harness.run_steps(2);
+        assert!(harness.query_by_label(model::source_name("snap")).is_none());
+    }
+
+    #[test]
+    fn a_short_window_scrolls_the_sources() {
+        let height = |size: Vec2| {
+            picker_harness_at(Page::Updates, false, size, true)
+                .ctx
+                .memory(|memory| memory.area_rect(Id::unique("source-picker")))
+                .expect("the picker was laid out")
+                .height()
+        };
+        // At most 60% of the window: 90 points of a 150-point window.
+        let tall = height(vec2(600.0, 700.0));
+        let short = height(vec2(600.0, 150.0));
+        assert!(short < tall - 30.0, "{short} {tall}");
+    }
+
+    #[test]
+    fn escape_or_a_click_outside_closes_the_picker() {
+        let mut harness = picker_harness(Page::Updates, false);
+        harness.key_press(Key::Escape);
+        harness.run_steps(2);
+        assert!(!harness.state().1.ui.picker_open);
+        harness.state_mut().1.ui.picker_open = true;
+        harness.run_steps(2);
+        let outside = pos2(20.0, 650.0);
+        harness.hover_at(outside);
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton {
+                pos: outside,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        harness.run_steps(2);
+        assert!(!harness.state().1.ui.picker_open);
     }
 
     #[test]

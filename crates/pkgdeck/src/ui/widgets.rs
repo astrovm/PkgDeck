@@ -46,6 +46,19 @@ pub fn secs(ctx: &egui::Context, seconds: f32) -> f32 {
 pub fn ease(ctx: &egui::Context, id: Id, value: bool, seconds: f32) -> f32 {
     ctx.animate_bool_with_time_and_easing(id, value, secs(ctx, seconds), easing::cubic_out)
 }
+/// The image a package's `icon` names: a web or file URL as it is, a
+/// path as a file URL, nothing for none.
+pub fn image_uri(icon: Option<&str>) -> Option<String> {
+    let icon = icon.filter(|icon| !icon.is_empty())?;
+    Some(
+        if icon.starts_with("https://") || icon.starts_with("file://") {
+            icon.to_owned()
+        } else {
+            format!("file://{icon}")
+        },
+    )
+}
+
 /// Where a [`glide`] is and how fast it moves.
 #[derive(Clone, Copy)]
 struct Spring {
