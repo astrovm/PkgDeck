@@ -367,18 +367,10 @@ mod tests {
         assert!(!schedule.ready(CHECK_INTERVAL_SECONDS, true, false, false, false, false));
         assert!(schedule.ready(day, true, false, false, false, false));
         // Shorter than the last wait: due as soon as that much has passed.
-        schedule.set_interval(MIN_CHECK_INTERVAL_SECONDS);
-        assert!(schedule.ready(
-            day + MIN_CHECK_INTERVAL_SECONDS,
-            true,
-            false,
-            false,
-            false,
-            false
-        ));
-        // Below the minimum is raised to it.
+        // A one-minute request is raised to fifteen minutes.
         schedule.set_interval(60);
-        assert_eq!(schedule.interval(), MIN_CHECK_INTERVAL_SECONDS);
+        assert!(!schedule.ready(day + 899, true, false, false, false, false));
+        assert!(schedule.ready(day + 900, true, false, false, false, false));
     }
     #[test]
     fn a_waiting_release_is_announced_when_it_can_be_installed() {

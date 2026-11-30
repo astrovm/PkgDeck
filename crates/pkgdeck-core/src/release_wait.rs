@@ -352,6 +352,16 @@ mod tests {
     }
 
     #[test]
+    fn the_release_clock_agrees_with_the_log_clock() {
+        let release_seconds = i64::try_from(now()).expect("the current Unix time fits");
+        let log_seconds = jiff::Timestamp::now().as_second();
+        assert!(
+            release_seconds.abs_diff(log_seconds) <= 1,
+            "release clock {release_seconds}, log clock {log_seconds}"
+        );
+    }
+
+    #[test]
     fn the_saved_watch_keeps_release_age_next_to_activity_across_restarts() {
         const FIXTURE: &str = "PKGDECK_TEST_RELEASE_WATCH";
         if let Some(root) = std::env::var_os(FIXTURE).map(PathBuf::from) {
@@ -382,6 +392,15 @@ mod tests {
                 rows[0].waiting_until, None,
                 "the restart did not reset the wait"
             );
+
+            // The update histories share this private state directory.
+            let package = &rows[0].id;
+            let mut failed = crate::failed_updates::FailedUpdates::default_store();
+            failed.remember(&[(package.clone(), "2".into())], &[]);
+            assert!(state.join("pkgdeck/failed-updates.json").is_file());
+            let after_restart = crate::failed_updates::FailedUpdates::default_store();
+            assert!(after_restart.skips(package, "2"));
+            assert!(!after_restart.skips(package, "3"));
             return;
         }
         let root = scratch();
