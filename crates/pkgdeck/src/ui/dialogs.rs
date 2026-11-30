@@ -2505,10 +2505,11 @@ mod tests {
         }
     }
 
-    #[test]
-    fn repository_cards_stack_their_lines_inside_the_dialog() {
+    /// The Repositories dialog over `repositories`, in a 1300 × 900 window.
+    fn repos_harness(
+        repositories: serde_json::Value,
+    ) -> egui_kittest::Harness<'static, (bool, App)> {
         use crate::{app::Launch, platform::Platform, settings::Store};
-        use egui_kittest::{kittest::Queryable, Harness};
         use pkgdeck_app::controller::ffi::create_synthetic_controller;
 
         let (store, settings) = Store::open(None, None);
@@ -2519,21 +2520,10 @@ mod tests {
             Platform::start(|| {}),
             Launch::default(),
         );
-        let long = "io.github.example.a_very_long_bundle_name_that_goes_on.flatpak";
-        app.repositories = serde_json::from_value(json!({
-            "repositories": [
-                {"backend": "flatpak", "name": "flathub", "title": "Flathub", "scope": "user",
-                 "url": "https://dl.flathub.org/repo/", "enabled": true, "priority": 8},
-                {"backend": "flatpak", "name": "bundle", "title": long, "scope": "system",
-                 "url": "", "enabled": false, "priority": 0}
-            ],
-            "features": {"flatpak_user": true, "flatpak_system": true}
-        }))
-        .unwrap();
+        app.repositories = serde_json::from_value(repositories).unwrap();
         app.ui.repos_open = true;
-        let width = 1300.0;
-        let mut harness = Harness::builder()
-            .with_size(vec2(width, 900.0))
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(vec2(1300.0, 900.0))
             .build_ui_state(
                 |ui, (ready, app): &mut (bool, App)| {
                     let ctx = &ui.ctx().clone();
@@ -2550,6 +2540,23 @@ mod tests {
                 (false, app),
             );
         harness.run_steps(6);
+        harness
+    }
+
+    #[test]
+    fn repository_cards_stack_their_lines_inside_the_dialog() {
+        use egui_kittest::kittest::Queryable;
+        let width = 1300.0;
+        let long = "io.github.example.a_very_long_bundle_name_that_goes_on.flatpak";
+        let harness = repos_harness(json!({
+            "repositories": [
+                {"backend": "flatpak", "name": "flathub", "title": "Flathub", "scope": "user",
+                 "url": "https://dl.flathub.org/repo/", "enabled": true, "priority": 8},
+                {"backend": "flatpak", "name": "bundle", "title": long, "scope": "system",
+                 "url": "", "enabled": false, "priority": 0}
+            ],
+            "features": {"flatpak_user": true, "flatpak_system": true}
+        }));
         // The dialog keeps its 850 point width, centred.
         let right = (width + 850.0) / 2.0;
         let flathub = harness.get_by_label("Flathub").rect();
@@ -2564,5 +2571,213 @@ mod tests {
         }
         assert!(title.right() <= right, "{title:?}");
         assert!(harness.query_by_label("Flatpak, User").is_some());
+    }
+
+    #[test]
+    fn repository_controls_follow_what_each_place_allows() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let mut harness = repos_harness(json!({
+            "repositories": [
+                {"backend": "flatpak", "name": "flathub", "title": "Flathub", "scope": "user",
+                 "enabled": true, "priority": 8},
+                {"backend": "flatpak", "name": "fedora", "title": "Fedora", "scope": "system",
+                 "enabled": true, "priority": 3},
+                {"backend": "apt", "name": "main", "title": "Debian main", "scope": "system",
+                 "enabled": true, "priority": 500}
+            ],
+            "features": {"flatpak_user": true, "flatpak_system": false}
+        }));
+        // Only the user's Flatpak repositories can change here.
+        let ticks: Vec<bool> = harness
+            .query_all_by_label("Enabled")
+            .map(|tick| !tick.accesskit_node().is_disabled())
+            .collect();
+        assert_eq!(ticks, [true, false, false]);
+        assert_eq!(harness.query_all_by_label("Remove repository").count(), 1);
+        assert_eq!(harness.query_all_by_label("Raise priority").count(), 1);
+        assert!(harness.query_by_label("Add Flatpak repository").is_some());
+        // A change goes to the controller, which asks first.
+        harness.get_by_label("Lower priority").click();
+        harness.run_steps(2);
+        let body = harness
+            .state()
+            .1
+            .confirmation
+            .as_ref()
+            .map(|review| review.body.clone())
+            .unwrap_or_default();
+        assert!(
+            body.starts_with("Set repository priority to 7\nflathub"),
+            "{body}"
+        );
+    }
+
+    #[test]
+    fn priority_stays_between_0_and_9999_and_waits_while_busy() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let flathub = |priority: u32| {
+            repos_harness(json!({
+                "repositories": [{"backend": "flatpak", "name": "flathub", "scope": "user",
+                                  "enabled": true, "priority": priority}],
+                "features": {"flatpak_user": true}
+            }))
+        };
+        let enabled = |harness: &egui_kittest::Harness<'_, (bool, App)>, label: &str| {
+            !harness.get_by_label(label).accesskit_node().is_disabled()
+        };
+        for (priority, raise, lower) in [(0, true, false), (8, true, true), (9999, false, true)] {
+            let harness = flathub(priority);
+            assert_eq!(enabled(&harness, "Raise priority"), raise, "{priority}");
+            assert_eq!(enabled(&harness, "Lower priority"), lower, "{priority}");
+        }
+        let mut harness = flathub(8);
+        harness.state_mut().1.busy = true;
+        harness.run_steps(2);
+        for label in [
+            "Raise priority",
+            "Lower priority",
+            "Remove repository",
+            "Enabled",
+        ] {
+            assert!(!enabled(&harness, label), "{label}");
+        }
+    }
+
+    #[test]
+    fn a_busy_repositories_dialog_says_what_it_is_doing() {
+        use egui_kittest::kittest::Queryable;
+        let mut harness = repos_harness(json!({"repositories": []}));
+        // An invalid change leaves a status line.
+        harness
+            .state_mut()
+            .1
+            .change_repository(json!({"backend": "flatpak"}));
+        let status = harness.state().1.ctl.status().to_string();
+        assert!(!status.is_empty());
+        harness.run_steps(2);
+        assert!(harness.query_by_label(&status).is_none());
+        harness.state_mut().1.busy = true;
+        harness.run_steps(2);
+        assert!(harness.query_by_label(&status).is_some());
+    }
+
+    #[test]
+    fn the_repositories_dialog_closes_from_its_button_or_escape() {
+        use egui_kittest::kittest::Queryable;
+        let mut harness = repos_harness(json!({"repositories": []}));
+        harness.get_by_label("Close (Esc)").click();
+        harness.run_steps(2);
+        assert!(!harness.state().1.ui.repos_open);
+        let mut harness = repos_harness(json!({"repositories": []}));
+        harness.key_press(Key::Escape);
+        harness.run_steps(2);
+        assert!(!harness.state().1.ui.repos_open);
+    }
+
+    #[test]
+    fn a_new_repository_starts_where_it_can_go_and_flags_only_wrong_text() {
+        use egui_kittest::kittest::Queryable;
+        for (user, system, starts_user) in [
+            (true, false, true),
+            (false, true, false),
+            (true, true, false),
+        ] {
+            let mut harness = repos_harness(json!({
+                "repositories": [],
+                "features": {"flatpak_user": user, "flatpak_system": system}
+            }));
+            harness.get_by_label("Add Flatpak repository").click();
+            harness.run_steps(2);
+            let draft = harness.state().1.ui.add_repo.clone();
+            assert_eq!(
+                draft.map(|draft| draft.user),
+                Some(starts_user),
+                "{user} {system}"
+            );
+        }
+        let mut harness = repos_harness(json!({"repositories": []}));
+        harness.state_mut().1.ui.repos_open = false;
+        let name_error = "Letters, numbers, dots, dashes or underscores. Can't start with a dash.";
+        let url_error = "Enter an HTTPS .flatpakrepo URL.";
+        for (name, url, wrong) in [
+            ("", "", false),
+            ("-beta", "http://example.invalid/beta.flatpakrepo", true),
+            ("beta", "https://example.invalid/beta.flatpakrepo", false),
+        ] {
+            harness.state_mut().1.ui.add_repo = Some(AddRepo {
+                name: name.into(),
+                url: url.into(),
+                user: true,
+            });
+            harness.run_steps(2);
+            assert_eq!(
+                harness.query_by_label(name_error).is_some(),
+                wrong,
+                "{name}"
+            );
+            assert_eq!(harness.query_by_label(url_error).is_some(), wrong, "{url}");
+        }
+    }
+
+    #[test]
+    fn a_long_review_scrolls_to_its_last_line() {
+        use egui_kittest::kittest::Queryable;
+        let items = (1..=300)
+            .map(|n| model::ConfirmItem {
+                title: format!("fixture-{n}"),
+                ..model::ConfirmItem::default()
+            })
+            .collect();
+        let mut harness = confirm_harness(model::Confirmation {
+            action: "Install".into(),
+            items,
+            ..model::Confirmation::default()
+        });
+        harness.get_by_label("Show details").click();
+        harness.run_steps(4);
+        assert!(harness.query_by_label("fixture-1").is_some());
+        assert!(harness.query_by_label("fixture-300").is_none());
+        // Lines not laid out yet still hold room, so one scroll reaches
+        // the end.
+        harness.hover_at(harness.get_by_label("fixture-1").rect().center());
+        harness.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            source: egui::MouseWheelSource::Wheel,
+            delta: vec2(0.0, -100_000.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+        });
+        harness.run_steps(10);
+        assert!(harness.query_by_label("fixture-300").is_some());
+        assert!(harness.query_by_label("fixture-1").is_none());
+    }
+
+    #[test]
+    fn a_line_shows_its_source_icon_unless_its_group_does() {
+        use egui_kittest::kittest::Queryable;
+        let item = |group: &str, icon_name: &str, title: &str| model::ConfirmItem {
+            group: group.into(),
+            icon_name: icon_name.into(),
+            title: title.into(),
+            ..model::ConfirmItem::default()
+        };
+        let harness = confirm_harness(model::Confirmation {
+            action: "Install".into(),
+            items: vec![
+                item("", "package", "alone-marked"),
+                item("", "", "alone-plain"),
+                item("APT", "apt", "grouped-marked"),
+                item("APT", "", "grouped-plain"),
+            ],
+            ..model::Confirmation::default()
+        });
+        let left = |title: &str| harness.get_by_label(title).rect().left();
+        assert!(
+            left("alone-marked") >= left("alone-plain") + 16.0,
+            "{} {}",
+            left("alone-marked"),
+            left("alone-plain")
+        );
+        assert_eq!(left("grouped-marked"), left("grouped-plain"));
     }
 }
