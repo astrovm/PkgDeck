@@ -336,7 +336,7 @@ impl Walk<'_> {
             .collect();
         let names: BTreeSet<String> = entries.iter().map(|(name, _)| name.clone()).collect();
         // Folders that tools mark as theirs: Cargo's, CMake's.
-        if let Some(owner) = owner.filter(|_| depth > 0) {
+        if let Some(owner) = owner {
             if names.contains("CACHEDIR.TAG") || names.contains("CMakeCache.txt") {
                 self.projects[owner].folders.push(dir.to_owned());
                 return;
@@ -1414,12 +1414,19 @@ mod tests {
             home.join(".cache")
         };
         let cargo_tag = "Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n";
+        // Search the user cache, but never offer to remove its root.
+        write(&cache.join("CACHEDIR.TAG"), cargo_tag);
         let output = |path: &Path| {
             write(&path.join("CACHEDIR.TAG"), cargo_tag);
             write(&path.join("debug/deps/libapp.rlib"), &"x".repeat(64 * 1024));
         };
         let old = cache.join("tool/containers/ab12/cd34-x86_64/target");
         output(&old);
+        let outside = home.join("code/target");
+        output(&outside);
+        age_all(&outside, 30);
+        let nested_bookkeeping = old.join("debug/deps/internal/current");
+        write(&nested_bookkeeping, "cache bookkeeping");
         // Built in lately, inside another tool's cache, or too deep to look.
         let fresh = cache.join("fresh/target");
         output(&fresh);
@@ -1430,13 +1437,27 @@ mod tests {
         output(&cache.join("huggingface/target"));
         output(&cache.join("a/b/c/d/e/f/target"));
         age_all(&cache, 30);
-        age_all(&fresh, 0);
+        let built_now = SystemTime::now();
+        fs::File::open(fresh.join("debug/deps/libapp.rlib"))
+            .and_then(|file| file.set_modified(built_now))
+            .expect("replace a build result at the last scanned depth");
+        fs::File::open(&nested_bookkeeping)
+            .and_then(|file| file.set_modified(built_now))
+            .expect("update metadata below the build-result scan");
         let bin = tools(&home, "");
         let mut backend = projects(&home, &bin, vec![home.join("code")], 7);
         let cancel = Cancellation::default();
         let items = backend.cleanup(&cancel).unwrap();
         let key = format!("cache-build:{}", old.display());
         assert_eq!(keys(&items), std::slice::from_ref(&key));
+        let deadline = last_build(&old);
+        assert!(backend
+            .cached_output_item(&old, deadline - Duration::from_secs(1), &cancel)
+            .is_none());
+        let at_deadline = backend
+            .cached_output_item(&old, deadline, &cancel)
+            .expect("the output is eligible as soon as its wait ends");
+        assert_eq!(at_deadline.id.key, key);
         let item = &items[0];
         assert_eq!(item.kind, CleanupKind::BuildFiles);
         assert_eq!(item.title, "cd34-x86_64 build output");
@@ -1454,7 +1475,7 @@ mod tests {
         assert_eq!(backend.cleanup_plan(&item.id, &cancel).unwrap(), *item);
         // Only Cargo's output in the cache folder can be named.
         for elsewhere in [
-            home.join("code/target"),
+            outside,
             cache.join("huggingface"),
             cache.join("tool/../tool/containers/ab12/cd34-x86_64/target"),
             cache.clone(),
@@ -1560,6 +1581,8 @@ mod tests {
         let mut backend = projects(&home, &bin, vec![home.clone()], 7);
         let cancel = Cancellation::default();
         assert_eq!(backend.detect(&cancel).unwrap(), Availability::Available);
+        assert_eq!(backend.id(), "projects");
+        assert!(backend.capabilities().contains(&Capability::Clean));
         let items = backend.cleanup(&cancel).unwrap();
         let build = |name: &str| format!("build:{}", code.join(name).display());
         let mut found = keys(&items);
@@ -1612,6 +1635,46 @@ mod tests {
         assert!(code.join("web/node_modules").exists());
         fs::remove_dir_all(&home).unwrap();
         fs::remove_dir_all(&elsewhere).unwrap();
+    }
+
+    #[test]
+    fn a_cache_tag_on_a_selected_root_does_not_offer_the_project_itself() {
+        let home = scratch("cache-tag-root");
+        let root = home.join("project");
+        write(&root.join("Cargo.toml"), "");
+        write(&root.join("CACHEDIR.TAG"), "fixture");
+        write(&root.join("output/CACHEDIR.TAG"), "fixture");
+        write(&root.join("output/result"), "generated");
+        age_files(&root, 30);
+        let bin = tools(&home, "");
+        let mut backend = projects(&home, &bin, vec![root.clone()], 7);
+        let cancel = Cancellation::default();
+        let found = projects_in(&root, Some(home.clone()), &cancel);
+        assert_eq!(found.len(), 1, "one project at the selected root");
+        let project = &found[0];
+        assert_eq!(project.folders, [root.join("output")]);
+        assert!(backend
+            .build_item(project, project.newest - Duration::from_secs(1), &cancel)
+            .is_none());
+        let item = backend
+            .build_item(project, project.newest, &cancel)
+            .expect("eligible at the cutoff");
+        assert!(
+            item.preview.ends_with("~/project/output"),
+            "{}",
+            item.preview
+        );
+        let plan = backend
+            .cleanup(&cancel)
+            .expect("make the reviewed cleanup plan");
+        assert_eq!(keys(&plan).as_slice(), std::slice::from_ref(&item.id.key));
+        backend
+            .execute(&Operation::Clean(item.id), &cancel, &mut drop::<Progress>)
+            .expect("remove only the generated folder");
+        assert!(root.join("Cargo.toml").is_file());
+        assert!(root.join("CACHEDIR.TAG").is_file());
+        assert!(!root.join("output").exists());
+        fs::remove_dir_all(home).expect("remove the fixture");
     }
 
     #[test]
@@ -1821,6 +1884,48 @@ mod tests {
             .output()
             .unwrap();
         assert!(done.status.success(), "{args:?}: {done:?}");
+    }
+
+    #[test]
+    fn a_prunable_git_entry_is_missing_even_if_its_directory_still_exists() {
+        let home = scratch("prunable-metadata");
+        let repo = home.join("repo");
+        fs::create_dir(&repo).expect("create a temporary repository");
+        git(&repo, &["init", "--quiet", "-b", "main"]);
+        git(
+            &repo,
+            &["commit", "--quiet", "--allow-empty", "-m", "first"],
+        );
+        let directory = home.join("swept");
+        git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                "swept",
+                directory.to_str().expect("fixture path is text"),
+            ],
+        );
+        fs::remove_file(directory.join(".git")).expect("disconnect the linked checkout");
+        write(&directory.join("personal-file"), "still on disk");
+        let bin = tools(&home, "");
+        let backend = projects(&home, &bin, vec![repo.clone()], 7);
+        let cancel = Cancellation::default();
+        let list = backend
+            .git(&repo, &["worktree", "list", "--porcelain"], &cancel)
+            .expect("read Git's own worktree state");
+        assert!(
+            list.lines().any(|line| line.starts_with("prunable ")),
+            "{list}"
+        );
+        let eligible = backend.worktrees(&repo, SystemTime::now(), &cancel);
+        assert_eq!(eligible.len(), 1);
+        assert_eq!(eligible[0].path, directory);
+        assert!(eligible[0].missing);
+        assert!(directory.join("personal-file").is_file());
+        fs::remove_dir_all(home).expect("remove only the fixture repository");
     }
 
     #[test]
@@ -2535,7 +2640,7 @@ mod tests {
             ProjectSettings::load(&host),
             ProjectSettings {
                 folders: vec![home.clone()],
-                hours: DEFAULT_HOURS,
+                hours: 168,
                 ..ProjectSettings::default()
             }
         );
@@ -2554,7 +2659,7 @@ mod tests {
             ProjectSettings::load(&host),
             ProjectSettings {
                 folders: vec![PathBuf::from("/abs")],
-                hours: DEFAULT_HOURS,
+                hours: 168,
                 ..ProjectSettings::default()
             }
         );
@@ -2567,7 +2672,7 @@ mod tests {
             .unwrap()
             .contains("days"));
         fs::write(&path, "{").unwrap();
-        assert_eq!(ProjectSettings::load(&host).hours, DEFAULT_HOURS);
+        assert_eq!(ProjectSettings::load(&host).hours, 168);
         // XDG_CONFIG_HOME wins when it's a real path.
         let config = home.join("xdg");
         let xdg = super::tests::host(&home, &bin, &[("XDG_CONFIG_HOME", &config)]);
