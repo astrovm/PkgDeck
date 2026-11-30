@@ -137,6 +137,8 @@ exclude_re = [
     # Blending the switch track does not place its thumb or move its input
     # target. The switch state and hover size are set outside this expression.
     '^crates/pkgdeck/src/ui/widgets\.rs:591:49: replace \* with [+/] in paint_switch$',
+    # The steps knob lights up while hovered or dragged: a look.
+    '^crates/pkgdeck/src/ui/widgets\.rs:1039:28: replace \|\| with && in steps$',
     # The easing and its reverse both compute 1 - x. Near 0.01, x is
     # between 0.5 and 1, so the results are multiples of 2^-24. The
     # floating-point value 0.01 is not one of those results.

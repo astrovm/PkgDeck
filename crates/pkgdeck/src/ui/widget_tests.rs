@@ -777,6 +777,29 @@ fn motion_follows_frame_time_and_can_be_disabled() {
 }
 
 #[test]
+fn a_glide_moves_as_far_as_the_time_since_its_last_frame() {
+    let ctx = egui::Context::default();
+    let id = Id::unique("pkgdeck-widget-test-glide-time");
+    let at = |time: f64, target: f32| {
+        let mut shown = 0.0;
+        ctx.run_ui(
+            egui::RawInput {
+                time: Some(time),
+                ..Default::default()
+            },
+            |ui| shown = glide(ui.ctx(), id, target, 0.30),
+        )
+        .textures_delta
+        .clear();
+        shown
+    };
+    // Ten seconds in, the next frame comes 40 ms later.
+    assert_eq!(at(10.0, 4.0), 4.0);
+    let (offset, _) = spring_step(-16.0, 0.0, 6.0 / 0.30, 0.04);
+    assert!((at(10.04, 20.0) - (20.0 + offset)).abs() < 1e-3);
+}
+
+#[test]
 fn uneven_animation_frames_preserve_a_springs_path() {
     let (offset, speed) = spring_step(-16.0, 0.0, 20.0, 0.10);
     let (split_offset, split_speed) = spring_step(-16.0, 0.0, 20.0, 0.03);
