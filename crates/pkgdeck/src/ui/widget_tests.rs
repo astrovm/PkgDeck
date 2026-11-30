@@ -936,7 +936,10 @@ fn a_thing_appears_from_nothing_each_time_it_starts_to_show() {
             },
             |ui| {
                 if shown {
-                    value = Some(appear(ui.ctx(), id, 0.4, easing::linear));
+                    let first = appear(ui.ctx(), id, 0.4, easing::linear);
+                    // Asked twice in a frame, it gives the same answer.
+                    assert_eq!(appear(ui.ctx(), id, 0.4, easing::linear), first);
+                    value = Some(first);
                 }
             },
         );

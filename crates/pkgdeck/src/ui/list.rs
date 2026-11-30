@@ -176,6 +176,11 @@ fn waiting_text(names: &[String]) -> String {
     format!("Waiting for {}…", sources_text(names, "sources"))
 }
 
+/// Past two, the line gives a count; hovering it names each source.
+fn waiting_hover(names: &[String]) -> Option<String> {
+    (names.len() > 2).then(|| names.join("\n"))
+}
+
 /// Whether the page has a list to talk about: its count, status and
 /// reload sit beside the title.
 pub fn list_shown(app: &App) -> bool {
@@ -228,8 +233,7 @@ pub fn subtitle(app: &App) -> (String, Option<String>) {
     };
     let named = matches!(app.page, Page::Search | Page::Updates);
     let line = status_line(heading, named, &names);
-    let hover = (names.len() > 2).then(|| names.join("\n"));
-    (line, hover)
+    (line, waiting_hover(&names))
 }
 
 /// While waiting on sources, "Waiting for" already says the list is
@@ -1623,7 +1627,8 @@ fn empty_action(
 #[cfg(test)]
 mod tests {
     use super::{
-        batch_mark, cancel_tip, source_badge_shown, sources_text, status_line, waiting_text,
+        batch_mark, cancel_tip, source_badge_shown, sources_text, status_line, waiting_hover,
+        waiting_text,
     };
     use crate::model::{identity_of_row_value, Progress, RowState};
     use std::collections::HashSet;
@@ -1761,6 +1766,17 @@ mod tests {
         assert_eq!(
             sources_text(&names(&["APT", "Snap", "npm"]), "other sources"),
             "3 other sources"
+        );
+    }
+
+    #[test]
+    fn a_hover_names_the_sources_only_past_two() {
+        let names = |list: &[&str]| list.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        assert_eq!(waiting_hover(&names(&[])), None);
+        assert_eq!(waiting_hover(&names(&["APT", "Snap"])), None);
+        assert_eq!(
+            waiting_hover(&names(&["APT", "Snap", "npm"])).as_deref(),
+            Some("APT\nSnap\nnpm")
         );
     }
 
@@ -2803,6 +2819,12 @@ mod grid_tests {
             );
             assert!(disc(&harness, palette.warning), "{case}");
             assert!(!disc(&harness, palette.success), "{case}");
+            // The button says what to do; no line repeats the failure.
+            assert_eq!(
+                line_under(&harness, "Couldn't check Flatpak"),
+                None,
+                "{case}"
+            );
         }
         let harness = failed_empty(Page::Updates, &["apt"], "partial");
         let palette = super::Palette::current(&harness.ctx);
@@ -2811,8 +2833,65 @@ mod grid_tests {
             drawn.iter().any(|text| text == "APT is up to date"),
             "{drawn:?}"
         );
+        assert_eq!(
+            line_under(&harness, "APT is up to date"),
+            Some(("Couldn't check Flatpak".into(), palette.warning))
+        );
         assert!(disc(&harness, palette.success));
         assert!(!disc(&harness, palette.warning));
+    }
+
+    /// The text drawn 26 points under `message`, and its colour.
+    fn line_under(
+        harness: &Harness<'_, (bool, App)>,
+        message: &str,
+    ) -> Option<(String, egui::Color32)> {
+        fn walk(shape: &egui::Shape, out: &mut Vec<(String, egui::Pos2, egui::Color32)>) {
+            match shape {
+                egui::Shape::Text(text) => out.push((
+                    text.galley.text().to_owned(),
+                    text.visual_bounding_rect().center(),
+                    text.fallback_color,
+                )),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        for clipped in &harness.output().shapes {
+            walk(&clipped.shape, &mut found);
+        }
+        let above = found.iter().find(|(text, ..)| text == message)?.1;
+        found
+            .into_iter()
+            .find(|(_, at, _)| (at.x - above.x).abs() < 1.0 && (at.y - above.y - 26.0).abs() < 1.0)
+            .map(|(text, _, color)| (text, color))
+    }
+
+    #[test]
+    fn an_empty_clean_page_says_when_it_last_looked() {
+        let mut harness = list_on(Page::Clean, vec![], 900.0);
+        let now = crate::model::now();
+        harness.state_mut().1.report.checked_at = Some(now - 3 * 3600);
+        harness.run_steps(3);
+        let palette = super::Palette::current(&harness.ctx);
+        assert_eq!(
+            line_under(&harness, "Nothing to clean"),
+            Some((
+                crate::model::checked_ago(now - 3 * 3600, now),
+                palette.muted
+            ))
+        );
+    }
+
+    #[test]
+    fn an_empty_lists_button_keeps_clear_of_a_narrow_cards_edges() {
+        let mut harness = installed_list(vec![], 150.0);
+        harness.state_mut().1.filter = "no matches".into();
+        harness.run_steps(3);
+        // The card spans 20 to 170; its button row keeps 20 points each side.
+        let button = harness.get_by_label("Clear filters").rect();
+        assert!(button.left() > 39.5, "{button:?}");
     }
 
     #[test]
