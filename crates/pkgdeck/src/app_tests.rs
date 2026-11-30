@@ -273,6 +273,7 @@ fn changes_flash_the_rows_they_touched() {
         json!([row("a", json!({"installed": "2"})), row("b", json!({}))]),
     );
     assert_eq!(app.flashes.len(), 1);
+    assert_eq!(app.snapshot.len(), 2, "kept until the job ends");
     app.c().set_busy(false);
     app.react();
     assert!(
@@ -900,6 +901,7 @@ fn flatpak_copies_switch_scope_and_reselect_when_one_goes() {
     rows(&mut app, json!([system.clone(), user.clone()]));
     assert_eq!(app.items.len(), 1);
     app.choose(0, true);
+    assert_eq!(app.scope_choices.len(), 1, "the copy chosen is remembered");
     let first = app.selected.clone().unwrap();
     app.choose_scope(1);
     assert_ne!(app.selected.clone().unwrap(), first);
@@ -1001,12 +1003,26 @@ fn row_actions_need_a_row_an_action_and_a_free_controller() {
     app.c().set_busy(true);
     app.react();
     app.run_row_action(0);
+    assert!(app.active_rows.is_empty(), "no change while a read runs");
     app.run_adopt(1);
+    assert!(app.active_rows.is_empty(), "no adoption while a read runs");
     app.c().set_busy(false);
     app.react();
     app.run_adopt(1);
     assert!(!app.active_rows.is_empty());
+    // Moving all in takes the AppImages PkgDeck can adopt, none else.
+    rows(
+        &mut app,
+        json!([
+            row("a", json!({})),
+            row("t", json!({"source": "appimage", "adopt_with": "appimage"})),
+            row("u", json!({"source": "appimage"}))
+        ]),
+    );
+    app.active_rows.clear();
+    app.selected = None;
     app.propose("adopt-all");
+    assert_eq!(app.active_rows, HashSet::from([app.rows[1].identity()]));
     app.choose(0, false);
     // Updates with nothing checked do nothing.
     app.page = Page::Updates;
@@ -2519,4 +2535,225 @@ fn the_request_to_restart_stays_for_a_day() {
     assert!(app.restart_toast.is_some());
     app.tick(shown + Duration::from_secs(24 * 60 * 60));
     assert!(app.restart_toast.is_none());
+}
+
+#[test]
+fn the_badge_counts_updates_and_hides_at_zero() {
+    assert_eq!(badge(0), "");
+    assert_eq!(badge(1), "1");
+    assert_eq!(badge(12), "12");
+}
+
+#[test]
+fn a_new_plan_that_must_choose_where_it_installs_asks_in_the_dialog() {
+    let mut app = app();
+    app.page = Page::Installed;
+    rows(&mut app, json!([row("a", json!({}))]));
+    app.choose(0, true);
+    app.review_on = ReviewOn::Page(app.selected.clone().unwrap());
+    app.c()
+        .set_confirmation_data(json!({"action": "Remove A"}).to_string().into());
+    app.c().set_confirmation("Remove A?".into());
+    app.react();
+    assert!(app.review_on_page && !app.confirm_open);
+    app.c().set_confirmation_data(
+        json!({"action": "Install", "flatpak_scope": "user"})
+            .to_string()
+            .into(),
+    );
+    app.c().set_confirmation("Install A?".into());
+    app.react();
+    assert!(app.confirm_open);
+}
+
+#[test]
+fn turning_a_review_down_lets_its_rows_go() {
+    let mut app = app();
+    app.active_rows.insert("a".into());
+    app.confirm(true);
+    assert!(app.active_rows.contains("a"), "an approved change runs");
+    app.confirm(false);
+    assert!(app.active_rows.is_empty());
+}
+
+#[test]
+fn hiding_a_toast_dismisses_only_the_notice_it_came_from() {
+    let mut app = app();
+    app.c().set_notice(
+        json!({"kind": "info", "title": "Nothing to do"})
+            .to_string()
+            .into(),
+    );
+    app.react();
+    assert!(app.toast.as_ref().is_some_and(|toast| toast.from_notice));
+    app.toast = Some(Toast {
+        text: "Copied".into(),
+        tone: Tone::Accent,
+        action: None,
+        shown: Instant::now(),
+        lasts: Duration::from_secs(5),
+        from_notice: false,
+    });
+    app.hide_toast();
+    assert!(app.toast.is_none());
+    assert!(!app.notice.is_empty(), "the notice stays");
+}
+
+#[test]
+fn rows_that_cannot_update_are_never_unchecked() {
+    let mut app = app();
+    app.page = Page::Updates;
+    rows(
+        &mut app,
+        json!([row("k", json!({"update": "kept_back", "candidate": "2"}))]),
+    );
+    let kept = app.rows[0].clone();
+    app.set_row_checked(&kept, false);
+    assert!(app.unchecked.is_empty());
+}
+
+#[test]
+fn opening_the_search_page_again_keeps_its_results() {
+    let mut app = app();
+    app.query = "x".into();
+    rows(&mut app, json!([row("a", json!({}))]));
+    app.open_page(Page::Search);
+    assert!(!app.busy, "no new search");
+    app.open_page(Page::Settings);
+    assert!(!app.busy, "Settings lists nothing");
+}
+
+#[test]
+fn a_reload_keeps_the_selection_only_when_asked() {
+    let mut app = app();
+    app.page = Page::Installed;
+    rows(&mut app, json!([row("a", json!({}))]));
+    app.choose(0, false);
+    app.reload(false, true);
+    assert!(app.selected.is_some());
+    app.reload(false, false);
+    assert!(app.selected.is_none());
+}
+
+#[test]
+fn a_retry_reads_the_source_again() {
+    let mut app = app();
+    app.page = Page::Installed;
+    app.retry_source("apt");
+    assert!(app.busy);
+}
+
+#[test]
+fn only_package_rows_warm_their_details() {
+    let mut app = app();
+    app.page = Page::Installed;
+    rows(
+        &mut app,
+        json!([
+            row("a", json!({})),
+            row(
+                "snap",
+                json!({"kind": "failure", "source": "snap", "summary": "down"})
+            )
+        ]),
+    );
+    app.hovered_row(Some(0));
+    assert!(app.hover_warm.is_some());
+    app.hovered_row(Some(1));
+    assert!(app.hover_warm.is_none());
+    app.hovered_row(Some(9));
+    assert!(app.hover_warm.is_none());
+}
+
+#[test]
+fn a_selection_the_filter_hides_is_let_go() {
+    let mut app = app();
+    app.page = Page::Installed;
+    rows(
+        &mut app,
+        json!([row("gimp", json!({})), row("htop", json!({}))]),
+    );
+    app.choose(1, false);
+    app.filter = "gim".into();
+    app.invalidate();
+    app.restore_selection();
+    assert!(app.selected.is_none());
+}
+
+#[test]
+fn a_row_action_reviews_on_the_page_only_for_the_open_row() {
+    let mut app = app();
+    app.page = Page::Installed;
+    rows(&mut app, json!([row("a", json!({})), row("b", json!({}))]));
+    app.choose(0, true);
+    app.run_row_action(1);
+    assert_eq!(app.review_on, ReviewOn::Dialog);
+}
+
+#[test]
+fn update_all_runs_when_everything_that_can_update_is_checked() {
+    let mut app = app();
+    app.page = Page::Updates;
+    rows(
+        &mut app,
+        json!([
+            row("a", json!({"update": "available", "candidate": "2"})),
+            row("k", json!({"update": "kept_back", "candidate": "2"}))
+        ]),
+    );
+    assert_eq!(app.items.len(), 2);
+    app.upgrade_updates();
+    // Update all covers the whole page.
+    assert_eq!(app.active_rows.len(), 2);
+}
+
+#[test]
+fn a_failure_reason_comes_from_that_sources_failure_row() {
+    let mut app = app();
+    app.page = Page::Installed;
+    rows(
+        &mut app,
+        json!([
+            row("a", json!({"summary": "An app"})),
+            row(
+                "snap",
+                json!({"kind": "failure", "source": "snap", "summary": "snapd is not running"})
+            )
+        ]),
+    );
+    assert_eq!(app.failure_reason("snap"), "snapd is not running");
+}
+
+#[test]
+fn a_dropped_file_opens_like_a_second_launch() {
+    let mut app = app();
+    app.open_file(std::path::Path::new("/nonexistent/pkgdeck/x.deb"));
+    assert!(app.opening);
+}
+
+#[test]
+fn the_tray_icon_follows_the_accent() {
+    let mut app = app();
+    let green = crate::ui::theme::logo_tint(crate::settings::Accent::Green, None);
+    assert_ne!(app.platform.icon(), green);
+    app.settings.accent = crate::settings::Accent::Green;
+    app.sync_icon();
+    assert_eq!(app.platform.icon(), green);
+}
+
+#[test]
+fn updates_are_not_checked_again_while_a_review_waits() {
+    let mut app = app();
+    app.page = Page::Updates;
+    app.c().set_source_catalog(
+        json!([{"source":"npm", "available":true, "capabilities":["installed"]}])
+            .to_string()
+            .into(),
+    );
+    app.c().set_confirmation("Review npm upgrade".into());
+    app.react();
+    assert!(app.confirmation.is_some());
+    app.refresh_page();
+    assert!(!app.checking_updates);
+    assert!(!app.busy);
 }

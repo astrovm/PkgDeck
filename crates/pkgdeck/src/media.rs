@@ -252,6 +252,39 @@ mod tests {
     }
 
     #[test]
+    fn images_stay_fresh_for_a_week() {
+        let dir = temp("fresh");
+        let path = dir.join("image");
+        std::fs::write(&path, b"image").unwrap();
+        let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+        let day = Duration::from_secs(24 * 60 * 60);
+        assert!(fresh(&path, modified + 6 * day));
+        assert!(!fresh(&path, modified + 7 * day));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn downloads_stop_at_sixteen_megabytes() {
+        let dir = temp("limit");
+        // A stand-in for curl that keeps its arguments and fails.
+        let curl = dir.join("curl");
+        pkgdeck_core::test_support::write_executable(
+            &curl,
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\nexit 22\n",
+        )
+        .unwrap();
+        assert!(download(&curl, "https://example.invalid/big.png", &dir.join("big")).is_err());
+        let args = std::fs::read_to_string(dir.join("curl.args")).unwrap();
+        let args: Vec<&str> = args.lines().collect();
+        let at = args
+            .iter()
+            .position(|arg| *arg == "--max-filesize")
+            .expect("a size limit");
+        assert_eq!(args[at + 1], (16 * 1024 * 1024).to_string());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn trimming_drops_expired_then_oldest() {
         let dir = temp("trim");
         let now = SystemTime::now();

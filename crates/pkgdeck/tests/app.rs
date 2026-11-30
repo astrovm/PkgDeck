@@ -474,3 +474,36 @@ fn opening_a_missing_file_says_so() {
     assert!(!app.notice.is_empty() || app.confirmation.is_none());
     app.cancel();
 }
+
+#[test]
+fn rows_read_again_keep_the_details_already_shown() {
+    let (_turn, mut app) = start(vec![
+        package("gimp", "GIMP", Some("2"), None),
+        package("htop", "htop", Some("3"), None),
+    ]);
+    app.open_page(Page::Installed);
+    until(&mut app, "installed rows", |app| app.items.len() == 2);
+    app.choose(0, true);
+    until(&mut app, "details", |app| {
+        app.details_for_selection()
+            .is_some_and(|d| !d.more && d.description.starts_with("All"))
+    });
+    idle(&mut app);
+    app.c().set_status("details shown".into());
+    // The same rows arrive again, one with a new summary.
+    let mut rows: Vec<serde_json::Value> =
+        serde_json::from_str(&app.ctl.rows().to_string()).unwrap();
+    rows[1]["summary"] = json!("htop, read again");
+    app.c()
+        .set_rows(serde_json::Value::Array(rows).to_string().into());
+    app.react();
+    assert_eq!(
+        app.selected_row().map(|row| row.title().to_owned()),
+        Some("GIMP".to_owned())
+    );
+    assert_eq!(
+        app.ctl.status().to_string(),
+        "details shown",
+        "the details are not read again"
+    );
+}

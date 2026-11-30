@@ -84,6 +84,15 @@ pub enum TrayExit {
 /// fresh, so files being written in the background are finished.
 pub const SETTLE: Duration = Duration::from_secs(2);
 
+/// The Dock badge for `count` updates: none at zero.
+fn badge(count: u64) -> String {
+    if count > 0 {
+        count.to_string()
+    } else {
+        String::new()
+    }
+}
+
 /// True when a check or change has just finished: what it used can go back.
 fn went_idle(idle: bool, was_idle: bool) -> bool {
     idle && !was_idle
@@ -896,11 +905,7 @@ impl App {
             }
         }
         let count = self.background.available;
-        self.platform.set_badge(&if count > 0 {
-            count.to_string()
-        } else {
-            String::new()
-        });
+        self.platform.set_badge(&badge(count));
         if self.background.notify && self.can_notify() {
             // Updates an automatic run leaves for you, or all of them.
             let count = self.background.manual.unwrap_or(count);

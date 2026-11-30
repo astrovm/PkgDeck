@@ -714,6 +714,11 @@ impl Platform {
         let _ = visible;
     }
 
+    /// The accent the tray icon is drawn in.
+    pub fn icon(&self) -> Color32 {
+        self.icon
+    }
+
     /// Draws the Linux tray icon in the accent. macOS keeps the bundle's
     /// Dock icon and the system's black or white menu bar template.
     pub fn set_icon(&mut self, hue: Color32) {
