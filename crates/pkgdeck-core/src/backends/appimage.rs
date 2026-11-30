@@ -2548,7 +2548,11 @@ mod tests {
         assert!(command.arguments.is_empty() && command.environment.is_empty());
         // A newer runtime starts the usual way, with or without FUSE 2.
         backend.fuse2 = Some(false);
-        assert!(backend.run_command(&file, uid).unwrap().environment.is_empty());
+        assert!(backend
+            .run_command(&file, uid)
+            .unwrap()
+            .environment
+            .is_empty());
         // Allowed to run, as a file manager does, and nothing more.
         assert_eq!(mode(&file), 0o744);
         assert!(!base.join("root").exists());
@@ -2930,7 +2934,10 @@ mod tests {
             let error = AppImage::existing_import(&destination, &entry, "ab")
                 .unwrap_err()
                 .to_string();
-            assert!(error.contains("conflicts with an existing installation"), "{error}");
+            assert!(
+                error.contains("conflicts with an existing installation"),
+                "{error}"
+            );
             fs::remove_file(present).unwrap();
         }
         fs::remove_dir_all(base).unwrap();

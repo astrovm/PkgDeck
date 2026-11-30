@@ -407,7 +407,11 @@ mod tests {
         assert_eq!(left(), ["new", "old"], "exactly 64 MB stays");
         file("newest", 1, 0);
         let _ = WebLoader::with_curl(Some(dir.clone()), "curl".into());
-        assert_eq!(left(), ["new", "newest"], "one byte more lets the oldest go");
+        assert_eq!(
+            left(),
+            ["new", "newest"],
+            "one byte more lets the oldest go"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

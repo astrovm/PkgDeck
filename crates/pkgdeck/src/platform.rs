@@ -922,6 +922,10 @@ fn set_blur_region(connection: &impl x11rb::connection::Connection, window: u32,
     let _ = connection.flush();
 }
 
+/// Starts the one wallpaper load. Tests mark it done, so they never read
+/// the desktop's real wallpaper.
+pub(crate) static WALLPAPER_LOAD: std::sync::Once = std::sync::Once::new();
+
 /// The wallpaper's copy once loaded, if allowed. The first call starts
 /// loading it off the caller's thread, from the cache when an earlier run
 /// made it, and repaints `ctx` when it's ready.
@@ -929,10 +933,9 @@ pub fn wallpaper(
     ctx: &eframe::egui::Context,
 ) -> Option<std::sync::Arc<crate::backdrop::Wallpaper>> {
     use crate::backdrop;
-    static LOAD: std::sync::Once = std::sync::Once::new();
     let cache = backdrop::wallpaper_cache()?;
     backdrop::watch(ctx);
-    LOAD.call_once(|| {
+    WALLPAPER_LOAD.call_once(|| {
         std::thread::spawn(move || {
             let home = std::env::var("HOME").ok().map(std::path::PathBuf::from);
             let Some(path) = home
@@ -1464,5 +1467,76 @@ mod tests {
             assert!(platform.motion.get().is_some());
             assert_eq!(platform.reduce_motion(), first);
         }
+    }
+
+    /// KWin blurs behind a window that has the blur region property; an
+    /// empty region means the whole window. Checked on a private X server.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn blur_sets_and_clears_the_kde_blur_region() {
+        use std::io::Read as _;
+        use x11rb::connection::Connection as _;
+        use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, CreateWindowAux, WindowClass};
+
+        struct Server(std::process::Child);
+        impl Drop for Server {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let mut server = Server(
+            std::process::Command::new("Xvfb")
+                .args(["-displayfd", "1", "-nolisten", "tcp"])
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .expect("Xvfb runs the X11 tests, as in CI"),
+        );
+        let mut number = String::new();
+        let mut out = server.0.stdout.take().expect("Xvfb's display number");
+        let mut byte = [0];
+        while out.read(&mut byte).expect("Xvfb says its display") == 1 && byte[0] != b'\n' {
+            number.push(char::from(byte[0]));
+        }
+        let display = format!(":{number}");
+        let (connection, screen) = x11rb::connect(Some(&display)).expect("the private display");
+        let root = connection.setup().roots[screen].root;
+        let window = connection.generate_id().unwrap();
+        connection
+            .create_window(
+                0,
+                window,
+                root,
+                0,
+                0,
+                10,
+                10,
+                0,
+                WindowClass::INPUT_OUTPUT,
+                0,
+                &CreateWindowAux::new(),
+            )
+            .unwrap();
+        let atom = connection
+            .intern_atom(false, b"_KDE_NET_WM_BLUR_BEHIND_REGION")
+            .unwrap()
+            .reply()
+            .unwrap()
+            .atom;
+        let region = || {
+            connection
+                .get_property(false, window, atom, AtomEnum::ANY, 0, 16)
+                .unwrap()
+                .reply()
+                .unwrap()
+        };
+        assert_eq!(region().type_, u32::from(AtomEnum::NONE));
+        set_blur_region(&connection, window, true);
+        let set = region();
+        assert_eq!(set.type_, u32::from(AtomEnum::CARDINAL));
+        assert_eq!((set.format, set.value_len), (32, 0));
+        set_blur_region(&connection, window, false);
+        assert_eq!(region().type_, u32::from(AtomEnum::NONE));
     }
 }
