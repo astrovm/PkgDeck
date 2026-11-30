@@ -2611,6 +2611,239 @@ mod tests {
         }
     }
 
+    /// Draws `show` in a 600 point window and returns the harness.
+    fn draw_ui(show: impl FnMut(&mut Ui) + 'static) -> egui_kittest::Harness<'static, bool> {
+        let mut show = show;
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(vec2(600.0, 300.0))
+            .build_ui_state(
+                move |ui, ready: &mut bool| {
+                    if !*ready {
+                        crate::setup(ui.ctx(), Path::new("/"), None);
+                        *ready = true;
+                        return;
+                    }
+                    show(ui);
+                },
+                false,
+            );
+        harness.run_steps(2);
+        harness
+    }
+
+    #[test]
+    fn choices_share_their_room_up_to_84_points_each() {
+        use egui_kittest::kittest::Queryable;
+        for (room, each) in [(150.0, 50.0), (600.0, 84.0)] {
+            let harness = draw_ui(move |ui| {
+                ui.allocate_ui(vec2(room, 40.0), |ui| {
+                    segmented(ui, Id::unique("choices"), &["One", "Two", "Three"], 0);
+                });
+            });
+            let (one, two) = (
+                harness.get_by_label("One").rect(),
+                harness.get_by_label("Two").rect(),
+            );
+            assert!((one.width() - each).abs() < 0.01, "{room} {one:?}");
+            assert!((two.left() - one.right()).abs() < 0.01, "{room} {two:?}");
+        }
+    }
+
+    #[test]
+    fn choices_sized_to_their_labels_fit_and_the_chosen_one_is_marked() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let long = "Every single time anything changes";
+        let mut full = 0.0;
+        for room in [10_000.0, 220.0] {
+            let harness = draw_ui(move |ui| {
+                let labels = ["Off", long];
+                let widths = label_widths(ui, &labels, room);
+                segmented_sized(ui, Id::unique("choices"), &labels, 1, &widths);
+            });
+            let palette = Palette::current(&harness.ctx);
+            let shapes = crate::ui::scene::shapes(&harness);
+            let text = |label: &str| {
+                shapes
+                    .iter()
+                    .find_map(|shape| match shape {
+                        egui::Shape::Text(text) if text.galley.text() == label => {
+                            Some(text.clone())
+                        }
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            let (off, chosen) = (harness.get_by_label("Off"), harness.get_by_label(long));
+            assert_eq!(
+                off.accesskit_node().toggled(),
+                Some(egui::accesskit::Toggled::False)
+            );
+            assert_eq!(
+                chosen.accesskit_node().toggled(),
+                Some(egui::accesskit::Toggled::True)
+            );
+            let (off, chosen) = (off.rect(), chosen.rect());
+            let (off_text, long_text) = (text("Off"), text(long));
+            let place = |text: &egui::epaint::TextShape| {
+                egui::Rect::from_min_size(text.pos, text.galley.size())
+            };
+            for (cell, text) in [(off, &off_text), (chosen, &long_text)] {
+                assert!(
+                    (place(text).center() - cell.center()).length() < 0.01,
+                    "{room} {cell:?}"
+                );
+            }
+            let format =
+                |text: &egui::epaint::TextShape| text.galley.job.sections[0].format.clone();
+            assert_eq!(format(&off_text).color, palette.muted);
+            assert_eq!(format(&off_text).font_id, theme::font(13.5));
+            assert_ne!(format(&long_text).color, palette.muted);
+            assert_eq!(format(&long_text).font_id.family, theme::bold(13.5).family);
+            // The chosen one has the knob, just inside it.
+            let knob = chosen.shrink(3.0);
+            assert!(
+                shapes
+                    .iter()
+                    .any(|shape| matches!(shape, egui::Shape::Rect(rect)
+                    if (rect.rect.min - knob.min).length() < 0.01
+                        && (rect.rect.max - knob.max).length() < 0.01)),
+                "{room} {knob:?}"
+            );
+            if room > 1000.0 {
+                // Room for all: the short one is 84 points, the long one
+                // its words with 16 points each side.
+                assert!((off.width() - 84.0).abs() < 0.01, "{off:?}");
+                assert_eq!(format(&long_text).font_id, theme::bold(13.5));
+                assert!(
+                    (chosen.width() - place(&long_text).width() - 32.0).abs() < 0.01,
+                    "{chosen:?}"
+                );
+                full = chosen.width();
+            } else {
+                // Too little room: both shrink alike to fill it, and the
+                // long words shrink to stay 5 points inside each side.
+                assert!(
+                    (off.width() + chosen.width() - room).abs() < 0.01,
+                    "{off:?} {chosen:?}"
+                );
+                assert!(
+                    (off.width() / chosen.width() - 84.0 / full).abs() < 0.001,
+                    "{off:?} {chosen:?}"
+                );
+                assert!(
+                    place(&long_text).width() <= chosen.width() - 10.0 + 0.01,
+                    "{chosen:?}"
+                );
+                assert!(format(&long_text).font_id.size < 13.5);
+            }
+        }
+    }
+
+    #[test]
+    fn the_password_switch_shows_whether_it_is_skipped_and_why_it_failed() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        for (approval, error) in [("", ""), ("pkgdeck-approval", "Couldn't skip the password")] {
+            let mut app = app();
+            app.settings.system_approval = approval.into();
+            app.c().set_approval_error(error.into());
+            let harness = draw(app, |app, ui| password_row(app, ui, true));
+            let toggled = harness
+                .get_by_role_and_label(egui::accesskit::Role::CheckBox, "Skip the password")
+                .accesskit_node()
+                .toggled();
+            let on = if approval.is_empty() {
+                egui::accesskit::Toggled::False
+            } else {
+                egui::accesskit::Toggled::True
+            };
+            assert_eq!(toggled, Some(on), "{approval}");
+            // A label shows the error, and nothing shows without one.
+            let labels = harness
+                .root()
+                .children_recursive()
+                .filter(|node| node.accesskit_node().role() == egui::accesskit::Role::Label)
+                .count();
+            assert_eq!(labels, if error.is_empty() { 2 } else { 3 }, "{error}");
+            if !error.is_empty() {
+                assert!(harness.query_by_label(error).is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn start_at_login_needs_background_checks_and_stays_off_when_it_fails() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let switch = |harness: &egui_kittest::Harness<'_, (bool, App)>| {
+            harness
+                .get_by_role_and_label(egui::accesskit::Role::CheckBox, "Start at login")
+                .accesskit_node()
+                .is_disabled()
+        };
+        let mut off = app();
+        off.settings.background_mode = false;
+        let harness = draw(off, login_row);
+        assert!(switch(&harness));
+        assert!(harness.query_by_label(NEEDS_BACKGROUND).is_some());
+        let folder = std::env::temp_dir().join(format!("pkgdeck-login-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        // A file where its folder should be: writing the entry fails.
+        let blocked = folder.join("blocked");
+        std::fs::write(&blocked, "").unwrap();
+        for (path, works) in [
+            (blocked.join("pkgdeck.desktop"), false),
+            (folder.join("pkgdeck.desktop"), true),
+        ] {
+            let mut on = app();
+            on.settings.background_mode = true;
+            on.settings.autostart = false;
+            on.c().use_autostart_path(path.clone());
+            let mut harness = draw(on, login_row);
+            assert!(!switch(&harness));
+            assert!(harness.query_by_label(NEEDS_BACKGROUND).is_none());
+            harness
+                .get_by_role_and_label(egui::accesskit::Role::CheckBox, "Start at login")
+                .click();
+            harness.run_steps(2);
+            assert_eq!(harness.state().1.settings.autostart, works, "{path:?}");
+            assert_eq!(path.exists(), works, "{path:?}");
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn the_tray_hint_asks_for_background_checks_first() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        for background in [false, true] {
+            let mut app = app();
+            app.settings.background_mode = background;
+            app.settings.tray_icon = crate::settings::TrayIcon::Never;
+            let harness = draw(app, tray_row);
+            assert_eq!(
+                harness.query_by_label(NEEDS_BACKGROUND).is_some(),
+                !background
+            );
+            let never = harness.root().children_recursive().any(|node| {
+                node.accesskit_node()
+                    .value()
+                    .is_some_and(|label| label.starts_with("Open PkgDeck from your apps"))
+            });
+            assert_eq!(never, background);
+        }
+    }
+
+    #[test]
+    fn automatic_updates_list_found_turned_on_sources_that_update_by_name() {
+        let catalog = sources(serde_json::json!([
+            {"source":"snap", "available":true, "capabilities":["upgrade"]},
+            {"source":"flatpak", "available":true, "capabilities":["upgrade"]},
+            {"source":"npm", "available":true, "capabilities":["clean"]},
+            {"source":"brew", "available":false, "capabilities":["upgrade"]},
+            {"source":"pip", "available":true, "capabilities":["upgrade"]}
+        ]));
+        let enabled = ["snap", "flatpak", "npm", "brew"].map(String::from).into();
+        assert_eq!(automatic_sources(&catalog, &enabled), ["flatpak", "snap"]);
+    }
+
     #[test]
     fn roundness_names_square_and_the_default() {
         use egui_kittest::kittest::Queryable;

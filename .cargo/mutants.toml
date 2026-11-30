@@ -192,6 +192,9 @@ exclude_re = [
     '^crates/pkgdeck/src/ui/settings_page\.rs:675:61: replace \* with (?:\+|/) in swatches$',
     '^crates/pkgdeck/src/ui/settings_page\.rs:679:24: replace / with (?:%|\*) in swatches$',
     '^crates/pkgdeck/src/ui/settings_page\.rs:679:30: replace - with (?:\+|/) in swatches$',
+    # The chosen segment's look in Aqua (a strong gel) and Windows 98
+    # (pressed in).
+    '^crates/pkgdeck/src/ui/settings_page\.rs:(?:764:23|773:34): replace == with != in segmented_sized$',
     # A choice's ring color on hover and its dot growing in.
     '^crates/pkgdeck/src/ui/settings_page\.rs:(?:1769:61|1777:54): replace \* with / in radio$',
     # These fixture functions already return the proposed replacement.
