@@ -1372,4 +1372,168 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn every_part_of_an_offer_reference_is_checked() {
+        assert_eq!(
+            flatpak_offer_reference("org.example.App/x86_64/stable"),
+            Some(("org.example.App", "x86_64", "stable"))
+        );
+        for reference in [
+            "-bad/x86_64/stable",
+            "org.example.App/-bad/stable",
+            "org.example.App/x86_64/-bad",
+            "org.example.App/x86_64/stable/extra",
+            "org.example.App/x86_64",
+        ] {
+            assert_eq!(flatpak_offer_reference(reference), None, "{reference}");
+        }
+    }
+
+    #[test]
+    fn an_identity_with_a_bad_architecture_is_refused() {
+        let backend = Flatpak::new(Calls::default());
+        let id = |name: &str, architecture: &str| PackageId {
+            backend: "flatpak".into(),
+            name: name.into(),
+            architecture: architecture.into(),
+            scope: Scope::System,
+            remote: None,
+            reference: None,
+        };
+        assert!(backend.target(&id("org.example.App", "x86_64")).is_ok());
+        for (name, architecture) in [("-bad", "x86_64"), ("org.example.App", "-bad")] {
+            assert!(
+                backend.target(&id(name, architecture)).is_err(),
+                "{name} {architecture}"
+            );
+        }
+    }
+
+    #[test]
+    fn installs_name_their_remote_and_apps_say_they_are_apps() {
+        let calls = Calls::default();
+        let mut backend = Flatpak::new(calls.clone());
+        let cancel = Cancellation::default();
+        let id = PackageId {
+            backend: "flatpak".into(),
+            name: "org.example.App".into(),
+            architecture: "x86_64".into(),
+            scope: Scope::System,
+            remote: Some("beta".into()),
+            reference: Some("app/org.example.App/x86_64/stable".into()),
+        };
+        for operation in [Operation::Install(id.clone()), Operation::Remove(id)] {
+            backend
+                .execute(&operation, &cancel, &mut drop::<Progress>)
+                .unwrap();
+        }
+        let reference = "app/org.example.App/x86_64/stable";
+        assert_eq!(
+            *calls.0.lock().unwrap(),
+            [
+                vec![
+                    "--system",
+                    "install",
+                    "--noninteractive",
+                    "--assumeyes",
+                    "--app",
+                    "beta",
+                    reference
+                ],
+                vec![
+                    "--system",
+                    "uninstall",
+                    "--noninteractive",
+                    "--assumeyes",
+                    "--app",
+                    reference
+                ],
+            ]
+        );
+    }
+
+    /// One installed user app, in a home where its icon is exported.
+    struct Listed(PathBuf);
+    impl Transport for Listed {
+        fn flatpak(
+            &self,
+            args: &[OsString],
+            _: &Cancellation,
+            _: bool,
+            _: bool,
+        ) -> Result<Completion, ExecutionError> {
+            let list = args.first().is_some_and(|arg| arg == "--user")
+                && args.get(1).is_some_and(|arg| arg == "list");
+            Ok(Completion {
+                code: Some(0),
+                signal: None,
+                stdout: if list {
+                    b"org.pkgdeck.IconTest\tx86_64\tstable\t1.0\tA test\tflathub\t\tIcon test\n"
+                        .to_vec()
+                } else {
+                    vec![]
+                },
+                stderr: vec![],
+                truncated: false,
+                cancellation_deferred: false,
+            })
+        }
+        fn env(&self, name: &str) -> Option<OsString> {
+            (name == "HOME").then(|| self.0.clone().into_os_string())
+        }
+    }
+
+    #[test]
+    fn a_user_app_shows_the_icon_its_own_installation_exports() {
+        let home = scratch("home-icon");
+        let apps = home.join(".local/share/flatpak/exports/share/icons/hicolor/64x64/apps");
+        std::fs::create_dir_all(&apps).unwrap();
+        std::fs::write(apps.join("org.pkgdeck.IconTest.png"), "png").unwrap();
+        let mut backend = Flatpak::new(Listed(home.clone()));
+        let packages = backend.installed(&Cancellation::default()).unwrap();
+        assert_eq!(packages.len(), 1);
+        assert_eq!(
+            packages[0].icon,
+            Some(apps.join("org.pkgdeck.IconTest.png"))
+        );
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    /// Answers a search with these rows.
+    struct Searched(&'static [u8]);
+    impl Transport for Searched {
+        fn flatpak(
+            &self,
+            _: &[OsString],
+            _: &Cancellation,
+            _: bool,
+            _: bool,
+        ) -> Result<Completion, ExecutionError> {
+            Ok(Completion {
+                code: Some(0),
+                signal: None,
+                stdout: self.0.to_vec(),
+                stderr: vec![],
+                truncated: false,
+                cancellation_deferred: false,
+            })
+        }
+    }
+
+    #[test]
+    fn a_search_row_with_more_columns_than_asked_is_refused() {
+        let cancel = Cancellation::default();
+        let found = Flatpak::new(Searched(
+            b"App\tDoes things\torg.example.App\t1.0\tstable\tflathub\n",
+        ))
+        .search_scope("app", &cancel, true)
+        .unwrap();
+        assert_eq!(found.len(), 1);
+        assert!(Flatpak::new(Searched(
+            b"App\tDoes things\torg.example.App\t1.0\tstable\tflathub\textra\n",
+        ))
+        .search_scope("app", &cancel, true)
+        .is_err());
+    }
 }

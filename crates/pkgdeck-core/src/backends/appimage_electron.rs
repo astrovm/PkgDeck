@@ -167,6 +167,8 @@ mod tests {
             "provider: generic\nurl: http://example.invalid\n",
             "provider: generic\nurl: https://example.invalid/a b\n",
             "provider: generic\nurl: https://example.invalid\nchannel: ../up\n",
+            "provider: generic\nurl: https://example.invalid\nchannel: .hidden\n",
+            "provider: generic\nurl: https://example.invalid\nchannel: a/b\n",
             "provider: github\nowner: example\n",
             "provider: github\nowner: ../x\nrepo: app\n",
         ] {

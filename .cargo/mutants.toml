@@ -23,6 +23,15 @@ exclude_re = [
     # (modified, path). managed_copies leaves the installed path out, so the
     # two are never equal, and > and >= give the same answer for every input.
     '^crates/pkgdeck-core/src/backends/appimage\.rs:\d+:\d+: replace > with >= in <impl Backend for AppImage>::cleanup$',
+    # NativeTransport passes these calls to the real system: PackageKit over
+    # D-Bus, the user's cache and the system's package index, and
+    # /usr/bin/flatpak on this machine. The functions they call are tested
+    # with fixtures; a test of these would read or change the test machine.
+    '^crates/pkgdeck-core/src/backends/native\.rs:\d+:\d+: replace <impl Transport for NativeTransport>::(?:packagekit_refresh -> Result<bool, ExecutionError> with Ok\(false\)|private_index -> Option<PathBuf> with None|prepare_private_index -> Result<Option<crate::private_index::Copy>, ExecutionError> with Ok\(None\)|system_flatpak_writable -> bool with false)$',
+    # This only binds the user's cache to dep11_cached and dep11_scan, which
+    # tests cover with a private cache. A test of it would write into the
+    # real user cache.
+    '^crates/pkgdeck-core/src/backends/icons\.rs:\d+:\d+: replace dep11_component_ids -> std::collections::BTreeMap<String, Vec<String>> with BTreeMap::new\(\)$',
     # Restarting starts the installed copy again and quits this one. A test
     # controller has no installed copy, so restart_app says no, and a real
     # one would start PkgDeck on the test machine. The decision after it is

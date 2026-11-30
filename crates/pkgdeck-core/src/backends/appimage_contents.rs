@@ -484,6 +484,77 @@ mod tests {
         let mut image = open(&path).unwrap();
         assert!(image.read("usr", MAX_ICON_BYTES).is_none());
         assert_eq!(image.read(".DirIcon", 4), None);
+        // `.DirIcon` is a link, followed to the icon.
+        assert_eq!(
+            image.read(".DirIcon", MAX_ICON_BYTES).as_deref(),
+            Some(&b"\x89PNG\r\n\x1a\ndemo icon"[..])
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn entries_and_icons_are_read_up_to_their_limits() {
+        assert_eq!(MAX_ENTRY_BYTES, 65_536);
+        assert_eq!(MAX_ICON_BYTES, 4_194_304);
+        let dir = std::env::temp_dir().join(format!("pkgdeck-limits-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("big.AppImage");
+        // A desktop entry of `size` bytes, its end a long comment.
+        let entry = |size: usize| {
+            let mut entry = "[Desktop Entry]\nName=Big\nIcon=big\n#".to_string();
+            entry.extend(std::iter::repeat_n('x', size - entry.len() - 1));
+            entry.push('\n');
+            entry.into_bytes()
+        };
+        let icon = |size: usize| {
+            let mut icon = b"\x89PNG\r\n\x1a\n".to_vec();
+            icon.resize(size, 0);
+            icon
+        };
+        let small = 100;
+        for (entry_size, icon_size, named, with_icon) in [
+            (MAX_ENTRY_BYTES, MAX_ICON_BYTES, true, true),
+            (MAX_ENTRY_BYTES + 1, small, false, false),
+            (small, MAX_ICON_BYTES + 1, true, false),
+        ] {
+            fixture::squash(
+                &path,
+                backhand::compression::Compressor::Gzip,
+                &[
+                    ("big.desktop", &entry(entry_size)),
+                    ("big.png", &icon(icon_size)),
+                ],
+                &[],
+                &[],
+            );
+            let contents = read(&path).unwrap();
+            assert_eq!(contents.name.is_some(), named, "{entry_size}");
+            assert_eq!(
+                contents.icon.map(|icon| icon.bytes.len()),
+                with_icon.then_some(icon_size),
+                "{icon_size}"
+            );
+        }
+        // The icon a plain name points to is found without a `.DirIcon`; a
+        // name with a folder is never looked up.
+        for (name, found) in [("big", true), ("usr/big", false)] {
+            fixture::squash(
+                &path,
+                backhand::compression::Compressor::Gzip,
+                &[
+                    (
+                        "big.desktop",
+                        format!("[Desktop Entry]\nIcon={name}\n").as_bytes(),
+                    ),
+                    ("big.png", &icon(small)),
+                    ("usr/big.png", &icon(small)),
+                ],
+                &[],
+                &["usr"],
+            );
+            assert_eq!(read(&path).unwrap().icon.is_some(), found, "{name}");
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 

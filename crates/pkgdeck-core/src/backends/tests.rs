@@ -1679,6 +1679,14 @@ fn snap_desktop_ids_list_gui_entries() {
     assert!(snap_desktop_ids(&base, "missing").is_empty());
     assert!(snap_desktop_ids(&base, "../evil").is_empty());
     assert!(snap_desktop_ids(&base, "").is_empty());
+    // A name with a slash or a "..", each alone, never leaves the snap
+    // folder, even when entries wait where it would lead.
+    for (name, folder) in [("a/b", "snap/a/b"), ("..", "")] {
+        let gui = base.join(folder).join("current/meta/gui");
+        std::fs::create_dir_all(&gui).unwrap();
+        std::fs::write(gui.join("escape.desktop"), "[Desktop Entry]\n").unwrap();
+        assert!(snap_desktop_ids(&base, name).is_empty(), "{name}");
+    }
     std::fs::remove_dir_all(&base).unwrap();
 }
 
@@ -1694,6 +1702,12 @@ fn local_icons_resolve_without_network_access() {
     assert_eq!(snap_icon(&base, "missing"), None);
     assert_eq!(snap_icon(&base, "../evil"), None);
     assert_eq!(snap_icon(&base, ""), None);
+    for (name, folder) in [("a/b", "snap/a/b"), ("..", "")] {
+        let gui = base.join(folder).join("current/meta/gui");
+        std::fs::create_dir_all(&gui).unwrap();
+        std::fs::write(gui.join("icon.svg"), "<svg/>").unwrap();
+        assert_eq!(snap_icon(&base, name), None, "{name}");
+    }
     // Flatpak layout: <exports>/share/icons/hicolor/<size>/apps/<id>.<ext>.
     let exports = base.join("exports");
     let apps = exports.join("share/icons/hicolor/64x64/apps");
@@ -1718,6 +1732,12 @@ fn local_icons_resolve_without_network_access() {
     )
     .unwrap();
     std::fs::write(info.join("plain.list"), "/usr/bin/plain\n").unwrap();
+    // A list without a package name names nothing.
+    std::fs::write(
+        info.join(":amd64.list"),
+        "/usr/share/applications/nameless.desktop\n",
+    )
+    .unwrap();
     // An unreadable list is skipped.
     std::os::unix::fs::symlink(info.join("absent"), info.join("ghost.list")).unwrap();
     // Non-list files never name a package, and duplicate entries for
@@ -1742,6 +1762,7 @@ fn local_icons_resolve_without_network_access() {
         1
     );
     assert!(!map.contains_key("plain"));
+    assert!(!map.contains_key(""));
     assert!(!map.contains_key("README"));
     assert!(!map.contains_key("ghost"));
     assert_eq!(

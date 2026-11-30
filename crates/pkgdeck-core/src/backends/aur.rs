@@ -755,6 +755,8 @@ mod tests {
     fn foreign_packages_are_checked_against_the_aur() {
         let fake = Fake::default();
         let mut aur = Aur::new(fake.clone());
+        // Rows, sources and operations are routed by this name.
+        assert_eq!(aur.id(), "aur");
         let rows = aur.installed(&Cancellation::default()).unwrap();
         let summary: Vec<(&str, UpdateAvailability, Option<&str>)> = rows
             .iter()
