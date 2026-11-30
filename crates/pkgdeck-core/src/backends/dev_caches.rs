@@ -449,6 +449,33 @@ mod tests {
     }
 
     #[test]
+    fn the_engine_offers_and_empties_the_caches_through_their_source() {
+        let root = home("engine");
+        let cargo = root.join("cargo-home");
+        fill(&cargo.join("registry/cache"), 2 * 1024 * 1024);
+        let mut engine = crate::engine::Engine::default();
+        engine
+            .register(caches_in(&root, &[("CARGO_HOME", &cargo)]))
+            .unwrap();
+        let cancel = Cancellation::default();
+        let report = engine.cleanup(&cancel);
+        assert!(report.failures.is_empty(), "{:?}", report.failures);
+        let ids: Vec<_> = report.items.iter().map(|item| item.id.clone()).collect();
+        assert_eq!(
+            ids,
+            [CleanupId {
+                backend: "dev-caches".into(),
+                key: "cargo".into()
+            }]
+        );
+        engine
+            .execute(&Operation::Clean(ids[0].clone()), &cancel, &mut |_| {})
+            .unwrap();
+        assert_eq!(fs::read_dir(cargo.join("registry")).unwrap().count(), 0);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn full_caches_are_offered_with_their_size_and_emptied_in_place() {
         let root = home("offer");
         let cargo = root.join("cargo-home");
