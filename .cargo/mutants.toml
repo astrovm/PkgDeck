@@ -19,6 +19,10 @@ exclude_re = [
     # D-Bus. Tests never run in a Flatpak, and flatpak_host_environment_from
     # is tested with a fake portal.
     '^crates/pkgdeck-core/src/host\.rs:\d+:\d+: replace flatpak_host_environment -> Option<BTreeMap<OsString, OsString>> with ',
+    # The cleanup compares the newest other copy with the installed one as
+    # (modified, path). managed_copies leaves the installed path out, so the
+    # two are never equal, and > and >= give the same answer for every input.
+    '^crates/pkgdeck-core/src/backends/appimage\.rs:\d+:\d+: replace > with >= in <impl Backend for AppImage>::cleanup$',
     # Restarting starts the installed copy again and quits this one. A test
     # controller has no installed copy, so restart_app says no, and a real
     # one would start PkgDeck on the test machine. The decision after it is

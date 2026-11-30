@@ -1245,13 +1245,19 @@ impl AppImage {
         if let Some(present) = self.fuse2 {
             return present;
         }
-        // A Flatpak PkgDeck sees its runtime at /usr; the AppImage starts on
-        // the host, whose system is under /run/host.
-        let flatpak = crate::host::Runtime::detect(
+        Self::fuse2_under(Self::system_root(crate::host::Runtime::detect(
             &std::env::vars_os().collect(),
             Path::new("/.flatpak-info").exists(),
-        ) == crate::host::Runtime::Flatpak;
-        Self::fuse2_under(Path::new(if flatpak { "/run/host" } else { "/" }))
+        )))
+    }
+    /// Where the system an AppImage starts on is. A Flatpak PkgDeck sees its
+    /// runtime at /usr; the AppImage starts on the host, under /run/host.
+    fn system_root(runtime: crate::host::Runtime) -> &'static Path {
+        Path::new(if runtime == crate::host::Runtime::Flatpak {
+            "/run/host"
+        } else {
+            "/"
+        })
     }
     /// Whether `libfuse.so.2` is in the system whose root is `root`.
     fn fuse2_under(root: &Path) -> bool {
@@ -1544,11 +1550,12 @@ impl AppImage {
                 .args(["--connect-timeout", "5", "--max-time", "1800", "--output"])
                 .arg(&temporary)
                 .arg(url);
+            // Only the exit code is read.
             let result = process::run(
                 command,
                 Limits {
                     timeout: std::time::Duration::from_secs(1805),
-                    output_bytes: 16 * 1024,
+                    ..Limits::default()
                 },
                 cancel,
                 true,
@@ -2644,6 +2651,17 @@ mod tests {
         let here = AppImage::fuse2_under(Path::new("/"));
         assert_eq!(backend.file(&id).unwrap().without_fuse, !here);
         // A Flatpak looks in the host's system, not in its own runtime.
+        assert_eq!(
+            AppImage::system_root(crate::host::Runtime::Flatpak),
+            Path::new("/run/host")
+        );
+        for runtime in [
+            crate::host::Runtime::Native,
+            crate::host::Runtime::AppImage,
+            crate::host::Runtime::Snap,
+        ] {
+            assert_eq!(AppImage::system_root(runtime), Path::new("/"));
+        }
         let host = base.join("host");
         assert!(!AppImage::fuse2_under(&host));
         let library = host.join("usr/lib64/libfuse.so.2");
@@ -2975,6 +2993,97 @@ mod tests {
 
     #[test]
     #[cfg(target_os = "linux")]
+    fn only_appimage_work_on_installed_files_reaches_the_backend() {
+        let base = test_base("installed-work");
+        let (mut backend, id, _) = managed_demo(&base);
+        let cancel = Cancellation::default();
+        // Search finds an installed AppImage by the name people see.
+        assert!(!id.name.to_ascii_lowercase().contains("demo"));
+        let found = backend.search("demo", &cancel).unwrap();
+        assert_eq!(found.iter().map(|p| &p.id).collect::<Vec<_>>(), [&id]);
+        // A path to nothing is a name to look for, not a file to import.
+        assert!(backend
+            .search("/nowhere/Missing.AppImage", &cancel)
+            .unwrap()
+            .is_empty());
+        // Another backend's work is refused before anything runs.
+        let foreign = PackageId {
+            backend: "flatpak".into(),
+            ..id.clone()
+        };
+        for operation in [
+            Operation::Upgrade(foreign),
+            Operation::UpgradeAll {
+                backend: "flatpak".into(),
+            },
+        ] {
+            let error = backend
+                .execute(&operation, &cancel, &mut ignore)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("foreign or unsupported"), "{error}");
+        }
+        // A PkgDeck name in someone else's folder isn't this backend's copy.
+        let elsewhere = PackageId {
+            scope: Scope::User {
+                uid: rustix::process::getuid().as_raw() + 1,
+            },
+            ..id
+        };
+        assert_eq!(
+            backend.update(&elsewhere, &cancel),
+            Err(EngineError::NotFound)
+        );
+        // Downloads stop above 2 GiB, and 2 GiB itself may download.
+        let target = base.join("target.AppImage");
+        backend.curl = Some(base.join("missing-curl"));
+        let size_error = |size| {
+            backend
+                .replace_with_download(
+                    &target,
+                    "https://example.invalid/a",
+                    "A",
+                    size,
+                    "x86_64",
+                    &cancel,
+                    |_| Ok(()),
+                )
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(size_error(MAX_IMPORT_BYTES + 1).contains("larger than 2 GiB"));
+        assert!(!size_error(MAX_IMPORT_BYTES).contains("larger than 2 GiB"));
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_failed_update_says_why_after_long_progress() {
+        let base = test_base("updater-reason");
+        let (backend, id, _) = managed_demo(&base);
+        with_update_info(&base.join("pkgdeck/appimages").join(&id.name));
+        let updater = base.join("updater");
+        // Two megabytes of progress, then the reason.
+        crate::test_support::write_executable(
+            &updater,
+            "#!/bin/sh\nhead -c 2097152 /dev/zero | tr '\\0' 'x' >&2\nprintf '\\nerror: no space left\\n' >&2\nexit 1\n",
+        )
+        .unwrap();
+        let backend = backend.with_updater(updater);
+        let error = backend
+            .update(&id, &Cancellation::default())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("no space left"),
+            "{}",
+            &error[..error.len().min(200)]
+        );
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
     fn launch_settings_live_in_the_menu_entry() {
         let base = test_base("launch-settings");
         let (mut backend, id, entry) = managed_demo(&base);
@@ -3258,6 +3367,20 @@ esac
             backend.installed(&cancel).unwrap()[0].update,
             UpdateAvailability::Current
         );
+        // Long release notes before the version are read through.
+        fs::write(
+            server.join("feed"),
+            format!(
+                "releaseNotes: {}\n{}",
+                "x".repeat(4096),
+                feed_list("2.0.0", "sum")
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            backend.installed(&cancel).unwrap()[0].update,
+            UpdateAvailability::Current
+        );
         let new = server.join("new.AppImage");
         electron_image(&new, "2.1.0.7", FEED);
         fs::copy(&new, server.join("download")).unwrap();
@@ -3496,8 +3619,14 @@ esac
                 "{tag}"
             );
         }
-        // GitHub saying no leaves the update unknown and the list intact.
-        for status in ["403", "404", "500"] {
+        // GitHub saying no leaves the update unknown and the list intact,
+        // and the reason says which no it was.
+        for (status, reason) in [
+            ("403", "limiting how often PkgDeck can ask"),
+            ("429", "limiting how often PkgDeck can ask"),
+            ("404", "GitHub has no project example/demo"),
+            ("500", "GitHub didn't answer (500)"),
+        ] {
             let _ = fs::remove_file(&kept);
             fs::write(server.join("status"), status).unwrap();
             assert_eq!(
@@ -3505,6 +3634,11 @@ esac
                 UpdateAvailability::Unknown,
                 "{status}"
             );
+            let error = backend
+                .github_releases("example/demo", &cancel)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(reason), "{status}: {error}");
         }
         let _ = fs::remove_file(&kept);
         fs::write(server.join("status"), "200").unwrap();
