@@ -142,6 +142,15 @@ exclude_re = [
     '^crates/pkgdeck/src/ui/page\.rs:362:60: replace \|\| with && in app_page$',
     '^crates/pkgdeck/src/ui/page\.rs:395:45: replace == with != in app_page$',
     '^crates/pkgdeck/src/ui/page\.rs:410:34: replace match guard launchable && !update_waits with false in app_page$',
+    # More styles on an app page: the Launch-side look of the main button,
+    # the scope switch's chosen label ink and weight (screen readers get the
+    # choice from its toggled state, pinned in page_tests.rs) and the review
+    # card's tint as it fades in.
+    '^crates/pkgdeck/src/ui/page\.rs:410:48: delete ! in app_page$',
+    '^crates/pkgdeck/src/ui/page\.rs:682:30: replace == with != in scope_switch$',
+    '^crates/pkgdeck/src/ui/page\.rs:691:22: replace == with != in scope_switch$',
+    '^crates/pkgdeck/src/ui/page\.rs:735:33: replace \* with (?:\+|/) in review_card$',
+    '^crates/pkgdeck/src/ui/page\.rs:736:52: replace \* with (?:\+|/) in review_card$',
     # These fixture functions already return the proposed replacement.
     '^crates/pkgdeck-app/src/controller\.rs:.*replace (?:no_driver|synthetic_natives::no_catalog) -> .* with Default::default\(\)$',
     # Fixture transport defaults already return these literal values. Keep

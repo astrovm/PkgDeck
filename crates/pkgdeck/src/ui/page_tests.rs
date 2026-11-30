@@ -1096,3 +1096,228 @@ fn a_loaded_body_fades_in_from_55_percent() {
     assert!(settled.is_some());
     assert_eq!(colour(&harness), settled.map(|c| c.gamma_multiply(0.55)));
 }
+
+/// Every shape of `harness`'s last frame, nested ones included.
+fn shapes(harness: &Harness<'_, impl Sized>) -> Vec<egui::Shape> {
+    fn walk(shape: &egui::Shape, out: &mut Vec<egui::Shape>) {
+        match shape {
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+            shape => out.push(shape.clone()),
+        }
+    }
+    let mut out = Vec::new();
+    for clipped in &harness.output().shapes {
+        walk(&clipped.shape, &mut out);
+    }
+    out
+}
+
+fn painted(harness: &Harness<'_, (bool, App)>) -> Vec<String> {
+    shapes(harness)
+        .iter()
+        .filter_map(|shape| match shape {
+            egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn rects(harness: &Harness<'_, impl Sized>) -> Vec<egui::epaint::RectShape> {
+    shapes(harness)
+        .into_iter()
+        .filter_map(|shape| match shape {
+            egui::Shape::Rect(rect) => Some(rect),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn cancel_takes_the_action_place_only_while_its_change_runs() {
+    let cancel = |writing: bool, active: bool| {
+        let row = row("package");
+        let mut app = app(&row, Page::Installed);
+        app.writing = writing;
+        if active {
+            app.active_rows.insert(row.identity());
+        }
+        let harness = draw(app, row, 900.0, false, false);
+        harness.query_by_label("Cancel").is_some()
+    };
+    assert!(cancel(true, true));
+    assert!(!cancel(true, false));
+    assert!(!cancel(false, true));
+}
+
+#[test]
+fn remove_shrinks_to_an_icon_beside_launch() {
+    fn with_remove(app: &mut App) {
+        app.catalog.push(Source {
+            source: "appimage".into(),
+            available: true,
+            capabilities: vec!["remove".into()],
+            ..Source::default()
+        });
+    }
+    let plain = appimage_page(with_remove);
+    assert!(plain.query_by_label("Launch").is_none());
+    assert!(painted(&plain).contains(&"Remove".to_owned()));
+    let launchable = appimage_page(|app| {
+        with_remove(app);
+        app.app_file.path = "/apps/fixture.AppImage".into();
+    });
+    assert!(launchable.query_by_label("Launch").is_some());
+    assert!(launchable.query_by_label("Remove").is_some());
+    assert!(!painted(&launchable).contains(&"Remove".to_owned()));
+}
+
+#[test]
+fn an_adoptable_appimage_says_what_manage_does_except_when_opened() {
+    let hint = "Manage moves it into PkgDeck, which keeps it updated.";
+    let mut row = appimage_row();
+    row.adopt_with = Some("appimage".into());
+    for opened in [false, true] {
+        let harness = draw(
+            app(&row, Page::Installed),
+            row.clone(),
+            900.0,
+            false,
+            opened,
+        );
+        assert_eq!(harness.query_by_label(hint).is_some(), !opened, "{opened}");
+    }
+}
+
+#[test]
+fn an_appimage_without_fuse_says_it_starts_unpacked() {
+    let warning = "Starts unpacked: FUSE 2 (libfuse2) is missing.";
+    let without = appimage_page(|app| app.app_file.without_fuse = true);
+    assert!(without.query_by_label(warning).is_some());
+    assert!(appimage_page(|_| {}).query_by_label(warning).is_none());
+}
+
+#[test]
+fn details_still_loading_show_as_bars_under_the_body_except_when_opened() {
+    let bars = |opened: bool, more: bool| {
+        let row = row("package");
+        let mut details = fixture_details(&row);
+        details.more = more;
+        let harness = draw_details(
+            app(&row, Page::Installed),
+            row,
+            details,
+            900.0,
+            false,
+            opened,
+            false,
+        );
+        let bar = Palette::current(&harness.ctx)
+            .hover_solid()
+            .gamma_multiply(0.75);
+        rects(&harness)
+            .iter()
+            .filter(|r| r.fill == bar && r.rect.height() == 10.0)
+            .count()
+    };
+    assert_eq!(bars(false, true), 4);
+    assert_eq!(bars(false, false), 0);
+    assert_eq!(bars(true, true), 0);
+}
+
+/// An opened file's page `width` points wide in an 800-point window. The
+/// state is (fonts ready, page shown, app).
+fn opened_harness(width: f32) -> Harness<'static, (bool, bool, App)> {
+    let mut row = row("package");
+    row.installed = None;
+    let mut app = app(&row, Page::Search);
+    app.opened = Some(fixture_details(&row));
+    let mut harness = Harness::builder()
+        .with_size(vec2(800.0, 500.0))
+        .build_ui_state(
+            move |ui, (ready, shown, app): &mut (bool, bool, App)| {
+                if !*ready {
+                    let root =
+                        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+                    crate::setup(ui.ctx(), &root, None);
+                    set_reduce_motion(ui.ctx(), true);
+                    *ready = true;
+                    return;
+                }
+                if *shown {
+                    let rect = Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 500.0));
+                    opened_page(app, ui, rect);
+                }
+            },
+            (false, true, app),
+        );
+    harness.run_steps(2);
+    harness
+}
+
+fn install_rect(harness: &Harness<'_, (bool, bool, App)>) -> Rect {
+    harness.get_by_label("Install").rect()
+}
+
+#[test]
+fn an_opened_page_slides_in_from_32_points_right() {
+    let mut harness = opened_harness(800.0);
+    let settled = install_rect(&harness).min.x;
+    harness.state_mut().1 = false;
+    harness.step();
+    set_reduce_motion(&harness.ctx, false);
+    harness.state_mut().1 = true;
+    harness.step();
+    assert!((install_rect(&harness).min.x - settled - 32.0).abs() < 0.01);
+}
+
+#[test]
+fn an_opened_page_puts_its_buttons_under_the_title_below_600_points() {
+    let top = |width: f32| install_rect(&opened_harness(width)).top();
+    assert!(top(600.0) < top(599.0));
+}
+
+#[test]
+fn the_scope_switch_knob_sits_on_the_chosen_part() {
+    for (scope, chosen) in [("user", "User"), ("system", "System")] {
+        let mut row = row("package");
+        row.source = "flatpak".into();
+        row.installed = None;
+        let details = Details {
+            package: Some(row.clone()),
+            action: "Install".into(),
+            flatpak_scope: scope.into(),
+            ..Details::default()
+        };
+        let harness = draw_details(
+            app(&row, Page::Search),
+            row,
+            details,
+            900.0,
+            false,
+            true,
+            false,
+        );
+        let surface = Palette::current(&harness.ctx).surface;
+        let knob = rects(&harness)
+            .into_iter()
+            .find(|r| r.fill == surface && r.rect.size() == vec2(69.0, 26.0))
+            .expect("knob");
+        let part = harness.get_by_label(chosen).rect();
+        assert_eq!(knob.rect.min, part.min + vec2(3.0, 3.0), "{scope}");
+    }
+}
+
+#[test]
+fn a_review_on_the_page_names_the_change_and_lists_what_it_does() {
+    let row = row("package");
+    let mut app = app(&row, Page::Installed);
+    app.review_on_page = true;
+    app.confirmation = Some(crate::model::Confirmation {
+        action: "Install".into(),
+        changes: vec!["Install fixture 1.0".into()],
+        ..Default::default()
+    });
+    let harness = draw(app, row, 900.0, false, false);
+    assert!(harness.query_by_label("Install?").is_some());
+    assert!(harness.query_by_label("Install fixture 1.0").is_some());
+}
