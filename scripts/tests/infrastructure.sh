@@ -297,7 +297,8 @@ grep -q '^api -X DELETE repos/o/r/issues/comments/99$' "$work/calls"
 for n in $(seq 1 4000); do printf 'crates/pkgdeck-core/src/long.rs:%d:9: replace f with g\n' "$n"; done >"$results/missed.txt"
 : >"$work/summary"
 env PATH="$work/bin:$PATH" GH_CALLS="$work/calls" GH_OLD=/dev/null GH_BODY="$work/body" GITHUB_REPOSITORY=o/r PR=7 RUN=https://run \
-    GITHUB_STEP_SUMMARY="$work/summary" scripts/mutants-comment.sh "$results"
+    GITHUB_STEP_SUMMARY="$work/summary" scripts/mutants-comment.sh "$results" 2>"$work/comment-stderr"
+[[ ! -s $work/comment-stderr ]]
 (( $(wc -c <"$work/body") <= 60000 ))
 (( $(grep -c '^```$' "$work/body") == 2 ))
 grep -q '^Showing [0-9]* of 4000\. The rest is in the \[full report\](https://run)\.$' "$work/body"
@@ -306,6 +307,15 @@ shown=$(grep -c 'long\.rs:' "$work/body")
 # The last row shown is a whole one.
 grep -B1 '^```$' "$work/body" | tail -n 2 | head -n 1 | grep -q '^crates/pkgdeck-core/src/long\.rs:[0-9]*:9: replace f with g$'
 (( $(grep -c 'long\.rs:' "$work/summary") == 4000 ))
+# The run page also stays readable when the report exceeds its own limit.
+awk 'BEGIN { for (n=1; n<=30000; n++) printf "crates/pkgdeck-core/src/oversized.rs:%d:9: replace f with g\n", n }' >"$results/missed.txt"
+: >"$work/summary"
+comment '' true 2>"$work/comment-stderr"
+[[ ! -s $work/comment-stderr ]]
+(( $(wc -c <"$work/summary") <= 1000000 ))
+(( $(grep -c '^```$' "$work/summary") == 2 ))
+grep -q '^Showing [0-9]* of 30000\. The rest is in the \[full report\](https://run)\.$' "$work/summary"
+grep -q '^Each one is a change to the code .*\[Full report\](https://run)$' "$work/summary"
 rm "$results/missed.txt"
 # Nothing to mutate leaves no results at all, which is the same as all caught.
 rm -r "$results"

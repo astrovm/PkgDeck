@@ -23,7 +23,14 @@ total=$((caught + count))
 render() {
     local list=$1 budget=$2 shown=$count note=''
     if ((${#list} > budget)); then
-        list=$(printf '%s\n' "$list" | head -c "$budget" | sed '$d')
+        # Slice bytes before writing them. A short-reading pipe can terminate
+        # printf with SIGPIPE, and can cut the Markdown fence on the run page.
+        list=${list:0:budget}
+        if [[ $list == *$'\n'* ]]; then
+            list=${list%$'\n'*}
+        else
+            list=
+        fi
         shown=$(grep -c . <<<"$list" || true)
         note="
 Showing $shown of $count. The rest is in the [full report]($RUN)."
@@ -32,13 +39,13 @@ Showing $shown of $count. The rest is in the [full report]($RUN)."
     printf '%s\n**Mutation testing:** %s of %s changes caught by a test.\n\n%s\n%s\n%s\n%s\nEach one is a change to the code no test noticed. Not a blocker: real gaps get their own PR. [Full report](%s)' \
         "$marker" "$caught" "$total" "$fence" "$list" "$fence" "$note" "$RUN"
 }
+# The room the text around the list takes, with a margin for the note.
+overhead=$(render '' 0 | wc -c)
 if [[ -n $lived ]]; then
-    render "$lived" "$summary_limit" | head -c "$summary_limit" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+    render "$lived" $((summary_limit - overhead - 256)) >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
     printf '\n' >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
 fi
 [[ ${FORK:-false} != true ]] || exit 0
-# The room the text around the list takes, with a margin for the note.
-overhead=$(render '' 0 | wc -c)
 body=$(render "$lived" $((limit - overhead - 256)))
 old=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments" \
     --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | head -n 1)
