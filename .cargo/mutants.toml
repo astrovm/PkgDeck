@@ -89,6 +89,9 @@ exclude_re = [
     # serializer success type nor ExecutionError has a Default bound.
     '^crates/pkgdeck-core/src/process\.rs:.*replace serialize_output -> Result<S::Ok, S::Error> with Ok\(Default::default\(\)\)$',
     '^crates/pkgdeck-core/src/process\.rs:.*replace <impl From<io::Error> for ExecutionError>::from -> Self with Default::default\(\)$',
+    # A command report also has no Default value. Both exact generated
+    # successful returns fail to compile in the historical process run.
+    '^crates/pkgdeck-core/src/process\.rs:.*replace (?:run|run_observed) -> Result<Completion, ExecutionError> with Ok\(Default::default\(\)\)$',
     # A blank or comment line cannot start a section or supply a known
     # field. The listing keeps the same repositories, URLs and enabled states.
     '^crates/pkgdeck-core/src/repositories\.rs:477:49: replace && with \|\| in list_selected_with_paths$',

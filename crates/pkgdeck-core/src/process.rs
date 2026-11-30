@@ -346,12 +346,15 @@ pub(crate) fn run_observed(
     // Standard output up to here was already handed out line by line.
     let mut reported = 0;
     let mut report = |output: &[u8], last: bool| {
-        while let Some(end) = output[reported..].iter().position(|byte| *byte == b'\n') {
-            on_line(&String::from_utf8_lossy(&output[reported..reported + end]));
-            reported += end + 1;
+        let mut pending = &output[reported..];
+        while let Some(end) = pending.iter().position(|byte| *byte == b'\n') {
+            let (line, rest) = pending.split_at(end);
+            on_line(&String::from_utf8_lossy(line));
+            pending = &rest[1..];
         }
-        if last && reported < output.len() {
-            on_line(&String::from_utf8_lossy(&output[reported..]));
+        reported = output.len() - pending.len();
+        if last && !pending.is_empty() {
+            on_line(&String::from_utf8_lossy(pending));
         }
     };
     let supervise = (|| {
@@ -511,6 +514,39 @@ mod tests {
         assert!(!drain(&mut pipe, &mut output, usize::MAX, &mut truncated).unwrap());
         assert_eq!((output.len(), truncated), (200_000, false));
     }
+
+    #[test]
+    fn observed_stdout_keeps_empty_split_and_unterminated_lines_in_order() {
+        let (finished, result) = std::sync::mpsc::sync_channel(1);
+        let runner = std::thread::spawn(move || {
+            let mut command = Command::new("/bin/sh");
+            command.args([
+                "-c",
+                "printf '\\nalpha\\r\\npartial'; sleep 0.05; printf ' line\\n\\377beta\\nlast'",
+            ]);
+            let mut lines = Vec::new();
+            let completion = run_observed(
+                command,
+                Limits::default(),
+                &Cancellation::default(),
+                false,
+                &mut |line| lines.push(line.to_owned()),
+            );
+            let _ = finished.send((completion, lines));
+        });
+        let (completion, lines) = result
+            .recv_timeout(Duration::from_secs(4))
+            .expect("the observer must finish after the fake command exits");
+        runner.join().expect("finish the observed fixture");
+        let completion = completion.expect("collect the fake command's output");
+        assert_eq!(completion.code, Some(0));
+        assert_eq!(
+            completion.stdout,
+            b"\nalpha\r\npartial line\n\xffbeta\nlast"
+        );
+        assert_eq!(lines, ["", "alpha\r", "partial line", "�beta", "last"]);
+    }
+
     #[test]
     fn a_full_capture_checks_for_a_leftover_byte_on_either_stream() {
         fn capture(stdout_size: usize, stderr_size: usize, limit: usize) -> Completion {
