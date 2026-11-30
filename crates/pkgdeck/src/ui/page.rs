@@ -320,7 +320,7 @@ fn app_page(
                 && !matches!(main, Some(Main::Row(model::Action::Adopt)));
             let scope = item
                 .as_ref()
-                .filter(|i| i.variants.len() > 1)
+                .filter(|i| !i.variants.is_empty())
                 .map(|i| i.variants.clone());
             // A Flatpak file replaces the installed copy, so the page keeps
             // **Update**, **Reinstall** or **Downgrade** beside **Launch**.
@@ -502,7 +502,7 @@ fn app_page(
                         .as_ref()
                         .map(|i| i.variants.clone())
                         .unwrap_or_default();
-                    let line = model::source_line(row, variants.len() > 1);
+                    let line = model::source_line(row, !variants.is_empty());
                     ui.add(
                         egui::Label::new(egui::RichText::new(line).color(palette.muted)).truncate(),
                     );

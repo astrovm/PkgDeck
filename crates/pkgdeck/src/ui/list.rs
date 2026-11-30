@@ -292,7 +292,7 @@ fn room_for_text(room: f32) -> bool {
     room > 40.0
 }
 
-fn columns(row: Rect, width: Width, page: Page, actions: f32, shares: Shares) -> Columns {
+fn columns(row: Rect, width: Width, page: Page, shares: Shares) -> Columns {
     let mut x = row.left() + 14.0;
     let tick = matches!(page, Page::Updates | Page::Clean).then(|| {
         let r = Rect::from_min_size(pos2(x, row.top()), vec2(26.0, row.height()));
@@ -305,11 +305,11 @@ fn columns(row: Rect, width: Width, page: Page, actions: f32, shares: Shares) ->
         x += size + 12.0;
         r
     });
-    let actions_rect = Rect::from_min_max(
-        pos2(row.right() - actions - 10.0, row.top()),
+    let actions = Rect::from_min_max(
+        pos2(row.right() - ACTIONS_ROOM - 10.0, row.top()),
         pos2(row.right() - 10.0, row.bottom()),
     );
-    let right = row.right() - ACTIONS_ROOM.max(actions) - 20.0;
+    let right = row.right() - ACTIONS_ROOM - 20.0;
     let available = (right - x).max(60.0);
     let start = x;
     let share = |dragged: f32, default: f32| if dragged > 0.0 { dragged } else { default };
@@ -352,13 +352,13 @@ fn columns(row: Rect, width: Width, page: Page, actions: f32, shares: Shares) ->
         name,
         version,
         summary,
-        actions: actions_rect,
+        actions,
     }
 }
 
 fn column_titles(app: &mut App, ui: &mut Ui, rect: Rect, width: Width) {
     let palette = Palette::current(ui.ctx());
-    let cols = columns(rect, width, app.page, ACTIONS_ROOM, Shares::of(app));
+    let cols = columns(rect, width, app.page, Shares::of(app));
     let version_title = match app.page {
         Page::Clean => "SIZE",
         _ => "VERSION",
@@ -812,8 +812,6 @@ fn selection_highlight(app: &App, ui: &Ui, list_id: Id, offsets: &[f32], origin:
     }
 }
 
-/// What a source row adds to its status: why it can't be used, or that
-/// it's turned off.
 /// The warning or lock beside an update that failed last time or needs
 /// the password, which says why when hovered.
 fn held_mark(ui: &mut Ui, held: &model::Held, rect: Rect, row: Id) {
@@ -907,7 +905,10 @@ fn row(app: &mut App, ui: &mut Ui, index: usize, rect: Rect, width: Width) -> Op
     };
     let surface = rect.shrink2(vec2(6.0, 2.0));
     let flash = app.flashes.get(&identity).map(|at| {
-        1.0 - (at.elapsed().as_secs_f32() / crate::app::FLASH.as_secs_f32()).clamp(0.0, 1.0)
+        1.0 - at
+            .elapsed()
+            .div_duration_f32(crate::app::FLASH)
+            .clamp(0.0, 1.0)
     });
     if let Some(stripe) = skin::row_stripe(&palette, index).filter(|_| !selected) {
         ui.painter()
@@ -939,15 +940,7 @@ fn row(app: &mut App, ui: &mut Ui, index: usize, rect: Rect, width: Width) -> Op
         && row.reference.is_some()
         && app.page != Page::Updates;
     let page_open_here = selected && app.page_open;
-    let action_count =
-        usize::from(action.is_some() && !page_open_here) + usize::from(pull && !running);
-    let cols = columns(
-        rect,
-        width,
-        app.page,
-        action_count as f32 * 38.0,
-        Shares::of(app),
-    );
+    let cols = columns(rect, width, app.page, Shares::of(app));
     // Text laid out with its colour ignores a colour given when painting,
     // so old results dim through the painter.
     let mut painter = ui.painter().clone();
@@ -993,7 +986,7 @@ fn row(app: &mut App, ui: &mut Ui, index: usize, rect: Rect, width: Width) -> Op
     }
     // Name and source.
     let title = row.title().to_owned();
-    let line = model::source_line(&row, item.variants.len() > 1);
+    let line = model::source_line(&row, !item.variants.is_empty());
     let top_y = if line.is_empty() {
         rect.center().y
     } else if compact {
@@ -1830,7 +1823,7 @@ mod column_tests {
             (700.0, Width::Medium),
             (420.0, Width::Compact),
         ] {
-            let cols = columns(row(width), kind, Page::Updates, 38.0, Shares::default());
+            let cols = columns(row(width), kind, Page::Updates, Shares::default());
             let button = cols.actions.right() - 38.0;
             let mark = status_mark(button, cols.actions.center().y);
             assert_eq!(mark.center().y, cols.actions.center().y);
@@ -1870,46 +1863,9 @@ mod column_tests {
     }
 
     #[test]
-    fn every_row_lines_up_with_the_headings_whatever_its_buttons() {
-        for (width, kind) in [
-            (1000.0, Width::Wide),
-            (650.0, Width::Wide),
-            (600.0, Width::Medium),
-        ] {
-            let heading = columns(
-                row(width),
-                kind,
-                Page::Installed,
-                ACTIONS_ROOM,
-                Shares::default(),
-            );
-            for buttons in [0.0, 38.0, 76.0] {
-                let cols = columns(
-                    row(width),
-                    kind,
-                    Page::Installed,
-                    buttons,
-                    Shares::default(),
-                );
-                assert_eq!(cols.name, heading.name, "{width} {buttons}");
-                assert_eq!(cols.version, heading.version, "{width} {buttons}");
-                assert_eq!(cols.summary, heading.summary, "{width} {buttons}");
-                assert_eq!(cols.actions.right(), heading.actions.right());
-            }
-        }
-    }
-
-    #[test]
     fn list_columns_reserve_the_checkbox_icon_and_action_areas() {
-        let compact_updates = |width| {
-            columns(
-                row(width),
-                Width::Compact,
-                Page::Updates,
-                38.0,
-                Shares::default(),
-            )
-        };
+        let compact_updates =
+            |width| columns(row(width), Width::Compact, Page::Updates, Shares::default());
         let narrow = compact_updates(419.0);
         let edge = compact_updates(420.0);
         assert!(
@@ -1923,18 +1879,12 @@ mod column_tests {
         assert_eq!(icon.left(), 46.0);
         assert_eq!(icon.width(), 40.0);
         assert_eq!(edge.name.left(), 98.0);
-        assert_eq!(edge.actions.left(), 372.0);
+        assert_eq!(edge.actions.left(), 334.0);
         assert_eq!(edge.actions.right(), 410.0);
         assert!(edge.name.right() < edge.actions.left());
         assert!(edge.version.is_none() && edge.summary.is_none());
 
-        let cleanup = columns(
-            row(580.0),
-            Width::Medium,
-            Page::Clean,
-            76.0,
-            Shares::default(),
-        );
+        let cleanup = columns(row(580.0), Width::Medium, Page::Clean, Shares::default());
         let size = cleanup.version.expect("medium rows keep the size column");
         assert_eq!(cleanup.name.left(), 94.0);
         assert_eq!(size.left(), 380.0);
@@ -1942,13 +1892,7 @@ mod column_tests {
         assert!(cleanup.summary.is_none());
         assert!(cleanup.name.right() < size.left() && size.right() < cleanup.actions.left());
 
-        let wide = columns(
-            row(1000.0),
-            Width::Wide,
-            Page::Installed,
-            38.0,
-            Shares::default(),
-        );
+        let wide = columns(row(1000.0), Width::Wide, Page::Installed, Shares::default());
         assert!(wide.tick.is_none());
         assert_eq!(wide.name.left(), 62.0);
         let version = wide.version.expect("wide rows keep the version");
@@ -1961,7 +1905,6 @@ mod column_tests {
             row(650.0),
             Width::Wide,
             Page::Installed,
-            38.0,
             Shares {
                 name: 0.9,
                 version: 0.9,
@@ -1976,26 +1919,14 @@ mod column_tests {
     #[test]
     fn the_summary_fits_beside_the_list_of_a_4_by_3_window() {
         // The list in a 1040×780 window is about 700 wide.
-        let cols = columns(
-            row(700.0),
-            Width::Wide,
-            Page::Installed,
-            38.0,
-            Shares::default(),
-        );
+        let cols = columns(row(700.0), Width::Wide, Page::Installed, Shares::default());
         assert!(cols.summary.is_some_and(|s| s.width() > 150.0));
         const { assert!(700.0 >= MEDIUM_BELOW) };
     }
 
     #[test]
     fn a_divider_dropped_where_a_column_ends_keeps_that_width() {
-        let cols = columns(
-            row(1000.0),
-            Width::Wide,
-            Page::Installed,
-            38.0,
-            Shares::default(),
-        );
+        let cols = columns(row(1000.0), Width::Wide, Page::Installed, Shares::default());
         let version = cols.version.unwrap();
         let name = dragged_share("name", version.left() - 6.0, &cols);
         assert!((name * cols.available - cols.name.width()).abs() < 0.5);
@@ -2007,18 +1938,12 @@ mod column_tests {
 
     #[test]
     fn dragged_shares_resize_the_columns_within_limits() {
-        let default = columns(
-            row(1000.0),
-            Width::Wide,
-            Page::Installed,
-            38.0,
-            Shares::default(),
-        );
+        let default = columns(row(1000.0), Width::Wide, Page::Installed, Shares::default());
         let wide_name = Shares {
             name: 0.6,
             version: 0.0,
         };
-        let cols = columns(row(1000.0), Width::Wide, Page::Installed, 38.0, wide_name);
+        let cols = columns(row(1000.0), Width::Wide, Page::Installed, wide_name);
         assert!(cols.name.width() > default.name.width());
         assert!((cols.name.width() - cols.available * 0.6).abs() < 0.5);
         // The summary keeps some room, and nothing overlaps.
@@ -2026,7 +1951,7 @@ mod column_tests {
             name: 0.9,
             version: 0.9,
         };
-        let cols = columns(row(1000.0), Width::Wide, Page::Installed, 38.0, greedy);
+        let cols = columns(row(1000.0), Width::Wide, Page::Installed, greedy);
         let version = cols.version.unwrap();
         // The name leaves 200 points for the version and summary.
         assert!((cols.name.width() - (cols.available - 200.0)).abs() < 0.5);
@@ -2038,11 +1963,11 @@ mod column_tests {
             name: 0.01,
             version: 0.01,
         };
-        let cols = columns(row(1000.0), Width::Wide, Page::Installed, 38.0, tiny);
+        let cols = columns(row(1000.0), Width::Wide, Page::Installed, tiny);
         assert!(cols.name.width() >= 120.0);
         assert!(cols.version.unwrap().width() >= 80.0);
         // A medium row's version takes at most 60% and the name the rest.
-        let cols = columns(row(700.0), Width::Medium, Page::Installed, 38.0, greedy);
+        let cols = columns(row(700.0), Width::Medium, Page::Installed, greedy);
         let version = cols.version.unwrap();
         assert!((version.width() - cols.available * 0.6).abs() < 0.5);
         assert!((cols.name.width() + 12.0 + version.width() - cols.available).abs() < 0.5);
@@ -3275,6 +3200,261 @@ mod grid_tests {
         harness.key_press(egui::Key::End);
         harness.run_steps(10);
         assert_eq!(drawn(&harness), (24..30).collect::<Vec<_>>());
+    }
+
+    /// The rects filled with some share of `colour`, the share from 0 to 1,
+    /// and whether a 1.5-point line goes round each.
+    fn fills(harness: &Harness<'_, (bool, App)>, colour: egui::Color32) -> Vec<(Rect, f32, bool)> {
+        fn walk(shape: &egui::Shape, colour: egui::Color32, out: &mut Vec<(Rect, f32, bool)>) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, colour, out)),
+                egui::Shape::Rect(rect) if rect.fill.a() > 0 => {
+                    let share = rect.fill.a() as f32 / colour.a() as f32;
+                    let like = colour.gamma_multiply(share);
+                    let near = |a: u8, b: u8| a.abs_diff(b) <= 1;
+                    if near(rect.fill.r(), like.r())
+                        && near(rect.fill.g(), like.g())
+                        && near(rect.fill.b(), like.b())
+                    {
+                        out.push((rect.rect, share, false));
+                    }
+                }
+                egui::Shape::Rect(rect) if rect.stroke.width == 1.5 => {
+                    if let Some(found) = out.iter_mut().find(|(r, ..)| *r == rect.rect) {
+                        found.2 = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for clipped in &harness.output().shapes {
+            walk(&clipped.shape, colour, &mut out);
+        }
+        out
+    }
+
+    /// The selected row's background as drawn: its rect, how solid it is,
+    /// and whether the keyboard's outline goes round it.
+    fn highlight(harness: &Harness<'_, (bool, App)>) -> Vec<(Rect, f32, bool)> {
+        // Rows all span the same width; other things share the colour.
+        let row = harness
+            .query_all_by_label_contains("Installed. ")
+            .next()
+            .expect("a row")
+            .rect();
+        fills(harness, super::Palette::current(&harness.ctx).selection)
+            .into_iter()
+            .filter(|fill| fill.0.x_range() == row.x_range())
+            .collect()
+    }
+
+    /// The rect of the row whose label holds `name`.
+    fn row_rect(harness: &Harness<'_, (bool, App)>, name: &str) -> Rect {
+        harness
+            .get_by_label_contains(&format!("Installed. {name}"))
+            .rect()
+    }
+
+    #[test]
+    fn the_selection_slides_from_row_to_row_and_starts_in_place_after_a_gap() {
+        let rows = (0..10)
+            .map(|index| installed_row(&format!("fixture-{index:02}"), "apt", "1.0"))
+            .collect();
+        let mut harness = installed_list(rows, 900.0);
+        harness.run_steps(30);
+        assert!(highlight(&harness).is_empty());
+        let at = |harness: &Harness<'_, (bool, App)>| {
+            let [(rect, shown, _)] = highlight(harness)[..] else {
+                panic!("one highlight: {:?}", highlight(harness));
+            };
+            (rect.top(), shown)
+        };
+        harness.state_mut().1.choose(2, false);
+        harness.run_steps(30);
+        let two = row_rect(&harness, "fixture-02");
+        assert_eq!(highlight(&harness), vec![(two, 1.0, false)]);
+        // A move to the next row slides there.
+        harness.state_mut().1.choose(3, false);
+        harness.run_steps(3);
+        let three = row_rect(&harness, "fixture-03").top();
+        let (top, _) = at(&harness);
+        assert!(
+            two.top() < top && top < three,
+            "{top} between {} and {three}",
+            two.top()
+        );
+        harness.run_steps(30);
+        assert_eq!(at(&harness), (three, 1.0));
+        // Cleared, it fades out where it was.
+        harness.state_mut().1.selected = None;
+        harness.run_steps(2);
+        let (top, shown) = at(&harness);
+        assert!(top == three && shown > 0.0 && shown < 1.0, "{top} {shown}");
+        harness.run_steps(30);
+        assert!(highlight(&harness).is_empty());
+        // A new selection after the gap starts in place.
+        harness.state_mut().1.choose(5, false);
+        harness.run_steps(2);
+        let (top, shown) = at(&harness);
+        assert!(
+            top == row_rect(&harness, "fixture-05").top() && shown < 1.0,
+            "{top} {shown}"
+        );
+    }
+
+    #[test]
+    fn a_cleared_selection_past_the_end_of_a_shorter_list_fades_nowhere() {
+        let rows: Vec<_> = (0..10)
+            .map(|index| installed_row(&format!("fixture-{index:02}"), "apt", "1.0"))
+            .collect();
+        let mut harness = installed_list(rows, 900.0);
+        harness.state_mut().1.choose(9, false);
+        harness.run_steps(30);
+        assert_eq!(highlight(&harness).len(), 1);
+        let app = &mut harness.state_mut().1;
+        app.rows.pop();
+        app.invalidate();
+        app.refresh_items();
+        harness.run_steps(2);
+        assert!(highlight(&harness).is_empty());
+    }
+
+    #[test]
+    fn a_grouped_rows_selection_leaves_the_group_heading_clear() {
+        let rows = ["apt", "flatpak"]
+            .into_iter()
+            .map(|source| {
+                let mut row = installed_row(&format!("tool-{source}"), source, "1.0");
+                row["same_app_group"] = json!("tool");
+                row
+            })
+            .collect();
+        let mut harness = installed_list(rows, 900.0);
+        assert!(harness.state().1.items[0].group.is_some());
+        harness.state_mut().1.choose(0, false);
+        harness.run_steps(30);
+        let name = harness.state().1.rows[harness.state().1.items[0].raw]
+            .name
+            .clone();
+        let [(rect, ..)] = highlight(&harness)[..] else {
+            panic!("one highlight: {:?}", highlight(&harness));
+        };
+        assert_eq!(rect, row_rect(&harness, &name));
+    }
+
+    #[test]
+    fn the_keyboards_outline_goes_round_the_selection_only_while_keys_move_it() {
+        let rows = (0..5)
+            .map(|index| installed_row(&format!("fixture-{index:02}"), "apt", "1.0"))
+            .collect();
+        let mut harness = installed_list(rows, 900.0);
+        harness.state_mut().1.ui.focus_list = true;
+        harness.run_steps(2);
+        harness.state_mut().1.choose(1, false);
+        harness.run_steps(30);
+        let app = &harness.state().1;
+        assert!(app.ui.list_focused && !app.ui.keyboard_nav);
+        assert_eq!(highlight(&harness).len(), 1);
+        assert!(!highlight(&harness)[0].2);
+        harness.key_press(egui::Key::ArrowDown);
+        harness.run_steps(30);
+        assert!(harness.state().1.ui.keyboard_nav);
+        assert!(highlight(&harness)[0].2);
+    }
+
+    #[test]
+    fn a_solid_selection_gives_its_row_the_ink_that_shows_on_it() {
+        let rows = (0..3)
+            .map(|index| installed_row(&format!("fixture-{index:02}"), "apt", "1.0"))
+            .collect();
+        let mut harness = installed_list(rows, 900.0);
+        harness.state_mut().1.choose(1, false);
+        let skin = super::theme::Skin {
+            style: Style::Retro,
+            ..super::theme::Skin::default()
+        };
+        super::theme::with_skin(skin, || harness.run_steps(30));
+        let colour = |name: &str| title_at(&harness, name)[0].2;
+        let palette = super::Palette::current(&harness.ctx);
+        let ink = super::theme::with_skin(skin, || super::skin::row_selection_ink(&palette));
+        assert_eq!(Some(colour("fixture-01")), ink);
+        assert_ne!(colour("fixture-00"), colour("fixture-01"));
+    }
+
+    #[test]
+    fn a_row_just_changed_flashes_and_fades_over_a_second() {
+        let mut harness = installed_list(vec![installed_row("tool", "apt", "1.0")], 900.0);
+        harness.run_steps(30);
+        let app = &mut harness.state_mut().1;
+        let identity = app.rows[0].identity();
+        let at = std::time::Instant::now() - std::time::Duration::from_millis(250);
+        app.flashes.insert(identity, at);
+        harness.step();
+        let success = super::Palette::current(&harness.ctx).success;
+        let found: Vec<f32> = fills(&harness, success).iter().map(|f| f.1).collect();
+        // A fifth of the colour at first, three quarters of that left after
+        // a quarter second.
+        let [shown] = found[..] else {
+            panic!("one flash: {found:?}");
+        };
+        assert!((shown - 0.15).abs() < 0.02, "{shown}");
+    }
+
+    #[test]
+    fn a_selected_row_shows_no_hover_under_the_pointer() {
+        let rows = (0..3)
+            .map(|index| installed_row(&format!("fixture-{index:02}"), "apt", "1.0"))
+            .collect();
+        let mut harness = installed_list(rows, 900.0);
+        harness.state_mut().1.choose(1, false);
+        harness.run_steps(30);
+        let ink = super::Palette::current(&harness.ctx).ink;
+        for (name, hovered) in [("fixture-00", true), ("fixture-01", false)] {
+            let rect = row_rect(&harness, name);
+            harness.hover_at(rect.center());
+            harness.run_steps(30);
+            let shown: Vec<f32> = fills(&harness, ink)
+                .into_iter()
+                .filter(|fill| fill.0 == rect)
+                .map(|fill| fill.1)
+                .collect();
+            assert_eq!(!shown.is_empty(), hovered, "{name} {shown:?}");
+        }
+    }
+
+    #[test]
+    fn a_row_its_own_change_is_running_on_offers_to_cancel_it() {
+        let mut harness = installed_list(vec![installed_row("tool", "apt", "1.0")], 900.0);
+        harness.run_steps(30);
+        assert!(harness.query_by_label_contains("Remove tool").is_some());
+        let app = &mut harness.state_mut().1;
+        app.writing = true;
+        let identity = app.rows[0].identity();
+        app.active_rows.insert(identity);
+        harness.run_steps(2);
+        assert!(harness.query_by_label_contains("Remove tool").is_none());
+        assert!(harness
+            .query_by_label_contains("Cancel the change")
+            .is_some());
+    }
+
+    #[test]
+    fn every_row_lines_up_its_versions_whatever_its_buttons() {
+        let rows = vec![
+            installed_row("box", "docker", "1.0"),
+            installed_row("tool", "apt", "2.0"),
+        ];
+        let mut harness = installed_list(rows, 900.0);
+        harness.run_steps(30);
+        // Two buttons and one.
+        assert!(harness.query_by_label_contains("Pull box").is_some());
+        assert!(harness.query_by_label_contains("Remove box").is_some());
+        assert!(harness.query_by_label_contains("Remove tool").is_some());
+        let [one] = drawn_at(&harness, "1.0")[..] else {
+            panic!("one version 1.0");
+        };
+        assert_eq!(drawn_at(&harness, "2.0"), vec![one]);
     }
 
     /// The colours drawn inside `rect`.
