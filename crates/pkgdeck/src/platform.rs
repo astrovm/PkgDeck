@@ -185,7 +185,9 @@ mod native {
         fn a_test_binary_is_no_app_bundle_and_has_no_menu_bar_icon() {
             assert!(!super::bundled());
             assert!(super::tray_titles().is_empty());
-            assert!(!Platform::start(|| {}).notifications_available());
+            let platform = Platform::start(|| {});
+            assert!(!platform.notifications_available());
+            assert!(!platform.permission_needed());
         }
 
         #[test]

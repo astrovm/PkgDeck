@@ -263,7 +263,7 @@ exclude_re = [
     '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace native::tray_titles -> Vec<String> with vec!\[\]$',
     '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace native::bundled -> bool with false$',
     '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace Platform::(?:refresh_permission|activate|set_dock_visible) with \(\)$',
-    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: delete ! in Platform::permission_needed$',
+    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: (?:delete ! in Platform::permission_needed|replace Platform::permission_needed -> bool with false)$',
     # The test Macs keep Reduce motion off, and a test cannot turn on an
     # accessibility setting. The test compares with the setting, which kills
     # the other answer and the inverted comparison.
