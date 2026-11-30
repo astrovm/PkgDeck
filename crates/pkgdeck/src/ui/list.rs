@@ -986,7 +986,7 @@ fn row(app: &mut App, ui: &mut Ui, index: usize, rect: Rect, width: Width) -> Op
     }
     // Name and source.
     let title = row.title().to_owned();
-    let line = model::source_line(&row, !item.variants.is_empty());
+    let line = model::source_line(&row, item.variants.len() > 1);
     let top_y = if line.is_empty() {
         rect.center().y
     } else if compact {
@@ -3437,6 +3437,20 @@ mod grid_tests {
         assert!(harness
             .query_by_label_contains("Cancel the change")
             .is_some());
+    }
+
+    #[test]
+    fn a_row_says_user_and_system_only_when_it_stands_for_more_than_one_copy() {
+        let mut harness = installed_list(vec![installed_row("tool", "flatpak", "1.0")], 900.0);
+        for (copies, merged) in [(vec![], false), (vec![0], false), (vec![0, 0], true)] {
+            harness.state_mut().1.items[0].variants = copies;
+            harness.run_steps(2);
+            let shown = harness
+                .query_all_by_label_contains("User and system")
+                .next()
+                .is_some();
+            assert_eq!(shown, merged, "{merged}");
+        }
     }
 
     #[test]
