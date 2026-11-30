@@ -410,6 +410,14 @@ fn said(reasons: Vec<Option<String>>) -> Vec<Option<String>> {
 mod tests {
     use super::*;
     use crate::package::{PackageId, Scope};
+
+    /// Seconds since 1970 from the system clock, read apart from [`now`].
+    fn clock() -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("the clock is past 1970")
+            .as_secs()
+    }
     #[test]
     fn bounded_history_recovers_and_stores_only_fixed_outcomes() {
         let path =
@@ -469,11 +477,11 @@ mod tests {
             now()
         ));
         let store = History::new(path.join("activity.json"));
-        let before = now();
+        let before = clock();
         store.begin("test", vec![], vec![], State::Running).unwrap();
         let first = store.entries().unwrap().remove(0);
         assert!(
-            (before..=now()).contains(&first.started_at),
+            (before..=clock()).contains(&first.started_at),
             "{}",
             first.started_at
         );
@@ -678,7 +686,7 @@ mod tests {
             })
         };
         let waits = Some("Waits for a build.".to_owned());
-        let before = now();
+        let before = clock();
         let id = store
             .record(
                 "auto",
@@ -698,7 +706,7 @@ mod tests {
         assert_eq!(entry.state, State::Finished);
         // It ended when it was recorded.
         let finished = entry.finished_at.expect("a recorded run has ended");
-        assert!((before..=now()).contains(&finished), "{finished}");
+        assert!((before..=clock()).contains(&finished), "{finished}");
         assert_eq!(
             entry.reasons,
             [waits.clone(), None, Some("It changed.".into())]
