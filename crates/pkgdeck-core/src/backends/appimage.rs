@@ -845,7 +845,7 @@ impl AppImage {
                 let canonical = fs::canonicalize(path).ok()?;
                 let metadata = fs::metadata(&canonical).ok()?;
                 if !canonical.is_absolute()
-                    || canonical.starts_with(&self.root)
+                    || self.in_root(&canonical)
                     || homebrew.contains(&canonical)
                     || !metadata.is_file()
                     || metadata.uid() != self.uid
@@ -936,6 +936,14 @@ impl AppImage {
             })
             .collect()
     }
+    /// Whether `path` is in PkgDeck's own folder, also when a link in
+    /// either path names it another way (on macOS, /var is /private/var).
+    fn in_root(&self, path: &Path) -> bool {
+        path.starts_with(&self.root)
+            || fs::canonicalize(path).is_ok_and(|path| {
+                fs::canonicalize(&self.root).is_ok_and(|root| path.starts_with(root))
+            })
+    }
     /// The external AppImage at `path`, when PkgDeck lists it.
     fn external_at(&self, path: &Path) -> Option<PathBuf> {
         let canonical = fs::canonicalize(path).ok()?;
@@ -977,7 +985,7 @@ impl AppImage {
             return Err(Self::invalid("expected an AppImage import path"));
         }
         let source = PathBuf::from(&id.name);
-        if !source.is_absolute() || source.starts_with(&self.root) {
+        if !source.is_absolute() || self.in_root(&source) {
             return Err(Self::invalid("expected an external absolute AppImage path"));
         }
         let architecture = Self::type2(&source)?;
@@ -4511,6 +4519,56 @@ esac
         let listed = backend.installed(&cancel).unwrap();
         assert_eq!(listed.len(), 1, "{listed:?}");
         assert_eq!(listed[0].adopt_with, None);
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn an_appimage_in_its_own_folder_through_a_link_is_not_external() {
+        let base = std::env::temp_dir().join(format!(
+            "pkgdeck-appimage-linked-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("real/owned")).unwrap();
+        std::os::unix::fs::symlink(base.join("real"), base.join("link")).unwrap();
+        let root = base.join("link/owned");
+        let applications = base.join("applications");
+        fs::create_dir_all(&applications).unwrap();
+        let inside = root.join(format!("pkgdeck-{}.AppImage", "a".repeat(64)));
+        type2(&inside);
+        fs::write(
+            applications.join("inside.desktop"),
+            format!(
+                "[Desktop Entry]\nType=Application\nName=Inside Portable\nExec=\"{}\" %U\n",
+                inside.display()
+            ),
+        )
+        .unwrap();
+        let cancel = Cancellation::default();
+        let me = rustix::process::getuid().as_raw();
+        let mut backend = AppImage::new(root.clone(), applications, me);
+        let listed = backend.installed(&cancel).unwrap();
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(listed[0].adopt_with, None);
+        // Named by its real path, it is still not imported.
+        let real = fs::canonicalize(&inside).unwrap();
+        assert!(!real.starts_with(&root));
+        let id = PackageId {
+            backend: "appimage".into(),
+            name: real.display().to_string(),
+            architecture: AppImage::type2(&real).unwrap(),
+            scope: Scope::Environment { path: root },
+            remote: None,
+            reference: Some(AppImage::digest(&real, &cancel).unwrap()),
+        };
+        let error = backend
+            .execute(&Operation::Install(id), &cancel, &mut |_| {})
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("expected an external absolute AppImage path"),
+            "{error}"
+        );
         fs::remove_dir_all(base).unwrap();
     }
 
