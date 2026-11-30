@@ -2101,6 +2101,37 @@ mod tests {
     }
 
     #[test]
+    fn refresh_puts_waiting_releases_on_their_own_line_without_a_blank_first_line() {
+        let waiting = json!([{"id": {"backend": "cargo", "name": "tool"}}]);
+        let only_waiting = operations_summary(
+            &json!({"operations": [], "updates": [], "waiting": &waiting, "failures": []}),
+            false,
+        );
+        assert_eq!(only_waiting.lines().count(), 1);
+        assert!(only_waiting.starts_with("1 new release is still waiting."));
+
+        let with_update = operations_summary(
+            &json!({
+                "operations": [],
+                "waiting": waiting,
+                "updates": [{
+                    "id": {"backend": "apt", "name": "editor"},
+                    "installed_version": "1.0",
+                    "candidate_version": "2.0"
+                }],
+                "kept_back": [{"id": {"backend": "apt", "name": "runtime"}}],
+                "failures": []
+            }),
+            false,
+        );
+        let lines: Vec<_> = with_update.lines().collect();
+        assert!(lines[0].starts_with("1 update available:"));
+        assert!(lines[1].contains("editor"));
+        assert!(lines[3].starts_with("1 new release is still waiting."));
+        assert_eq!(lines[4], "APT kept back 1 update.");
+    }
+
+    #[test]
     fn scopes_updates_unavailable_sources_and_source_errors_render() {
         let packages = json!({"packages": [
             {"id": {"name": "org.example.App", "backend": "flatpak", "scope": {"user": {"uid": 1}}},
