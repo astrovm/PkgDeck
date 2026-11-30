@@ -847,9 +847,20 @@ mod tests {
             assert_eq!(fs::read(staged.path()).unwrap(), payload);
             if file.ends_with(".snap") {
                 assert!(staged.assertion().is_some());
+                // A changed assertion is a changed package too.
+                // The check stops before the changed files are inspected.
+                fs::write(base.join("sample.assert"), b"another signed assertion").unwrap();
+                assert_eq!(
+                    stage_with_host(&package.id, &cancel, &host).err(),
+                    Some(invalid("package file changed since preview"))
+                );
+                fs::write(base.join("sample.assert"), b"synthetic signed assertion").unwrap();
             }
             fs::write(&path, b"changed package payload").unwrap();
-            assert!(stage_with_host(&package.id, &cancel, &host).is_err());
+            assert_eq!(
+                stage_with_host(&package.id, &cancel, &host).err(),
+                Some(invalid("package file changed since preview"))
+            );
         }
         fs::remove_dir_all(base).unwrap();
     }

@@ -124,6 +124,9 @@ exclude_re = [
     # Authors and Downloads are distinct header names. They cannot start at
     # the same column, so allowing equality does not change parsed offers.
     '^crates/pkgdeck-core/src/backends/dotnet\.rs:.*replace > with >= in parse_search$',
+    # Only platforms other than Linux and macOS build this fallback. No test
+    # target builds it, so its replacement cannot run.
+    '^crates/pkgdeck-core/src/hold\.rs:106:5: replace on_battery -> bool with true$',
     # These read the real process: its effective user and the Flatpak
     # session portal. Tests run as a normal user outside Flatpak, so no test
     # can tell them from the replacements. refuse_root_as and
