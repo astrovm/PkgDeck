@@ -15,6 +15,11 @@ mod liquid;
 mod list;
 mod luna;
 mod page;
+#[cfg(test)]
+mod scene;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "scene_tests.rs"]
+mod scene_tests;
 mod scrollbar;
 mod settings_page;
 mod shade;
