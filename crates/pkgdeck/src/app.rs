@@ -2084,13 +2084,26 @@ impl App {
         self.platform.set_icon(hue);
     }
 
-    /// Whether the "Waiting for …" line should show yet.
-    pub fn waiting_shown(&self) -> bool {
-        self.busy
+    /// The sources a read still waits for, as the "Waiting for …" line
+    /// names them: none until it has run for a moment, and none that
+    /// can't answer here.
+    pub fn waiting_for(&self) -> Vec<String> {
+        let shown = self.busy
             && !self.writing
             && self
                 .read_started
-                .is_some_and(|at| at.elapsed() >= Duration::from_millis(800))
+                .is_some_and(|at| at.elapsed() >= Duration::from_millis(800));
+        if !shown {
+            return Vec::new();
+        }
+        self.pending
+            .iter()
+            .filter(|id| {
+                let kind = model::catalog_entry(&self.catalog, id).availability_kind;
+                kind != "unavailable" && kind != "platform"
+            })
+            .map(|id| model::source_name(id).to_owned())
+            .collect()
     }
 
     /// Read failures for this page, as the list and banners show them.

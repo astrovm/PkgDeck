@@ -448,14 +448,21 @@ fn a_close_while_busy_waits_for_the_job() {
 #[test]
 fn reads_show_who_they_wait_for_after_a_moment() {
     let mut app = app();
+    app.catalog = serde_json::from_value(json!([
+        {"source": "apt", "available": true, "availability_kind": "available"},
+        {"source": "snap", "availability_kind": "unavailable"},
+    ]))
+    .expect("a catalog");
+    // Nix is not in the catalog: it doesn't run on this platform.
+    app.pending = vec!["apt".into(), "snap".into(), "nix".into()];
     app.c().set_busy(true);
     app.react();
-    assert!(!app.waiting_shown());
+    assert!(app.waiting_for().is_empty());
     app.read_started = Some(Instant::now() - Duration::from_secs(1));
-    assert!(app.waiting_shown());
+    assert_eq!(app.waiting_for(), ["APT"]);
     app.c().set_writing(true);
     app.react();
-    assert!(!app.waiting_shown());
+    assert!(app.waiting_for().is_empty());
 }
 
 #[test]

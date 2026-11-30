@@ -220,18 +220,7 @@ pub fn subtitle(app: &App) -> (String, Option<String>) {
     if !checking && !list_shown(app) {
         return (String::new(), None);
     }
-    let mut names = Vec::new();
-    if app.waiting_shown() {
-        names = app
-            .pending
-            .iter()
-            .filter(|id| {
-                let kind = model::catalog_entry(&app.catalog, id).availability_kind;
-                kind != "unavailable" && kind != "platform"
-            })
-            .map(|id| model::source_name(id).to_owned())
-            .collect();
-    }
+    let names = app.waiting_for();
     let heading = if checking {
         format!("{}…", busy_word(app))
     } else {
@@ -1513,10 +1502,10 @@ fn empty_state(app: &mut App, ui: &mut Ui, body: Rect) {
         body.top() + (body.height() * 0.42).max(80.0),
     );
     // A soft disc behind the icon.
-    let pop = ui.ctx().animate_bool_with_time_and_easing(
+    let pop = appear(
+        ui.ctx(),
         Id::unique(("empty", &message)),
-        true,
-        secs(ui.ctx(), 0.3),
+        0.3,
         egui::emath::easing::back_out,
     );
     ui.painter()
@@ -2692,6 +2681,229 @@ mod grid_tests {
             assert_eq!(heading(Page::Search, matches), "1 package", "{matches:?}");
         }
         assert_eq!(heading(Page::Installed, Some(40)), "1 package");
+    }
+
+    #[test]
+    fn a_busy_list_says_what_it_waits_for() {
+        for (rows, other) in [
+            (vec![], "Loading…"),
+            (vec![installed_row("tool", "apt", "1.0")], "Refreshing…"),
+        ] {
+            let mut harness = installed_list(rows, 900.0);
+            let app = &mut harness.state_mut().1;
+            app.busy = true;
+            for (page, heading) in [
+                (Page::Search, "Searching…"),
+                (Page::Updates, "Checking for updates…"),
+                (Page::Installed, other),
+                (Page::Clean, other),
+            ] {
+                app.page = page;
+                assert_eq!(super::heading_text(app), heading, "{page:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_list_heading_shows_with_rows_or_work_under_way() {
+        let mut harness = installed_list(vec![installed_row("tool", "apt", "1.0")], 900.0);
+        let app = &mut harness.state_mut().1;
+        assert!(super::list_shown(app));
+        app.page = Page::Settings;
+        assert!(!super::list_shown(app));
+        app.page = Page::Installed;
+        app.opened = Some(crate::model::Details::default());
+        assert!(!super::list_shown(app));
+        let mut harness = installed_list(vec![], 900.0);
+        let app = &mut harness.state_mut().1;
+        assert!(!super::list_shown(app));
+        app.busy = true;
+        assert!(super::list_shown(app));
+        app.busy = false;
+        app.writing = true;
+        assert!(super::list_shown(app));
+    }
+
+    /// Every text drawn.
+    fn drawn(harness: &Harness<'_, (bool, App)>) -> Vec<String> {
+        let mut out = Vec::new();
+        for clipped in &harness.output().shapes {
+            texts(&clipped.shape, &mut out);
+        }
+        out
+    }
+
+    /// The fill and radius of each circle drawn.
+    fn circles(harness: &Harness<'_, (bool, App)>) -> Vec<(egui::Color32, f32, egui::Pos2)> {
+        fn walk(shape: &egui::Shape, out: &mut Vec<(egui::Color32, f32, egui::Pos2)>) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+                egui::Shape::Circle(circle) => {
+                    out.push((circle.fill, circle.radius, circle.center))
+                }
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for clipped in &harness.output().shapes {
+            walk(&clipped.shape, &mut out);
+        }
+        out
+    }
+
+    /// An empty `page` after a read that ended in `phase`: `answered` gave
+    /// their rows and Flatpak failed.
+    fn failed_empty(page: Page, answered: &[&str], phase: &str) -> Harness<'static, (bool, App)> {
+        let mut harness = list_on(page, vec![], 900.0);
+        let app = &mut harness.state_mut().1;
+        app.catalog = ["apt", "flatpak"]
+            .map(|source| crate::model::Source {
+                source: source.into(),
+                available: true,
+                capabilities: vec!["installed".into(), "upgrade".into()],
+                ..crate::model::Source::default()
+            })
+            .to_vec();
+        app.report = crate::model::ReportState {
+            phase: phase.into(),
+            successful_sources: answered.iter().map(|id| id.to_string()).collect(),
+            failures: vec![crate::model::Failure {
+                source: "flatpak".into(),
+                kind: "offline".into(),
+                detail: None,
+            }],
+            ..crate::model::ReportState::default()
+        };
+        harness.run_steps(30);
+        harness
+    }
+
+    #[test]
+    fn an_empty_list_with_a_failure_leads_with_it_unless_the_rest_has_good_news() {
+        let disc = |harness: &Harness<'_, (bool, App)>, color| {
+            let fill = super::alpha(color, 0.12);
+            circles(harness)
+                .iter()
+                .any(|(drawn, radius, _)| *drawn == fill && (radius - 30.0).abs() < 0.01)
+        };
+        // Nothing answered, the read failed, or the page has no good news to
+        // give: the failure is the message.
+        for (page, answered, phase) in [
+            (Page::Updates, &[][..], "partial"),
+            (Page::Updates, &["apt"][..], "failed"),
+            (Page::Installed, &["apt"][..], "partial"),
+        ] {
+            let harness = failed_empty(page, answered, phase);
+            let palette = super::Palette::current(&harness.ctx);
+            let drawn = drawn(&harness);
+            let case = format!("{page:?} {answered:?} {phase}: {drawn:?}");
+            assert!(
+                drawn.iter().any(|text| text == "Couldn't check Flatpak"),
+                "{case}"
+            );
+            assert!(disc(&harness, palette.warning), "{case}");
+            assert!(!disc(&harness, palette.success), "{case}");
+        }
+        let harness = failed_empty(Page::Updates, &["apt"], "partial");
+        let palette = super::Palette::current(&harness.ctx);
+        let drawn = drawn(&harness);
+        assert!(
+            drawn.iter().any(|text| text == "APT is up to date"),
+            "{drawn:?}"
+        );
+        assert!(disc(&harness, palette.success));
+        assert!(!disc(&harness, palette.warning));
+    }
+
+    #[test]
+    fn an_empty_list_says_when_the_chosen_sources_hide_every_row() {
+        let mut harness = installed_list(vec![installed_row("tool", "apt", "1.0")], 900.0);
+        let app = &mut harness.state_mut().1;
+        app.catalog = ["apt", "flatpak"]
+            .map(|source| crate::model::Source {
+                source: source.into(),
+                available: true,
+                capabilities: vec!["installed".into()],
+                ..crate::model::Source::default()
+            })
+            .to_vec();
+        app.page_sources
+            .insert(Page::Installed, ["flatpak".to_owned()].into());
+        app.invalidate();
+        app.refresh_items();
+        assert!(app.items.is_empty());
+        harness.run_steps(3);
+        let shown = drawn(&harness);
+        assert!(
+            shown
+                .iter()
+                .any(|text| text == "No results from selected sources"),
+            "{shown:?}"
+        );
+        // No rows at all: chosen sources or not, there are none.
+        let app = &mut harness.state_mut().1;
+        app.rows.clear();
+        app.invalidate();
+        app.refresh_items();
+        harness.run_steps(3);
+        let shown = drawn(&harness);
+        assert!(
+            shown.iter().any(|text| text == "No installed packages"),
+            "{shown:?}"
+        );
+    }
+
+    #[test]
+    fn an_empty_lists_icon_pops_in_on_its_disc() {
+        let mut harness = installed_list(vec![installed_row("tool", "apt", "1.0")], 900.0);
+        let palette = super::Palette::current(&harness.ctx);
+        let fill = super::alpha(palette.muted, 0.12);
+        let disc = |harness: &Harness<'_, (bool, App)>| {
+            let found: Vec<_> = circles(harness)
+                .into_iter()
+                .filter(|(drawn, ..)| *drawn == fill)
+                .collect();
+            let [(_, radius, center)] = found.as_slice() else {
+                panic!("one disc: {found:?}");
+            };
+            (*radius, *center)
+        };
+        // Shapes that stay within 40 points of the disc's middle: the disc
+        // and the icon on it.
+        let near = |harness: &Harness<'_, (bool, App)>, center: egui::Pos2| {
+            let around = Rect::from_center_size(center, vec2(80.0, 80.0));
+            fn walk(shape: &egui::Shape, around: Rect, count: &mut usize) {
+                match shape {
+                    egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, around, count)),
+                    egui::Shape::Text(_) => {}
+                    shape if around.contains_rect(shape.visual_bounding_rect()) => *count += 1,
+                    _ => {}
+                }
+            }
+            let mut count = 0;
+            for clipped in &harness.output().shapes {
+                walk(&clipped.shape, around, &mut count);
+            }
+            count
+        };
+        // The list empties: the disc starts from nothing.
+        let app = &mut harness.state_mut().1;
+        app.rows.clear();
+        app.invalidate();
+        app.refresh_items();
+        harness.step();
+        assert!(disc(&harness).0.abs() < 1e-3);
+        harness.step();
+        let (radius, center) = disc(&harness);
+        assert!(radius > 0.0 && radius < 15.0, "{radius}");
+        let popping = near(&harness, center);
+        harness.run_steps(30);
+        let (radius, settled) = disc(&harness);
+        assert!((radius - 30.0).abs() < 0.01, "{radius}");
+        assert_eq!(settled, center);
+        // The icon grows with the disc, inside it the whole way.
+        assert!(popping > 1);
+        assert_eq!(popping, near(&harness, center));
     }
 
     /// The colours drawn inside `rect`.

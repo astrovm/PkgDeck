@@ -473,7 +473,7 @@ fn closing_hides_waits_or_quits() {
     assert!(app.force_quit);
     assert_eq!(std::mem::take(&mut app.window_request), WindowRequest::Quit);
     app.sync_tray();
-    assert!(!app.waiting_shown());
+    assert!(app.waiting_for().is_empty());
     assert_eq!(app.queued_count(), 0);
 }
 

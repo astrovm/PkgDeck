@@ -473,10 +473,10 @@ fn sidebar_ui(app: &mut App, ui: &mut Ui, rect: Rect, rail: bool) {
         // Updates waiting, from the last background check.
         if page == Page::Updates && app.background.available > 0 {
             let count = app.background.available.to_string();
-            let pop = ui.ctx().animate_bool_with_time_and_easing(
+            let pop = appear(
+                &ctx,
                 response.id.with("badge"),
-                true,
-                secs(&ctx, REVEAL),
+                REVEAL,
                 egui::emath::easing::back_out,
             );
             // In the rail, smaller and up in the corner, clear of the icon.

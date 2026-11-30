@@ -924,6 +924,42 @@ fn color_transitions_keep_both_endpoints_and_blend_premultiplied_channels() {
 }
 
 #[test]
+fn a_thing_appears_from_nothing_each_time_it_starts_to_show() {
+    let ctx = egui::Context::default();
+    let id = Id::unique("pkgdeck-widget-test-appear");
+    let frame = |time: f64, shown: bool| {
+        let mut value = None;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                time: Some(time),
+                ..Default::default()
+            },
+            |ui| {
+                if shown {
+                    value = Some(appear(ui.ctx(), id, 0.4, easing::linear));
+                }
+            },
+        );
+        output.textures_delta.clear();
+        value.map(|value| (value, ctx.has_requested_repaint()))
+    };
+    // It asks for frames until it is all there.
+    assert_eq!(frame(10.0, true), Some((0.0, true)));
+    assert_eq!(frame(10.1, true), Some((0.25, true)));
+    assert_eq!(frame(10.3, true), Some((0.75, true)));
+    assert_eq!(frame(10.4, true).map(|(value, _)| value), Some(1.0));
+    assert_eq!(frame(12.0, true), Some((1.0, false)));
+    // After a frame without it, it starts again.
+    assert_eq!(frame(12.1, false), None);
+    assert_eq!(frame(12.2, true), Some((0.0, true)));
+    assert_eq!(frame(12.4, true), Some((0.5, true)));
+    // Without motion, it is all there at once.
+    set_reduce_motion(&ctx, true);
+    assert_eq!(frame(12.5, false), None);
+    assert_eq!(frame(12.6, true).map(|(value, _)| value), Some(1.0));
+}
+
+#[test]
 fn the_dim_deepens_with_the_sheet() {
     assert_eq!(dim(70, 0.0), Color32::from_black_alpha(0));
     assert_eq!(dim(70, 0.5), Color32::from_black_alpha(35));

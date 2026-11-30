@@ -128,6 +128,9 @@ pub fn spring_step(offset: f32, speed: f32, omega: f32, dt: f32) -> (f32, f32) {
 }
 /// How far along an animation that started `elapsed` seconds ago is.
 pub fn progress_since(ctx: &egui::Context, elapsed: f32, seconds: f32) -> f32 {
+    eased_since(ctx, elapsed, seconds, easing::cubic_out)
+}
+fn eased_since(ctx: &egui::Context, elapsed: f32, seconds: f32, curve: fn(f32) -> f32) -> f32 {
     let seconds = secs(ctx, seconds);
     if seconds <= 0.0 {
         return 1.0;
@@ -136,7 +139,25 @@ pub fn progress_since(ctx: &egui::Context, elapsed: f32, seconds: f32) -> f32 {
     if t < 1.0 {
         ctx.request_repaint();
     }
-    easing::cubic_out(t)
+    curve(t)
+}
+/// 0 → 1 along `curve` from the frame `id` starts to show. Ask for it on
+/// each frame it shows: after a frame without it, it starts again. (An
+/// egui animation lands on its target on its first call, so one that is
+/// only ever asked for "shown" never moves.)
+pub fn appear(ctx: &egui::Context, id: Id, seconds: f32, curve: fn(f32) -> f32) -> f32 {
+    let now = ctx.input(|input| input.time);
+    let pass = ctx.cumulative_pass_nr();
+    let id = id.with("appear");
+    let start = ctx.data_mut(|data| {
+        let start = match data.get_temp::<(f64, u64)>(id) {
+            Some((start, last)) if last + 1 >= pass => start,
+            _ => now,
+        };
+        data.insert_temp(id, (start, pass));
+        start
+    });
+    eased_since(ctx, (now - start) as f32, seconds, curve)
 }
 /// Seconds since the window started, for looping animations.
 pub fn clock(ctx: &egui::Context) -> f32 {
