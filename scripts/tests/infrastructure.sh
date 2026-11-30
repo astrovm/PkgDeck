@@ -262,6 +262,9 @@ if command -v prlimit >/dev/null; then
     mkdir -p "$limit_repo/scripts" "$work/limit-bin"
     cp scripts/mutants.sh "$limit_repo/scripts/"
     : >"$limit_repo/scripts/dev-env.sh"
+    # The exclusion check lists real mutants; this tree has none.
+    printf '#!/bin/bash\n' >"$limit_repo/scripts/check-mutant-exclusions.sh"
+    chmod +x "$limit_repo/scripts/check-mutant-exclusions.sh"
     printf '[toolchain]\nchannel = "1.0.0"\n' >"$limit_repo/rust-toolchain.toml"
     cat >"$work/limit-bin/cargo" <<'CARGO'
 #!/bin/bash
