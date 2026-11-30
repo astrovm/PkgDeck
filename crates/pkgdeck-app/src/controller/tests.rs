@@ -63,6 +63,149 @@ fn ended(outcomes: &[Outcome]) -> Payload {
 fn because(reason: &str) -> Said {
     Said::Because(reason.into())
 }
+
+#[test]
+fn retried_rows_replace_only_the_rows_from_that_source() {
+    let prior_apt = synthetic_package("apt-old", "Old APT result");
+    let new_apt = synthetic_package("apt-new", "New APT result");
+    let mut flatpak = synthetic_package("org.example.Tool", "Unchanged Flatpak result");
+    flatpak.id.backend = "flatpak".into();
+    let failure = |source: &str| BackendFailure {
+        backend: source.into(),
+        error: EngineError::NotFound,
+    };
+    let report = merge_retried_packages(
+        &[prior_apt, flatpak.clone()],
+        &[failure("apt"), failure("snap")],
+        vec!["flatpak".into()],
+        &["apt".into()],
+        PackageReport {
+            packages: vec![new_apt.clone()],
+            successful_sources: vec!["apt".into()],
+            failures: vec![],
+        },
+    );
+    assert_eq!(report.packages, [new_apt, flatpak]);
+    assert_eq!(report.failures, [failure("snap")]);
+    assert_eq!(report.successful_sources, ["apt", "flatpak"]);
+}
+
+#[test]
+fn zero_bytes_do_not_promise_a_disk_space_saving() {
+    let mut item = sized("apt", "cache", CleanupKind::PackageCache, Some(0));
+    let zero = cleanup_label(&item);
+    assert!(zero.contains("Empties cache"));
+    assert!(!zero.contains("about"));
+    item.bytes = None;
+    assert_eq!(cleanup_label(&item), zero);
+    item.bytes = Some(1);
+    assert!(cleanup_label(&item).contains("about 1"));
+}
+
+#[test]
+fn whole_source_updates_cover_only_that_source() {
+    let apt = synthetic_package("same", "APT").id;
+    let flatpak = PackageId {
+        backend: "flatpak".into(),
+        ..apt.clone()
+    };
+    let operation = Operation::UpgradeAll {
+        backend: "apt".into(),
+    };
+    assert!(covers_update(&operation, &apt));
+    assert!(!covers_update(&operation, &flatpak));
+    assert!(!covers_update(&Operation::Install(apt.clone()), &apt));
+}
+
+#[test]
+fn only_installed_updates_with_a_live_wait_hold_the_whole_source() {
+    let mut ready = synthetic_package("ready", "Ready to update");
+    ready.update = UpdateAvailability::Available;
+    let mut current = synthetic_package("current", "Already current");
+    current.update = UpdateAvailability::Current;
+    current.waiting_until = Some(u64::MAX);
+    let mut absent = synthetic_package("absent", "Not installed");
+    absent.installed_version = None;
+    absent.update = UpdateAvailability::Available;
+    absent.waiting_until = Some(u64::MAX);
+    assert_eq!(
+        upgrade_plan(&[ready.clone(), current, absent]),
+        [Operation::UpgradeAll {
+            backend: "apt".into()
+        }]
+    );
+    let mut waiting = synthetic_package("waiting", "Still waiting");
+    waiting.update = UpdateAvailability::Available;
+    waiting.waiting_until = Some(u64::MAX);
+    assert_eq!(
+        upgrade_plan(&[ready.clone(), waiting]),
+        [Operation::Upgrade(ready.id)]
+    );
+}
+
+#[test]
+fn opened_files_use_a_catalog_description_only_when_it_has_text() {
+    let details = PackageDetails {
+        package: synthetic_package("fixture-file", "Fixture app"),
+        description: "From the opened file".into(),
+        homepage: None,
+        dependencies: vec![],
+        data: None,
+    };
+    for (cached, description) in [
+        (None, "From the opened file"),
+        (Some(""), "From the opened file"),
+        (Some("From the catalog"), "From the catalog"),
+    ] {
+        let page = opened_page_with(&details, "Install", |package| {
+            assert_eq!(package.id, details.package.id);
+            cached.map(|text| crate::metadata::AppInfo {
+                description: text.into(),
+                ..Default::default()
+            })
+        });
+        assert_eq!(page["description"], description);
+    }
+}
+
+#[test]
+fn confirmed_work_keeps_recent_names_until_the_cache_is_full() {
+    for (count, old_name_stays) in [(256, true), (257, false)] {
+        let mut owned = synthetic_controller();
+        let mut controller = owned.pin_mut();
+        let item = cleanup_item("fixture-cleanup");
+        let new = synthetic_package("reviewed", "Reviewed app");
+        let mut names = Names::new();
+        for i in 0..count - 1 {
+            let row = synthetic_package(&format!("tool-{i}"), "Old app");
+            names.insert(row.id, row.display_name);
+        }
+        names.cleanup.insert(item.id.clone(), item.title);
+        let state = controller.as_mut().rust_mut();
+        state.names = names;
+        state.packages = vec![new.clone()];
+        state.worker = Some(fake_worker(
+            Job::Write(
+                Operation::Refresh {
+                    backend: "apt".into(),
+                },
+                None,
+            ),
+            vec![],
+        ));
+        controller
+            .as_mut()
+            .accept_confirmed(Job::Write(Operation::Install(new.id.clone()), None));
+        assert_eq!(
+            controller.rust().names.cleanup.contains_key(&item.id),
+            old_name_stays
+        );
+        assert_eq!(
+            controller.rust().names.get(&new.id),
+            Some(&new.display_name)
+        );
+    }
+}
 #[test]
 fn write_progress_tracks_real_steps_and_transfer_totals() {
     let first = Operation::Refresh {
@@ -1316,8 +1459,16 @@ fn opened_appimages_start_from_their_file_until_installed() {
     let page: Value = serde_json::from_str(&controller.opened().to_string()).unwrap();
     assert_eq!(page["runnable"], true);
     assert_eq!(page["launchable"], false);
+    // Linux rejects the truncated executable at spawn. Other platforms
+    // can report success at that point. Exercise the application's own
+    // file validation there by replacing the file after it was opened.
+    #[cfg(not(target_os = "linux"))]
+    std::fs::write(&file, [0_u8; 64]).expect("replace the opened AppImage with an invalid file");
     let error = controller.as_mut().launch_opened().to_string();
+    #[cfg(target_os = "linux")]
     assert!(error.contains("couldn't start it"), "{error}");
+    #[cfg(not(target_os = "linux"))]
+    assert!(error.contains("Type 2 AppImage"), "{error}");
     // Once installed, the installed copy starts instead.
     controller.as_mut().mark_opened_installed(
         &Job::Write(Operation::Install(package.id.clone()), None),
@@ -2629,6 +2780,65 @@ fn kept_sections_show_at_once_on_the_next_launch() {
 }
 
 #[test]
+fn the_default_views_file_uses_the_private_user_cache() {
+    use std::os::unix::fs::MetadataExt;
+
+    const FIXTURE: &str = "PKGDECK_TEST_DEFAULT_VIEW_CACHE";
+    if let Some(root) = std::env::var_os(FIXTURE).map(PathBuf::from) {
+        assert_eq!(root.parent(), Some(std::env::temp_dir().as_path()));
+        assert!(root.file_name().is_some_and(|name| name
+            .to_string_lossy()
+            .starts_with("pkgdeck-default-view-cache-")));
+        assert_eq!(
+            std::env::var_os("XDG_CACHE_HOME").as_deref(),
+            Some(root.as_os_str())
+        );
+        assert_eq!(
+            ViewStore::default_path(),
+            None,
+            "the other tests do not use the user cache"
+        );
+        USE_TEST_VIEW_CACHE.set(true);
+        let root_owned = std::fs::metadata(&root)
+            .expect("inspect the test cache")
+            .uid()
+            == 0;
+        let enabled = std::env::var_os("PKGDECK_NO_CACHE").is_none();
+        assert_eq!(
+            ViewStore::default_path(),
+            (!root_owned && enabled).then(|| root.join("pkgdeck/views.json"))
+        );
+        return;
+    }
+    let root = Scratch::new("default-view-cache");
+    for enabled in [true, false] {
+        let mut child =
+            std::process::Command::new(std::env::current_exe().expect("find the test executable"));
+        child
+            .args([
+                "--exact",
+                "controller::tests::the_default_views_file_uses_the_private_user_cache",
+            ])
+            .env(FIXTURE, root.path())
+            .env("XDG_CACHE_HOME", root.path());
+        if enabled {
+            child.env_remove("PKGDECK_NO_CACHE");
+        } else {
+            child.env("PKGDECK_NO_CACHE", "1");
+        }
+        let output = child
+            .output()
+            .expect("check the cache with a fixture environment");
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
 fn searches_and_sources_are_not_kept() {
     let dir = Scratch::new("unkept-views");
     let path = dir.path().join("views.json");
@@ -2699,6 +2909,22 @@ fn an_older_write_never_replaces_a_newer_one() {
     assert!(views
         .iter()
         .any(|view| view.key == "Clean" && view.status == "recovered"));
+
+    // Test the generations that real calls to keep give their workers.
+    let mut store = ViewStore::open(path.clone());
+    store.keep(stored("Updates", "first-request"));
+    store.keep(stored("Updates", "second-request"));
+    wait_for_file(&path, "second-request");
+    assert!(!write_view(
+        &path,
+        stored("Updates", "too-late"),
+        1,
+        &store.written
+    ));
+    let persisted = stored_views(&path);
+    assert!(persisted
+        .iter()
+        .any(|view| view.key == "Updates" && view.status == "second-request"));
 }
 
 #[test]
@@ -3669,9 +3895,26 @@ fn label_helpers_cover_scopes_sources_and_cleanup_operations() {
     };
     let other = firmware("other-device");
     let target = firmware("target-device");
-    let label = confirmation_label(&Operation::Upgrade(target.id.clone()), &[other, target]);
+    let mut current = firmware("current-device");
+    current.update = UpdateAvailability::Current;
+    let mut foreign = firmware("foreign-device");
+    foreign.id.backend = "flatpak".into();
+    let label = confirmation_label(
+        &Operation::Upgrade(target.id.clone()),
+        &[other.clone(), target.clone()],
+    );
     assert!(label.contains("target-device: synthetic firmware"));
     assert!(!label.contains("other-device: synthetic firmware"));
+    let whole = confirmation_label(
+        &Operation::UpgradeAll {
+            backend: "fwupd".into(),
+        },
+        &[other, target, current, foreign],
+    );
+    assert!(whole.contains("target-device:"));
+    assert!(whole.contains("other-device:"));
+    assert!(!whole.contains("current-device:"));
+    assert!(!whole.contains("foreign-device:"));
 }
 #[test]
 fn jobs_route_to_their_own_sources_and_errors_have_a_kind() {
@@ -4868,6 +5111,46 @@ fn searches_reuse_a_recent_engine_and_keep_its_detection_time() {
     assert!(controller.rust().engine_scope.is_none());
     assert!(controller.rows().to_string().contains("apt only"));
 }
+
+#[test]
+fn searches_only_reuse_engines_with_the_same_sources_elevation_and_age() {
+    for (view, other_sources, other_elevation, seconds, reused) in [
+        ("Search", false, false, 5, true),
+        ("Search", true, false, 5, false),
+        ("Search", false, true, 5, false),
+        ("Search", false, false, 61, false),
+        ("Installed", false, false, 5, false),
+    ] {
+        let mut controller = ffi::create_synthetic_controller(|_, _, _, _| Ok(Engine::default()));
+        let mut controller = controller.pin_mut();
+        controller.as_mut().rust_mut().prefetch.clear();
+        let job = Job::Load(view.into(), "example".into());
+        let current_sources = engine_source(&job, &[]);
+        let sources = if other_sources {
+            vec!["different-source".into()]
+        } else {
+            current_sources.clone()
+        };
+        let born = Instant::now() - Duration::from_secs(seconds);
+        controller.as_mut().rust_mut().engine = Some(Engine::default());
+        controller.as_mut().rust_mut().engine_scope = Some((sources, other_elevation, born));
+        controller.as_mut().start(job);
+        wait_until(&mut controller, |c| c.rust().worker.is_none());
+        let (listed_sources, sudo, detected) = controller
+            .rust()
+            .engine_scope
+            .as_ref()
+            .expect("the read returns an engine for the selected view");
+        assert_eq!(listed_sources, &current_sources);
+        assert!(!sudo);
+        assert_eq!(
+            *detected == born,
+            reused,
+            "{view}, other sources {other_sources}, other elevation {other_elevation}, age {seconds}s"
+        );
+    }
+}
+
 #[test]
 fn rows_stay_actionable_only_while_rows_load() {
     let mut controller = idle_controller();
@@ -10093,6 +10376,10 @@ fn source_and_scope_names_read_as_people_know_them() {
     id.backend = "flatpak".into();
     id.reference = Some("app/org.example.Tool/x86_64/stable".into());
     assert_eq!(package_name(&id), "app/org.example.Tool/x86_64/stable");
+    id.backend = "apt".into();
+    id.name = "local-archive".into();
+    id.reference = Some("artifact:sha".into());
+    assert_eq!(package_name(&id), "local-archive");
     // An App Store app shows its name, not its App Store ID.
     id.backend = "mas".into();
     id.name = "iMovie".into();
@@ -14678,6 +14965,154 @@ fn reads_report_unsupported_sources_and_ignore_invalid_requests() {
     settle(&mut controller);
     assert!(controller.rows().to_string().contains("synthetic"));
 }
+
+#[test]
+fn a_source_retry_or_refresh_does_not_interrupt_a_pending_confirmation() {
+    let mut owned = synthetic_controller();
+    let mut controller = owned.pin_mut();
+    let change = Job::Write(Operation::Install(fixture_row().id), None);
+    controller.as_mut().rust_mut().pending = Some(change);
+    controller.as_mut().set_phase("stale");
+    let before = controller.report_state().to_string();
+
+    controller
+        .as_mut()
+        .retry_source("Updates".into(), "".into(), "flatpak".into());
+    assert_eq!(controller.report_state().to_string(), before);
+    assert!(controller.rust().worker.is_none());
+
+    controller.as_mut().refresh_sources("flatpak".into());
+    assert_eq!(controller.report_state().to_string(), before);
+    assert!(controller.rust().worker.is_none());
+    assert!(matches!(controller.rust().pending, Some(Job::Write(..))));
+}
+
+#[test]
+fn a_background_check_leaves_confirmed_work_next_in_line() {
+    let mut owned = synthetic_controller();
+    let mut controller = owned.pin_mut();
+    controller
+        .as_mut()
+        .rust_mut()
+        .confirmed_queue
+        .push_back(Confirmed {
+            job: Job::Write(Operation::Install(fixture_row().id), None),
+            cleanup_preview: vec![],
+            activity_id: None,
+        });
+    controller
+        .as_mut()
+        .check_updates("flatpak".into(), true, false, false, true);
+    assert_eq!(controller.rust().confirmed_queue.len(), 1);
+    assert!(!controller.rust().background);
+    assert!(controller.rust().worker.is_none());
+}
+
+#[test]
+fn the_automatic_cleanup_setting_reads_back_both_states() {
+    let mut owned = synthetic_controller();
+    let mut controller = owned.pin_mut();
+    for enabled in [true, false] {
+        controller.as_mut().set_auto_clean(enabled, 100);
+        assert_eq!(controller.auto_clean(), enabled);
+    }
+}
+
+#[test]
+fn a_failure_row_opens_its_own_details_after_packages_or_cleanup_tasks() {
+    let failures = || {
+        vec![
+            BackendFailure {
+                backend: "dnf".into(),
+                error: EngineError::NotFound,
+            },
+            BackendFailure {
+                backend: "snap".into(),
+                error: EngineError::Cancelled,
+            },
+        ]
+    };
+    for payload in [
+        Payload::Packages(PackageReport {
+            packages: vec![fixture_row()],
+            failures: failures(),
+            successful_sources: vec!["fixture".into()],
+        }),
+        Payload::Cleanup(CleanupReport {
+            items: vec![cleanup_item("caches")],
+            failures: failures(),
+        }),
+    ] {
+        let mut owned = synthetic_controller();
+        let mut controller = owned.pin_mut();
+        controller.as_mut().apply(Ok(payload));
+        let rows: Vec<Value> =
+            serde_json::from_str(&controller.rows().to_string()).expect("read the displayed rows");
+        let index = rows
+            .iter()
+            .position(|row| row["kind"] == "failure" && row["source"] == "dnf")
+            .expect("the first source failure is shown");
+        controller
+            .as_mut()
+            .select(i32::try_from(index).expect("the fixture row has a small index"));
+        let details: Value = serde_json::from_str(&controller.details().to_string())
+            .expect("the selected row shows source failure details");
+        assert_eq!(details["failure"]["backend"], "dnf");
+    }
+}
+
+#[test]
+fn cleanup_only_settles_failures_for_tasks_that_are_gone() {
+    let mut owned = synthetic_controller();
+    let mut controller = owned.pin_mut();
+    let kept = cleanup_item("kept");
+    let gone = cleanup_item("gone");
+    let installed = fixture_row();
+    let keep_failure = Operation::Clean(kept.id.clone());
+    let install_failure = Operation::Install(installed.id.clone());
+    let gone_failure = Operation::Clean(gone.id);
+    let rust = controller.as_mut().rust_mut();
+    rust.packages = vec![installed];
+    rust.failed = [keep_failure.clone(), install_failure.clone(), gone_failure]
+        .map(|operation| (operation, "a known failure".into()))
+        .into();
+
+    controller.as_mut().settle_failures(Some(&CleanupReport {
+        items: vec![kept],
+        failures: vec![],
+    }));
+    let left: Vec<_> = controller.rust().failed.iter().map(|(op, _)| op).collect();
+    assert_eq!(left, [&keep_failure, &install_failure]);
+
+    // Finding the same catalog ID is not proof the package was installed.
+    controller.as_mut().rust_mut().packages[0].installed_version = None;
+    controller.as_mut().settle_failures(None);
+    let left: Vec<_> = controller.rust().failed.iter().map(|(op, _)| op).collect();
+    assert_eq!(left, [&keep_failure, &install_failure]);
+    controller.as_mut().rust_mut().packages[0].installed_version = Some("2".into());
+    controller.as_mut().settle_failures(None);
+    let left: Vec<_> = controller.rust().failed.iter().map(|(op, _)| op).collect();
+    assert_eq!(left, [&keep_failure]);
+}
+
+#[test]
+fn a_finished_retry_forgets_only_its_old_failure() {
+    let mut owned = synthetic_controller();
+    let mut controller = owned.pin_mut();
+    let first = Operation::Clean(cleanup_item("first").id);
+    let second = Operation::Clean(cleanup_item("second").id);
+    let job = Job::CleanAll(vec![first, second.clone()]);
+    controller
+        .as_mut()
+        .remember_failed_rows(&job, &Err(EngineError::NotFound));
+    assert_eq!(controller.rust().failed.len(), 2);
+    controller
+        .as_mut()
+        .remember_failed_rows(&job, &Ok(ended(&[Outcome::Finished, Outcome::Cancelled])));
+    let left: Vec<_> = controller.rust().failed.iter().map(|(op, _)| op).collect();
+    assert_eq!(left, [&second]);
+}
+
 #[test]
 fn reviewed_plans_travel_to_the_write_engine() {
     let mut controller = synthetic_controller();

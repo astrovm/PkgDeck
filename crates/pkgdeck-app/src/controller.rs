@@ -3570,6 +3570,12 @@ struct StoredViews {
     version: String,
     views: Vec<StoredView>,
 }
+
+#[cfg(test)]
+thread_local! {
+    static USE_TEST_VIEW_CACHE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl ViewStore {
     /// Searches are too many and Sources is quick; the rest is worth keeping.
     fn keeps(key: &str) -> bool {
@@ -3580,7 +3586,8 @@ impl ViewStore {
     /// `views.json` in PkgDeck's user cache folder, which also decides
     /// when there is none (no home, `PKGDECK_NO_CACHE`, or root).
     fn default_path() -> Option<PathBuf> {
-        if cfg!(test) {
+        #[cfg(test)]
+        if !USE_TEST_VIEW_CACHE.get() {
             return None;
         }
         pkgdeck_core::cache::Store::user().map(|store| store.dir().join("views.json"))
@@ -4206,8 +4213,15 @@ fn opened_flatpak_scope(id: &PackageId) -> &'static str {
 /// The app page of an opened file or link: the `details` shape, plus where
 /// it came from and what its button does.
 fn opened_page(details: &PackageDetails, action: &str) -> Value {
+    opened_page_with(details, action, crate::metadata::cached_info)
+}
+fn opened_page_with(
+    details: &PackageDetails,
+    action: &str,
+    cached_info: impl FnOnce(&Package) -> Option<crate::metadata::AppInfo>,
+) -> Value {
     let package = &details.package;
-    let info = crate::metadata::cached_info(package);
+    let info = cached_info(package);
     // A reference with no comment starts with where it came from, which
     // the page already shows.
     let summary = package

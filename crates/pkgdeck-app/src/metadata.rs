@@ -1038,6 +1038,9 @@ mod tests {
         let mut app = package("flatpak", "org.example.Player");
         catalog.enrich(&mut app);
         assert_eq!(app.icon.as_ref(), Some(&icon));
+        fs::write(dir.join("icons/decoy.png"), "not in an icon size folder")
+            .expect("write a decoy outside the icon folder");
+        assert!(catalog.resolve_icon("../decoy.png", "cached").is_none());
         assert!(catalog.resolve_icon("../player.png", "cached").is_none());
         assert!(catalog.resolve_icon("missing.png", "cached").is_none());
         assert!(catalog
@@ -1083,6 +1086,28 @@ Icon: {{stock: '{}', cached: [{{name: missing.png}}]}}
         assert_eq!(icon_of("org.example.Cached"), Some(icon));
         assert_eq!(icon_of("org.example.Bare"), None);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn metadata_prefers_the_plain_document_only_if_both_copies_exist() {
+        let root = pkgdeck_tools::Temp::new();
+        for file in [
+            "dual.xml",
+            "dual.xml.gz",
+            "solo.yaml.gz",
+            "plain.yml",
+            "plain",
+            "ignore.gz",
+        ] {
+            fs::write(root.0.join(file), "fixture document").expect("write the fixture catalog");
+        }
+        let mut paths = BTreeSet::new();
+        collect_files(&root.0, &mut paths);
+        let actual = paths
+            .iter()
+            .filter_map(|path| path.file_name())
+            .collect::<Vec<_>>();
+        assert_eq!(actual, ["dual.xml", "plain.yml", "solo.yaml.gz"]);
     }
 
     const APP: &str = r#"<component type="desktop-application">
