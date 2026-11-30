@@ -261,6 +261,22 @@ mod tests {
     }
 
     #[test]
+    fn the_system_files_source_only_offers_cleanup() {
+        let mut engine = crate::engine::Engine::default();
+        engine
+            .register(SystemFiles::new(Disk::default()))
+            .expect("register the system files source");
+        let sources = engine.discover(&Cancellation::default());
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].backend, "system-files");
+        assert_eq!(sources[0].capabilities, [Capability::Clean]);
+        assert_eq!(
+            matches!(sources[0].availability, Ok(Availability::Available)),
+            cfg!(target_os = "linux")
+        );
+    }
+
+    #[test]
     fn old_logs_and_crashes_are_sized_without_root_and_deleted_with_it() {
         let disk = Disk {
             // Two big logs, one tiny crash dump, no report folder.

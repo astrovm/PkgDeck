@@ -77,6 +77,9 @@ exclude_re = [
     # Availability has no Default implementation. The App Store backend
     # cannot return this generated value on either platform.
     '^crates/pkgdeck-core/src/backends/mas\.rs:.*replace <impl Backend for MacAppStore<T>>::detect -> Result<Availability, EngineError> with Ok\(Default::default\(\)\)$',
+    # The non-Linux system-image detection replacement also cannot compile.
+    # Availability has no Default value. Leave Linux detection in scope.
+    '^crates/pkgdeck-core/src/backends/system_image\.rs:396:9: replace <impl Backend for SystemImage<T>>::detect -> Result<Availability, EngineError> with Ok\(Default::default\(\)\)$',
     # This is wording for an already protected worktree. The file checks
     # choose whether it stays before this text is read.
     '''^crates/pkgdeck-core/src/backends/projects\.rs:.*replace WorktreeProtection::kept_files -> &'static str with (?:""|"xyzzy")$''',

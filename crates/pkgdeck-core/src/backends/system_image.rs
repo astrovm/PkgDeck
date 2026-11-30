@@ -651,6 +651,41 @@ mod tests {
     fn ignore(_: Progress) {}
 
     #[test]
+    fn the_system_image_source_is_listed_without_running_updates() {
+        let fixture = fake(Some(BOOTC_UPDATE), None);
+        let calls = fixture.calls.clone();
+        let mut engine = Engine::default();
+        engine
+            .register(SystemImage::new(fixture))
+            .expect("register the system image source");
+        let sources = engine.discover(&Cancellation::default());
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].backend, "system-image");
+        assert_eq!(
+            sources[0].capabilities,
+            [
+                Capability::Installed,
+                Capability::Details,
+                Capability::Upgrade,
+                Capability::Remove
+            ]
+        );
+        let calls = calls.lock().expect("read the fake tool's requests");
+        if cfg!(target_os = "linux") {
+            assert_eq!(sources[0].availability, Ok(Availability::Available));
+            assert_eq!(*calls, ["bootc status --format json write=false"]);
+        } else {
+            assert_eq!(
+                sources[0].availability,
+                Ok(Availability::Unavailable(
+                    "Image-based systems are Linux".into()
+                ))
+            );
+            assert!(calls.is_empty());
+        }
+    }
+
+    #[test]
     fn bootc_shows_available_and_staged_updates() {
         let mut image = SystemImage::new(fake(Some(BOOTC_UPDATE), None));
         let row = image.installed(&Cancellation::default()).unwrap().remove(0);
