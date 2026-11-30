@@ -2894,13 +2894,45 @@ mod tests {
         let saved = backend.save_icon("demo", &icon).unwrap();
         assert_eq!(fs::read(&saved).unwrap(), DEMO_PNG);
         // The same icon again is left as is.
-        assert_eq!(backend.save_icon("demo", &icon), Some(saved));
+        assert_eq!(backend.save_icon("demo", &icon).as_ref(), Some(&saved));
         fs::set_permissions(backend.icons(), fs::Permissions::from_mode(0o555)).unwrap();
         // Needs a non-root user: root ignores directory permissions.
         let unwritable = backend.save_icon("other", &icon);
+        // An icon already saved needs no write, even in a folder that takes none.
+        let kept = backend.save_icon("demo", &icon);
         fs::set_permissions(backend.icons(), fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(unwritable, None);
+        assert_eq!(kept.as_ref(), Some(&saved));
         assert_eq!(fs::read_dir(backend.icons()).unwrap().count(), 1);
+        // A changed icon replaces the old one.
+        let changed = Icon {
+            bytes: b"<svg/>".to_vec(),
+            extension: "png",
+        };
+        assert_eq!(backend.save_icon("demo", &changed), Some(saved.clone()));
+        assert_eq!(fs::read(&saved).unwrap(), b"<svg/>");
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn an_import_finds_only_its_own_earlier_copy() {
+        let base = test_base("existing-import");
+        fs::create_dir_all(&base).unwrap();
+        let destination = base.join("Demo.AppImage");
+        let entry = base.join("demo.desktop");
+        // Neither there yet: a new import.
+        assert!(!AppImage::existing_import(&destination, &entry, "ab").unwrap());
+        // A file without its menu entry, or an entry without its file, is
+        // something else in the way.
+        for (present, missing) in [(&destination, &entry), (&entry, &destination)] {
+            fs::write(present, "x").unwrap();
+            let _ = fs::remove_file(missing);
+            let error = AppImage::existing_import(&destination, &entry, "ab")
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("conflicts with an existing installation"), "{error}");
+            fs::remove_file(present).unwrap();
+        }
         fs::remove_dir_all(base).unwrap();
     }
 

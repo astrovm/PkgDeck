@@ -11,6 +11,14 @@ exclude_re = [
     # thread, so how much memory the process holds is no stable measurement.
     # went_idle in app.rs decides when release runs, and tests cover it.
     '^crates/pkgdeck/src/memory\.rs:',
+    # refuse_root only reads the effective user and hands it to
+    # refuse_root_as, which tests cover for root and for others. Tests run as
+    # a normal user, where the answer is Ok(()) with or without the check.
+    '^crates/pkgdeck-core/src/host\.rs:\d+:\d+: replace refuse_root -> Result<\(\), ExecutionError> with Ok\(\(\)\)$',
+    # Only Host::current inside a Flatpak asks the host's session helper over
+    # D-Bus. Tests never run in a Flatpak, and flatpak_host_environment_from
+    # is tested with a fake portal.
+    '^crates/pkgdeck-core/src/host\.rs:\d+:\d+: replace flatpak_host_environment -> Option<BTreeMap<OsString, OsString>> with ',
     # Restarting starts the installed copy again and quits this one. A test
     # controller has no installed copy, so restart_app says no, and a real
     # one would start PkgDeck on the test machine. The decision after it is
