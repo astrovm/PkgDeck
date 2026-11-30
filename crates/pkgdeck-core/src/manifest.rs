@@ -613,6 +613,44 @@ mod tests {
     }
 
     #[test]
+    fn preview_needs_the_same_name_and_source_before_proposing_a_variant() {
+        let wanted = package("org.example.App", Scope::System, Some("flathub"));
+        let manifest =
+            export(std::slice::from_ref(&wanted), &[]).expect("export the fixture identity");
+        let source = Source {
+            backend: "flatpak".into(),
+            capabilities: vec![Capability::Install],
+            availability: Ok(Availability::Available),
+        };
+        let another_name = package("org.example.Other", Scope::System, Some("flathub"));
+        let mut another_source = wanted.clone();
+        another_source.id.backend = "apt".into();
+        another_source.id.remote = None;
+        let sources = std::slice::from_ref(&source);
+        let offers = [another_name, another_source];
+        let absent =
+            preview(&manifest, &[], &offers, sources, &[]).expect("compare unrelated offers");
+        assert_eq!(absent.packages[0].status, PreviewStatus::Unavailable);
+        let available = preview(
+            &manifest,
+            &[],
+            &[wanted.clone(), offers[1].clone()],
+            sources,
+            &[],
+        )
+        .expect("find the exact offer");
+        assert_eq!(available.packages[0].status, PreviewStatus::Installable);
+        assert!(available.packages[0].proposed_changes.is_empty());
+        let installed = preview(&manifest, &[wanted], &offers, sources, &[])
+            .expect("find the exact installed copy");
+        assert_eq!(
+            installed.packages[0].status,
+            PreviewStatus::AlreadyInstalled
+        );
+        assert!(installed.packages[0].proposed_changes.is_empty());
+    }
+
+    #[test]
     fn invalid_manifest_cannot_be_read_or_overwrite_existing_file() {
         let mut manifest = Manifest {
             schema_version: SCHEMA_VERSION,
@@ -688,6 +726,37 @@ mod tests {
     }
 
     #[test]
+    fn each_optional_identity_field_is_checked_before_preview() {
+        let mut manifest = export(
+            &[package("org.example.App", Scope::System, Some("flathub"))],
+            &[],
+        )
+        .expect("export a valid package");
+        let original = manifest.packages[0].clone();
+        let bad = Some("invalid\nfield".to_owned());
+        for entry in [
+            Entry {
+                remote: bad.clone(),
+                ..original.clone()
+            },
+            Entry {
+                reference: bad.clone(),
+                ..original.clone()
+            },
+            Entry {
+                observed_version: bad,
+                ..original
+            },
+        ] {
+            manifest.packages[0] = entry;
+            assert!(matches!(
+                preview(&manifest, &[], &[], &[], &[]),
+                Err(ManifestError::Invalid(_))
+            ));
+        }
+    }
+
+    #[test]
     fn environment_export_omits_path_and_matches_this_machines_environment() {
         let package = package(
             "virtual-tool",
@@ -753,6 +822,67 @@ mod tests {
         let error = write_new(&path, &manifest).unwrap_err();
         assert!(error.to_string().contains("larger than 8 MB"), "{error}");
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_manifest_can_use_its_entire_file_budget_including_the_newline() {
+        let entry = |index| Entry {
+            name: format!("fixture-{index:05}"),
+            remote: Some("r".repeat(350)),
+            reference: Some("f".repeat(350)),
+            ..Entry::from_package(&package("fixture", Scope::System, None))
+        };
+        let a = Manifest {
+            schema_version: SCHEMA_VERSION,
+            packages: vec![entry(0)],
+        };
+        let b = Manifest {
+            schema_version: SCHEMA_VERSION,
+            packages: vec![entry(0), entry(1)],
+        };
+        let length = |manifest: &Manifest| {
+            serde_json::to_vec_pretty(manifest)
+                .expect("size the fixture")
+                .len()
+        };
+        let first = length(&a);
+        let stride = length(&b) - first;
+        let budget = 8_388_608_usize;
+        let count = (budget - 1 - first) / stride + 1;
+        let mut manifest = Manifest {
+            schema_version: SCHEMA_VERSION,
+            packages: (0..count).map(entry).collect(),
+        };
+        let mut remaining = budget - 1 - length(&manifest);
+        for package in &mut manifest.packages[..3] {
+            let added = (512 - package.name.len()).min(remaining);
+            package.name.extend(std::iter::repeat_n('x', added));
+            remaining -= added;
+        }
+        assert_eq!(remaining, 0);
+        let path = std::env::temp_dir().join(format!(
+            "pkgdeck-manifest-boundary-{}.json",
+            std::process::id()
+        ));
+        write_new(&path, &manifest).expect("write the list at its exact size limit");
+        assert_eq!(
+            std::fs::metadata(&path)
+                .expect("read the created file")
+                .len(),
+            budget as u64
+        );
+        assert_eq!(read(&path).expect("read the full list back"), manifest);
+        std::fs::remove_file(&path).expect("remove the exact-size file");
+        manifest
+            .packages
+            .last_mut()
+            .expect("the final package exists")
+            .name
+            .push('x');
+        let rejected = write_new(&path, &manifest);
+        let created = std::fs::remove_file(&path).is_ok();
+        assert!(matches!(rejected, Err(ManifestError::Invalid(_))));
+        assert!(!created);
     }
 
     #[test]
@@ -901,7 +1031,7 @@ mod tests {
             file_error("write", Path::new("list.json"), &other).to_string(),
             "Can't write list.json: disk on fire."
         );
-        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        let denied = std::io::Error::from_raw_os_error(rustix::io::Errno::PERM.raw_os_error());
         assert_eq!(
             file_error("open", Path::new("list.json"), &denied).to_string(),
             "Can't open list.json: permission denied."
