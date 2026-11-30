@@ -11,7 +11,6 @@ use crate::{
 use eframe::egui::{
     self, pos2, vec2, Align2, CursorIcon, Id, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2,
 };
-use std::time::Instant;
 
 #[cfg(test)]
 #[path = "page_tests.rs"]
@@ -1260,5 +1259,4 @@ fn source_editor(app: &mut App, ui: &mut Ui, raw: usize, identity: &str) {
     if !app.ui.source_save_error.is_empty() {
         ui.label(egui::RichText::new(&app.ui.source_save_error).color(palette.danger));
     }
-    let _ = Instant::now();
 }

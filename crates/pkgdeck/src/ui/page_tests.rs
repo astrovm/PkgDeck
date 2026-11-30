@@ -774,3 +774,174 @@ fn an_apps_own_data_shows_opens_and_goes_to_the_trash() {
     assert!(harness.query_by_label("Open data folder").is_none());
     assert!(harness.query_by_label("Move data to Trash").is_none());
 }
+
+#[test]
+fn dependencies_open_and_close_from_their_heading() {
+    let row = row("package");
+    let mut details = fixture_details(&row);
+    details.dependencies = vec!["libfoo".into(), "libbar".into()];
+    let mut harness = draw_details(
+        app(&row, Page::Installed),
+        row,
+        details,
+        900.0,
+        false,
+        false,
+        false,
+    );
+    assert!(harness.query_by_label("libfoo").is_none());
+    for open in [true, false] {
+        harness.get_by_label("Dependencies (2)").click();
+        harness.run_steps(4);
+        assert_eq!(harness.query_by_label("libfoo").is_some(), open);
+    }
+}
+
+fn appimage_row() -> Row {
+    let mut row = row("package");
+    row.source = "appimage".into();
+    row
+}
+
+/// An installed AppImage's page, after its file and settings were read and
+/// `change` set them.
+fn appimage_page(change: fn(&mut App)) -> Harness<'static, (bool, App)> {
+    let row = appimage_row();
+    let mut harness = draw(app(&row, Page::Installed), row, 900.0, false, false);
+    change(&mut harness.state_mut().1);
+    harness.run_steps(4);
+    harness
+}
+
+#[test]
+fn an_appimage_names_the_github_project_it_updates_from() {
+    let named = appimage_page(|app| app.update_source.github = Some("owner/name".into()));
+    assert!(named.query_by_label("From GitHub, owner/name").is_some());
+    let blank = appimage_page(|app| app.update_source.github = Some(String::new()));
+    assert!(blank.query_by_label_contains("From GitHub").is_none());
+}
+
+fn launch(app: &mut App) {
+    let environment = vec![Variable {
+        name: "KEY".into(),
+        value: "on".into(),
+    }];
+    app.launch_settings = crate::model::LaunchSettings {
+        arguments: "--a".into(),
+        environment,
+        editable: true,
+        error: None,
+    };
+}
+
+#[test]
+fn launch_settings_and_the_update_source_show_only_where_they_can_be_changed() {
+    let fixed = appimage_page(|_| {});
+    assert!(fixed.query_by_label("LAUNCH SETTINGS").is_none());
+    assert!(fixed.query_by_label("UPDATES FROM GITHUB").is_none());
+    assert!(appimage_page(launch)
+        .query_by_label("LAUNCH SETTINGS")
+        .is_some());
+    assert!(appimage_page(|app| app.update_source.editable = true)
+        .query_by_label("UPDATES FROM GITHUB")
+        .is_some());
+}
+
+/// The text field that holds `value`.
+fn field<'a>(harness: &'a Harness<'_, (bool, App)>, value: &'a str) -> egui_kittest::Node<'a> {
+    harness.get(
+        egui_kittest::kittest::By::new()
+            .role(egui::accesskit::Role::TextInput)
+            .value(value),
+    )
+}
+
+#[test]
+fn launch_settings_save_only_once_edited() {
+    let mut harness = appimage_page(launch);
+    assert!(!enabled(&harness, "Save"));
+    field(&harness, "--a").click();
+    harness.run_steps(2);
+    harness.event(egui::Event::Text("b".into()));
+    harness.run_steps(2);
+    field(&harness, "--ab");
+    assert!(enabled(&harness, "Save"));
+}
+
+#[test]
+fn a_launch_draft_starts_over_when_the_saved_settings_change() {
+    let harness = appimage_page(|app| {
+        launch(app);
+        app.ui.launch_draft = Some(LaunchDraft {
+            identity: appimage_row().identity(),
+            arguments: "--stale".into(),
+            environment: Vec::new(),
+            from: ("--old".into(), Vec::new()),
+        });
+    });
+    let draft = harness.state().1.ui.launch_draft.as_ref();
+    assert_eq!(draft.map(|d| d.arguments.as_str()), Some("--a"));
+}
+
+#[test]
+fn a_launch_settings_save_error_shows_under_them() {
+    let harness = appimage_page(|app| {
+        launch(app);
+        let settings = &app.launch_settings;
+        let from = (settings.arguments.clone(), settings.environment.clone());
+        app.ui.launch_draft = Some(LaunchDraft {
+            identity: appimage_row().identity(),
+            arguments: from.0.clone(),
+            environment: from.1.clone(),
+            from,
+        });
+        app.ui.launch_save_error = "Couldn't save".into();
+    });
+    assert!(harness.query_by_label("Couldn't save").is_some());
+}
+
+#[test]
+fn a_variable_shares_its_row_between_name_and_value() {
+    let harness = appimage_page(launch);
+    // A field's text sits inside 48 points: its padding and clear button.
+    let width = |value: &str| field(&harness, value).rect().width() + 48.0;
+    let (arguments, name, value) = (width("--a"), width("KEY"), width("on"));
+    assert!(
+        (name - (arguments - 60.0) / 2.0).abs() < 0.01,
+        "{name} {arguments}"
+    );
+    assert!((value - (name - 16.0)).abs() < 0.01, "{value} {name}");
+}
+
+#[test]
+fn a_cleanup_says_what_it_frees_only_when_it_frees_something() {
+    for (bytes, shown) in [(Some(0), false), (Some(2048), true), (None, false)] {
+        let mut row = row("cleanup");
+        row.bytes = bytes;
+        let harness = draw(app(&row, Page::Clean), row, 700.0, false, false);
+        assert_eq!(
+            harness.query_by_label_contains("Frees about").is_some(),
+            shown,
+            "{bytes:?}"
+        );
+    }
+}
+
+#[test]
+fn a_long_chip_wraps_to_the_full_row() {
+    let item = "a ".repeat(200);
+    let items = vec![item.clone()];
+    let harness = Harness::builder()
+        .with_size(vec2(400.0, 400.0))
+        .build_ui(move |ui| {
+            let palette = Palette::current(ui.ctx());
+            chips(ui, &items, &palette);
+        });
+    // The window keeps 8 points round the row.
+    let chip = harness.get_by_label(&item).rect();
+    assert!(
+        chip.width() <= 384.0 && chip.width() > 370.0,
+        "{}",
+        chip.width()
+    );
+}
