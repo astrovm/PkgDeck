@@ -10227,6 +10227,28 @@ fn jobs_keep_source_identity_native_updates_and_typed_failures() {
                 &Cancellation::default(),
                 &mut |r| replies.push(r),
             );
+            if let Job::Write(operation, _) = &job {
+                assert_eq!(
+                    replies
+                        .iter()
+                        .filter(|reply| matches!(reply, Reply::Progress(text) if text == "Synthetic progress"))
+                        .count(),
+                    1
+                );
+                assert!(replies.iter().any(
+                    |reply| matches!(reply, Reply::ProgressEvent(Event::Started(op)) if op == operation)
+                ));
+                assert!(replies.iter().any(
+                    |reply| matches!(reply, Reply::ProgressEvent(Event::Finished { operation: op, .. }) if op == operation)
+                ));
+                assert!(!replies.iter().any(|reply| matches!(
+                    reply,
+                    Reply::ProgressEvent(Event::Progress {
+                        progress: Progress::Message(_),
+                        ..
+                    })
+                )));
+            }
             match replies.pop().unwrap() {
                 Reply::Done(Ok(Payload::Packages(report))) => {
                     assert_eq!(report.packages[0].id, id)
@@ -10261,6 +10283,74 @@ fn jobs_keep_source_identity_native_updates_and_typed_failures() {
             }
         }
     }
+}
+#[test]
+fn update_batches_keep_source_guidance_and_only_show_real_command_output() {
+    let mut engine = Engine::default();
+    let job = |backends: &[&str]| {
+        let operations = backends
+            .iter()
+            .map(|backend| {
+                let mut id = fixture_row().id;
+                id.backend = (*backend).into();
+                Operation::Upgrade(id)
+            })
+            .collect();
+        Job::UpgradeAll(operations, None)
+    };
+    for backend in ["fixture", "mas"] {
+        engine
+            .register(
+                Fake::new(backend, &[Capability::Upgrade])
+                    .answering(Err(ExecutionError::AuthorizationDenied.into())),
+            )
+            .expect("register the fake source that refuses its upgrade");
+    }
+    let cancel = Cancellation::default();
+    let denied = run_job(&mut engine, job(&["fixture", "mas"]), &cancel);
+    let batch = expect!(
+        denied.last().expect("an update batch always finishes with a report"),
+        Reply::Done(Ok(Payload::Batch(batch))) => batch
+    );
+    assert!(batch.steps[0].said.text(false).contains("administrator"));
+    assert!(batch.steps[0].said.text(true).contains("sudo login"));
+    assert!(batch.steps[1]
+        .said
+        .text(false)
+        .contains("pkd upgrade --from mas"));
+    assert!(batch.steps[1]
+        .said
+        .text(true)
+        .contains("pkd upgrade --from mas"));
+    assert!(!denied
+        .iter()
+        .any(|reply| matches!(reply, Reply::FailureOutput(_))));
+
+    engine
+        .register(
+            Fake::new("with-output", &[Capability::Upgrade]).answering(Err(
+                ExecutionError::Failed(pkgdeck_core::process::Completion {
+                    code: Some(1),
+                    signal: None,
+                    stdout: b"Reading update".to_vec(),
+                    stderr: b"Update rejected by the source".to_vec(),
+                    truncated: false,
+                    cancellation_deferred: false,
+                })
+                .into(),
+            )),
+        )
+        .expect("register the fake source with a failing command");
+    let failed = run_job(&mut engine, job(&["with-output"]), &cancel);
+    let output: Vec<_> = failed
+        .iter()
+        .filter_map(|reply| match reply {
+            Reply::FailureOutput(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(output.len(), 1);
+    assert!(output[0].ends_with("\nReading update\nUpdate rejected by the source"));
 }
 fn fake_worker(job: Job, replies: Vec<Reply>) -> Worker {
     let (sender, receiver) = mpsc::channel();
@@ -14335,8 +14425,20 @@ fn automatic_worktree_cleanup_is_independent_and_only_runs_project_tasks() {
                 &Cancellation::default(),
             );
             let cleaned = usize::from(caches) * 2 + usize::from(worktrees);
-            assert!(
-                matches!(replies.last(), Some(Reply::Done(Ok(Payload::AutoCleaned { cleaned: actual, failed: 0, .. }))) if *actual == cleaned)
+            let (actual, tasks) = expect!(
+                replies.last().expect("the automatic cleanup reports its work"),
+                Reply::Done(Ok(Payload::AutoCleaned { cleaned, failed: 0, tasks, .. })) =>
+                    (cleaned, tasks)
+            );
+            assert_eq!(*actual, cleaned);
+            let worktree_sources: Vec<_> = tasks
+                .iter()
+                .filter(|(item, ..)| item.kind == CleanupKind::Worktree)
+                .map(|(item, ..)| item.id.backend.as_str())
+                .collect();
+            assert_eq!(
+                worktree_sources,
+                if worktrees { &["projects"][..] } else { &[] }
             );
             let keys = ran.lock().unwrap();
             assert_eq!(
@@ -16613,7 +16715,8 @@ fn automatic_updates_during_a_build_hold_only_what_a_build_may_run() {
 
 /// An app's own data folder, planned as its source plans it.
 struct DataSource {
-    item: CleanupItem,
+    listed: Vec<CleanupItem>,
+    planned: Vec<CleanupItem>,
     ran: std::sync::Arc<std::sync::Mutex<Vec<CleanupId>>>,
 }
 impl Backend for DataSource {
@@ -16628,15 +16731,17 @@ impl Backend for DataSource {
     }
     // The Clean page never lists an installed app's data.
     fn cleanup(&mut self, _: &Cancellation) -> Result<Vec<CleanupItem>, EngineError> {
-        Ok(vec![])
+        Ok(self.listed.clone())
     }
     fn cleanup_plan(
         &mut self,
         id: &CleanupId,
         _: &Cancellation,
     ) -> Result<CleanupItem, EngineError> {
-        (*id == self.item.id)
-            .then(|| self.item.clone())
+        self.planned
+            .iter()
+            .find(|item| item.id == *id)
+            .cloned()
             .ok_or(EngineError::NotFound)
     }
     fn execute(
@@ -16763,10 +16868,13 @@ fn an_apps_page_moves_its_data_to_the_trash_after_review() {
 fn app_data_plans_and_runs_through_the_engine() {
     let ran = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
     let item = app_data_item();
+    let leftover = sized("flatpak", "leftover:org.old.App", CleanupKind::Data, None);
+    let hidden = sized("flatpak", "not-listed", CleanupKind::Data, None);
     let mut engine = Engine::default();
     engine
         .register(DataSource {
-            item: item.clone(),
+            listed: vec![leftover.clone()],
+            planned: vec![item.clone(), hidden.clone()],
             ran: ran.clone(),
         })
         .unwrap();
@@ -16792,7 +16900,7 @@ fn app_data_plans_and_runs_through_the_engine() {
     );
     assert!(matches!(
         replies.last(),
-        Some(Reply::Done(Ok(Payload::CleanPreview(_, fresh)))) if fresh.is_empty()
+        Some(Reply::Done(Ok(Payload::CleanPreview(_, fresh)))) if *fresh == [leftover.clone()]
     ));
     // A queued one is checked again, though the Clean page doesn't list it.
     // Other operations are left to the engine's own check.
@@ -16801,12 +16909,14 @@ fn app_data_plans_and_runs_through_the_engine() {
         Operation::Refresh {
             backend: "flatpak".into(),
         },
+        Operation::Clean(hidden.id),
+        operations[0].clone(),
         operations[0].clone(),
     ];
     let replies = run_job(&mut engine, Job::PlanCleanAll(mixed), &cancel);
     assert!(matches!(
         replies.last(),
-        Some(Reply::Done(Ok(Payload::CleanPreview(_, fresh)))) if *fresh == [item.clone()]
+        Some(Reply::Done(Ok(Payload::CleanPreview(_, fresh)))) if *fresh == [leftover, item.clone()]
     ));
     run_job(&mut engine, Job::CleanAll(operations), &cancel);
     assert_eq!(*ran.lock().unwrap(), std::slice::from_ref(&item.id));

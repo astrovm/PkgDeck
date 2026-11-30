@@ -92,6 +92,9 @@ exclude_re = [
     # The extra line is at most the next bracketed section header. It
     # cannot supply a URL or change the preceding section's signing checks.
     '^crates/pkgdeck-core/src/repository_input\.rs:230:39: replace - with / in validate$',
+    # Only installs and removals offer Undo, and they return Written. Batch
+    # results describe updates, refreshes or cleanup, which offer no Undo.
+    '^crates/pkgdeck-app/src/controller\.rs:3251:61: replace == with != in write_notice$',
     # A private index copy and its open lock have no default. These exact
     # replacements fail to compile because neither Copy nor File has Default.
     '^crates/pkgdeck-core/src/private_index\.rs:.*replace Copy::unlocked -> Self with Default::default\(\)$',
