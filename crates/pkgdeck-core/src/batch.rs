@@ -3536,6 +3536,15 @@ done"#,
     }
 
     #[test]
+    fn updates_from_two_sources_that_each_join_stay_apart() {
+        let operations = [
+            Operation::Upgrade(id("apt", "one")),
+            Operation::Upgrade(id("pacman", "two")),
+        ];
+        assert_eq!(group_end(&operations, 0), 1);
+    }
+
+    #[test]
     fn managers_that_share_a_lock_share_a_lane() {
         let operations = [
             Operation::Upgrade(id("apt", "one")),
