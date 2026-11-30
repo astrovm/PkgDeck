@@ -1148,11 +1148,7 @@ fn row(app: &mut App, ui: &mut Ui, index: usize, rect: Rect, width: Width) -> Op
         let tip = if running {
             cancel_tip(&app.progress.label)
         } else {
-            match action {
-                model::Action::Clean => format!("Run cleanup {title}"),
-                model::Action::Adopt => format!("Manage {title} with Homebrew"),
-                _ => format!("{} {title} from {line}", action.label()),
-            }
+            action_tip(action, &title, &line)
         };
         // A batch is cancelled from its one card, not from every row.
         if batch_state.is_none() {
@@ -1241,6 +1237,15 @@ fn row(app: &mut App, ui: &mut Ui, index: usize, rect: Rect, width: Width) -> Op
         app.choose(index, true);
     }
     response.hovered().then_some(item.raw)
+}
+
+/// What a row's button says it does.
+fn action_tip(action: model::Action, title: &str, line: &str) -> String {
+    match action {
+        model::Action::Clean => format!("Run cleanup {title}"),
+        model::Action::Adopt => format!("Manage {title} with Homebrew"),
+        _ => format!("{} {title} from {line}", action.label()),
+    }
 }
 
 /// The batch mark on a row: what the running batch does to it. Once the
@@ -1663,6 +1668,45 @@ mod tests {
             batch_mark(false, &progress, &done, &other_id, "dnf"),
             None,
             "a row the batch didn't finish is not Done"
+        );
+    }
+
+    #[test]
+    fn a_batch_of_one_marks_no_row() {
+        let target = serde_json::json!({"source": "dnf", "name": "fixture"});
+        let identity = identity_of_row_value(&target);
+        let progress = |total: u32| -> Progress {
+            serde_json::from_value(serde_json::json!({
+                "total": total, "done": 0, "targets": [target], "current": target,
+            }))
+            .unwrap()
+        };
+        let none = HashSet::new();
+        // Its card already says what runs.
+        assert_eq!(
+            batch_mark(true, &progress(1), &none, &identity, "dnf"),
+            None
+        );
+        assert_eq!(
+            batch_mark(true, &progress(2), &none, &identity, "dnf"),
+            Some(RowState::Running)
+        );
+    }
+
+    #[test]
+    fn a_rows_button_says_what_it_does() {
+        use crate::model::Action;
+        assert_eq!(
+            super::action_tip(Action::Adopt, "Zoom", "Mac apps"),
+            "Manage Zoom with Homebrew"
+        );
+        assert_eq!(
+            super::action_tip(Action::Clean, "Cache", "APT"),
+            "Run cleanup Cache"
+        );
+        assert_eq!(
+            super::action_tip(Action::Remove, "tool", "APT"),
+            "Remove tool from APT"
         );
     }
 
@@ -2625,6 +2669,218 @@ mod grid_tests {
             text_x(&clipped.shape, starts, &mut found);
         }
         found
+    }
+
+    #[test]
+    fn a_search_heading_says_when_it_shows_only_the_best_matches() {
+        let mut harness = list_on(
+            Page::Search,
+            vec![installed_row("tool", "apt", "1.0")],
+            900.0,
+        );
+        let mut heading = |page, matches| {
+            let app = &mut harness.state_mut().1;
+            app.page = page;
+            app.report.matches = matches;
+            super::heading_text(app)
+        };
+        assert_eq!(
+            heading(Page::Search, Some(40)),
+            "Best 1 of 40 packages. Type more to narrow."
+        );
+        for matches in [None, Some(0), Some(1)] {
+            assert_eq!(heading(Page::Search, matches), "1 package", "{matches:?}");
+        }
+        assert_eq!(heading(Page::Installed, Some(40)), "1 package");
+    }
+
+    /// The colours drawn inside `rect`.
+    fn colours_in(harness: &Harness<'_, (bool, App)>, rect: Rect) -> Vec<egui::Color32> {
+        fn walk(shape: &egui::Shape, rect: Rect, out: &mut Vec<egui::Color32>) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, rect, out)),
+                shape if rect.contains_rect(shape.visual_bounding_rect()) => match shape {
+                    egui::Shape::LineSegment { stroke, .. } => out.push(stroke.color),
+                    egui::Shape::Path(path) => {
+                        if let egui::epaint::ColorMode::Solid(color) = path.stroke.color {
+                            out.push(color);
+                        }
+                    }
+                    egui::Shape::Circle(circle) => out.push(circle.stroke.color),
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for clipped in &harness.output().shapes {
+            walk(&clipped.shape, rect, &mut out);
+        }
+        out
+    }
+
+    #[test]
+    fn a_rows_buttons_wait_grey_while_work_runs() {
+        let mut harness = installed_list(
+            vec![
+                installed_row("tool", "apt", "1.0"),
+                installed_row("box", "docker", "1.0"),
+            ],
+            900.0,
+        );
+        let disabled = |harness: &Harness<'_, (bool, App)>, label: &str| {
+            harness
+                .get_by_label_contains(label)
+                .accesskit_node()
+                .is_disabled()
+        };
+        assert!(!disabled(&harness, "Remove tool"));
+        assert!(!disabled(&harness, "Pull box"));
+        harness.state_mut().1.busy = true;
+        harness.run_steps(2);
+        assert!(disabled(&harness, "Remove tool"));
+        assert!(disabled(&harness, "Pull box"));
+        let palette = crate::ui::theme::Palette::current(&harness.ctx);
+        let button = harness.get_by_label_contains("Remove tool").rect();
+        let grey = crate::ui::widgets::alpha(palette.muted, 0.42);
+        // The icon draws its strokes a shade softer than the colour given.
+        let drawn = colours_in(&harness, button)
+            .into_iter()
+            .max_by_key(|colour| colour.a())
+            .unwrap();
+        assert!(drawn.a().abs_diff(grey.a()) <= 6, "{drawn:?} {grey:?}");
+        // Old results shown while new ones load can't be acted on either.
+        let app = &mut harness.state_mut().1;
+        app.busy = false;
+        app.retained = Some(app.rows.clone());
+        harness.run_steps(2);
+        assert!(disabled(&harness, "Pull box"));
+    }
+
+    #[test]
+    fn a_container_waiting_to_update_shows_its_clock_past_the_pull_button() {
+        let mut row = installed_row("box", "docker", "1.0");
+        row["candidate"] = json!("2.0");
+        row["update"] = json!("available");
+        row["waiting_until"] = json!(pkgdeck_core::release_wait::now() + 3600);
+        let mut harness = installed_list(vec![row], 900.0);
+        let pull = harness.get_by_label_contains("Pull box").rect();
+        // The row says so to a screen reader; the clock, on hover.
+        let said = |harness: &Harness<'_, (bool, App)>| {
+            harness.query_all_by_label_contains("Waiting until").count()
+        };
+        assert_eq!(said(&harness), 1);
+        // The clock takes the next 38 points left, as the buttons do.
+        harness.hover_at(pull.center() - egui::vec2(38.0, 0.0));
+        harness.run_steps(40);
+        assert_eq!(said(&harness), 2);
+    }
+
+    #[test]
+    fn with_a_page_open_a_click_on_another_row_opens_that_one() {
+        let mut harness = installed_list(
+            vec![
+                installed_row("first", "apt", "1.0"),
+                installed_row("second", "apt", "1.0"),
+            ],
+            900.0,
+        );
+        let at = |harness: &Harness<'_, (bool, App)>, name: &str| {
+            harness
+                .get_by_label_contains(&format!("Installed. {name}"))
+                .rect()
+                .center()
+        };
+        let first = at(&harness, "first");
+        press_list(&mut harness, first);
+        harness.run_steps(30);
+        assert!(harness.state().1.page_open);
+        let second = at(&harness, "second");
+        press_list(&mut harness, second);
+        harness.step();
+        let app = &harness.state().1;
+        assert!(app.page_open);
+        assert_eq!(
+            app.selected_row().map(|row| row.name.as_str()),
+            Some("second")
+        );
+    }
+
+    /// App icons that load at once, as a red square.
+    struct Icons;
+
+    impl egui::load::ImageLoader for Icons {
+        fn id(&self) -> &str {
+            concat!(module_path!(), "::Icons")
+        }
+        fn load(
+            &self,
+            _: &egui::Context,
+            uri: &str,
+            _: egui::load::SizeHint,
+        ) -> egui::load::ImageLoadResult {
+            if uri == "https://example.org/icon.png" {
+                Ok(egui::load::ImagePoll::Ready {
+                    image: std::sync::Arc::new(egui::ColorImage::filled(
+                        [64, 64],
+                        egui::Color32::RED,
+                    )),
+                })
+            } else {
+                Err(egui::load::LoadError::NotSupported)
+            }
+        }
+        fn forget(&self, _: &str) {}
+        fn forget_all(&self) {}
+        fn byte_size(&self) -> usize {
+            0
+        }
+    }
+
+    #[test]
+    fn an_app_icon_wears_its_source_on_the_corner_unless_it_failed() {
+        let mut row = installed_row("tool", "apt", "1.0");
+        row["icon"] = json!("https://example.org/icon.png");
+        let mut harness = installed_list(vec![row], 900.0);
+        harness.ctx.add_image_loader(std::sync::Arc::new(Icons));
+        // The first frames, before the loader, marked it failed.
+        harness.state_mut().1.ui.failed_images.clear();
+        harness.run_steps(3);
+        let drawn = |harness: &Harness<'_, (bool, App)>| {
+            let (mut icon, mut badge) = (None, None);
+            fn walk(shape: &egui::Shape, icon: &mut Option<Rect>, badge: &mut Option<egui::Pos2>) {
+                match shape {
+                    egui::Shape::Vec(shapes) => {
+                        shapes.iter().for_each(|s| walk(s, icon, badge));
+                    }
+                    // A rounded image is a rectangle painted with it.
+                    egui::Shape::Rect(rect) if rect.brush.is_some() => *icon = Some(rect.rect),
+                    egui::Shape::Circle(circle) if circle.radius == 9.5 => {
+                        *badge = Some(circle.center);
+                    }
+                    _ => {}
+                }
+            }
+            for clipped in &harness.output().shapes {
+                walk(&clipped.shape, &mut icon, &mut badge);
+            }
+            (icon, badge)
+        };
+        let (icon, badge) = drawn(&harness);
+        let icon = icon.expect("the icon was drawn");
+        let corner = icon.right_bottom() - egui::vec2(3.0, 3.0);
+        let badge = badge.expect("the badge was drawn");
+        // Within the half pixel the painter rounds it to.
+        assert!(badge.distance(corner) <= 0.5, "{badge:?} {corner:?}");
+        // One that failed to load before isn't tried again: the mark stands in.
+        harness
+            .state_mut()
+            .1
+            .ui
+            .failed_images
+            .insert("https://example.org/icon.png".into());
+        harness.run_steps(2);
+        assert_eq!(drawn(&harness), (None, None));
     }
 
     #[test]
