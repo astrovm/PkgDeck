@@ -371,7 +371,12 @@ pub(crate) fn run_observed(
                 reaped = true;
                 // A program that grew its pipe (uutils does) can leave far
                 // more behind than one tick reads.
-                while drain_output(&mut stdout, &mut stderr, &mut result, limits.output_bytes)? {}
+                #[cfg(test)]
+                let mut ticks = 0;
+                while drain_output(&mut stdout, &mut stderr, &mut result, limits.output_bytes)? {
+                    #[cfg(test)]
+                    check_drain_ticks(&mut ticks)?;
+                }
                 report(&result.stdout, true);
                 result.code = status.code();
                 result.signal = status.signal();
@@ -391,9 +396,10 @@ pub(crate) fn run_observed(
             std::thread::sleep(Duration::from_millis(5));
         }
     })();
-    if supervise.is_err() && !reaped {
-        // The caller gets its answer now; the group is killed and reaped
-        // beside it, so a stop never keeps the app busy.
+    // Only an error ends supervision before the child is reaped. The caller
+    // gets its answer now; the group is killed and reaped beside it, so a
+    // stop never keeps the app busy.
+    if !reaped {
         let _ = child.signal_group(rustix::process::Signal::TERM);
         std::thread::spawn(move || stop_group(&mut child, stdout, stderr, STOP_GRACE));
     }
@@ -403,6 +409,39 @@ pub(crate) fn run_observed(
 /// How long a stopped command gets to exit before it is killed.
 const STOP_GRACE: Duration = Duration::from_millis(500);
 
+/// Start a program with `spawn`. One written just before it runs can
+/// briefly report "text file busy" while another thread's fork still holds
+/// its write descriptor. Nothing ran yet, so trying again is safe, even for
+/// writes.
+pub(crate) fn start_written<T>(mut spawn: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    for _ in 0..BUSY_RETRIES {
+        match spawn() {
+            Err(error) if error.kind() == io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            result => return result,
+        }
+    }
+    spawn()
+}
+
+/// How many times [`start_written`] tries again while a program is busy.
+const BUSY_RETRIES: usize = 20;
+
+/// Fails a test whose finished command never stops handing out output,
+/// instead of hanging it. No test prints anywhere near this many ticks.
+#[cfg(test)]
+fn check_drain_ticks(ticks: &mut usize) -> io::Result<()> {
+    *ticks += 1;
+    if *ticks > 1000 {
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "a finished test command kept handing out output",
+        ));
+    }
+    Ok(())
+}
+
 /// Finishes stopping a child's process group that was sent SIGTERM: SIGKILL
 /// after `grace`, so a program gets to clean up first. In the Flatpak the
 /// group is on the host, and both signals go there through the portal.
@@ -410,25 +449,6 @@ const STOP_GRACE: Duration = Duration::from_millis(500);
 /// Its output keeps being read and dropped until it exits: a command that
 /// prints while it stops would otherwise die from a broken pipe, which is
 /// how grok crashed.
-/// Start a program with `spawn`. One written just before it runs can
-/// briefly report "text file busy" while another thread's fork still holds
-/// its write descriptor. Nothing ran yet, so trying again is safe, even for
-/// writes.
-pub(crate) fn start_written<T>(mut spawn: impl FnMut() -> io::Result<T>) -> io::Result<T> {
-    let mut busy_retries = 0;
-    loop {
-        match spawn() {
-            Err(error)
-                if error.kind() == io::ErrorKind::ExecutableFileBusy && busy_retries < 20 =>
-            {
-                busy_retries += 1;
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            result => return result,
-        }
-    }
-}
-
 fn stop_group(child: &mut Child, mut stdout: impl Read, mut stderr: impl Read, grace: Duration) {
     // The child is not reaped until the end, so its process-group ID
     // cannot be reused while it is signalled.
@@ -873,6 +893,60 @@ mod tests {
         assert_eq!(result.code, Some(0));
         assert_eq!(result.stdout, b"committed\n");
         assert!(result.cancellation_deferred);
+    }
+    #[test]
+    fn a_write_that_nobody_stopped_defers_no_cancellation() {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "printf done"]);
+        let result = run(command, Limits::default(), &Cancellation::default(), true).unwrap();
+        assert_eq!((result.code, result.stdout), (Some(0), b"done".to_vec()));
+        assert!(!result.cancellation_deferred);
+    }
+    #[test]
+    fn a_busy_program_is_tried_twenty_more_times_and_other_errors_end_at_once() {
+        use io::ErrorKind::{ExecutableFileBusy, NotFound};
+        // Each try gets its number; the answer decides what that try returns.
+        let tries = |answer: fn(usize) -> io::Result<usize>| {
+            let mut tries = 0;
+            let result = start_written(|| {
+                tries += 1;
+                answer(tries)
+            });
+            (result.map_err(|error| error.kind()), tries)
+        };
+        let busy_until = |n| {
+            if n < 3 {
+                Err(ExecutableFileBusy.into())
+            } else {
+                Ok(n)
+            }
+        };
+        assert_eq!(tries(busy_until), (Ok(3), 3));
+        let busy = |n| {
+            if n < 25 {
+                Err(ExecutableFileBusy.into())
+            } else {
+                Ok(n)
+            }
+        };
+        assert_eq!(tries(busy), (Err(ExecutableFileBusy), 21));
+        let missing = |n| {
+            if n < 25 {
+                Err(NotFound.into())
+            } else {
+                Ok(n)
+            }
+        };
+        assert_eq!(tries(missing), (Err(NotFound), 1));
+    }
+    #[test]
+    fn a_test_command_that_never_stops_draining_fails_its_test() {
+        let mut ticks = 0;
+        for _ in 0..1000 {
+            check_drain_ticks(&mut ticks).unwrap();
+        }
+        let error = check_drain_ticks(&mut ticks).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
     }
     #[test]
     fn output_lines_arrive_while_the_program_runs() {
