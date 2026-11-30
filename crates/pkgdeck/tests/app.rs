@@ -612,3 +612,16 @@ fn a_change_for_the_selection_needs_one() {
     app.cancel();
     idle(&mut app);
 }
+
+/// The first window asks the desktop once whether it blurs, off its own
+/// thread. No other test here opens a window, so the answer starts unknown.
+#[test]
+fn a_window_asks_the_desktop_about_blur() {
+    assert!(pkgdeck::backdrop::probe_needed());
+    pkgdeck::platform::probe_blur(&eframe::egui::Context::default());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while pkgdeck::backdrop::probe_needed() {
+        assert!(Instant::now() < deadline, "the desktop was never asked");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}

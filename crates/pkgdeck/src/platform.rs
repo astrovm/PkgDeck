@@ -471,6 +471,13 @@ fn blue() -> Color32 {
     theme::logo_tint(crate::settings::Accent::Blue, None)
 }
 
+/// Whether the tray can send the installed icon's name instead of pixels:
+/// only while it is drawn in the logo's own blue.
+#[cfg(target_os = "linux")]
+fn named_icon(hue: Color32) -> bool {
+    hue == blue()
+}
+
 impl Platform {
     /// Starts listening; `wake` brings the window back to read events.
     pub fn start(wake: impl Fn() + Send + 'static) -> Self {
@@ -651,7 +658,7 @@ impl Platform {
         #[cfg(target_os = "linux")]
         {
             if visible {
-                self.tray = linux::spawn(tray_icon(self.icon), self.icon == blue());
+                self.tray = linux::spawn(tray_icon(self.icon), named_icon(self.icon));
             } else if let Some(tray) = self.tray.take() {
                 tray.shutdown().wait();
             }
@@ -728,7 +735,7 @@ impl Platform {
         self.icon = hue;
         #[cfg(target_os = "linux")]
         if let Some(tray) = &self.tray {
-            let (icon, named) = (tray_icon(hue), hue == blue());
+            let (icon, named) = (tray_icon(hue), named_icon(hue));
             tray.update(move |tray| {
                 tray.icon = icon;
                 tray.named = named;
@@ -826,13 +833,18 @@ pub fn probe_blur(ctx: &eframe::egui::Context) {
             return;
         }
         std::thread::spawn(move || {
-            // PKGDECK_NO_BLUR turns it off, for desktops whose blur misbehaves.
-            backdrop::blur_known(
-                std::env::var_os("PKGDECK_NO_BLUR").is_none()
-                    && desktop_blurs(std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref()),
-            );
+            backdrop::blur_known(blur_wanted(std::env::var_os("PKGDECK_NO_BLUR"), || {
+                desktop_blurs(std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref())
+            }));
         });
     });
+}
+
+/// Whether to blur: never with PKGDECK_NO_BLUR set, for desktops whose
+/// blur misbehaves; otherwise when the desktop `blurs`, which is asked only
+/// then.
+fn blur_wanted(no_blur: Option<std::ffi::OsString>, blurs: impl FnOnce() -> bool) -> bool {
+    no_blur.is_none() && blurs()
 }
 
 #[cfg(target_os = "macos")]
@@ -976,6 +988,41 @@ fn wallpaper_setting(home: &std::path::Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn blur_follows_the_desktop_unless_turned_off() {
+        assert!(super::blur_wanted(None, || true));
+        assert!(!super::blur_wanted(None, || false));
+        assert!(!super::blur_wanted(Some("1".into()), || {
+            panic!("the desktop isn't asked once blur is off")
+        }));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_tray_names_its_icon_only_in_the_logo_blue() {
+        use super::{named_icon, theme, tray_icon, Color32};
+        use crate::settings::Accent;
+        assert!(named_icon(theme::logo_tint(Accent::Blue, None)));
+        assert!(!named_icon(theme::logo_tint(Accent::Green, None)));
+        assert!(!named_icon(Color32::TRANSPARENT));
+        // The pixels go as ARGB at 64 by 64.
+        let hue = theme::logo_tint(Accent::Green, None);
+        let icons = tray_icon(hue);
+        assert_eq!(icons.len(), 1);
+        assert_eq!((icons[0].width, icons[0].height), (64, 64));
+        let rgba = theme::logo_rgba(hue, 64);
+        assert_eq!(icons[0].data.len(), rgba.len());
+        let at = rgba
+            .chunks(4)
+            .position(|pixel| pixel[3] != 0)
+            .expect("the logo has pixels")
+            * 4;
+        assert_eq!(
+            icons[0].data[at..at + 4],
+            [rgba[at + 3], rgba[at], rgba[at + 1], rgba[at + 2]]
+        );
+    }
+
     use super::*;
 
     #[test]

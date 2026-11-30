@@ -23,6 +23,10 @@ exclude_re = [
     # (modified, path). managed_copies leaves the installed path out, so the
     # two are never equal, and > and >= give the same answer for every input.
     '^crates/pkgdeck-core/src/backends/appimage\.rs:\d+:\d+: replace > with >= in <impl Backend for AppImage>::cleanup$',
+    # linux::notify hands the notification to the desktop's notification
+    # service on its own thread and waits for a click. Tests record
+    # notifications in Platform::notify instead, which they cover.
+    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace linux::notify with \(\)$',
     # NativeTransport passes these calls to the real system: PackageKit over
     # D-Bus, the user's cache and the system's package index, and
     # /usr/bin/flatpak on this machine. The functions they call are tested
