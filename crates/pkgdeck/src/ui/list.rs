@@ -294,6 +294,11 @@ impl Shares {
     }
 }
 
+/// Whether `room` points across hold a line of text worth reading.
+fn room_for_text(room: f32) -> bool {
+    room > 40.0
+}
+
 fn columns(row: Rect, width: Width, page: Page, actions: f32, shares: Shares) -> Columns {
     let mut x = row.left() + 14.0;
     let tick = matches!(page, Page::Updates | Page::Clean).then(|| {
@@ -344,7 +349,7 @@ fn columns(row: Rect, width: Width, page: Page, actions: f32, shares: Shares) ->
         x += version_w + 12.0;
         r
     });
-    let summary = (summary && right - x > 40.0)
+    let summary = (summary && room_for_text(right - x))
         .then(|| Rect::from_min_max(pos2(x, row.top()), pos2(right, row.bottom())));
     Columns {
         start,
@@ -1020,10 +1025,10 @@ fn row(app: &mut App, ui: &mut Ui, index: usize, rect: Rect, width: Width) -> Op
     );
     painter.galley(pos2(cols.name.left(), top_y + 10.0), sub, palette.muted);
     let version = model::version_text(&row);
-    let version_color = match row.kind.as_str() {
-        "failure" => palette.danger,
-        _ if row.has_update() => palette.accent,
-        _ => palette.muted,
+    let version_color = if row.has_update() {
+        palette.accent
+    } else {
+        palette.muted
     };
     if compact {
         // Version in its own colour, then the summary in what's left. Every
@@ -1042,11 +1047,12 @@ fn row(app: &mut App, ui: &mut Ui, index: usize, rect: Rect, width: Width) -> Op
         let used = version.size().x;
         let gap = if used > 0.0 { 12.0 } else { 0.0 };
         painter.galley(at, version, version_color);
-        if let Some(reason) = failed.as_deref().filter(|_| width - used > 40.0) {
+        let room = width - used;
+        if let Some(reason) = failed.as_deref().filter(|_| room_for_text(room)) {
             let place =
                 Rect::from_min_size(at + vec2(used + gap, 0.0), vec2(width - used - gap, 16.0));
             failed_summary(ui, &painter, place, reason, id, 1);
-        } else if !row.summary.is_empty() && width - used > 40.0 {
+        } else if !row.summary.is_empty() && room_for_text(room) {
             let summary = one_line(
                 ui,
                 &row.summary,
@@ -1094,14 +1100,10 @@ fn row(app: &mut App, ui: &mut Ui, index: usize, rect: Rect, width: Width) -> Op
     }
     if let Some(s) = cols.summary {
         if let Some(reason) = &failed {
-            // Two lines when the row has room for them.
-            let high = (rect.height() - 8.0).clamp(18.0, 36.0);
-            let rows = if high >= 34.0 { 2 } else { 1 };
-            let place = Rect::from_min_size(
-                pos2(s.left(), rect.center().y - high / 2.0),
-                vec2(s.width(), high),
-            );
-            failed_summary(ui, &painter, place, reason, id, rows);
+            // Two lines: the shortest row, at compact density, holds them.
+            let place =
+                Rect::from_center_size(pos2(s.center().x, rect.center().y), vec2(s.width(), 36.0));
+            failed_summary(ui, &painter, place, reason, id, 2);
         } else {
             let galley = one_line(
                 ui,
@@ -2614,6 +2616,103 @@ mod grid_tests {
             "{:?}",
             version.galley.size()
         );
+    }
+
+    /// Where texts starting with `starts` were drawn.
+    fn drawn_at(harness: &Harness<'_, (bool, App)>, starts: &str) -> Vec<f32> {
+        let mut found = Vec::new();
+        for clipped in &harness.output().shapes {
+            text_x(&clipped.shape, starts, &mut found);
+        }
+        found
+    }
+
+    #[test]
+    fn a_line_of_text_needs_more_than_40_points() {
+        assert!(!super::room_for_text(40.0));
+        assert!(super::room_for_text(40.5));
+    }
+
+    #[test]
+    fn a_wide_rows_failure_takes_two_lines_across_its_middle() {
+        use crate::{settings::Density, ui::theme};
+        for density in [Density::Compact, Density::Normal, Density::Roomy] {
+            let skin = theme::Skin {
+                density,
+                ..theme::Skin::default()
+            };
+            // Two lines and 4 points above and below them.
+            assert!(
+                theme::with_skin(skin, super::wide_row) >= 44.0,
+                "{density:?}"
+            );
+        }
+        const REASON: &str = "It broke because the mirror answered with a page of \
+                              errors that goes on long enough to need a second line";
+        let mut harness = installed_list(vec![installed_row("tool", "apt", "1.0")], 900.0);
+        let key = harness.state().1.rows[0].failure_key();
+        harness.state_mut().1.failed_rows.insert(key, REASON.into());
+        harness.run_steps(2);
+        fn find<'a>(shape: &'a egui::Shape, starts: &str) -> Option<&'a egui::epaint::TextShape> {
+            match shape {
+                egui::Shape::Text(text) if text.galley.text().starts_with(starts) => Some(text),
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| find(s, starts)),
+                _ => None,
+            }
+        }
+        let middle = |starts: &str| {
+            let text = harness
+                .output()
+                .shapes
+                .iter()
+                .find_map(|clipped| find(&clipped.shape, starts))
+                .expect("it was drawn");
+            (
+                text.pos.y + text.galley.size().y / 2.0,
+                text.galley.rows.len(),
+            )
+        };
+        let (reason, lines) = middle("It broke");
+        assert_eq!(lines, 2);
+        let (version, _) = middle("1.0");
+        assert!((reason - version).abs() < 0.5, "{reason} {version}");
+    }
+
+    #[test]
+    fn a_compact_task_of_no_particular_type_leads_with_its_summary() {
+        let task = json!({
+            "kind": "cleanup", "name": "leftovers", "display_name": "Leftovers",
+            "source": "apt", "cleanup_kind": "", "summary": "Fixture summary",
+            "available": true, "capabilities": ["clean"],
+        });
+        let harness = list_on(Page::Clean, vec![task], 460.0);
+        // Every task is a cache unless it says otherwise: no need to say so.
+        assert!(drawn_at(&harness, "Cache").is_empty());
+        assert_eq!(
+            drawn_at(&harness, "Fixture summary"),
+            drawn_at(&harness, "Leftovers")
+        );
+    }
+
+    #[test]
+    fn a_compact_row_shows_its_summary_or_failure_only_with_room_beside_the_version() {
+        const LONG: &str = "1.2.3.4.5.6.7.8.9.10.11.12.13.14.15.16.17.18.19.20";
+        for (card, room) in [(150.0, false), (460.0, true)] {
+            let mut harness = installed_list(vec![installed_row("tool", "apt", LONG)], card);
+            assert_eq!(
+                !drawn_at(&harness, "Fixture summary").is_empty(),
+                room,
+                "{card}"
+            );
+            let key = harness.state().1.rows[0].failure_key();
+            harness
+                .state_mut()
+                .1
+                .failed_rows
+                .insert(key, "It broke".into());
+            harness.run_steps(2);
+            assert_eq!(!drawn_at(&harness, "It broke").is_empty(), room, "{card}");
+        }
     }
 
     #[test]
