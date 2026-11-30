@@ -137,6 +137,10 @@ exclude_re = [
     # Blending the switch track does not place its thumb or move its input
     # target. The switch state and hover size are set outside this expression.
     '^crates/pkgdeck/src/ui/widgets\.rs:591:49: replace \* with [+/] in paint_switch$',
+    # A progress bar's fill only reaches exactly 0.0 when its spring
+    # overshoots through it on the way to a fraction above 0. Then >= draws a
+    # dot the bar's height for that frame instead of nothing: a look.
+    '^crates/pkgdeck/src/ui/widgets\.rs:830:22: replace > with >= in paint_bar$',
     # The steps knob lights up while hovered or dragged: a look.
     '^crates/pkgdeck/src/ui/widgets\.rs:1039:28: replace \|\| with && in steps$',
     # The easing and its reverse both compute 1 - x. Near 0.01, x is
