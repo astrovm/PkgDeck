@@ -383,8 +383,8 @@ pub(crate) fn run_observed(
                 result.cancellation_deferred = write && cancel.requested();
                 return Ok(result);
             }
-            #[cfg(all(test, target_os = "linux"))]
-            child.check_fixture_deadline()?;
+            #[cfg(test)]
+            check_test_deadline(start)?;
             if !write {
                 if cancel.requested() {
                     return Err(ExecutionError::Cancelled);
@@ -427,6 +427,25 @@ pub(crate) fn start_written<T>(mut spawn: impl FnMut() -> io::Result<T>) -> io::
 
 /// How many times [`start_written`] tries again while a program is busy.
 const BUSY_RETRIES: usize = 20;
+
+/// How long a command may run in a test. A fixture that never ends, or
+/// never reports its end, then fails its test instead of hanging it. It is
+/// well past the longest wait a test means to make (11 seconds, to outlast
+/// the default read timeout).
+#[cfg(any(test, target_os = "linux"))]
+pub(crate) const TEST_COMMAND_LIMIT: Duration = Duration::from_secs(20);
+
+/// Fails a test whose command still runs after [`TEST_COMMAND_LIMIT`].
+#[cfg(test)]
+fn check_test_deadline(started: Instant) -> io::Result<()> {
+    if started.elapsed() >= TEST_COMMAND_LIMIT {
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "a test command never reported an exit",
+        ));
+    }
+    Ok(())
+}
 
 /// Fails a test whose finished command never stops handing out output,
 /// instead of hanging it. No test prints anywhere near this many ticks.
@@ -938,6 +957,15 @@ mod tests {
             }
         };
         assert_eq!(tries(missing), (Err(NotFound), 1));
+    }
+    #[test]
+    fn a_test_command_past_its_deadline_fails_its_test() {
+        let expired = Instant::now()
+            .checked_sub(TEST_COMMAND_LIMIT)
+            .expect("the clock has run longer than the limit");
+        let error = check_test_deadline(expired).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        check_test_deadline(Instant::now()).unwrap();
     }
     #[test]
     fn a_test_command_that_never_stops_draining_fails_its_test() {

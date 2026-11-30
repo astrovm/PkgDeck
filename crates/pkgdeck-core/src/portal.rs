@@ -16,6 +16,8 @@ use std::process::ExitStatus;
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant};
 
+use crate::process::TEST_COMMAND_LIMIT;
+
 use futures_lite::StreamExt;
 use zbus::message::Type;
 use zbus::MatchRule;
@@ -109,8 +111,6 @@ impl HostProgram {
                         pid,
                         bus,
                         status: None,
-                        #[cfg(test)]
-                        started: Instant::now(),
                     })
                 }
                 Err(error) if retry && attempt < 3 && transient(&error) => {
@@ -435,8 +435,6 @@ pub(crate) struct HostChild {
     pid: u32,
     bus: Arc<Bus>,
     status: Option<ExitStatus>,
-    #[cfg(test)]
-    started: Instant,
 }
 
 impl HostChild {
@@ -450,19 +448,6 @@ impl HostChild {
             }
         }
         Ok(self.status)
-    }
-
-    /// A fake host write must fail its test if it never reports an exit.
-    /// Check this in the caller when a poll leaves the command pending.
-    #[cfg(test)]
-    pub(crate) fn check_fixture_deadline(&self) -> io::Result<()> {
-        if self.started.elapsed() >= TEST_COMMAND_LIMIT {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "test host command never reported an exit or a disconnect",
-            ));
-        }
-        Ok(())
     }
 
     pub(crate) fn wait(&mut self) -> io::Result<ExitStatus> {
@@ -499,8 +484,6 @@ impl HostChild {
         self.bus.signal(self.pid, signal.as_raw())
     }
 }
-
-const TEST_COMMAND_LIMIT: Duration = Duration::from_secs(10);
 
 impl Drop for HostChild {
     fn drop(&mut self) {
@@ -1000,21 +983,6 @@ mod tests {
     }
 
     #[test]
-    fn the_test_poll_deadline_refuses_a_silent_portal() {
-        let peer = fake::Peer::new(Path::new("/bin/false"), Vec::new());
-        let child = HostChild {
-            pid: 0,
-            bus: Bus::open(peer.client).expect("open the fake portal"),
-            status: None,
-            started: Instant::now() - TEST_COMMAND_LIMIT,
-        };
-        let error = child
-            .check_fixture_deadline()
-            .expect_err("an expired fixture command cannot keep waiting");
-        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
-    }
-
-    #[test]
     fn dropping_the_bus_closes_the_connection_held_by_the_listener() {
         let peer = fake::Peer::new(Path::new("/bin/false"), Vec::new());
         let observer = peer.client.clone();
@@ -1038,7 +1006,6 @@ mod tests {
                 pid,
                 bus: Arc::clone(&bus),
                 status: None,
-                started: Instant::now(),
             };
             let first = child_with_pid();
             if already_ended {

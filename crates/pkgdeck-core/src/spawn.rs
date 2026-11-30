@@ -233,14 +233,6 @@ impl From<std::process::Child> for Child {
 }
 
 impl Child {
-    #[cfg(all(test, target_os = "linux"))]
-    pub(crate) fn check_fixture_deadline(&self) -> io::Result<()> {
-        match &self.process {
-            Process::Local(_) => Ok(()),
-            Process::Host(child) => child.check_fixture_deadline(),
-        }
-    }
-
     pub(crate) fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
         match &mut self.process {
             Process::Local(child) => child.try_wait(),
