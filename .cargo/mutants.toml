@@ -171,6 +171,11 @@ exclude_re = [
     # The thumb's press look and a release-wait source row's height.
     '^crates/pkgdeck/src/ui/scrollbar\.rs:544:40: replace \|\| with && in drive$',
     '^crates/pkgdeck/src/ui/settings_page\.rs:1222:48: replace \+ with (?:-|\*) in new_releases$',
+    # A group box title's place and the room above its content, a typed
+    # number's width inside its field, and a package manager row's height.
+    '^crates/pkgdeck/src/ui/settings_page\.rs:(?:148:30|160:32|160:51): replace \+ with (?:-|\*) in section$',
+    '^crates/pkgdeck/src/ui/settings_page\.rs:1436:37: replace - with (?:\+|/) in number_field$',
+    '^crates/pkgdeck/src/ui/settings_page\.rs:1475:44: replace \+ with (?:-|\*) in sources$',
     # These fixture functions already return the proposed replacement.
     '^crates/pkgdeck-app/src/controller\.rs:.*replace (?:no_driver|synthetic_natives::no_catalog) -> .* with Default::default\(\)$',
     # Fixture transport defaults already return these literal values. Keep

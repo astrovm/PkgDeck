@@ -1979,17 +1979,18 @@ mod tests {
     }
 
     /// The Old after control on its own, with the hours it holds.
-    fn old_after(hours: u32) -> egui_kittest::Harness<'static, (bool, u32)> {
+    /// The third value counts the frames it reported a change on.
+    fn old_after(hours: u32) -> egui_kittest::Harness<'static, (bool, u32, usize)> {
         egui_kittest::Harness::builder()
             .with_size(vec2(320.0, 120.0))
             .build_ui_state(
-                |ui, (ready, hours): &mut (bool, u32)| {
+                |ui, (ready, hours, changes): &mut (bool, u32, usize)| {
                     if !*ready {
                         crate::setup(ui.ctx(), Path::new("/"), None);
                         *ready = true;
                         return;
                     }
-                    duration(
+                    if duration(
                         ui,
                         Id::unique("old-after"),
                         hours,
@@ -1998,9 +1999,11 @@ mod tests {
                         PROJECT_RANGE,
                         true,
                         "Old after",
-                    );
+                    ) {
+                        *changes += 1;
+                    }
                 },
-                (false, hours),
+                (false, hours, 0),
             )
     }
 
@@ -2063,6 +2066,22 @@ mod tests {
         harness.key_press(Key::ArrowLeft);
         harness.run_steps(2);
         assert_eq!(harness.state().1, 6);
+    }
+
+    #[test]
+    fn a_count_typed_in_weeks_is_that_many_weeks_and_one_change() {
+        use egui_kittest::kittest::Queryable;
+        let mut harness = old_after(168);
+        harness.run_steps(4);
+        // Drawn alone, it changes nothing.
+        assert_eq!(harness.state().2, 0);
+        harness.get_by_label("Old after, number").focus();
+        harness.run();
+        harness.key_press(egui::Key::Backspace);
+        harness.get_by_label("Old after, number").type_text("2");
+        harness.run_steps(2);
+        assert_eq!(harness.state().1, 336);
+        assert_eq!(harness.state().2, 1);
     }
 
     #[test]
@@ -2252,5 +2271,21 @@ mod tests {
         assert!(draw(none, new_releases)
             .query_by_label("Wait for")
             .is_none());
+    }
+
+    #[test]
+    fn a_test_notification_needs_background_checks() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        for background in [false, true] {
+            let mut app = app();
+            app.settings.background_mode = background;
+            let available = app.platform.notifications_available();
+            let harness = draw(app, notifications);
+            let enabled = !harness
+                .get_by_label("Test notification")
+                .accesskit_node()
+                .is_disabled();
+            assert_eq!(enabled, background && available, "{background}");
+        }
     }
 }
