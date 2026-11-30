@@ -18,6 +18,8 @@ if [[ $(cargo mutants --version 2>/dev/null) != "cargo-mutants $version" ]]; the
     # file pins 0.9.18 (RUSTSEC-2026-0204).
     cargo "+$toolchain" install cargo-mutants --version "$version"
 fi
+# An exclusion pinned to a line and column must still name a mutant.
+scripts/check-mutant-exclusions.sh
 output=${PKGDECK_MUTANTS_OUTPUT:-build/mutants}
 mkdir -p "$output"
 args=(--workspace --no-shuffle --output "$output"

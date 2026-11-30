@@ -4,6 +4,8 @@
 # fast tests only.
 exclude_globs = ["crates/*/examples/**", "crates/*/build.rs", "crates/pkgdeck-tools/**"]
 
+# A pattern that names a line and column is checked by
+# scripts/check-mutant-exclusions.sh. Pin one line per pattern.
 exclude_re = [
     # memory.rs only passes allocator hints to glibc and macOS: how many
     # arenas, when large buffers go straight back, and a trim. No PkgDeck
@@ -107,17 +109,28 @@ exclude_re = [
     '^crates/pkgdeck/src/ui/widgets\.rs:.*(?: in |replace )(?:paint_icon_button|paint_spinner_arc)(?:$| with )',
     # These expressions set only the button's fill or border color. They do
     # not move the paint rectangle or change the hit area, state or input.
-    '^crates/pkgdeck/src/ui/widgets\.rs:(?:338:63|345:58|352:(?:63|71)|353:(?:64|72)|359:(?:43|51|58|66)|365:(?:46|53|61)): replace [*+] with [*/+-] in .*::paint_face$',
+    '^crates/pkgdeck/src/ui/widgets\.rs:377:63: replace [*+] with [*/+-] in .*::paint_face$',
+    '^crates/pkgdeck/src/ui/widgets\.rs:384:58: replace [*+] with [*/+-] in .*::paint_face$',
+    '^crates/pkgdeck/src/ui/widgets\.rs:391:(?:63|71): replace [*+] with [*/+-] in .*::paint_face$',
+    '^crates/pkgdeck/src/ui/widgets\.rs:392:(?:64|72): replace [*+] with [*/+-] in .*::paint_face$',
+    '^crates/pkgdeck/src/ui/widgets\.rs:398:(?:43|51|58|66): replace [*+] with [*/+-] in .*::paint_face$',
+    '^crates/pkgdeck/src/ui/widgets\.rs:404:(?:46|53|61): replace [*+] with [*/+-] in .*::paint_face$',
     # These decisions pick only the opacity and ink for an already laid-out
     # button. Button::show, not these colors, sets the enabled state and input.
-    '^crates/pkgdeck/src/ui/widgets\.rs:(?:373:(?:41|44)|378:43|402:33|405:(?:41|46)): .* in .*::paint_face$',
+    '^crates/pkgdeck/src/ui/widgets\.rs:412:(?:41|44): .* in .*::paint_face$',
+    '^crates/pkgdeck/src/ui/widgets\.rs:417:43: .* in .*::paint_face$',
+    '^crates/pkgdeck/src/ui/widgets\.rs:441:33: .* in .*::paint_face$',
+    '^crates/pkgdeck/src/ui/widgets\.rs:444:(?:41|46): .* in .*::paint_face$',
     # Blending the switch track does not place its thumb or move its input
     # target. The switch state and hover size are set outside this expression.
-    '^crates/pkgdeck/src/ui/widgets\.rs:552:49: replace \* with [+/] in paint_switch$',
+    '^crates/pkgdeck/src/ui/widgets\.rs:591:49: replace \* with [+/] in paint_switch$',
     # The easing and its reverse both compute 1 - x. Near 0.01, x is
     # between 0.5 and 1, so the results are multiples of 2^-24. The
     # floating-point value 0.01 is not one of those results.
-    '^crates/pkgdeck/src/ui/widgets\.rs:601:10: replace > with >= in paint_tick$',
+    '^crates/pkgdeck/src/ui/widgets\.rs:640:10: replace > with >= in paint_tick$',
+    # A row whose rise has ended draws in a child at no offset and full
+    # opacity, the same place and look as drawing it in the list itself.
+    '^crates/pkgdeck/src/ui/list\.rs:715:45: replace < with <= in rows$',
     # These fixture functions already return the proposed replacement.
     '^crates/pkgdeck-app/src/controller\.rs:.*replace (?:no_driver|synthetic_natives::no_catalog) -> .* with Default::default\(\)$',
     # Fixture transport defaults already return these literal values. Keep
