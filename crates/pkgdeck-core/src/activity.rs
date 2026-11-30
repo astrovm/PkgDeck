@@ -134,9 +134,7 @@ impl History {
             .map(|bytes| parse(&bytes))
             .unwrap_or_default();
         let value = mutate(&mut entries);
-        if entries.len() > LIMIT {
-            entries.drain(..entries.len() - LIMIT);
-        }
+        entries.drain(..entries.len().saturating_sub(LIMIT));
         let temporary = self
             .path
             .with_extension(format!("{}.tmp", std::process::id()));
@@ -464,6 +462,56 @@ mod tests {
     }
 
     #[test]
+    fn a_long_history_keeps_its_newest_runs_and_stamps_when_one_started() {
+        let path = std::env::temp_dir().join(format!(
+            "pkgdeck-long-activity-{}-{}",
+            std::process::id(),
+            now()
+        ));
+        let store = History::new(path.join("activity.json"));
+        let before = now();
+        store.begin("test", vec![], vec![], State::Running).unwrap();
+        let first = store.entries().unwrap().remove(0);
+        assert!(
+            (before..=now()).contains(&first.started_at),
+            "{}",
+            first.started_at
+        );
+        // Another PkgDeck may have left more runs than this one keeps.
+        let many: Vec<Entry> = (1..=LIMIT as u64 + 3)
+            .map(|id| Entry {
+                id,
+                ..first.clone()
+            })
+            .collect();
+        fs::write(
+            path.join("activity.json"),
+            serde_json::to_vec(&many).unwrap(),
+        )
+        .unwrap();
+        let id = store.begin("test", vec![], vec![], State::Running).unwrap();
+        assert_eq!(id, LIMIT as u64 + 4);
+        let ids: Vec<u64> = store
+            .entries()
+            .unwrap()
+            .iter()
+            .map(|entry| entry.id)
+            .collect();
+        assert_eq!(ids, (5..=id).collect::<Vec<_>>());
+        // Fewer than that are all kept.
+        let few = &many[..3];
+        fs::write(path.join("activity.json"), serde_json::to_vec(few).unwrap()).unwrap();
+        assert_eq!(store.entries().unwrap().len(), 3);
+        fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn the_default_history_lives_at_the_default_path() {
+        let path = default_path().expect("tests run with a home folder");
+        assert_eq!(History::default_store().map(|store| store.path), Some(path));
+    }
+
+    #[test]
     fn reasons_an_older_pkgdeck_kept_from_a_tool_are_dropped() {
         let path = std::env::temp_dir().join(format!(
             "pkgdeck-older-activity-{}-{}",
@@ -630,6 +678,7 @@ mod tests {
             })
         };
         let waits = Some("Waits for a build.".to_owned());
+        let before = now();
         let id = store
             .record(
                 "auto",
@@ -647,7 +696,9 @@ mod tests {
         assert_eq!((entry.frontend.as_str(), entry.started_at), ("auto", 5));
         assert_eq!(entry.names, [Some("Cargo downloads".into()), None, None]);
         assert_eq!(entry.state, State::Finished);
-        assert!(entry.finished_at.is_some());
+        // It ended when it was recorded.
+        let finished = entry.finished_at.expect("a recorded run has ended");
+        assert!((before..=now()).contains(&finished), "{finished}");
         assert_eq!(
             entry.reasons,
             [waits.clone(), None, Some("It changed.".into())]
@@ -684,6 +735,7 @@ mod tests {
                 vec![(Outcome::Waiting, waits), (Outcome::Finished, None)],
             )
             .unwrap();
+        assert_eq!(waiting, id + 1);
         store
             .edit(|rows| {
                 for row in rows {
