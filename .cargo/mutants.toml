@@ -64,6 +64,10 @@ exclude_re = [
     # eframe 0.37.0 already defaults to run_and_return = true. Explicitly
     # keep the window loop resumable after a close, including on updates.
     '^crates/pkgdeck/src/main\.rs:\d+:9: delete field run_and_return from struct eframe::NativeOptions expression in options$',
+    # A hidden start on the Mac runs AppKit's event loop once, with a hidden
+    # window that closes itself, so the menu bar icon has an app. AppKit
+    # runs only on the main thread, and cargo runs tests off it.
+    '^crates/pkgdeck/src/main\.rs:\d+:\d+: replace start_macos_background(?: -> eframe::Result with Ok\(Default::default\(\)\)|::<impl eframe::App for Startup>::logic with \(\))$',
     # These build meshes and colors for drawing only. Hit tests and widget
     # layout use the original rectangles, not the rendered outlines.
     '^crates/pkgdeck/src/ui/shade\.rs:.*(?: in |replace )(?:normals|pixel|fill|split|fan|gradient|lit|ellipse|tidy)(?:$| ->| with )',
@@ -237,6 +241,30 @@ exclude_re = [
     # The non-Linux system-image detection replacement also cannot compile.
     # Availability has no Default value. Leave Linux detection in scope.
     '^crates/pkgdeck-core/src/backends/system_image\.rs:396:9: replace <impl Backend for SystemImage<T>>::detect -> Result<Availability, EngineError> with Ok\(Default::default\(\)\)$',
+    # The same holds for the AUR's detection off Linux. Leave Linux detection
+    # in scope.
+    '^crates/pkgdeck-core/src/backends/aur\.rs:390:9: replace <impl Backend for Aur<T>>::detect -> Result<Availability, EngineError> with Ok\(Default::default\(\)\)$',
+    # An Image is a trait, so the generated Box of a default value has no
+    # type and does not compile off Linux, where only this open is built.
+    '^crates/pkgdeck-core/src/backends/appimage_contents\.rs:243:5: replace open -> Result<Box<dyn Image>, String> with Ok\(Box::new\(Default::default\(\)\)\)$',
+    # The Mac's own calls into AppKit and UserNotifications. What they change
+    # shows only in a bundled app with its menu bar icon, Dock icon and
+    # window on the main thread, and cargo runs tests off that thread as a
+    # plain binary. Tests cover how codes become events, the text handed
+    # over, that a plain binary is no bundle and has no menu bar icon, and
+    # that reduce_motion reads the accessibility setting. Only a bundle asks
+    # for notifications, so a test binary never needs permission either way.
+    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace native::(?:start|request_permission|refresh_permission|open_notification_settings|notify|set_badge|set_tray|activate|set_dock_visible|pump|watch_reopen|fill_window) with \(\)$',
+    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace (?:native::)?unify_title_bar -> bool with (?:true|false)$',
+    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace != with == in native::unify_title_bar$',
+    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace native::tray_titles -> Vec<String> with vec!\[\]$',
+    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace native::bundled -> bool with false$',
+    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace Platform::(?:refresh_permission|activate|set_dock_visible) with \(\)$',
+    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: delete ! in Platform::permission_needed$',
+    # The test Macs keep Reduce motion off, and a test cannot turn on an
+    # accessibility setting. The test compares with the setting, which kills
+    # the other answer and the inverted comparison.
+    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace native::reduce_motion -> bool with false$',
     # This is wording for an already protected worktree. The file checks
     # choose whether it stays before this text is read.
     '''^crates/pkgdeck-core/src/backends/projects\.rs:.*replace WorktreeProtection::kept_files -> &'static str with (?:""|"xyzzy")$''',

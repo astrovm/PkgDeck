@@ -145,6 +145,59 @@ mod native {
             text.lines().map(str::to_owned).collect()
         }
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::super::{Event, Platform};
+
+        #[test]
+        fn each_code_from_appkit_becomes_its_event() {
+            use Event::*;
+            let codes = [
+                (1, Open),
+                (2, Check),
+                (3, Quit),
+                (4, NotificationClicked),
+                (5, Permission(true)),
+                (6, Permission(false)),
+            ];
+            for (code, expected) in codes {
+                // Other tests start their own platform, which takes the
+                // events over, so a lost event is sent again.
+                let heard = (0..200).any(|_| {
+                    let mut platform = Platform::start(|| {});
+                    super::event(code);
+                    platform.take(None) == [expected]
+                });
+                assert!(heard, "code {code} never became {expected:?}");
+            }
+            let mut platform = Platform::start(|| {});
+            super::event(0);
+            assert!(platform.take(None).iter().all(|event| *event != Open));
+        }
+
+        #[test]
+        fn text_for_appkit_drops_nul_bytes() {
+            assert_eq!(super::text("a\0b").as_bytes(), b"ab");
+        }
+
+        #[test]
+        fn a_test_binary_is_no_app_bundle_and_has_no_menu_bar_icon() {
+            assert!(!super::bundled());
+            assert!(super::tray_titles().is_empty());
+            assert!(!Platform::start(|| {}).notifications_available());
+        }
+
+        #[test]
+        fn reduce_motion_is_the_accessibility_setting() {
+            let output = std::process::Command::new("/usr/bin/defaults")
+                .args(["read", "com.apple.universalaccess", "reduceMotion"])
+                .output()
+                .expect("defaults runs");
+            let set = String::from_utf8_lossy(&output.stdout).trim() == "1";
+            assert_eq!(super::reduce_motion(), set);
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -1529,6 +1582,12 @@ mod tests {
             platform.motion.set(None);
             let first = platform.reduce_motion();
             assert!(platform.motion.get().is_some());
+            assert_eq!(platform.reduce_motion(), first);
+            // A read as old as the refresh time is read again.
+            let stale = Instant::now()
+                .checked_sub(MOTION_REFRESH)
+                .expect("time to go back");
+            platform.motion.set(Some((stale, !first)));
             assert_eq!(platform.reduce_motion(), first);
         }
     }
