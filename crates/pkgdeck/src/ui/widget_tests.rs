@@ -924,6 +924,14 @@ fn color_transitions_keep_both_endpoints_and_blend_premultiplied_channels() {
 }
 
 #[test]
+fn the_dim_deepens_with_the_sheet() {
+    assert_eq!(dim(70, 0.0), Color32::from_black_alpha(0));
+    assert_eq!(dim(70, 0.5), Color32::from_black_alpha(35));
+    assert_eq!(dim(130, 0.25), Color32::from_black_alpha(32));
+    assert_eq!(dim(130, 1.0), Color32::from_black_alpha(130));
+}
+
+#[test]
 fn an_icon_names_its_image() {
     assert_eq!(image_uri(None), None);
     assert_eq!(image_uri(Some("")), None);

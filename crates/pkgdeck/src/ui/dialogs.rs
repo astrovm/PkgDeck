@@ -90,7 +90,7 @@ fn modal(
     }
     let screen = ctx.content_rect();
     let width = width.min(screen.width() - 32.0);
-    let dim = Color32::from_black_alpha(((if palette.dark { 130.0 } else { 70.0 }) * shown) as u8);
+    let backdrop = dim(if palette.dark { 130 } else { 70 }, shown);
     let card = card(&palette)
         .inner_margin(egui::Margin::same(22))
         .shadow(egui::epaint::Shadow {
@@ -113,7 +113,7 @@ fn modal(
             ctx.layer_painter(ui.layer_id()).rect_filled(
                 screen,
                 super::frame::fit(ctx, screen),
-                dim,
+                backdrop,
             );
             card.show(ui, |ui| {
                 ui.multiply_opacity(shown);
@@ -900,7 +900,7 @@ fn setup(app: &mut App, ctx: &egui::Context) {
             close = true;
         }
         ui.spacing_mut().item_spacing.y = 10.0;
-        if cfg!(any(target_os = "linux", target_os = "macos")) && app.platform.tray_available() {
+        if app.platform.tray_available() {
             login_row(app, ui);
         }
         auto_update_row(app, ui);
@@ -933,7 +933,7 @@ fn screenshot(app: &mut App, ctx: &egui::Context) {
         ctx,
         "screenshot",
         open,
-        1040.0f32.min(screen.width() - 32.0),
+        1040.0,
         |ui| {
             let palette = Palette::current(ui.ctx());
             if title(
@@ -2506,8 +2506,14 @@ mod tests {
     }
 
     /// The Repositories dialog over `repositories`, in a 1300 × 900 window.
-    fn repos_harness(
-        repositories: serde_json::Value,
+    /// Every dialog at 1300×900 on an app `setup` prepares.
+    fn dialog_harness(setup: impl FnOnce(&mut App)) -> egui_kittest::Harness<'static, (bool, App)> {
+        dialog_harness_at(vec2(1300.0, 900.0), setup)
+    }
+
+    fn dialog_harness_at(
+        size: Vec2,
+        setup: impl FnOnce(&mut App),
     ) -> egui_kittest::Harness<'static, (bool, App)> {
         use crate::{app::Launch, platform::Platform, settings::Store};
         use pkgdeck_app::controller::ffi::create_synthetic_controller;
@@ -2520,10 +2526,9 @@ mod tests {
             Platform::start(|| {}),
             Launch::default(),
         );
-        app.repositories = serde_json::from_value(repositories).unwrap();
-        app.ui.repos_open = true;
+        setup(&mut app);
         let mut harness = egui_kittest::Harness::builder()
-            .with_size(vec2(1300.0, 900.0))
+            .with_size(size)
             .build_ui_state(
                 |ui, (ready, app): &mut (bool, App)| {
                     let ctx = &ui.ctx().clone();
@@ -2541,6 +2546,159 @@ mod tests {
             );
         harness.run_steps(6);
         harness
+    }
+
+    fn repos_harness(
+        repositories: serde_json::Value,
+    ) -> egui_kittest::Harness<'static, (bool, App)> {
+        dialog_harness(|app| {
+            app.repositories = serde_json::from_value(repositories).unwrap();
+            app.ui.repos_open = true;
+        })
+    }
+
+    /// Source checks on `page` for APT failed, Flatpak unsupported and DNF
+    /// partly read.
+    fn checks_harness(
+        page: Page,
+        setup: impl FnOnce(&mut App),
+    ) -> egui_kittest::Harness<'static, (bool, App)> {
+        dialog_harness(|app| {
+            app.catalog = ["apt", "flatpak", "dnf"]
+                .map(|source| crate::model::Source {
+                    source: source.into(),
+                    available: true,
+                    capabilities: vec!["installed".into(), "upgrade".into()],
+                    ..crate::model::Source::default()
+                })
+                .to_vec();
+            app.page = page;
+            app.report.failures = serde_json::from_value(json!([
+                {"source": "apt", "kind": "failed", "detail": "APT broke"},
+                {"source": "flatpak", "kind": "unsupported", "detail": "No search here"},
+                {"source": "dnf", "kind": "partial", "detail": "Some of DNF read"}
+            ]))
+            .unwrap();
+            app.ui.checks_open = true;
+            setup(app);
+        })
+    }
+
+    fn retry_enabled(harness: &egui_kittest::Harness<'_, (bool, App)>) -> Vec<bool> {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        harness
+            .query_all_by_role_and_label(egui::accesskit::Role::Button, "Retry")
+            .map(|button| !button.accesskit_node().is_disabled())
+            .collect()
+    }
+
+    #[test]
+    fn a_source_retries_unless_it_cannot_or_work_is_under_way() {
+        let harness = checks_harness(Page::Installed, |_| {});
+        assert_eq!(retry_enabled(&harness), [true, false, true]);
+        let harness = checks_harness(Page::Installed, |app| app.busy = true);
+        assert_eq!(retry_enabled(&harness), [false; 3]);
+        // A search still to run would make the retry read a stale query.
+        let harness = checks_harness(Page::Search, |app| {
+            app.search_due = Some(std::time::Instant::now());
+        });
+        assert_eq!(retry_enabled(&harness), [false, false, false]);
+        let harness = checks_harness(Page::Search, |_| {});
+        assert_eq!(retry_enabled(&harness), [true, false, true]);
+        let harness = checks_harness(Page::Installed, |app| {
+            app.search_due = Some(std::time::Instant::now());
+        });
+        assert_eq!(retry_enabled(&harness), [true, false, true]);
+    }
+
+    #[test]
+    fn a_retry_or_a_turn_off_closes_the_checks() {
+        use egui_kittest::kittest::Queryable;
+        let mut harness = checks_harness(Page::Installed, |_| {});
+        // A source only partly read has something to show: it stays on.
+        assert_eq!(harness.query_all_by_label("Turn off").count(), 2);
+        harness.query_all_by_label("Retry").next().unwrap().click();
+        harness.run_steps(2);
+        assert!(!harness.state().1.ui.checks_open);
+        let mut harness = checks_harness(Page::Installed, |_| {});
+        harness.query_all_by_label("Turn off").nth(1).unwrap().click();
+        harness.run_steps(2);
+        let app = &harness.state().1;
+        assert!(!app.ui.checks_open);
+        assert!(!app.enabled_sources().contains("flatpak"));
+        assert!(app.enabled_sources().contains("apt"));
+    }
+
+    /// Screenshots that never finish loading, or load as a tall picture.
+    struct Shots;
+
+    impl egui::load::ImageLoader for Shots {
+        fn id(&self) -> &str {
+            concat!(module_path!(), "::Shots")
+        }
+        fn load(
+            &self,
+            _: &egui::Context,
+            uri: &str,
+            _: egui::load::SizeHint,
+        ) -> egui::load::ImageLoadResult {
+            match uri {
+                "test://pending" => Ok(egui::load::ImagePoll::Pending { size: None }),
+                "test://tall" => Ok(egui::load::ImagePoll::Ready {
+                    image: std::sync::Arc::new(egui::ColorImage::filled(
+                        [200, 2000],
+                        Color32::RED,
+                    )),
+                }),
+                _ => Err(egui::load::LoadError::NotSupported),
+            }
+        }
+        fn forget(&self, _: &str) {}
+        fn forget_all(&self) {}
+        fn byte_size(&self) -> usize {
+            0
+        }
+    }
+
+    /// The screenshot dialog's card in a window `height` tall.
+    fn screenshot_card(uri: &str, height: f32) -> Rect {
+        let mut harness = dialog_harness_at(vec2(1300.0, height), |_| {});
+        harness.ctx.add_image_loader(std::sync::Arc::new(Shots));
+        harness.state_mut().1.ui.screenshot = Some((uri.into(), "Shot".into()));
+        harness.run_steps(4);
+        harness
+            .ctx
+            .memory(|memory| memory.area_rect(Id::unique("screenshot")))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_screenshot_takes_the_window_less_its_margins_up_to_a_limit() {
+        let short = screenshot_card("test://tall", 600.0);
+        let tall = screenshot_card("test://tall", 1000.0);
+        let taller = screenshot_card("test://tall", 1200.0);
+        // 440 points of picture in 600, 680 at most.
+        assert_eq!(tall.height() - short.height(), 240.0);
+        assert_eq!(taller.height(), tall.height());
+        assert!(short.bottom() <= 600.0 && tall.bottom() <= 1000.0);
+        // While it loads, a spinner holds the picture's place, in its middle.
+        for (height, picture) in [(600.0, short), (1000.0, tall)] {
+            let loading = screenshot_card("test://pending", height);
+            assert_eq!(loading.height(), picture.height() - 4.0, "{height}");
+        }
+    }
+
+    #[test]
+    fn the_checks_close_from_their_button_or_escape() {
+        use egui_kittest::kittest::Queryable;
+        let mut harness = checks_harness(Page::Installed, |_| {});
+        harness.get_by_label("Close (Esc)").click();
+        harness.run_steps(2);
+        assert!(!harness.state().1.ui.checks_open);
+        let mut harness = checks_harness(Page::Installed, |_| {});
+        harness.key_press(Key::Escape);
+        harness.run_steps(2);
+        assert!(!harness.state().1.ui.checks_open);
     }
 
     #[test]

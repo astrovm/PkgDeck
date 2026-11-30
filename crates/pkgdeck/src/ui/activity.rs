@@ -84,7 +84,7 @@ pub fn drawer(app: &mut App, ui: &mut Ui, window: Rect) {
 
 /// How dark the page goes behind the drawer, deepening as it slides in.
 fn scrim(dark: bool, shown: f32) -> Color32 {
-    Color32::from_black_alpha(((if dark { 115.0 } else { 56.0 }) * shown) as u8)
+    dim(if dark { 115 } else { 56 }, shown)
 }
 
 fn content(app: &mut App, ui: &mut Ui) {

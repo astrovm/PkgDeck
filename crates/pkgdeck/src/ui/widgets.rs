@@ -46,6 +46,11 @@ pub fn secs(ctx: &egui::Context, seconds: f32) -> f32 {
 pub fn ease(ctx: &egui::Context, id: Id, value: bool, seconds: f32) -> f32 {
     ctx.animate_bool_with_time_and_easing(id, value, secs(ctx, seconds), easing::cubic_out)
 }
+/// The shade a page takes behind a sheet or a dialog: `full` black alpha
+/// once it is all the way in, in step with it until then.
+pub fn dim(full: u8, shown: f32) -> Color32 {
+    Color32::from_black_alpha((f32::from(full) * shown) as u8)
+}
 /// The image a package's `icon` names: a web or file URL as it is, a
 /// path as a file URL, nothing for none.
 pub fn image_uri(icon: Option<&str>) -> Option<String> {
