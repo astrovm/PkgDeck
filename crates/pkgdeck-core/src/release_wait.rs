@@ -401,6 +401,13 @@ mod tests {
             let after_restart = crate::failed_updates::FailedUpdates::default_store();
             assert!(after_restart.skips(package, "2"));
             assert!(!after_restart.skips(package, "3"));
+
+            let mut passwords = crate::needs_password::NeedsPassword::default_store();
+            passwords.remember(&[("fixture-cask".into(), "2".into())], &[]);
+            assert!(state.join("pkgdeck/needs-password.json").is_file());
+            let after_restart = crate::needs_password::NeedsPassword::default_store();
+            assert!(after_restart.skips("fixture-cask", "2"));
+            assert!(!after_restart.skips("fixture-cask", "3"));
             return;
         }
         let root = scratch();
