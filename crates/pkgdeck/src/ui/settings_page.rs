@@ -279,9 +279,7 @@ fn colours(app: &mut App, ui: &mut Ui) {
         }
         // As many dots in a line as fit, then the next line.
         let count = Accent::ALL.len() + 1;
-        let columns = (((ui.available_width() + SWATCH_GAP) / (SWATCH + SWATCH_GAP)).floor()
-            as usize)
-            .clamp(1, count);
+        let columns = fitting(ui.available_width(), SWATCH, SWATCH_GAP, count);
         let size = vec2(
             swatches_width(columns),
             count.div_ceil(columns) as f32 * SWATCH_ROW,
@@ -408,8 +406,7 @@ fn fitted(
 fn styles(app: &mut App, ui: &mut Ui) {
     let palette = Palette::current(ui.ctx());
     let width = ui.available_width();
-    let columns =
-        (((width + PREVIEW_GAP) / (PREVIEW.x + PREVIEW_GAP)).floor() as usize).clamp(1, 6);
+    let columns = fitting(width, PREVIEW.x, PREVIEW_GAP, 6);
     // Automatic first, showing the style it picks here, then each style.
     let cards: Vec<Option<Style>> = std::iter::once(None).chain(Style::ALL.map(Some)).collect();
     let rows = cards.len().div_ceil(columns);
@@ -601,6 +598,12 @@ const SWATCH: f32 = 26.0;
 const SWATCH_GAP: f32 = 8.0;
 
 const SWATCH_ROW: f32 = 34.0;
+
+/// How many things `size` wide, `gap` apart, fit in `width`: at least one,
+/// at most `most`.
+fn fitting(width: f32, size: f32, gap: f32, most: usize) -> usize {
+    (((width + gap) / (size + gap)).floor() as usize).clamp(1, most)
+}
 
 /// How wide `columns` dots are.
 fn swatches_width(columns: usize) -> f32 {
@@ -2474,6 +2477,27 @@ mod tests {
                 harness.get_by_label(second).rect(),
             );
             assert_eq!(if a.top() == b.top() { 2 } else { 1 }, columns, "{width}");
+        }
+    }
+
+    #[test]
+    fn as_many_fit_in_a_line_as_have_room() {
+        // Six 26 point dots 8 apart are 196 points wide.
+        assert_eq!(fitting(196.0, 26.0, 8.0, 10), 6);
+        assert_eq!(fitting(195.9, 26.0, 8.0, 10), 5);
+        assert_eq!(fitting(1000.0, 26.0, 8.0, 10), 10);
+        assert_eq!(fitting(10.0, 26.0, 8.0, 10), 1);
+    }
+
+    #[test]
+    fn roundness_names_square_and_the_default() {
+        use egui_kittest::kittest::Queryable;
+        for (roundness, hint) in [(0.0, "Square"), (1.0, "Default"), (0.5, "50%")] {
+            let mut app = app();
+            app.settings.style = crate::settings::Style::Modern;
+            app.settings.roundness = roundness;
+            let harness = draw(app, layout);
+            assert!(harness.query_by_label(hint).is_some(), "{hint}");
         }
     }
 }

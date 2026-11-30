@@ -170,14 +170,14 @@ exclude_re = [
     '^crates/pkgdeck/src/ui/scrollbar\.rs:530:80: replace > with >= in drive$',
     # The thumb's press look and a release-wait source row's height.
     '^crates/pkgdeck/src/ui/scrollbar\.rs:544:40: replace \|\| with && in drive$',
-    '^crates/pkgdeck/src/ui/settings_page\.rs:1225:48: replace \+ with (?:-|\*) in new_releases$',
+    '^crates/pkgdeck/src/ui/settings_page\.rs:1228:48: replace \+ with (?:-|\*) in new_releases$',
     # A group box title's place and the room above its content, a typed
     # number's width inside its field, and a package manager row's height.
     '^crates/pkgdeck/src/ui/settings_page\.rs:(?:148:30|160:32|160:51): replace \+ with (?:-|\*) in section$',
-    '^crates/pkgdeck/src/ui/settings_page\.rs:1439:37: replace - with (?:\+|/) in number_field$',
-    '^crates/pkgdeck/src/ui/settings_page\.rs:1478:44: replace \+ with (?:-|\*) in sources$',
+    '^crates/pkgdeck/src/ui/settings_page\.rs:1442:37: replace - with (?:\+|/) in number_field$',
+    '^crates/pkgdeck/src/ui/settings_page\.rs:1481:44: replace \+ with (?:-|\*) in sources$',
     # A choice's ring color on hover and its dot growing in.
-    '^crates/pkgdeck/src/ui/settings_page\.rs:(?:1766:61|1774:54): replace \* with / in radio$',
+    '^crates/pkgdeck/src/ui/settings_page\.rs:(?:1769:61|1777:54): replace \* with / in radio$',
     # These fixture functions already return the proposed replacement.
     '^crates/pkgdeck-app/src/controller\.rs:.*replace (?:no_driver|synthetic_natives::no_catalog) -> .* with Default::default\(\)$',
     # Fixture transport defaults already return these literal values. Keep
