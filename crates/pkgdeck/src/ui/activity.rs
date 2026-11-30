@@ -660,6 +660,20 @@ mod tests {
     }
 
     #[test]
+    fn the_drawer_offers_to_cancel_only_queued_work() {
+        let mut done = app(1);
+        done.drawer_open = true;
+        let shown = harness(done, true, 0.0);
+        assert!(shown.query_by_label("Cancel queued").is_none());
+        let mut waiting = app(2);
+        waiting.activity[1].state = "queued".into();
+        waiting.activity[1].finished_at = None;
+        waiting.drawer_open = true;
+        let shown = harness(waiting, true, 0.0);
+        assert!(shown.query_by_label("Cancel queued").is_some());
+    }
+
+    #[test]
     fn a_finished_card_opens_even_without_a_log() {
         let mut app = app(1);
         app.drawer_open = true;

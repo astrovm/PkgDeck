@@ -110,13 +110,17 @@ fn painted_desktop(painter: &Painter, full: Rect, radius: CornerRadius, dark: bo
     );
 }
 
-/// The desktop's wallpaper, blurred, as a texture once it's loaded.
-fn wallpaper_texture(ctx: &eframe::egui::Context) -> Option<eframe::egui::TextureId> {
+/// The desktop's wallpaper, blurred, as a texture once `wallpaper` has
+/// loaded it.
+fn wallpaper_texture(
+    ctx: &eframe::egui::Context,
+    wallpaper: impl FnOnce(&eframe::egui::Context) -> Option<std::sync::Arc<crate::backdrop::Wallpaper>>,
+) -> Option<eframe::egui::TextureId> {
     let id = eframe::egui::Id::unique("pkgdeck-wallpaper");
     if let Some(texture) = ctx.data(|data| data.get_temp::<eframe::egui::TextureHandle>(id)) {
         return Some(texture.id());
     }
-    let wallpaper = crate::platform::wallpaper(ctx)?;
+    let wallpaper = wallpaper(ctx)?;
     let image = eframe::egui::ColorImage::new(
         wallpaper.size,
         wallpaper
@@ -178,7 +182,7 @@ pub fn paint_frame(
     };
     let glass = mix(palette.glass, state.active);
     if !theme::see_through() {
-        match wallpaper_texture(painter.ctx()) {
+        match wallpaper_texture(painter.ctx(), crate::platform::wallpaper) {
             Some(texture) => {
                 let uv = wallpaper_uv(painter.ctx(), full);
                 painter
@@ -533,6 +537,34 @@ mod tests {
             let (color, afterglow, blur) = balances(alpha);
             assert_eq!(color + afterglow + blur, 100, "{alpha}");
         }
+    }
+
+    #[test]
+    fn faint_glass_shows_more_desktop_the_fainter_it_is() {
+        // A fifth of the way, the desktop gives way to the lit colour.
+        assert_eq!(balances(45), (5, 15, 80));
+        // Halfway, where both rules meet and agree.
+        assert_eq!(balances(102), (5, 45, 50));
+        assert_eq!(balances(104), (6, 44, 50));
+    }
+
+    #[test]
+    fn the_wallpaper_is_uploaded_once_and_kept() {
+        let ctx = eframe::egui::Context::default();
+        assert_eq!(wallpaper_texture(&ctx, |_| None), None);
+        let wallpaper = std::sync::Arc::new(crate::backdrop::Wallpaper {
+            size: [2, 1],
+            pixels: vec![[10, 20, 30, 255], [40, 50, 60, 255]],
+        });
+        let texture =
+            wallpaper_texture(&ctx, |_| Some(wallpaper)).expect("the wallpaper's texture");
+        let size = ctx.tex_manager().read().meta(texture).map(|meta| meta.size);
+        assert_eq!(size, Some([2, 1]));
+        // Later frames draw the same texture without reading it again.
+        assert_eq!(
+            wallpaper_texture(&ctx, |_| panic!("the wallpaper was read again")),
+            Some(texture)
+        );
     }
 
     #[test]

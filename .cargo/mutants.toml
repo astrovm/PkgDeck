@@ -40,6 +40,10 @@ exclude_re = [
     # Tests cover the scrim, the drawer's width, folding, the log and the
     # reviewed scenes with an opened card.
     '^crates/pkgdeck/src/ui/activity\.rs:\d+:\d+: replace > with >= in entry_card$',
+    # Windows 7's balance rules meet at a balance of 50, where both give
+    # 5, 45 and 50, so < and <= there are the same for every alpha.
+    # faint_glass_shows_more_desktop_the_fainter_it_is pins that point.
+    '^crates/pkgdeck/src/ui/aero\.rs:\d+:\d+: replace < with <= in balances$',
     # NativeTransport passes these calls to the real system: PackageKit over
     # D-Bus, the user's cache and the system's package index, and
     # /usr/bin/flatpak on this machine. The functions they call are tested
