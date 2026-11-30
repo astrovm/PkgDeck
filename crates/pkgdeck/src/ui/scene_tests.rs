@@ -34,7 +34,9 @@ const SIZES: [(&str, egui::Vec2); 3] = [("wide", WIDE), ("medium", MEDIUM), ("co
 fn package(name: &str, display: &str, extra: Value) -> Value {
     let mut row = json!({
         "kind": "package", "name": name, "display_name": display, "source": "apt",
-        "architecture": "x86_64", "scope": "system", "scope_label": "System",
+        // Not x86_64: on another machine that would be a foreign package,
+        // and its row would name the architecture.
+        "architecture": "all", "scope": "system", "scope_label": "System",
         "installed": "1.0", "candidate": null, "update": "current",
         "summary": format!("{display} summary"),
     });
