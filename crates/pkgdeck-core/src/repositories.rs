@@ -385,6 +385,19 @@ pub fn list_selected(
     backends: &[String],
     scope: Option<&Scope>,
 ) -> Report {
+    list_selected_with_paths(transport, root, cancel, backends, scope, |path| {
+        crate::host::Host::current().filesystem_path(path)
+    })
+}
+
+fn list_selected_with_paths(
+    transport: &impl Transport,
+    root: &Path,
+    cancel: &Cancellation,
+    backends: &[String],
+    scope: Option<&Scope>,
+    filesystem_path: impl Fn(&Path) -> PathBuf,
+) -> Report {
     let mut report = Report::default();
     let allowed = |backend: &str, candidate: &Scope| {
         (backends.is_empty() || backends.iter().any(|b| b == backend))
@@ -431,7 +444,7 @@ pub fn list_selected(
         }
         let directory = root.join(directory);
         let directory = if root == Path::new("/") {
-            crate::host::Host::current().filesystem_path(&directory)
+            filesystem_path(&directory)
         } else {
             directory
         };
@@ -511,7 +524,7 @@ pub fn list_selected(
     report.features.apt_editor = transport.repository_editor_available();
     let apt = root.join("etc/apt");
     let apt = if root == Path::new("/") {
-        crate::host::Host::current().filesystem_path(&apt)
+        filesystem_path(&apt)
     } else {
         apt
     };
@@ -698,7 +711,72 @@ mod repository_file_tests {
         .unwrap();
         assert_eq!(system.scope, Scope::System);
         assert!(system.validate().is_ok());
+        assert_eq!(system.label(), "Disable repository\nfwupd, lvfs, System");
+        let user_firmware = Action {
+            scope: user.clone(),
+            ..system
+        };
+        assert_eq!(
+            user_firmware.label(),
+            "Disable repository\nfwupd, lvfs, User"
+        );
+        assert!(user_firmware.validate().is_err());
+        let user_apt = Action {
+            backend: "apt".into(),
+            name: "sources".into(),
+            scope: user,
+            change: Change::OpenEditor,
+        };
+        assert!(user_apt.validate().is_err());
+        assert!(Action {
+            scope: Scope::System,
+            ..user_apt
+        }
+        .validate()
+        .is_ok());
     }
+
+    #[test]
+    fn flatpak_checks_the_name_and_number_of_columns_independently() {
+        let root =
+            std::env::temp_dir().join(format!("pkgdeck-repos-columns-{}", std::process::id()));
+        std::fs::create_dir(&root).expect("create a private command directory");
+        let program = root.join("flatpak");
+        let transport = NativeTransport {
+            host: Host::new(
+                crate::host::Runtime::Native,
+                [(OsString::from("PATH"), root.as_os_str().to_owned())].into(),
+            ),
+            authorization: Authorization::Polkit,
+        };
+        let user = Scope::User {
+            uid: rustix::process::getuid().as_raw(),
+        };
+        let cancel = Cancellation::default();
+        for (content, error) in [
+            ("safe\\tTitle\\thttps://example.invalid/repo\\t1", false),
+            (
+                "unsafe name\\tTitle\\thttps://example.invalid/repo\\t1",
+                true,
+            ),
+            ("safe", true),
+        ] {
+            crate::test_support::write_executable(
+                &program,
+                format!("#!/bin/sh\nprintf '{content}\\n'\n"),
+            )
+            .expect("write a fake Flatpak remote listing");
+            let output = flatpak(&transport, user.clone(), &cancel);
+            assert_eq!(output.is_err(), error, "remote row {content}");
+            if let Ok(rows) = output {
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0].name, "safe");
+                assert_eq!(rows[0].scope, user);
+            }
+        }
+        std::fs::remove_dir_all(root).expect("remove the private command directory");
+    }
+
     #[test]
     fn lists_synthetic_dnf_sections() {
         let root = std::env::temp_dir().join(format!("pkgdeck-repos-{}", std::process::id()));
@@ -707,7 +785,12 @@ mod repository_file_tests {
         std::fs::create_dir_all(&directory).unwrap();
         std::fs::write(
             directory.join("synthetic.repo"),
-            "[synthetic]\nname=Synthetic repo\nbaseurl=https://example.invalid/repo\nenabled=0\n",
+            concat!(
+                "[]\nenabled=1\n[-invalid]\nenabled=1\n",
+                "[synthetic]\nname=Synthetic repo\nbaseurl=https://example.invalid/repo\n",
+                "mirrorlist=https://example.invalid/secondary\nenabled=0\n",
+                "\n  # enabled=1\n  ;baseurl=https://example.invalid/comment\n",
+            ),
         )
         .unwrap();
         let transport = NativeTransport {
@@ -724,6 +807,7 @@ mod repository_file_tests {
         assert!(report.errors.is_empty());
         assert_eq!(report.repositories.len(), 1);
         assert_eq!(report.repositories[0].title, "Synthetic repo");
+        assert_eq!(report.repositories[0].url, "https://example.invalid/repo");
         assert!(!report.repositories[0].enabled);
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -810,7 +894,7 @@ mod repository_file_tests {
         std::fs::create_dir_all(root.join("etc/apt/sources.list.d")).unwrap();
         std::fs::write(
             root.join("etc/apt/sources.list"),
-            "deb [arch=amd64] http://archive.ubuntu.com/ubuntu/ resolute main\ndeb [broken\n",
+            "deb [arch=amd64] http://archive.ubuntu.com/ubuntu/ resolute main\ndeb [broken\n# deb https://mirror.example/disabled stable main\n",
         )
         .unwrap();
         std::fs::write(
@@ -842,13 +926,82 @@ mod repository_file_tests {
                     "http://archive.ubuntu.com/ubuntu/"
                 ),
                 ("deb [broken", "deb [broken"),
+                ("mirror.example · stable", "https://mirror.example/disabled"),
                 (
                     "archive.ubuntu.com · resolute, resolute-updates",
                     "http://archive.ubuntu.com/ubuntu/"
                 ),
             ]
         );
+        assert_eq!(
+            report
+                .repositories
+                .iter()
+                .map(|row| row.enabled)
+                .collect::<Vec<_>>(),
+            [true, true, false, true]
+        );
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn package_source_listing_redirects_only_the_system_root() {
+        let root = std::env::temp_dir().join(format!("pkgdeck-repos-route-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("etc/yum.repos.d")).expect("create the fake system tree");
+        std::fs::write(
+            root.join("etc/yum.repos.d/example.repo"),
+            "[example-dnf]\nenabled=1\n",
+        )
+        .expect("write a DNF source");
+        std::fs::create_dir(root.join("etc/apt")).expect("create the fake APT folder");
+        let transport = NativeTransport {
+            host: Host::new(
+                crate::host::Runtime::Native,
+                [(OsString::from("PATH"), root.as_os_str().to_owned())].into(),
+            ),
+            authorization: Authorization::Polkit,
+        };
+        let backends = ["dnf".into(), "apt".into()];
+        let cancel = Cancellation::default();
+        let seen = std::cell::RefCell::new(Vec::new());
+        let redirect = |path: &Path| {
+            seen.borrow_mut().push(path.to_owned());
+            root.join(path.strip_prefix("/").expect("an absolute system path"))
+        };
+        // The missing sources.list and sources.list.d are both optional.
+        let local = list_selected_with_paths(&transport, &root, &cancel, &backends, None, redirect);
+        assert!(seen.borrow().is_empty());
+        assert!(local.errors.is_empty());
+        assert_eq!(
+            local
+                .repositories
+                .iter()
+                .map(|row| row.name.as_str())
+                .collect::<Vec<_>>(),
+            ["example-dnf"]
+        );
+        let system = list_selected_with_paths(
+            &transport,
+            Path::new("/"),
+            &cancel,
+            &backends,
+            None,
+            redirect,
+        );
+        assert_eq!(
+            *seen.borrow(),
+            [PathBuf::from("/etc/yum.repos.d"), PathBuf::from("/etc/apt")]
+        );
+        assert!(system.errors.is_empty());
+        assert_eq!(
+            system
+                .repositories
+                .iter()
+                .map(|row| row.name.as_str())
+                .collect::<Vec<_>>(),
+            ["example-dnf"]
+        );
+        std::fs::remove_dir_all(root).expect("remove the fake system tree");
     }
     #[test]
     fn repository_inventory_reports_unreadable_definitions_without_hiding_valid_ones() {

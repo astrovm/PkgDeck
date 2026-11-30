@@ -86,6 +86,12 @@ exclude_re = [
     # serializer success type nor ExecutionError has a Default bound.
     '^crates/pkgdeck-core/src/process\.rs:.*replace serialize_output -> Result<S::Ok, S::Error> with Ok\(Default::default\(\)\)$',
     '^crates/pkgdeck-core/src/process\.rs:.*replace <impl From<io::Error> for ExecutionError>::from -> Self with Default::default\(\)$',
+    # A blank or comment line cannot start a section or supply a known
+    # field. The listing keeps the same repositories, URLs and enabled states.
+    '^crates/pkgdeck-core/src/repositories\.rs:477:49: replace && with \|\| in list_selected_with_paths$',
+    # The extra line is at most the next bracketed section header. It
+    # cannot supply a URL or change the preceding section's signing checks.
+    '^crates/pkgdeck-core/src/repository_input\.rs:230:39: replace - with / in validate$',
     # A private index copy and its open lock have no default. These exact
     # replacements fail to compile because neither Copy nor File has Default.
     '^crates/pkgdeck-core/src/private_index\.rs:.*replace Copy::unlocked -> Self with Default::default\(\)$',
