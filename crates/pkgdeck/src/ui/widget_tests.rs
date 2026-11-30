@@ -800,6 +800,54 @@ fn a_glide_moves_as_far_as_the_time_since_its_last_frame() {
 }
 
 #[test]
+fn a_glide_stops_only_once_it_is_both_close_and_slow() {
+    let ctx = egui::Context::default();
+    let id = Id::unique("pkgdeck-widget-test-glide-stop");
+    let at = |time: f64, target: f32| {
+        let mut shown = 0.0;
+        ctx.run_ui(
+            egui::RawInput {
+                time: Some(time),
+                ..Default::default()
+            },
+            |ui| shown = glide(ui.ctx(), id, target, 0.30),
+        )
+        .textures_delta
+        .clear();
+        shown
+    };
+    let speed = || {
+        ctx.data(|data| data.get_temp::<Spring>(id.with("glide")))
+            .expect("the glide keeps its spring")
+            .speed
+    };
+    let moving = |speed: f32, time: f64| {
+        ctx.data_mut(|data| {
+            data.insert_temp(
+                id.with("glide"),
+                Spring {
+                    at: 20.0,
+                    speed,
+                    time,
+                },
+            )
+        });
+    };
+    // A new target in the same frame is far away while nothing moves yet:
+    // the glide starts toward it from where it was.
+    assert_eq!(at(10.0, 4.0), 4.0);
+    assert_eq!(at(10.0, 20.0), 4.0);
+    // At its target, it stops once slower than ten times its closeness
+    // (0.004 for 20), and not while faster.
+    moving(5.0, 20.0);
+    assert_eq!(at(20.0, 20.0), 20.0);
+    assert_eq!(speed(), 5.0);
+    moving(0.01, 30.0);
+    assert_eq!(at(30.0, 20.0), 20.0);
+    assert_eq!(speed(), 0.0);
+}
+
+#[test]
 fn uneven_animation_frames_preserve_a_springs_path() {
     let (offset, speed) = spring_step(-16.0, 0.0, 20.0, 0.10);
     let (split_offset, split_speed) = spring_step(-16.0, 0.0, 20.0, 0.03);
