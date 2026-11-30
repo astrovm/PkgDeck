@@ -435,6 +435,9 @@ fn a_close_while_busy_waits_for_the_job() {
     app.c().set_writing(false);
     app.react();
     assert!(!app.post_write_reload);
+    // Only the job's end closes the window.
+    assert!(app.close_pending);
+    assert_eq!(app.window_request, WindowRequest::None);
 }
 
 #[test]
@@ -2388,4 +2391,132 @@ fn row_highlights_stop_at_the_end_of_the_visible_flash() {
     assert!(app.flashes.contains_key("changed-package"));
     app.tick(shown + FLASH);
     assert!(!app.flashes.contains_key("changed-package"));
+}
+
+#[test]
+fn a_closed_window_stays_in_the_tray_only_in_background_mode() {
+    let mut app = app();
+    assert!(app.settings.background_mode);
+    assert_eq!(
+        app.stays_in_tray(),
+        cfg!(any(target_os = "macos", target_os = "linux"))
+    );
+    app.settings.background_mode = false;
+    assert!(!app.stays_in_tray());
+    app.settings.background_mode = true;
+    app.force_quit = true;
+    assert!(!app.stays_in_tray());
+}
+
+#[test]
+fn memory_goes_back_only_when_work_has_just_ended() {
+    assert!(went_idle(true, false));
+    assert!(!went_idle(true, true));
+    assert!(!went_idle(false, false));
+    assert!(!went_idle(false, true));
+}
+
+/// Claims a listener for `app` and hands it `input` after `after`, so a
+/// tray that waits too long still returns.
+fn second_launch(app: &mut App, name: &str, input: &'static str, after: Duration) {
+    let path = std::env::temp_dir().join(format!("pkgdeck-tray-{name}-{}", std::process::id()));
+    app.listener = crate::opening::claim(&path, "", false, || {}).unwrap();
+    std::thread::spawn(move || {
+        std::thread::sleep(after);
+        crate::opening::forward(&path, input);
+    });
+}
+
+#[test]
+fn the_tray_returns_when_the_window_is_asked_for_or_quit() {
+    let mut app = app();
+    app.window_request = WindowRequest::Show;
+    assert_eq!(
+        app.wait_in_tray(false, |_| unreachable!("not idle long enough")),
+        TrayExit::Show
+    );
+    assert_eq!(app.window_request, WindowRequest::None);
+    app.window_request = WindowRequest::Quit;
+    assert_eq!(
+        app.wait_in_tray(false, |_| unreachable!("not idle long enough")),
+        TrayExit::Quit
+    );
+}
+
+#[test]
+fn a_second_launch_shows_the_window_and_opens_only_a_real_input() {
+    let mut app = app();
+    second_launch(&mut app, "show", "", Duration::ZERO);
+    assert_eq!(
+        app.wait_in_tray(false, |_| unreachable!("not idle long enough")),
+        TrayExit::Show
+    );
+    // Only showing the window is no request to open a file.
+    assert!(!app.opening);
+    assert_ne!(app.ctl.status().to_string(), "Choose an installation file.");
+    let mut app = self::app();
+    second_launch(
+        &mut app,
+        "open",
+        "/nonexistent/pkgdeck/x.deb",
+        Duration::ZERO,
+    );
+    assert_eq!(
+        app.wait_in_tray(false, |_| unreachable!("not idle long enough")),
+        TrayExit::Show
+    );
+    assert!(app.opening, "the file opens");
+}
+
+#[test]
+fn an_idle_tray_starts_fresh_once_it_settled() {
+    let mut app = app();
+    // Ends the test if the tray never settles.
+    second_launch(&mut app, "fresh", "", Duration::from_secs(30));
+    let started = Instant::now();
+    let mut tries = 0;
+    let exit = app.wait_in_tray(true, |app| {
+        tries += 1;
+        app.window_request = WindowRequest::Quit;
+        std::io::Error::other("no new program image in a test")
+    });
+    assert_eq!(exit, TrayExit::Quit);
+    assert_eq!(tries, 1);
+    let waited = started.elapsed();
+    assert!(waited >= SETTLE, "started fresh after {waited:?}");
+}
+
+#[test]
+fn a_tray_with_nothing_due_never_starts_fresh() {
+    let mut app = app();
+    second_launch(&mut app, "stay", "", SETTLE + Duration::from_secs(1));
+    assert_eq!(
+        app.wait_in_tray(false, |_| unreachable!("starting fresh was not due")),
+        TrayExit::Show
+    );
+}
+
+#[test]
+fn update_notices_need_background_mode() {
+    let mut app = app();
+    app.settings.background_mode = false;
+    app.c().set_auto_update_result(
+        json!({"updated": 2, "failed": 0, "total": 2})
+            .to_string()
+            .into(),
+    );
+    app.react();
+    assert!(app.platform.recorded().is_empty());
+}
+
+#[test]
+fn the_request_to_restart_stays_for_a_day() {
+    let mut app = app();
+    app.c().set_self_update("manual".into());
+    app.react();
+    let shown = app.restart_toast.as_ref().expect("asks to restart").shown;
+    app.tick(shown + Duration::from_secs(23 * 60 * 60));
+    assert!(app.restart_toast.is_some());
+    app.tick(shown + Duration::from_secs(24 * 60 * 60));
+    assert!(app.restart_toast.is_none());
 }

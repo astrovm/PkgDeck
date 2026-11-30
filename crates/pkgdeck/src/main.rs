@@ -6,7 +6,6 @@ use pkgdeck::{app, opening, platform, settings, App, Window};
 use std::ffi::OsString;
 #[cfg(target_os = "macos")]
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
 
 /// Finder and the Dock start apps with only the system PATH, so add
 /// Homebrew's and MacPorts' folders for the managers they install.
@@ -172,9 +171,6 @@ fn restart_in_tray(smoke_test: bool) -> bool {
 
 /// Set on the copy [`start_fresh`] runs, so it carries the last check over.
 const FRESH_START: &str = "PKGDECK_FRESH_START";
-/// How long the tray stays idle after the window closed before starting
-/// fresh, so files being written in the background are finished.
-const SETTLE: Duration = Duration::from_secs(2);
 
 /// What a copy started fresh in the tray is given: the same options,
 /// without what was opened, and in the background.
@@ -258,15 +254,8 @@ fn main() {
         .map(std::path::PathBuf::from);
     let (store, mut settings) = settings::Store::open(settings::directory(var), home.as_deref());
     settings.follow_desktop(pkgdeck::ui::desktop().style());
-    let media = (!rustix::process::geteuid().is_root() && var("PKGDECK_NO_CACHE").is_none())
-        .then(|| {
-            var("XDG_CACHE_HOME")
-                .filter(|dir| dir.starts_with('/'))
-                .map(std::path::PathBuf::from)
-                .or_else(|| home.as_ref().map(|home| home.join(".cache")))
-        })
-        .flatten()
-        .map(|dir| dir.join("pkgdeck/media"));
+    let media =
+        pkgdeck::media::cache_directory(rustix::process::geteuid().is_root(), var, home.as_deref());
     let mut platform = platform::Platform::start(pkgdeck::wake);
     platform.follow_system_motion();
     pkgdeck_app::wake::set_waker(pkgdeck::wake);
@@ -319,7 +308,7 @@ fn main() {
                 std::process::exit(1);
             }
         }
-        if app.force_quit || !app.settings.background_mode || !app.platform.tray_available() {
+        if !app.stays_in_tray() {
             app.save_settings();
             return;
         }
@@ -330,51 +319,10 @@ fn main() {
             fresh_due = restart_in_tray(app.launch.smoke_test);
             pkgdeck::memory::release();
         }
-        show = false;
-        let mut idle_since: Option<Instant> = None;
-        let mut was_idle = true;
-        while !show {
-            let now = Instant::now();
-            let wait = app.tick(now).min(Duration::from_millis(500));
-            while let Some(input) = app.next_input() {
-                if !input.is_empty() {
-                    app.open_input(&input);
-                }
-                show = true;
-            }
-            match std::mem::take(&mut app.window_request) {
-                app::WindowRequest::Show => show = true,
-                app::WindowRequest::Quit => {
-                    app.save_settings();
-                    return;
-                }
-                _ => {}
-            }
-            app.sync_tray();
-            let idle = app.idle();
-            if idle && !was_idle {
-                // A check or change just finished: give back what it used.
-                pkgdeck::memory::release();
-            }
-            was_idle = idle;
-            idle_since = if idle { idle_since.or(Some(now)) } else { None };
-            if !show && fresh_due && idle_since.is_some_and(|at| now - at >= SETTLE) {
-                app.save_settings();
-                let error = start_fresh(&args);
-                eprintln!("pkgdeck: cannot start fresh in the tray: {error}");
-                fresh_due = false;
-            }
-            if !show {
-                let wait = if fresh_due && idle {
-                    wait.min(SETTLE)
-                } else {
-                    wait
-                };
-                for event in app.platform.wait(wait) {
-                    app.handle(event);
-                }
-            }
-        }
+        show = match app.wait_in_tray(fresh_due, |_| start_fresh(&args)) {
+            app::TrayExit::Show => true,
+            app::TrayExit::Quit => return,
+        };
     }
 }
 
