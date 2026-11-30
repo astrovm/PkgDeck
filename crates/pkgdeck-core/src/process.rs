@@ -517,34 +517,39 @@ mod tests {
 
     #[test]
     fn observed_stdout_keeps_empty_split_and_unterminated_lines_in_order() {
-        let (finished, result) = std::sync::mpsc::sync_channel(1);
-        let runner = std::thread::spawn(move || {
-            let mut command = Command::new("/bin/sh");
-            command.args([
-                "-c",
-                "printf '\\nalpha\\r\\npartial'; sleep 0.05; printf ' line\\n\\377beta\\nlast'",
-            ]);
-            let mut lines = Vec::new();
-            let completion = run_observed(
-                command,
-                Limits::default(),
-                &Cancellation::default(),
-                false,
-                &mut |line| lines.push(line.to_owned()),
-            );
-            let _ = finished.send((completion, lines));
-        });
-        let (completion, lines) = result
-            .recv_timeout(Duration::from_secs(4))
-            .expect("the observer must finish after the fake command exits");
-        runner.join().expect("finish the observed fixture");
-        let completion = completion.expect("collect the fake command's output");
-        assert_eq!(completion.code, Some(0));
-        assert_eq!(
-            completion.stdout,
-            b"\nalpha\r\npartial line\n\xffbeta\nlast"
+        let observe = |script: &'static str| {
+            let (finished, result) = std::sync::mpsc::sync_channel(1);
+            let runner = std::thread::spawn(move || {
+                let mut command = Command::new("/bin/sh");
+                command.args(["-c", script]);
+                let mut lines = Vec::new();
+                let completion = run_observed(
+                    command,
+                    Limits::default(),
+                    &Cancellation::default(),
+                    false,
+                    &mut |line| lines.push(line.to_owned()),
+                );
+                let _ = finished.send((completion, lines));
+            });
+            let (completion, lines) = result
+                .recv_timeout(Duration::from_secs(4))
+                .expect("the observer must finish after the fake command exits");
+            runner.join().expect("finish the observed fixture");
+            let completion = completion.expect("collect the fake command's output");
+            assert_eq!(completion.code, Some(0));
+            (completion.stdout, lines)
+        };
+        let (bytes, lines) = observe(
+            "printf '\\nalpha\\r\\npartial'; sleep 0.05; printf ' line\\n\\377beta\\nlast'",
         );
+        assert_eq!(bytes, b"\nalpha\r\npartial line\n\xffbeta\nlast");
         assert_eq!(lines, ["", "alpha\r", "partial line", "�beta", "last"]);
+        let (bytes, lines) = observe("printf 'whole\\n'");
+        assert_eq!(bytes, b"whole\n");
+        assert_eq!(lines, ["whole"]);
+        let (bytes, lines) = observe(":");
+        assert!(bytes.is_empty() && lines.is_empty());
     }
 
     #[test]
