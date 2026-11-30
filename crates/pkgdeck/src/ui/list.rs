@@ -630,8 +630,9 @@ fn rows(app: &mut App, ui: &mut Ui, body: Rect, width: Width) {
         let count = app.items.len();
         ctx.input(|i| {
             let at = current.unwrap_or(0);
+            // Down from the last row asks for none: choose ignores it.
             if i.key_pressed(Key::ArrowDown) {
-                target = Some(current.map_or(0, |c| (c + 1).min(count - 1)));
+                target = Some(current.map_or(0, |c| c + 1));
             }
             if i.key_pressed(Key::ArrowUp) {
                 target = Some(at.saturating_sub(1));
@@ -3139,6 +3140,74 @@ mod grid_tests {
         assert_eq!(color, palette.ink, "a title lights under the pointer");
         press_list(&mut harness, version);
         assert_eq!(harness.state().1.sort, Some((Column::Version, true)));
+    }
+
+    #[test]
+    fn a_list_drops_columns_below_its_breakpoints() {
+        use crate::ui::{COMPACT_BELOW, MEDIUM_BELOW};
+        let titles = |card: f32| {
+            let harness = installed_list(vec![installed_row("tool", "apt", "1.0")], card);
+            ["Name", "Version", "Summary"].map(|title| !title_at(&harness, title).is_empty())
+        };
+        assert_eq!(titles(COMPACT_BELOW - 0.5), [false, false, false]);
+        assert_eq!(titles(COMPACT_BELOW), [true, true, false]);
+        assert_eq!(titles(MEDIUM_BELOW - 0.5), [true, true, false]);
+        assert_eq!(titles(MEDIUM_BELOW), [true, true, true]);
+    }
+
+    #[test]
+    fn a_column_divider_lights_under_the_pointer() {
+        let mut harness = installed_list(vec![installed_row("tool", "apt", "1.0")], 900.0);
+        let palette = super::Palette::current(&harness.ctx);
+        let handle = harness.get_by_label("Resize Name column").rect();
+        assert!(!colours_in(&harness, handle).contains(&palette.accent));
+        harness.hover_at(handle.center());
+        harness.run_steps(2);
+        assert!(colours_in(&harness, handle).contains(&palette.accent));
+    }
+
+    #[test]
+    fn keys_scroll_just_enough_to_show_the_chosen_row_with_room_around_it() {
+        let rows = (0..30)
+            .map(|index| installed_row(&format!("fixture-{index:02}"), "apt", "1.0"))
+            .collect();
+        let mut harness = installed_list(rows, 900.0);
+        harness.state_mut().1.ui.focus_list = true;
+        harness.run_steps(2);
+        let at = |harness: &Harness<'_, (bool, App)>, index: usize| {
+            harness
+                .get_by_label_contains(&format!("Installed. fixture-{index:02}"))
+                .rect()
+        };
+        let press = |harness: &mut Harness<'_, (bool, App)>, key: egui::Key, times: usize| {
+            for _ in 0..times {
+                harness.key_press(key);
+                harness.run_steps(4);
+            }
+            harness.state().1.selected_index()
+        };
+        // 364 points show 4 points and six 60-point rows.
+        // The rows slide in, then a row sits 2 points inside its slot.
+        harness.run_steps(10);
+        let first = at(&harness, 0);
+        let (top, bottom) = (first.top(), first.top() + 356.0);
+        // Row 5 ends right at the bottom: no scroll.
+        assert_eq!(press(&mut harness, egui::Key::ArrowDown, 6), Some(5));
+        assert_eq!(at(&harness, 0), first);
+        assert_eq!(at(&harness, 5).bottom(), bottom);
+        // Past the bottom, the row comes in with 4 points under it.
+        assert_eq!(press(&mut harness, egui::Key::PageDown, 1), Some(15));
+        assert_eq!(at(&harness, 15).bottom(), bottom - 4.0);
+        assert_eq!(press(&mut harness, egui::Key::PageDown, 2), Some(29));
+        assert_eq!(at(&harness, 29).bottom(), bottom - 4.0);
+        // Row 24 starts right at the top: no scroll.
+        let last = at(&harness, 29);
+        assert_eq!(press(&mut harness, egui::Key::ArrowUp, 5), Some(24));
+        assert_eq!(at(&harness, 29), last);
+        assert_eq!(at(&harness, 24).top(), top - 4.0);
+        // Past the top, the row comes in with 4 points over it.
+        assert_eq!(press(&mut harness, egui::Key::ArrowUp, 1), Some(23));
+        assert_eq!(at(&harness, 23).top(), top);
     }
 
     /// The colours drawn inside `rect`.
