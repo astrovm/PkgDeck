@@ -786,6 +786,60 @@ fn background_state_saves_badges_and_notifies() {
 }
 
 #[test]
+fn only_background_mode_notifies_and_an_empty_state_keeps_the_last() {
+    let mut app = app();
+    app.c()
+        .set_background_state(json!({"available": 2}).to_string().into());
+    app.react();
+    // An empty state from the controller leaves what is known.
+    app.c().set_background_state("{}".into());
+    app.react();
+    assert_eq!(app.background.available, 2);
+    app.settings.background_mode = false;
+    app.c().set_background_state(
+        json!({"available": 3, "notify": true, "cleaned_at": 7, "cleaned": {"tasks": 1, "bytes": 10}})
+            .to_string()
+            .into(),
+    );
+    app.react();
+    assert_eq!(app.background.available, 3);
+    app.c().set_auto_update_result(
+        json!({"updated": 1, "failed": 0, "total": 1})
+            .to_string()
+            .into(),
+    );
+    app.react();
+    assert!(app.platform.recorded().is_empty());
+}
+
+#[test]
+fn an_open_review_is_asked_again_only_for_new_text() {
+    let mut app = app();
+    // A new quick review while the dialog shows the last one runs alone.
+    app.confirm_open = true;
+    app.quick_change = true;
+    app.c().set_confirmation_data(
+        json!({"action": "Install", "review": false})
+            .to_string()
+            .into(),
+    );
+    app.c().set_confirmation("Install C?".into());
+    app.react();
+    assert_eq!(app.auto_confirm.as_deref(), Some("Install C?"));
+    // New data for the review the dialog shows stays in the dialog.
+    app.auto_confirm = None;
+    app.quick_change = true;
+    app.c().set_confirmation_data(
+        json!({"action": "Install", "review": false, "notes": ["n"]})
+            .to_string()
+            .into(),
+    );
+    app.react();
+    assert!(app.confirm_open);
+    assert_eq!(app.auto_confirm, None);
+}
+
+#[test]
 fn confirmations_show_on_the_page_in_a_dialog_or_run_alone() {
     let mut app = app();
     app.page = Page::Installed;

@@ -493,13 +493,20 @@ mod tests {
         // A folder where the copy should go: the rename into it fails.
         let file = dir.join("backdrop-blocked.png");
         std::fs::create_dir_all(file.join("inside")).unwrap();
+        // Only earlier copies go: other pictures and other backdrop files stay.
+        std::fs::write(dir.join("icon.png"), b"").unwrap();
+        std::fs::write(dir.join("backdrop-notes.txt"), b"").unwrap();
         let small = image::RgbaImage::new(4, 4);
         assert!(keep(&dir, &file, &small).is_err());
-        let names: Vec<String> = std::fs::read_dir(&dir)
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
-        assert_eq!(names, ["backdrop-blocked.png"]);
+        names.sort();
+        assert_eq!(
+            names,
+            ["backdrop-blocked.png", "backdrop-notes.txt", "icon.png"]
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

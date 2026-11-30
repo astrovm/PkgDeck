@@ -4016,4 +4016,27 @@ mod tests {
             )
         );
     }
+    #[test]
+    fn only_a_file_is_taken_for_a_launcher() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = Temp::new();
+        let root = temp.0.join("versions");
+        let script = temp.write("versions/1/cursor-agent", "#!/bin/sh\n");
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        temp.write("versions/1/index.js", "");
+        assert_eq!(
+            native_binary(StandaloneTool::Cursor, &script, &root).unwrap(),
+            Some(fs::canonicalize(&script).unwrap())
+        );
+        // An executable folder of the user's, with the bundle beside it, is
+        // still not a launcher.
+        let folder = root.join("2/cursor-agent");
+        fs::create_dir_all(&folder).unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+        temp.write("versions/2/index.js", "");
+        assert_eq!(
+            native_binary(StandaloneTool::Cursor, &folder, &root).unwrap(),
+            None
+        );
+    }
 }

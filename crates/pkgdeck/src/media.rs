@@ -362,6 +362,17 @@ mod tests {
             Err(LoadError::Loading(_))
         ));
         loader.forget("https://example.invalid/fail.png");
+        assert!(
+            matches!(
+                loader.load(&ctx, "https://example.invalid/fail.png"),
+                Ok(BytesPoll::Pending { .. })
+            ),
+            "a forgotten failure is tried again"
+        );
+        assert!(matches!(
+            wait_ready(&loader, &ctx, "https://example.invalid/fail.png"),
+            Err(LoadError::Loading(_))
+        ));
         loader.forget_all();
         assert_eq!(loader.byte_size(), 0);
         // Other schemes belong to other loaders.
