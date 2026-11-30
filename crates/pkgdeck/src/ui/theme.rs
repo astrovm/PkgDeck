@@ -716,7 +716,6 @@ fn bundled(path: &str) -> Option<&'static [u8]> {
         "W95FA-Bold.ttf" => include_bytes!("../../assets/fonts/W95FA-Bold.ttf"),
         "Selawik-Regular.ttf" => include_bytes!("../../assets/fonts/Selawik-Regular.ttf"),
         "Selawik-Semibold.ttf" => include_bytes!("../../assets/fonts/Selawik-Semibold.ttf"),
-        "Inter-Regular.ttf" => include_bytes!("../../assets/fonts/Inter-Regular.ttf"),
         _ => return None,
     })
 }
@@ -1983,7 +1982,8 @@ mod tests {
     fn brightness_runs_from_black_to_white() {
         assert_eq!(luminance(Color32::BLACK), 0.0);
         assert!((luminance(Color32::WHITE) - 1.0).abs() < 1e-6);
-        // sRGB's mid grey is a fifth as bright as white.
+        // Near black is linear; sRGB's mid grey is a fifth as bright as white.
+        assert!((luminance(Color32::from_gray(10)) - 0.003035).abs() < 1e-6);
         assert!((luminance(Color32::from_gray(128)) - 0.2158).abs() < 1e-3);
         assert!((contrast(Color32::WHITE, Color32::BLACK) - 21.0).abs() < 1e-3);
     }
@@ -2075,6 +2075,34 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_tint_is_its_colour_at_that_opacity() {
+        let blue = rgb(0x2f68d8);
+        let half = tint(blue, 0.5);
+        let [r, g, b, _] = half.to_srgba_unmultiplied();
+        for (got, want) in [(r, 0x2f), (g, 0x68), (b, 0xd8)] {
+            assert!(got.abs_diff(want) <= 1, "{half:?}");
+        }
+        assert_eq!(half.a(), 128);
+        assert_eq!(tint(blue, 0.12).a(), 31);
+    }
+
+    #[test]
+    fn each_of_egui_s_themes_gets_its_own_palette() {
+        let ctx = egui::Context::default();
+        let scheme = Scheme::default();
+        set_scheme(&ctx, scheme);
+        for (theme, dark) in [(egui::Theme::Light, false), (egui::Theme::Dark, true)] {
+            let palette = Palette::of(scheme, dark);
+            let visuals = ctx.style_of(theme).visuals.clone();
+            assert_eq!(visuals.hyperlink_color, palette.accent, "{theme:?}");
+            assert_eq!(
+                visuals.widgets.inactive.fg_stroke.color, palette.ink,
+                "{theme:?}"
+            );
         }
     }
 

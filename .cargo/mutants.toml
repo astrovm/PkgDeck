@@ -109,6 +109,10 @@ exclude_re = [
     '^crates/pkgdeck/src/ui/theme\.rs:.*(?: in |replace )(?:neutral_bar|glass_color|Palette::hover_solid|Palette::strong_line_solid|Palette::rail|title)(?:$| ->| with )',
     '^crates/pkgdeck/src/ui/theme\.rs:417:78: replace \* with / in Palette::of$',
     '^crates/pkgdeck/src/ui/theme\.rs:426:45: replace match guard dark with (?:false|true) in Palette::of$',
+    # The older styles' solid scroll bars: their width, margins, handle
+    # length and opacities.
+    '^crates/pkgdeck/src/ui/theme\.rs:.*: delete field \w+ from struct egui::style::ScrollStyle expression in apply$',
+    '^crates/pkgdeck/src/ui/theme\.rs:.*: delete match arm Family::(?:Gel|Luna \| Family::Glass) in scroll_bar$',
     # Style previews are pictures in a fixed clickable card. The color wheel
     # is an icon in a fixed swatch, not the picker that sets the accent.
     '^crates/pkgdeck/src/ui/settings_page\.rs:.*(?: in |replace )(?:preview|paint_wheel)(?:$| ->| with )',
