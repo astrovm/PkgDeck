@@ -47,7 +47,11 @@ use widgets::*;
 #[derive(Default)]
 pub struct State {
     pub picker_open: bool,
+    /// The sources the open picker shows ticked: the page's own, read
+    /// again each frame, with the click of this frame.
     pub picker_draft: HashSet<String>,
+    /// The search field asks for focus once, as the picker opens.
+    pub picker_focus: bool,
     pub picker_search: String,
     pub picker_unavailable: bool,
     /// The picker's "Only duplicates", applied with the sources.
@@ -246,7 +250,12 @@ fn keyboard(app: &mut App, ctx: &egui::Context) {
     if command(Key::F) {
         match app.page {
             Page::Installed => app.ui.focus_filter = true,
-            Page::Updates | Page::Clean => app.ui.picker_open = true,
+            Page::Updates | Page::Clean => {
+                if !app.ui.picker_open {
+                    app.ui.picker_open = true;
+                    dialogs::open_picker(app);
+                }
+            }
             _ => {
                 if app.page != Page::Search {
                     app.open_page(Page::Search);

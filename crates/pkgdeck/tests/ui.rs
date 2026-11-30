@@ -16,6 +16,7 @@ use pkgdeck::{
 };
 use pkgdeck_app::controller::ffi::create_synthetic_controller;
 use serde_json::json;
+use std::collections::HashSet;
 
 fn app() -> App {
     let (store, settings) = Store::open(None, None);
@@ -1034,6 +1035,32 @@ fn refresh_one_header_refresh_stays_visible_and_uses_the_same_shortcut() {
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::R);
     h.run_steps(2);
     assert!(h.state().1.checking_updates);
+}
+
+#[test]
+fn ctrl_f_opens_the_source_picker_as_its_button_does() {
+    let mut h = harness(with_sources(app()));
+    h.state_mut().1.page = Page::Updates;
+    h.run_steps(3);
+    // What Installed's picker left behind.
+    h.state_mut().1.ui.picker_draft = HashSet::from(["flatpak".to_owned()]);
+    h.state_mut().1.ui.picker_search = "flat".into();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::F);
+    h.run_steps(3);
+    let app = &h.state().1;
+    assert!(app.ui.picker_open);
+    assert_eq!(app.ui.picker_search, "");
+    assert_eq!(
+        app.ui.picker_draft,
+        HashSet::from(["apt".to_owned(), "flatpak".to_owned()])
+    );
+    assert!(h.get_by_role(Role::TextInput).accesskit_node().is_focused());
+    // Again while open, it keeps what was typed.
+    h.state_mut().1.ui.picker_search = "apt".into();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::F);
+    h.run_steps(2);
+    assert!(h.state().1.ui.picker_open);
+    assert_eq!(h.state().1.ui.picker_search, "apt");
 }
 
 #[test]

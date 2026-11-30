@@ -992,12 +992,15 @@ pub fn open_picker(app: &mut App) {
     app.react();
     app.ui.picker_search.clear();
     app.ui.picker_duplicates = app.duplicates_only;
-    let page = app.page;
-    app.ui.picker_draft = app
-        .effective_sources(page)
+    app.ui.picker_focus = true;
+}
+
+/// The sources `page` shows that the picker can tick.
+fn picker_sources(app: &App, page: Page) -> HashSet<String> {
+    app.effective_sources(page)
         .into_iter()
         .filter(|id| app.usable(id, page))
-        .collect();
+        .collect()
 }
 
 /// Puts the picker's choices to use as soon as one changes.
@@ -1008,12 +1011,7 @@ fn apply_picker(app: &mut App, page: Page) {
     }
     // Duplicates are found among the loaded rows: only a change of
     // sources needs a reload.
-    let current: HashSet<String> = app
-        .effective_sources(page)
-        .into_iter()
-        .filter(|id| app.usable(id, page))
-        .collect();
-    if app.ui.picker_draft != current {
+    if app.ui.picker_draft != picker_sources(app, page) {
         app.set_page_sources(page, app.ui.picker_draft.clone());
     }
 }
@@ -1022,21 +1020,14 @@ fn apply_picker(app: &mut App, page: Page) {
 pub fn clear_filter(app: &mut App) {
     let page = app.page;
     app.ui.picker_duplicates = false;
-    app.ui.picker_draft = (if page == Page::Clean {
-        app.enabled_cleanup_sources()
-    } else {
-        app.enabled_sources()
-    })
-    .into_iter()
-    .filter(|id| app.usable(id, page))
-    .collect();
     if page == Page::Installed && app.duplicates_only {
         app.duplicates_only = false;
         app.invalidate();
     }
-    // A choice can name every source, or sources since turned off.
-    if app.page_sources.contains_key(&page) {
-        app.set_page_sources(page, app.ui.picker_draft.clone());
+    // A choice can name every source, or sources since turned off. The
+    // open picker ticks them all again on its next frame.
+    if app.page_sources.remove(&page).is_some() {
+        app.reload(false, false);
     }
 }
 
@@ -1102,12 +1093,10 @@ pub fn source_picker(app: &mut App, ui: &mut Ui, button: &Response) {
     }
     let palette = Palette::current(&ctx);
     let page = app.page;
-    if app.ui.picker_draft.is_empty() && !app.catalog.is_empty() && app.ui.picker_open {
-        app.ui.picker_draft = app
-            .effective_sources(page)
-            .into_iter()
-            .filter(|id| app.usable(id, page))
-            .collect();
+    // Sources come and go while it's open, and Ctrl+F opens it on any
+    // page, so the ticks follow the page instead of being kept.
+    if app.ui.picker_open {
+        app.ui.picker_draft = picker_sources(app, page);
     }
     let width = 340.0f32.min(ctx.content_rect().width() - 24.0);
     let pos = egui::pos2(
@@ -1144,7 +1133,7 @@ pub fn source_picker(app: &mut App, ui: &mut Ui, button: &Response) {
                     )
                     .icon("search")
                     .show(ui);
-                    if ui.ctx().animate_bool(Id::unique("picker-focus"), true) < 0.5 {
+                    if std::mem::take(&mut app.ui.picker_focus) {
                         field.response.request_focus();
                     }
                     ui.add_space(6.0);
@@ -1613,6 +1602,16 @@ mod tests {
     }
 
     fn picker_harness(page: Page, duplicates: bool) -> egui_kittest::Harness<'static, (bool, App)> {
+        picker_harness_at(page, duplicates, vec2(600.0, 700.0), true)
+    }
+
+    /// The picker under a button at the top right of a `size` window.
+    fn picker_harness_at(
+        page: Page,
+        duplicates: bool,
+        size: Vec2,
+        reduce_motion: bool,
+    ) -> egui_kittest::Harness<'static, (bool, App)> {
         use crate::{app::Launch, model::Source, platform::Platform, settings::Store};
         use egui_kittest::Harness;
         use pkgdeck_app::controller::ffi::create_synthetic_controller;
@@ -1650,19 +1649,20 @@ mod tests {
         open_picker(&mut app);
         app.ui.picker_open = true;
         let mut harness = Harness::builder()
-            .with_size(vec2(600.0, 700.0))
+            .with_size(size)
+            .with_step_dt(1.0 / 60.0)
             .build_ui_state(
-                |ui, (ready, app): &mut (bool, App)| {
+                move |ui, (ready, app): &mut (bool, App)| {
                     if !*ready {
                         let root =
                             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
                         crate::setup(ui.ctx(), &root, None);
-                        set_reduce_motion(ui.ctx(), true);
+                        set_reduce_motion(ui.ctx(), reduce_motion);
                         *ready = true;
                         return;
                     }
                     let button = ui.allocate_rect(
-                        Rect::from_min_size(pos2(420.0, 10.0), vec2(160.0, 34.0)),
+                        Rect::from_min_size(pos2(size.x - 180.0, 10.0), vec2(160.0, 34.0)),
                         Sense::click(),
                     );
                     source_picker(app, ui, &button);
@@ -1919,8 +1919,9 @@ mod tests {
         assert!(app.page_sources.is_empty());
         assert!(!app.duplicates_only);
         assert!(!app.ui.picker_duplicates);
+        harness.step();
         assert_eq!(
-            app.ui.picker_draft,
+            harness.state().1.ui.picker_draft,
             HashSet::from(["apt", "flatpak", "dnf"].map(str::to_owned))
         );
 
@@ -1932,6 +1933,89 @@ mod tests {
         clear_filter(app);
         assert!(app.page_sources.is_empty());
         assert!(app.duplicates_only);
+    }
+
+    #[test]
+    fn the_search_field_takes_focus_as_the_picker_opens() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let mut harness = picker_harness(Page::Updates, false);
+        let field = harness.get_by_role(egui::accesskit::Role::TextInput);
+        assert!(field.accesskit_node().is_focused());
+        assert!(!harness.state().1.ui.picker_focus);
+        // Once: a click elsewhere in the picker keeps the focus there.
+        harness.ctx.memory_mut(|memory| memory.stop_text_input());
+        harness.run_steps(2);
+        assert_eq!(harness.ctx.memory(|memory| memory.focused()), None);
+    }
+
+    #[test]
+    fn the_ticks_follow_the_page_sources() {
+        let mut harness = picker_harness(Page::Updates, false);
+        let all = HashSet::from(["apt", "flatpak", "dnf"].map(str::to_owned));
+        assert_eq!(harness.state().1.ui.picker_draft, all);
+        // What another page's picker left behind gives way.
+        harness.state_mut().1.ui.picker_draft = HashSet::from(["apt".to_owned()]);
+        harness.step();
+        assert_eq!(harness.state().1.ui.picker_draft, all);
+        // So does a choice made elsewhere while it's open.
+        let dnf = HashSet::from(["dnf".to_owned()]);
+        harness
+            .state_mut()
+            .1
+            .page_sources
+            .insert(Page::Updates, dnf.clone());
+        harness.step();
+        assert_eq!(harness.state().1.ui.picker_draft, dnf);
+    }
+
+    #[test]
+    fn a_change_of_sources_elsewhere_keeps_installed_duplicates() {
+        use egui_kittest::kittest::Queryable;
+        let mut harness = picker_harness(Page::Updates, true);
+        let app = &mut harness.state_mut().1;
+        app.duplicates_only = true;
+        open_picker(app);
+        clear_filter(app);
+        assert!(app.duplicates_only && !app.ui.picker_duplicates);
+        harness.run_steps(2);
+        harness.get_by_label(model::source_name("flatpak")).click();
+        harness.run_steps(2);
+        let app = &harness.state().1;
+        assert!(app.duplicates_only);
+        assert_eq!(
+            app.page_sources.get(&Page::Updates),
+            Some(&HashSet::from(["apt".to_owned(), "dnf".to_owned()]))
+        );
+    }
+
+    #[test]
+    fn the_picker_fits_a_narrow_window_and_drops_into_place() {
+        let card = |harness: &egui_kittest::Harness<'_, (bool, App)>| {
+            harness
+                .ctx
+                .memory(|memory| memory.area_rect(Id::unique("source-picker")))
+                .expect("the picker was laid out")
+        };
+        // 340 points wide, right-aligned with its button, 6 under it.
+        let wide = picker_harness_at(Page::Updates, false, vec2(600.0, 700.0), true);
+        let rect = card(&wide);
+        assert!((rect.width() - 340.0).abs() <= 2.0, "{rect:?}");
+        assert_eq!(rect.top(), 50.0);
+        // A narrow window keeps 12 points each side.
+        let narrow = picker_harness_at(Page::Updates, false, vec2(300.0, 700.0), true);
+        let rect = card(&narrow);
+        assert!((rect.width() - 276.0).abs() <= 2.0, "{rect:?}");
+        assert_eq!(rect.top(), 50.0);
+        // Opening, it comes down the last 6 points into place.
+        let mut moving = picker_harness_at(Page::Updates, false, vec2(600.0, 700.0), false);
+        moving.state_mut().1.ui.picker_open = false;
+        moving.run_steps(30);
+        moving.state_mut().1.ui.picker_open = true;
+        moving.step();
+        let top = card(&moving).top();
+        assert!(top > 44.0 && top < 49.0, "{top}");
+        moving.run_steps(30);
+        assert_eq!(card(&moving).top(), 50.0);
     }
 
     #[test]
