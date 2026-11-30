@@ -383,6 +383,43 @@ mod tests {
     }
 
     #[test]
+    fn a_new_loader_keeps_the_cache_under_sixty_four_megabytes() {
+        let dir = temp("cache-limit");
+        let now = SystemTime::now();
+        let file = |name: &str, size: u64, age: u64| {
+            let file = std::fs::File::create(dir.join(name)).unwrap();
+            // Sparse: the size counts, the disk stays empty.
+            file.set_len(size).unwrap();
+            file.set_modified(now - Duration::from_secs(age)).unwrap();
+        };
+        let left = || {
+            let mut names: Vec<String> = std::fs::read_dir(&dir)
+                .unwrap()
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        };
+        file("old", 64 * 1024 * 1024 - 10, 60);
+        file("new", 10, 0);
+        let _ = WebLoader::with_curl(Some(dir.clone()), "curl".into());
+        assert_eq!(left(), ["new", "old"], "exactly 64 MB stays");
+        file("newest", 1, 0);
+        let _ = WebLoader::with_curl(Some(dir.clone()), "curl".into());
+        assert_eq!(left(), ["new", "newest"], "one byte more lets the oldest go");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn egui_finds_the_loader_by_its_name() {
+        let ctx = egui::Context::default();
+        assert!(!ctx.is_loader_installed("pkgdeck::media::WebLoader"));
+        ctx.add_bytes_loader(Arc::new(WebLoader::new(None)));
+        assert!(ctx.is_loader_installed("pkgdeck::media::WebLoader"));
+    }
+
+    #[test]
     fn a_missing_curl_is_the_download_error() {
         let dir = temp("no-curl");
         let error = download(

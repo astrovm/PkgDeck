@@ -5,6 +5,12 @@
 exclude_globs = ["crates/*/examples/**", "crates/*/build.rs", "crates/pkgdeck-tools/**"]
 
 exclude_re = [
+    # memory.rs only passes allocator hints to glibc and macOS: how many
+    # arenas, when large buffers go straight back, and a trim. No PkgDeck
+    # result depends on them, and the allocator state is shared by every test
+    # thread, so how much memory the process holds is no stable measurement.
+    # went_idle in app.rs decides when release runs, and tests cover it.
+    '^crates/pkgdeck/src/memory\.rs:',
     # Restarting starts the installed copy again and quits this one. A test
     # controller has no installed copy, so restart_app says no, and a real
     # one would start PkgDeck on the test machine. The decision after it is
