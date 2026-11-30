@@ -2522,8 +2522,12 @@ fn memory_goes_back_only_when_work_has_just_ended() {
     assert!(!went_idle(false, true));
 }
 
+// The tray loop shows the menu bar icon and waits on the NSApplication,
+// which tests don't have: these run on Linux.
+
 /// Claims a listener for `app` and hands it `input` after `after`, so a
 /// tray that waits too long still returns.
+#[cfg(target_os = "linux")]
 fn second_launch(app: &mut App, name: &str, input: &'static str, after: Duration) {
     let path = std::env::temp_dir().join(format!("pkgdeck-tray-{name}-{}", std::process::id()));
     app.listener = crate::opening::claim(&path, "", false, || {}).unwrap();
@@ -2533,6 +2537,7 @@ fn second_launch(app: &mut App, name: &str, input: &'static str, after: Duration
     });
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn the_tray_returns_when_the_window_is_asked_for_or_quit() {
     let mut app = app();
@@ -2549,6 +2554,7 @@ fn the_tray_returns_when_the_window_is_asked_for_or_quit() {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_second_launch_shows_the_window_and_opens_only_a_real_input() {
     let mut app = app();
@@ -2574,6 +2580,7 @@ fn a_second_launch_shows_the_window_and_opens_only_a_real_input() {
     assert!(app.opening, "the file opens");
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn an_idle_tray_starts_fresh_once_it_settled() {
     let mut app = app();
@@ -2592,6 +2599,7 @@ fn an_idle_tray_starts_fresh_once_it_settled() {
     assert!(waited >= SETTLE, "started fresh after {waited:?}");
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_tray_with_nothing_due_never_starts_fresh() {
     let mut app = app();
