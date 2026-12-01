@@ -656,4 +656,30 @@ mod tests {
         harness.run_steps(4);
         assert!(harness.state().1.expanded.contains(&1));
     }
+
+    #[test]
+    fn a_running_card_opens_for_its_other_steps_or_its_log_alone() {
+        let running = |others: bool, log: bool| {
+            let mut app = app(1);
+            app.activity[0].finished_at = None;
+            app.activity[0].state = "running".into();
+            if others {
+                app.activity[0].labels.push("Install fixture extra".into());
+            }
+            if log {
+                app.activity[0].log = serde_json::json!(["Setting up fixture"]);
+            }
+            app.drawer_open = true;
+            let started = app.activity[0].started_at;
+            let mut harness = harness(app, true, 0.0);
+            harness
+                .get_by_label(&model::time_or_date(started, model::now()))
+                .click();
+            harness.run_steps(4);
+            harness.state().1.expanded.contains(&1)
+        };
+        assert!(running(true, false));
+        assert!(running(false, true));
+        assert!(!running(false, false));
+    }
 }
