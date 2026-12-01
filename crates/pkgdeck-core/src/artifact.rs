@@ -837,12 +837,22 @@ mod tests {
         );
         let host = fixture_host(&base);
         let cancel = Cancellation::default();
-        for (file, expected_backend, expected_name) in [
-            ("sample.rpm", "dnf", "synthetic-rpm"),
-            ("sample.pkg.tar.xz", "pacman", "synthetic-arch"),
-            ("sample.snap", "snap", "synthetic-snap"),
+        for (file, expected_backend, expected_name, expected_version) in [
+            ("sample.rpm", "dnf", "synthetic-rpm", Some("1.2-3")),
+            (
+                "sample.pkg.tar.xz",
+                "pacman",
+                "synthetic-arch",
+                Some("2.0-1"),
+            ),
+            ("sample.snap", "snap", "synthetic-snap", Some("3.0")),
             // A bundle is named by the app inside, not the file.
-            ("sample.flatpak", "flatpak", "org.example.Synthetic"),
+            (
+                "sample.flatpak",
+                "flatpak",
+                "org.example.Synthetic",
+                Some("1.0"),
+            ),
         ] {
             let path = base.join(file);
             let payload: &[u8] = if file.ends_with(".flatpak") {
@@ -857,6 +867,7 @@ mod tests {
             let package = inspect_with_host(path.to_str().unwrap(), &cancel, &host).unwrap();
             assert_eq!(package.id.backend, expected_backend);
             assert_eq!(package.id.name, expected_name);
+            assert_eq!(package.candidate_version.as_deref(), expected_version);
             let staged = stage_with_host(&package.id, &cancel, &host)
                 .unwrap()
                 .unwrap();

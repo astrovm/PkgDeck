@@ -945,22 +945,11 @@ mod tests {
             }
         };
         assert_eq!(tries(busy_until), (Ok(3), 3));
-        let busy = |n| {
-            if n < 25 {
-                Err(ExecutableFileBusy.into())
-            } else {
-                Ok(n)
-            }
-        };
-        assert_eq!(tries(busy), (Err(ExecutableFileBusy), 21));
-        let missing = |n| {
-            if n < 25 {
-                Err(NotFound.into())
-            } else {
-                Ok(n)
-            }
-        };
-        assert_eq!(tries(missing), (Err(NotFound), 1));
+        assert_eq!(
+            tries(|_| Err(ExecutableFileBusy.into())),
+            (Err(ExecutableFileBusy), 21)
+        );
+        assert_eq!(tries(|_| Err(NotFound.into())), (Err(NotFound), 1));
     }
     #[test]
     fn a_test_command_past_its_deadline_fails_its_test() {
