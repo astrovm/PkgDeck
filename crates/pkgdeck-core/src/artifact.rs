@@ -690,6 +690,22 @@ mod tests {
         assert!(!https_source("https://example.invalid/package\x7f.rpm"));
         assert!(https_source("https://example.invalid/package%20name.rpm"));
     }
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn an_appimage_is_refused_off_linux_before_it_is_read() {
+        let cancel = Cancellation::default();
+        let missing = std::env::temp_dir().join("pkgdeck-missing-dir/Demo");
+        let appimage = format!("{}.AppImage", missing.display());
+        assert_eq!(
+            inspect(&appimage, &cancel),
+            Err(invalid("AppImage requires Linux"))
+        );
+        let deb = format!("{}.deb", missing.display());
+        assert_ne!(
+            inspect(&deb, &cancel),
+            Err(invalid("AppImage requires Linux"))
+        );
+    }
     #[test]
     fn stages_regular_files_and_requires_snap_assertions() {
         let base =
@@ -1074,10 +1090,21 @@ mod tests {
             &host
         )
         .is_err());
-        tool(&base, "pacman", "printf 'Name: missing-version\\n'");
         let arch = base.join("synthetic.pkg.tar.zst");
         fs::write(&arch, b"synthetic arch payload").unwrap();
-        assert!(inspect_with_host(arch.to_str().unwrap(), &cancel, &host).is_err());
+        // Each of the three fields is needed on its own.
+        for reply in [
+            "Version: 1.0\\nArchitecture: x86_64",
+            "Name: missing-version\\nArchitecture: x86_64",
+            "Name: missing-architecture\\nVersion: 1.0",
+        ] {
+            tool(&base, "pacman", &format!("printf '{reply}\\n'"));
+            assert_eq!(
+                inspect_with_host(arch.to_str().unwrap(), &cancel, &host),
+                Err(invalid("Arch package identity is incomplete")),
+                "{reply}"
+            );
+        }
         tool(&base, "snap", "printf 'version: 1.0\\n'");
         let snap = base.join("synthetic.snap");
         fs::write(&snap, b"synthetic snap payload").unwrap();
