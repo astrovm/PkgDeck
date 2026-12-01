@@ -29,6 +29,14 @@ exclude_re = [
     # service on its own thread and waits for a click. Tests record
     # notifications in Platform::notify instead, which they cover.
     '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace linux::notify with \(\)$',
+    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace == with != in linux::notify$',
+    # linux::spawn registers the tray icon with the session bus's tray host.
+    # Test machines have none, so the icon is never there to see. Tests cover
+    # set_tray's visibility and the tray's menu items.
+    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace linux::spawn -> Option<Handle> with None$',
+    # Every system that builds the tests (Linux and macOS) has a tray, so
+    # tray_available is true there. Only other systems answer false.
+    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace Platform::tray_available -> bool with true$',
     # desktop_blurs and kwin_blur_loaded ask the real KWin over the session
     # bus whether its blur effect is on. backdrop::blurs_on, which decides
     # from the answer, is tested with fake answers. The third desktop_blurs
@@ -266,12 +274,14 @@ exclude_re = [
     # over, that a plain binary is no bundle and has no menu bar icon, and
     # that reduce_motion reads the accessibility setting. Only a bundle asks
     # for notifications, so a test binary never needs permission either way.
+    # The Platform methods below only hand over to these calls, and do
+    # nothing on other systems.
     '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace native::(?:start|request_permission|refresh_permission|open_notification_settings|notify|set_badge|set_tray|activate|set_dock_visible|pump|watch_reopen|fill_window) with \(\)$',
     '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace (?:native::)?unify_title_bar -> bool with (?:true|false)$',
     '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace != with == in native::unify_title_bar$',
     '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace native::tray_titles -> Vec<String> with vec!\[\]$',
     '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace native::bundled -> bool with false$',
-    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace Platform::(?:refresh_permission|activate|set_dock_visible) with \(\)$',
+    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace Platform::(?:refresh_permission|activate|set_dock_visible|request_permission|open_notification_settings|set_badge|watch_reopen) with \(\)$',
     '^crates/pkgdeck/src/platform\.rs:\d+:\d+: (?:delete ! in Platform::permission_needed|replace Platform::permission_needed -> bool with false)$',
     # The test Macs keep Reduce motion off, and a test cannot turn on an
     # accessibility setting. The test compares with the setting, which kills
