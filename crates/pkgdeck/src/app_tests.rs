@@ -594,9 +594,13 @@ fn self_updates_restart_now_or_ask() {
     app.c().set_self_update("later".into());
     app.react();
     // Automatic: after five seconds, later while a change runs.
+    let before = Instant::now();
     app.c().set_self_update("automatic".into());
     app.react();
     let at = app.restart_at.unwrap();
+    assert!(
+        (before + Duration::from_secs(5)..=Instant::now() + Duration::from_secs(5)).contains(&at)
+    );
     app.c().set_writing(true);
     app.react();
     app.tick(at + Duration::from_millis(10));
