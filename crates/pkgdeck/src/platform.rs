@@ -1198,6 +1198,60 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_link_goes_to_xdg_open_without_the_bundled_libraries() {
+        // The child gets a fake xdg-open first on its PATH, which a test
+        // must not change for the other tests in this process.
+        const OPENED: &str = "PKGDECK_TEST_OPENED";
+        if let Some(opened) = std::env::var_os(OPENED) {
+            open_url("https://example.invalid/page");
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            let mut said = String::new();
+            while !said.ends_with('\n') && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+                said = std::fs::read_to_string(&opened).unwrap_or_default();
+            }
+            assert_eq!(said, "https://example.invalid/page /opt/keep\n");
+            return;
+        }
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("pkgdeck-open-url-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).expect("make the fake opener's folder");
+        let opener = dir.join("xdg-open");
+        std::fs::write(
+            &opener,
+            "#!/bin/sh\nprintf '%s %s\\n' \"$1\" \"${LD_LIBRARY_PATH-unset}\" > \"$PKGDECK_TEST_OPENED.new\"\n\
+             mv \"$PKGDECK_TEST_OPENED.new\" \"$PKGDECK_TEST_OPENED\"\n",
+        )
+        .expect("write the fake opener");
+        std::fs::set_permissions(&opener, std::fs::Permissions::from_mode(0o755))
+            .expect("make the fake opener executable");
+        let path = std::env::join_paths(std::iter::once(dir.clone()).chain(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        )))
+        .expect("join the PATH");
+        let check = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "platform::tests::a_link_goes_to_xdg_open_without_the_bundled_libraries",
+            ])
+            .env(OPENED, dir.join("opened"))
+            .env("PATH", path)
+            .env("APPDIR", "/tmp/.mount_PkgDeck")
+            .env("LD_LIBRARY_PATH", "/tmp/.mount_PkgDeck/usr/lib:/opt/keep")
+            .output()
+            .expect("run the link check in a child");
+        std::fs::remove_dir_all(&dir).expect("remove the fake opener");
+        let summary = String::from_utf8_lossy(&check.stdout);
+        assert!(
+            check.status.success() && summary.contains("1 passed; 0 failed"),
+            "{summary}\n{}",
+            String::from_utf8_lossy(&check.stderr)
+        );
+    }
+
     #[test]
     fn links_open_without_the_bundled_libraries() {
         let appdir = std::path::Path::new("/tmp/.mount_PkgDeck");
@@ -1603,6 +1657,36 @@ mod tests {
         use x11rb::connection::Connection as _;
         use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, CreateWindowAux, WindowClass};
 
+        // blur_x11 asks on its own connection to the display DISPLAY names,
+        // so it runs in a child that has the private display there.
+        const BLUR_WINDOW: &str = "PKGDECK_TEST_BLUR_WINDOW";
+        if let Some(window) = std::env::var_os(BLUR_WINDOW) {
+            let window: u32 = window.to_str().and_then(|id| id.parse().ok()).unwrap();
+            let (connection, _) = x11rb::connect(None).expect("the display DISPLAY names");
+            let atom = connection
+                .intern_atom(false, b"_KDE_NET_WM_BLUR_BEHIND_REGION")
+                .unwrap()
+                .reply()
+                .unwrap()
+                .atom;
+            let blurred = || {
+                let reply = connection
+                    .get_property(false, window, atom, AtomEnum::ANY, 0, 16)
+                    .unwrap()
+                    .reply()
+                    .unwrap();
+                reply.type_ == u32::from(AtomEnum::CARDINAL)
+            };
+            for blur in [true, false] {
+                blur_x11(window, blur);
+                let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                while blurred() != blur && std::time::Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                assert_eq!(blurred(), blur);
+            }
+            return;
+        }
         struct Server(std::process::Child);
         impl Drop for Server {
             fn drop(&mut self) {
@@ -1663,5 +1747,20 @@ mod tests {
         assert_eq!((set.format, set.value_len), (32, 0));
         set_blur_region(&connection, window, false);
         assert_eq!(region().type_, u32::from(AtomEnum::NONE));
+        let check = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "platform::tests::blur_sets_and_clears_the_kde_blur_region",
+            ])
+            .env("DISPLAY", &display)
+            .env(BLUR_WINDOW, window.to_string())
+            .output()
+            .expect("ask for the blur from a child");
+        let summary = String::from_utf8_lossy(&check.stdout);
+        assert!(
+            check.status.success() && summary.contains("1 passed; 0 failed"),
+            "{summary}\n{}",
+            String::from_utf8_lossy(&check.stderr)
+        );
     }
 }

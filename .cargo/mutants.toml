@@ -274,14 +274,15 @@ exclude_re = [
     # over, that a plain binary is no bundle and has no menu bar icon, and
     # that reduce_motion reads the accessibility setting. Only a bundle asks
     # for notifications, so a test binary never needs permission either way.
-    # The Platform methods below only hand over to these calls, and do
-    # nothing on other systems.
+    # The Platform methods and the window's fill_window below only hand over
+    # to these calls, and do nothing on other systems.
     '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace native::(?:start|request_permission|refresh_permission|open_notification_settings|notify|set_badge|set_tray|activate|set_dock_visible|pump|watch_reopen|fill_window) with \(\)$',
     '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace (?:native::)?unify_title_bar -> bool with (?:true|false)$',
     '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace != with == in native::unify_title_bar$',
     '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace native::tray_titles -> Vec<String> with vec!\[\]$',
     '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace native::bundled -> bool with false$',
     '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace Platform::(?:refresh_permission|activate|set_dock_visible|request_permission|open_notification_settings|set_badge|watch_reopen) with \(\)$',
+    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace fill_window with \(\)$',
     '^crates/pkgdeck/src/platform\.rs:\d+:\d+: (?:delete ! in Platform::permission_needed|replace Platform::permission_needed -> bool with false)$',
     # The test Macs keep Reduce motion off, and a test cannot turn on an
     # accessibility setting. The test compares with the setting, which kills
