@@ -2706,7 +2706,10 @@ mod tests {
                 {"backend": "flatpak", "name": "flathub", "title": "Flathub", "scope": "user",
                  "url": "https://dl.flathub.org/repo/", "enabled": true, "priority": 8},
                 {"backend": "flatpak", "name": "bundle", "title": long, "scope": "system",
-                 "url": "", "enabled": false, "priority": 0}
+                 "url": "", "enabled": false, "priority": 0},
+                {"backend": "apt", "name": "example", "scope": "system",
+                 "title": "deb https://deb.example.invalid stable main",
+                 "url": "https://deb.example.invalid", "enabled": true}
             ],
             "features": {"flatpak_user": true, "flatpak_system": true}
         }));
@@ -2724,6 +2727,13 @@ mod tests {
         }
         assert!(title.right() <= right, "{title:?}");
         assert!(harness.query_by_label("Flatpak, User").is_some());
+        // A link shows under the name unless the name already holds it.
+        assert!(harness
+            .query_by_label("https://dl.flathub.org/repo/")
+            .is_some());
+        assert!(harness
+            .query_by_label("https://deb.example.invalid")
+            .is_none());
     }
 
     #[test]
