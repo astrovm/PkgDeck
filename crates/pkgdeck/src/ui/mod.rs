@@ -1885,6 +1885,75 @@ mod header_tests {
     }
 
     #[test]
+    fn a_header_discards_its_first_pass_only_when_it_runs_out_of_room() {
+        for (missing, expected) in [(0.0, vec![false]), (1.0, vec![false, true])] {
+            let ctx = egui::Context::default();
+            let mut passes = Vec::new();
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let button = Button::new(Look::Secondary, "All sources").icon("filter");
+                let room = button.full_width(ui) + ui.spacing().item_spacing.x - missing;
+                let mut fit = Fit::new(ui.ctx(), false, room);
+                passes.push(fit.compact);
+                fit.show(ui, button);
+                fit.keep(ui.ctx());
+            });
+            output.textures_delta.clear();
+            assert_eq!(output.platform_output.num_completed_passes, expected.len());
+            assert_eq!(passes, expected);
+        }
+    }
+
+    #[test]
+    fn typing_in_search_schedules_it_and_the_clear_button_resets_the_results() {
+        let mut start = app(Page::Search, 0);
+        start.ui.focus_search = true;
+        let mut harness = draw(start, search_field);
+        let input = egui::accesskit::Role::TextInput;
+        harness.get_by_role(input).type_text("fixture");
+        harness.step();
+        assert!(harness.state().1.search_due.is_some());
+        assert!(harness.state().1.result_query.is_empty());
+
+        harness.key_press(Key::Enter);
+        harness.run_steps(2);
+        assert_eq!(harness.state().1.result_query, "fixture");
+        assert!(harness.state().1.search_due.is_none());
+        let text = harness.get_by_role(input).rect();
+        // The field leaves room for the clear button at the right of the text.
+        let clear = pos2(text.right() + 14.0, text.center().y);
+        harness.hover_at(clear);
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton {
+                pos: clear,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            harness.step();
+        }
+        assert!(harness.state().1.query.is_empty());
+        assert!(harness.state().1.result_query.is_empty());
+    }
+
+    #[test]
+    fn the_search_field_hands_down_to_the_first_result_only_when_one_exists() {
+        for rows in [0, 2] {
+            let mut start = app(Page::Search, rows);
+            assert_eq!(start.items.len(), rows);
+            start.ui.focus_search = true;
+            let mut harness = draw(start, search_field);
+            let input = egui::accesskit::Role::TextInput;
+            assert!(harness.get_by_role(input).is_focused());
+            harness.key_press(Key::ArrowDown);
+            harness.step();
+            let app = &harness.state().1;
+            assert_eq!(app.ui.focus_list, rows != 0);
+            assert_eq!(app.ui.keyboard_nav, rows != 0);
+            assert_eq!(app.selected_index(), (rows != 0).then_some(0));
+        }
+    }
+
+    #[test]
     fn a_filtered_page_clears_from_the_filter_s_right_end() {
         let harness = draw(app(Page::Installed, 1), header);
         assert!(harness.query_by_label("Clear filter").is_none());
