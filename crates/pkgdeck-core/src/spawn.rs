@@ -292,7 +292,12 @@ impl Child {
         match &mut self.process {
             Process::Local(child) => child.kill(),
             #[cfg(target_os = "linux")]
-            Process::Host(child) => child.signal(rustix::process::Signal::KILL),
+            Process::Host(child) => match child.try_wait()? {
+                // The portal may already have reaped the command. In that
+                // case the PID can belong to another host command now.
+                Some(_) => Ok(()),
+                None => child.signal(rustix::process::Signal::KILL),
+            },
         }
     }
 

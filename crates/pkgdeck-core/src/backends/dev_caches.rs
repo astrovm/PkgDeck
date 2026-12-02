@@ -743,8 +743,8 @@ mod tests {
             "android-image:android-36/default/x86_64".to_owned(),
         ];
         // Only a disk that records reads can tell a model is unused.
-        let model = "hugging-face:models--org--m".to_owned();
-        expected.extend(keys.contains(&model).then_some(model));
+        let model_tracks_reads = hugging_face::records_reads(&model);
+        expected.extend(model_tracks_reads.then(|| "hugging-face:models--org--m".to_owned()));
         expected.sort();
         assert_eq!(keys, expected);
         for item in &items {
@@ -771,6 +771,7 @@ mod tests {
                 Err(EngineError::NotFound)
             ));
         }
+        assert_eq!(model.exists(), !model_tracks_reads);
         assert!(!image.exists() && !root.join(".android/avd/left.avd").exists());
         fs::remove_dir_all(&root).unwrap();
     }

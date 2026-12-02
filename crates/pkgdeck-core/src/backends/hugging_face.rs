@@ -40,7 +40,7 @@ pub(super) fn hub(host: &Host) -> Option<PathBuf> {
 
 /// Whether the disk `path` is on records when files are read. Mounted with
 /// `noatime`, it doesn't, and there is no telling what is in use.
-fn records_reads(path: &Path) -> bool {
+pub(super) fn records_reads(path: &Path) -> bool {
     #[cfg(target_os = "linux")]
     {
         rustix::fs::statvfs(path)
@@ -158,6 +158,16 @@ pub(super) fn item(
     cutoff: SystemTime,
     cancel: &Cancellation,
 ) -> Option<CleanupItem> {
+    item_with_read_tracking(host, folder, cutoff, cancel, records_reads)
+}
+
+fn item_with_read_tracking(
+    host: &Host,
+    folder: &str,
+    cutoff: SystemTime,
+    cancel: &Cancellation,
+    records_reads: impl FnOnce(&Path) -> bool,
+) -> Option<CleanupItem> {
     let hub = hub(host)?;
     let name = repository(folder)?;
     let root = hub.join(folder);
@@ -189,6 +199,15 @@ pub(super) fn item(
 
 /// Every repository nobody used since `cutoff`.
 pub(super) fn items(host: &Host, cutoff: SystemTime, cancel: &Cancellation) -> Vec<CleanupItem> {
+    items_with_read_tracking(host, cutoff, cancel, records_reads)
+}
+
+fn items_with_read_tracking(
+    host: &Host,
+    cutoff: SystemTime,
+    cancel: &Cancellation,
+    records_reads: impl Fn(&Path) -> bool,
+) -> Vec<CleanupItem> {
     let Some(hub) = hub(host) else {
         return vec![];
     };
@@ -202,7 +221,7 @@ pub(super) fn items(host: &Host, cutoff: SystemTime, cancel: &Cancellation) -> V
     folders.sort();
     folders
         .iter()
-        .filter_map(|folder| item(host, folder, cutoff, cancel))
+        .filter_map(|folder| item_with_read_tracking(host, folder, cutoff, cancel, &records_reads))
         .collect()
 }
 
@@ -284,11 +303,6 @@ mod tests {
     fn models_nobody_used_go_with_the_shared_files_only_they_use() {
         let home = scratch("unused");
         let hub = home.join(".cache/huggingface/hub");
-        // Nothing can be told on a disk that doesn't record reads.
-        assert!(
-            records_reads(&home),
-            "the temporary folder must record reads"
-        );
         let only = "aa".repeat(32);
         let both = "bb".repeat(32);
         cached(&hub, "models--org--old", &only, &["models--org--old"], 30);
@@ -305,7 +319,7 @@ mod tests {
             "models--org--fresh",
             &both,
             &["datasets--org--data", "models--org--fresh"],
-            0,
+            30,
         );
         // Read lately, though written long ago.
         let fresh_read = hub.join("models--org--fresh/blobs/config");
@@ -322,7 +336,7 @@ mod tests {
         let host = host(&home, &[]);
         let cancel = Cancellation::default();
         let cutoff = SystemTime::now() - Duration::from_secs(7 * 86_400);
-        let found = items(&host, cutoff, &cancel);
+        let found = items_with_read_tracking(&host, cutoff, &cancel, |_| true);
         let keys: Vec<_> = found.iter().map(|item| item.id.key.as_str()).collect();
         assert_eq!(
             keys,
@@ -349,7 +363,9 @@ mod tests {
         );
         // Even a short setting waits two days.
         let soon = SystemTime::now() - Duration::from_secs(3600);
-        assert!(item(&host, "models--org--fresh", soon, &cancel).is_none());
+        assert!(
+            item_with_read_tracking(&host, "models--org--fresh", soon, &cancel, |_| true).is_none()
+        );
         // Removing the model takes its shared file, and the dataset's
         // shared file stays for the model that still uses it.
         remove(&host, "models--org--old", &cancel).unwrap();
@@ -359,7 +375,7 @@ mod tests {
         assert!(!hub.join(format!("blobs/aa/{only}.refs")).exists());
         assert!(hub.join(format!("blobs/bb/{both}")).exists());
         assert!(fs::canonicalize(hub.join("models--org--fresh/blobs").join(&both)).is_ok());
-        assert!(items(&host, cutoff, &cancel).is_empty());
+        assert!(items_with_read_tracking(&host, cutoff, &cancel, |_| true).is_empty());
         fs::remove_dir_all(&home).unwrap();
     }
 
@@ -373,7 +389,11 @@ mod tests {
         let host = host(&home, &[("HF_HUB_CACHE", &hub)]);
         let cancel = Cancellation::default();
         // Counted as nobody's, it isn't listed either.
-        let found = item(&host, "models--org--x", SystemTime::now(), &cancel).unwrap();
+        let found =
+            item_with_read_tracking(&host, "models--org--x", SystemTime::now(), &cancel, |_| {
+                true
+            })
+            .unwrap();
         assert_eq!(found.preview.lines().count(), 2, "{}", found.preview);
         remove(&host, "models--org--x", &cancel).unwrap();
         assert!(hub.join(format!("blobs/cc/{store}")).exists());
@@ -402,8 +422,14 @@ mod tests {
         )
         .expect("write the fake shared reference list");
         let host = host(&home, &[("HF_HUB_CACHE", &hub)]);
-        let plan = item(&host, folder, SystemTime::now(), &Cancellation::default())
-            .expect("the old cache entry is offered");
+        let plan = item_with_read_tracking(
+            &host,
+            folder,
+            SystemTime::now(),
+            &Cancellation::default(),
+            |_| true,
+        )
+        .expect("the old cache entry is offered");
         let includes_file = plan
             .preview
             .lines()
@@ -427,11 +453,48 @@ mod tests {
             .expect("make a cache-directory link");
         assert!(!records_reads(&hub.join("not-found")));
         let host = host(&home, &[("HF_HUB_CACHE", &hub)]);
-        let planned = item(&host, folder, SystemTime::now(), &Cancellation::default());
+        let real = "models--org--real";
+        fs::create_dir(hub.join(real)).expect("make a real cache directory");
+        let cutoff = SystemTime::now();
+        let cancel = Cancellation::default();
+        assert!(item_with_read_tracking(&host, real, cutoff, &cancel, |_| true).is_some());
+        assert!(
+            item_with_read_tracking(&host, real, cutoff, &cancel, |_| false).is_none(),
+            "an old directory must stay if the mount cannot tell when it was read"
+        );
+        let planned = item_with_read_tracking(
+            &host,
+            folder,
+            SystemTime::now(),
+            &Cancellation::default(),
+            |_| true,
+        );
         fs::remove_dir_all(&home).expect("remove the fake cache");
         assert!(
             planned.is_none(),
             "never offer a linked directory: {planned:?}"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_real_mount_guard_matches_whether_a_read_updates_atime() {
+        let home = scratch("real-mount");
+        let hub = home.join("hub");
+        let folder = "models--org--mount";
+        let usage = hub.join(folder).join("blobs/model");
+        write(&usage, 16);
+        age(&usage, 30);
+        let host = host(&home, &[("HF_HUB_CACHE", &hub)]);
+        let offered = item(&host, folder, SystemTime::now(), &Cancellation::default()).is_some();
+        let atime = || fs::metadata(&usage).unwrap().accessed().unwrap();
+        let before = atime();
+        assert_eq!(fs::read(&usage).unwrap().len(), 16);
+        let tracked = atime() > before;
+        fs::remove_dir_all(&home).expect("remove the fake cache");
+        assert_eq!(
+            offered, tracked,
+            "only offer old models where reads update atime"
         );
     }
 
@@ -456,12 +519,14 @@ mod tests {
                 .expect("stored timestamp")
         };
         mark(36);
-        let recent = item(&host, folder, baseline, &cancel);
+        let recent = item_with_read_tracking(&host, folder, baseline, &cancel, |_| true);
         let old = mark(7 * 24);
         let second = Duration::from_secs(1);
-        let newer_than_cutoff = item(&host, folder, old - second, &cancel);
-        let at_cutoff = item(&host, folder, old, &cancel);
-        let older_than_cutoff = item(&host, folder, old + second, &cancel);
+        let newer_than_cutoff =
+            item_with_read_tracking(&host, folder, old - second, &cancel, |_| true);
+        let at_cutoff = item_with_read_tracking(&host, folder, old, &cancel, |_| true);
+        let older_than_cutoff =
+            item_with_read_tracking(&host, folder, old + second, &cancel, |_| true);
         fs::remove_dir_all(&home).expect("remove the fake cache");
         assert!(
             recent.is_none(),
@@ -511,7 +576,14 @@ mod tests {
             }
         });
         let host = host(&home, &[("HF_HUB_CACHE", &hub)]);
-        let found = item(&host, folder, SystemTime::now(), &Cancellation::default()).unwrap();
+        let found = item_with_read_tracking(
+            &host,
+            folder,
+            SystemTime::now(),
+            &Cancellation::default(),
+            |_| true,
+        )
+        .unwrap();
         writer.join().unwrap();
         assert_eq!(found.summary, "Not used for 4 weeks");
         assert!(found.bytes.unwrap() < 64 * 1024);

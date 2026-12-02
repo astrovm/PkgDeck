@@ -509,6 +509,20 @@ pub(crate) fn fake(bridge: &Path) -> Portal {
     Portal(Route::Fixed(Some(Bus::open(peer.client).unwrap())))
 }
 
+#[cfg(test)]
+type SignalCalls = Arc<Mutex<Vec<(u32, u32, bool)>>>;
+
+/// A private portal that records signal requests, even when they fail.
+#[cfg(test)]
+pub(crate) fn fake_recording_signals(bridge: &Path) -> (Portal, SignalCalls) {
+    let peer = fake::Peer::new(bridge, Vec::new());
+    let calls = Arc::clone(&peer.signals);
+    (
+        Portal(Route::Fixed(Some(Bus::open(peer.client).unwrap()))),
+        calls,
+    )
+}
+
 /// A fake host bridge in `dir` that runs the program here, dropping the
 /// `flatpak-spawn` options the fake portal adds.
 #[cfg(test)]
@@ -549,6 +563,7 @@ mod fake {
         pub(super) server: Connection,
         /// Signals and cleanup must only reach the fixture's own children.
         pub(super) children: Children,
+        pub(super) signals: SignalCalls,
     }
 
     impl Peer {
@@ -571,13 +586,16 @@ mod fake {
             let held = server.clone();
             let children = Children::default();
             let owned = Arc::clone(&children);
-            std::thread::spawn(move || serve(&server, calls, &bridge, refusals, &owned));
+            let signals = SignalCalls::default();
+            let observed = Arc::clone(&signals);
+            std::thread::spawn(move || serve(&server, calls, &bridge, refusals, &owned, &observed));
             Self {
                 client,
                 client_end,
                 server_end,
                 server: held,
                 children,
+                signals,
             }
         }
     }
@@ -588,6 +606,7 @@ mod fake {
         bridge: &Path,
         refusals: Vec<&'static str>,
         children: &Children,
+        signals: &SignalCalls,
     ) {
         let mut refusals = refusals.into_iter();
         let mut reported_missing_bridge = false;
@@ -623,7 +642,8 @@ mod fake {
                     },
                 }
             } else {
-                let (pid, signal, _): (u32, u32, bool) = message.body().deserialize().unwrap();
+                let (pid, signal, group): (u32, u32, bool) = message.body().deserialize().unwrap();
+                recover(signals.lock()).push((pid, signal, group));
                 let result = i32::try_from(signal)
                     .ok()
                     .and_then(rustix::process::Signal::from_named_raw)

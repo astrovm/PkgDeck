@@ -743,8 +743,8 @@ impl Drop for Session {
             .take();
         // Also close a runner that sent a malformed Ready frame. A batch
         // error must never leave an elevated child waiting for more input.
-        // A runner that already ended ignores the kill: it is only waiting
-        // to be reaped, or it was reaped and its handle sends nothing.
+        // Native children are kept until reaped. For a portal child,
+        // kill collects any recorded exit before sending a signal.
         let child = self.child.get_mut().unwrap_or_else(PoisonError::into_inner);
         let _ = child.kill();
         let _ = child.wait();
@@ -2800,6 +2800,78 @@ n=0; while [ $n -lt 120 ]; do sleep 1 </dev/null >/dev/null 2>&1; n=$((n+1)); do
         assert!(alive());
         drop(scope);
         assert!(!alive());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn ending_a_portal_session_signals_only_a_live_runner() {
+        let dir =
+            std::env::temp_dir().join(format!("pkgdeck-portal-session-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("create the private portal fixture");
+        let bridge = crate::portal::fake_bridge(&dir);
+        let operations = [Operation::Install(id("apt", "synthetic"))];
+        let mut signals = Vec::new();
+        for (ended, after_ready) in [
+            (true, "IFS= read -r finish; exit 7"),
+            (false, "exec /bin/sleep 15"),
+        ] {
+            let (portal, calls) = crate::portal::fake_recording_signals(&bridge);
+            let script = format!(
+                "IFS= read -r start\nprintf '%s\\n' '{{\"type\":\"ready\",\"protocol\":3}}'\n{after_ready}"
+            );
+            let program = portal
+                .program(vec!["/bin/sh".into(), "-c".into(), script.into()], None)
+                .expect("the private portal can launch the fake runner");
+            let scope = start_session(
+                Launch::host(program),
+                &operations,
+                batch_commands(&operations).expect("plan the fixture operation"),
+                &Cancellation::default(),
+                Duration::from_secs(5),
+            )
+            .expect("read the fake runner's Ready reply")
+            .expect("start a portal scope");
+            let session = share().expect("the portal scope has a session").0;
+            let child_ended = || session.child.lock().expect("fixture child").ended();
+            if ended {
+                writeln!(
+                    session
+                        .input
+                        .lock()
+                        .expect("fixture input")
+                        .as_mut()
+                        .expect("open input"),
+                    "finish"
+                )
+                .expect("let the fake runner exit");
+                let until = Instant::now() + Duration::from_secs(5);
+                while !child_ended() && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            // Check the bus, without collecting the exit into the child.
+            assert_eq!(child_ended(), ended, "fixture runner state");
+            drop(session);
+            drop(scope);
+            let received = calls.lock().expect("fixture signals");
+            signals.push(
+                received
+                    .iter()
+                    .map(|&(_, signal, group)| (signal, group))
+                    .collect::<Vec<_>>(),
+            );
+        }
+        fs::remove_dir_all(dir).expect("remove the private portal fixture");
+        assert_eq!(
+            signals[0],
+            [],
+            "do not signal a runner whose exit is on the bus"
+        );
+        assert_eq!(
+            signals[1],
+            [(rustix::process::Signal::KILL.as_raw() as u32, true)],
+            "stop the live runner's process group"
+        );
     }
 
     #[test]

@@ -79,8 +79,23 @@ mod native {
             6 => Permission(false),
             _ => return,
         };
+        #[cfg(test)]
+        if CAPTURED_EVENTS
+            .with_borrow(|sink| sink.as_ref().map(|sink| sink.send(event)))
+            .is_some()
+        {
+            return;
+        }
         super::send(event);
     }
+
+    // A test can exercise this exact callback without starting AppKit or
+    // publishing to the sender owned by another test's application.
+    #[cfg(test)]
+    thread_local! {
+        static CAPTURED_EVENTS: std::cell::RefCell<Option<std::sync::mpsc::Sender<super::Event>>> = const { std::cell::RefCell::new(None) };
+    }
+
     fn text(value: &str) -> CString {
         CString::new(value.replace('\0', "")).unwrap_or_default()
     }
@@ -161,19 +176,33 @@ mod native {
                 (5, Permission(true)),
                 (6, Permission(false)),
             ];
-            for (code, expected) in codes {
-                // Other tests start their own platform, which takes the
-                // events over, so a lost event is sent again.
-                let heard = (0..200).any(|_| {
-                    let mut platform = Platform::start(|| {});
-                    super::event(code);
-                    platform.take(None) == [expected]
-                });
-                assert!(heard, "code {code} never became {expected:?}");
+            use std::sync::mpsc::{channel, TryRecvError};
+            struct Capture;
+            impl Drop for Capture {
+                fn drop(&mut self) {
+                    super::CAPTURED_EVENTS.with_borrow_mut(|slot| *slot = None);
+                }
             }
-            let mut platform = Platform::start(|| {});
-            super::event(0);
-            assert!(platform.take(None).iter().all(|event| *event != Open));
+            let (sender, received) = channel();
+            super::CAPTURED_EVENTS.with_borrow_mut(|slot| *slot = Some(sender));
+            let _capture = Capture;
+            for (code, expected) in codes {
+                super::event(code);
+                assert_eq!(received.try_recv(), Ok(expected), "AppKit code {code}");
+                assert_eq!(
+                    received.try_recv(),
+                    Err(TryRecvError::Empty),
+                    "extra event for {code}"
+                );
+            }
+            for unknown in [-1, 0, 7] {
+                super::event(unknown);
+                assert_eq!(
+                    received.try_recv(),
+                    Err(TryRecvError::Empty),
+                    "unknown AppKit code {unknown}"
+                );
+            }
         }
 
         #[test]
