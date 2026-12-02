@@ -3973,7 +3973,14 @@ mod boundary_tests {
             &[("PATH", &root.join("bin")), ("DISPLAY", Path::new(":91"))],
         );
         host.set_bridge_for_tests(&bridge);
-        assert!(host.source_editor_available(Authorization::Polkit));
+        let transport = crate::backends::NativeTransport {
+            host,
+            authorization: Authorization::Polkit,
+        };
+        assert!(crate::backends::Transport::repository_editor_available(
+            &transport
+        ));
+        let host = &transport.host;
         assert!(host
             .source_editor_path_with(Path::new("/usr/bin/pkexec"), Path::new("/usr/bin/env"), &[])
             .unwrap()
