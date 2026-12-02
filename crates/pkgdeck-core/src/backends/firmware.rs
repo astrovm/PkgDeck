@@ -263,6 +263,7 @@ impl<T: Transport> Backend for Firmware<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
 
     /// Answers fwupdmgr with fixed device and update lists; writes print
     /// nothing.
@@ -324,5 +325,101 @@ mod tests {
                     .into()
             )]
         );
+    }
+
+    struct FirmwareReply {
+        status: i32,
+        as_error: bool,
+        calls: Cell<u32>,
+    }
+
+    impl Transport for FirmwareReply {
+        fn system_manager(
+            &self,
+            tool: &str,
+            args: &[OsString],
+            _: &Cancellation,
+            write: bool,
+        ) -> Result<Completion, ExecutionError> {
+            self.calls.set(self.calls.get() + 1);
+            assert_eq!(tool, "fwupdmgr");
+            assert!(!write);
+            assert_eq!(args.first().and_then(|arg| arg.to_str()), Some("--json"));
+            let completion = Completion {
+                code: Some(self.status),
+                signal: None,
+                stdout: vec![],
+                stderr: vec![],
+                truncated: false,
+                cancellation_deferred: false,
+            };
+            if self.as_error {
+                Err(ExecutionError::Failed(completion))
+            } else {
+                Ok(completion)
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_nothing_to_do_status_counts_as_an_empty_device_inventory() {
+        let cancel = Cancellation::default();
+        for as_error in [false, true] {
+            let mut backend = Firmware::new(FirmwareReply {
+                status: 2,
+                as_error,
+                calls: Cell::new(0),
+            });
+            assert!(backend
+                .installed(&cancel)
+                .expect("fwupdmgr found no devices")
+                .is_empty());
+            assert_eq!(backend.transport.calls.get(), 2);
+        }
+        let mut backend = Firmware::new(FirmwareReply {
+            status: 1,
+            as_error: true,
+            calls: Cell::new(0),
+        });
+        assert!(matches!(
+            backend.installed(&cancel),
+            Err(EngineError::Execution(ExecutionError::Failed(result))) if result.code == Some(1)
+        ));
+        assert_eq!(backend.transport.calls.get(), 1);
+    }
+
+    #[test]
+    fn firmware_operations_reject_foreign_sources_and_invalid_device_ids_before_transport() {
+        let mut backend = Firmware::new(FirmwareReply {
+            status: 2,
+            as_error: false,
+            calls: Cell::new(0),
+        });
+        let cancel = Cancellation::default();
+        let id = |source: &str, device: String| PackageId {
+            backend: source.into(),
+            name: device,
+            architecture: "device".into(),
+            scope: Scope::System,
+            remote: None,
+            reference: None,
+        };
+        for operation in [
+            Operation::Refresh {
+                backend: "apt".into(),
+            },
+            Operation::UpgradeAll {
+                backend: "apt".into(),
+            },
+            Operation::Upgrade(id("apt", "a".repeat(40))),
+            Operation::Upgrade(id("fwupd", "a".repeat(39))),
+            Operation::Upgrade(id("fwupd", "z".repeat(40))),
+        ] {
+            assert!(matches!(
+                backend.execute(&operation, &cancel, &mut drop::<Progress>),
+                Err(EngineError::Unsupported { .. })
+            ));
+        }
+        assert_eq!(backend.transport.calls.get(), 0);
     }
 }

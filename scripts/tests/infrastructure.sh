@@ -87,7 +87,7 @@ grep -q 'FAIL format' "$work/output"
 grep -q synthetic-format-error "$work/logs/latest/format.log"
 [[ ! -e $work/logs/latest/test-terminal.log ]]
 printf '#!/bin/sh\necho synthetic-slow-stage\nexec sleep 30\n' >"$work/bin/cargo"
-expect_code 124 env PATH="$work/bin:$PATH" PKGDECK_LOG_ROOT="$work/slow" PKGDECK_STAGE_TIMEOUT=0.1s scripts/verify.sh fast
+expect_code 124 env PATH="$work/bin:$PATH" PKGDECK_LOG_ROOT="$work/slow" PKGDECK_STAGE_TIMEOUT=1s scripts/verify.sh fast
 grep -q synthetic-slow-stage "$work/slow/latest/format.log"
 # Exercise the real container wrapper with a synthetic engine: no image or
 # desktop is needed to check forwarding, mounts, and failure propagation.
@@ -96,7 +96,7 @@ cat >"$work/bin/podman" <<'EOF'
 case "$1" in
     info) [[ $* == *CPUs* ]] && echo '8 1000' || echo true ;;
     image) exit 0 ;;
-    run) printf '%s\n' "$@" >"$PODMAN_ARGS"; sleep "${PODMAN_SLEEP:-0}"; exit "${PODMAN_STATUS:-0}" ;;
+    run) printf '%s\n' "$@" >"$PODMAN_ARGS"; exit "${PODMAN_STATUS:-0}" ;;
     *) exit 2 ;;
 esac
 EOF
@@ -108,8 +108,19 @@ grep -Fxq "$work/cache/cargo:/cache/cargo:rw" "$work/args"
 grep -Fxq "$work/cache/target:/workspace/target:rw" "$work/args"
 grep -q 'CARGO_HOME=/cache/cargo' containers/development.Containerfile
 # The container times each of its own stages, so a long container run as a
-# whole must not hit the stage limit (a full run from a cold cache did).
-expect_code 0 env PATH="$work/bin:$PATH" PODMAN_ARGS="$work/args" PODMAN_SLEEP=0.5 PKGDECK_STAGE_TIMEOUT=0.1s PKGDECK_CONTAINER_CACHE="$work/cache" PKGDECK_LOG_ROOT="$work/container-logs" scripts/verify.sh full --only tests --engine podman
+# whole must not hit the stage limit. Observe the wrapper's actual command
+# arguments instead of racing the fake image check against a short clock.
+mkdir "$work/deadline-bin"
+cat >"$work/deadline-bin/timeout" <<'EOF'
+#!/bin/bash
+printf '%s\t%s\n' "$2" "${*:3}" >>"$PKGDECK_TEST_DEADLINES"
+shift 2
+exec "$@"
+EOF
+chmod +x "$work/deadline-bin/timeout"
+expect_code 0 env PATH="$work/deadline-bin:$work/bin:$PATH" PODMAN_ARGS="$work/args" PKGDECK_TEST_DEADLINES="$work/deadlines" PKGDECK_STAGE_TIMEOUT=0.1s PKGDECK_CONTAINER_CACHE="$work/cache" PKGDECK_LOG_ROOT="$work/container-logs" scripts/verify.sh full --only tests --engine podman
+grep -Fxq $'0.1s\tscripts/container.sh development --build-only' "$work/deadlines"
+grep -Fxq $'0\tscripts/container.sh development full --only tests' "$work/deadlines"
 # The image build keeps the stage limit, so a stalled download ends.
 mkdir -p "$work/stall"
 cat >"$work/stall/podman" <<'EOF'
@@ -117,13 +128,13 @@ cat >"$work/stall/podman" <<'EOF'
 case "$1" in
     info) echo true ;;
     image) exit 1 ;;
-    build) sleep 5 ;;
+    build) echo synthetic-stalled-image; exec sleep 30 ;;
     *) exit 2 ;;
 esac
 EOF
 chmod +x "$work/stall/podman"
-expect_code 124 env PATH="$work/stall:$PATH" PKGDECK_STAGE_TIMEOUT=0.1s PKGDECK_CONTAINER_CACHE="$work/cache" PKGDECK_LOG_ROOT="$work/stalled-logs" scripts/verify.sh full --only tests --engine podman
-test -f "$work/stalled-logs/latest/build-image.log"
+expect_code 124 env PATH="$work/stall:$PATH" PKGDECK_STAGE_TIMEOUT=1s PKGDECK_CONTAINER_CACHE="$work/cache" PKGDECK_LOG_ROOT="$work/stalled-logs" scripts/verify.sh full --only tests --engine podman
+grep -q synthetic-stalled-image "$work/stalled-logs/latest/build-image.log"
 expect_code 0 env PATH="$work/bin:$PATH" PODMAN_ARGS="$work/args" PKGDECK_CONTAINER_CACHE="$work/cache" scripts/container.sh development --exec cargo test --locked example
 grep -Fxq example "$work/args"
 expect_code 2 env PATH="$work/bin:$PATH" PKGDECK_CONTAINER_CACHE="$work/cache" scripts/container.sh development --exec
@@ -251,16 +262,46 @@ if command -v prlimit >/dev/null; then
     mkdir -p "$limit_repo/scripts" "$work/limit-bin"
     cp scripts/mutants.sh "$limit_repo/scripts/"
     : >"$limit_repo/scripts/dev-env.sh"
+    # The exclusion check lists real mutants; this tree has none.
+    printf '#!/bin/bash\n' >"$limit_repo/scripts/check-mutant-exclusions.sh"
+    chmod +x "$limit_repo/scripts/check-mutant-exclusions.sh"
     printf '[toolchain]\nchannel = "1.0.0"\n' >"$limit_repo/rust-toolchain.toml"
     cat >"$work/limit-bin/cargo" <<'CARGO'
 #!/bin/bash
-if [[ $1 == mutants && $2 == --version ]]; then echo "cargo-mutants 27.1.0"; exit 0; fi
+if [[ $1 == +* && $2 == install && $3 == --list ]]; then
+    echo "cargo-mutants v27.1.0 (https://github.com/sourcefrog/cargo-mutants?rev=6c720ae82a1784b84cfa06066f7b0d59ed1798d0#6c720ae8):"
+    exit 0
+fi
 env | grep '_RUNNER=' >"$RUNNER_ENV"
 CARGO
     chmod +x "$work/limit-bin/cargo"
     env -u CI PATH="$work/limit-bin:$PATH" RUNNER_ENV="$work/runner-env" "$limit_repo/scripts/mutants.sh" shard 0/64
     grep -q 'prlimit --as=8589934592$' "$work/runner-env"
 fi
+# TOML literal and basic strings can both pin an exclusion to a line.
+checker="$work/exclusion-fixture"
+mkdir -p "$checker"/{scripts,.cargo,bin}
+cp scripts/check-mutant-exclusions.sh "$checker/scripts/"
+cat >"$checker/.cargo/mutants.toml" <<'TOML'
+exclude_re = [
+    '^crates/test\.rs:42:1: replace f#x$', # literal string
+    "^crates/test\\.rs:43:2: replace Field<'a>::show$", # basic string
+]
+TOML
+cat >"$checker/bin/cargo-mutants" <<'CARGO'
+#!/bin/sh
+cat "$MUTANT_INVENTORY"
+CARGO
+chmod +x "$checker/bin/cargo-mutants"
+inventory="$checker/names"
+echo "crates/test.rs:42:1: replace f#x" >"$inventory"
+expect_code 1 env PATH="$checker/bin:$PATH" MUTANT_INVENTORY="$inventory" "$checker/scripts/check-mutant-exclusions.sh"
+grep -Fq "Field<'a>::show" "$work/output"
+echo "crates/test.rs:43:2: replace Field<'a>::show" >>"$inventory"
+expect_code 0 env PATH="$checker/bin:$PATH" MUTANT_INVENTORY="$inventory" "$checker/scripts/check-mutant-exclusions.sh"
+echo "crates/test.rs:43:2: replace Field<'a>::show" >"$inventory"
+expect_code 1 env PATH="$checker/bin:$PATH" MUTANT_INVENTORY="$inventory" "$checker/scripts/check-mutant-exclusions.sh"
+grep -Fq 'replace f#x' "$work/output"
 # Mutation results keep one comment on the pull request, gone once every
 # mutant is caught, through a synthetic GitHub API.
 cat >"$work/bin/gh" <<'GH'
@@ -273,6 +314,7 @@ GH
 chmod +x "$work/bin/gh"
 results="$work/mutants"
 mkdir -p "$results"
+: >"$results/timeout.txt"
 printf 'a.rs:1:1: replace f with g\n' >"$results/missed.txt"
 printf 'a.rs:2:1: one\na.rs:3:1: two\n' >"$results/caught.txt"
 comment() {
@@ -289,7 +331,7 @@ comment 99
 grep -q '^api -X PATCH repos/o/r/issues/comments/99 -f body=' "$work/calls"
 comment '' true
 [[ ! -s $work/calls ]]
-rm "$results/missed.txt"
+: >"$results/missed.txt"
 comment 99
 grep -q '^api -X DELETE repos/o/r/issues/comments/99$' "$work/calls"
 # A list too long for one comment is cut after a whole row, with the code fence
@@ -297,7 +339,8 @@ grep -q '^api -X DELETE repos/o/r/issues/comments/99$' "$work/calls"
 for n in $(seq 1 4000); do printf 'crates/pkgdeck-core/src/long.rs:%d:9: replace f with g\n' "$n"; done >"$results/missed.txt"
 : >"$work/summary"
 env PATH="$work/bin:$PATH" GH_CALLS="$work/calls" GH_OLD=/dev/null GH_BODY="$work/body" GITHUB_REPOSITORY=o/r PR=7 RUN=https://run \
-    GITHUB_STEP_SUMMARY="$work/summary" scripts/mutants-comment.sh "$results"
+    GITHUB_STEP_SUMMARY="$work/summary" scripts/mutants-comment.sh "$results" 2>"$work/comment-stderr"
+[[ ! -s $work/comment-stderr ]]
 (( $(wc -c <"$work/body") <= 60000 ))
 (( $(grep -c '^```$' "$work/body") == 2 ))
 grep -q '^Showing [0-9]* of 4000\. The rest is in the \[full report\](https://run)\.$' "$work/body"
@@ -306,11 +349,37 @@ shown=$(grep -c 'long\.rs:' "$work/body")
 # The last row shown is a whole one.
 grep -B1 '^```$' "$work/body" | tail -n 2 | head -n 1 | grep -q '^crates/pkgdeck-core/src/long\.rs:[0-9]*:9: replace f with g$'
 (( $(grep -c 'long\.rs:' "$work/summary") == 4000 ))
-rm "$results/missed.txt"
-# Nothing to mutate leaves no results at all, which is the same as all caught.
-rm -r "$results"
-comment 99
+# The run page also stays readable when the report exceeds its own limit.
+awk 'BEGIN { for (n=1; n<=30000; n++) printf "crates/pkgdeck-core/src/oversized.rs:%d:9: replace f with g\n", n }' >"$results/missed.txt"
+: >"$work/summary"
+comment '' true 2>"$work/comment-stderr"
+[[ ! -s $work/comment-stderr ]]
+(( $(wc -c <"$work/summary") <= 1000000 ))
+(( $(grep -c '^```$' "$work/summary") == 2 ))
+grep -q '^Showing [0-9]* of 30000\. The rest is in the \[full report\](https://run)\.$' "$work/summary"
+grep -q '^Each one is a change to the code .*\[Full report\](https://run)$' "$work/summary"
+# Only a complete set of empty results can clear the previous findings.
+shards="$work/shards"
+printf 99 >"$work/old"
+mkdir -p "$shards/mutants-changed-code-0"
+touch "$shards/mutants-changed-code-0/"{missed,timeout,caught}.txt
+shard_comment() {
+    : >"$work/calls"
+    env PATH="$work/bin:$PATH" GH_CALLS="$work/calls" GH_OLD="$work/old" GITHUB_REPOSITORY=o/r PR=7 RUN=https://run \
+        scripts/mutants-comment.sh "$shards" 2
+}
+if shard_comment 2>"$work/error"; then exit 1; fi
+[[ ! -s $work/calls ]]
+mkdir "$shards/mutants-changed-code-1"
+touch "$shards/mutants-changed-code-1/"{missed,timeout}.txt
+if shard_comment 2>"$work/error"; then exit 1; fi
+[[ ! -s $work/calls ]]
+touch "$shards/mutants-changed-code-1/caught.txt"
+shard_comment
 grep -q '^api -X DELETE repos/o/r/issues/comments/99$' "$work/calls"
+echo 'b.rs:1:2: timeout' >"$shards/mutants-changed-code-1/timeout.txt"
+shard_comment
+grep -q 'b.rs:1:2: timeout' "$work/calls"
 # The coverage build folder goes when another rustc built it, and stays when
 # this rustc built it or nothing says which one did.
 mkdir -p "$work/rustc-bin"

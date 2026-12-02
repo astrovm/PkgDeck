@@ -435,7 +435,10 @@ fn convex(points: &[(f32, f32)]) -> bool {
         })
         .filter(|turn| turn.abs() > 1e-3)
         .collect();
-    n >= 3 && (turns.iter().all(|t| *t > 0.0) || turns.iter().all(|t| *t < 0.0))
+    // Turns near zero are gone, so each one left has a clear sign.
+    n >= 3
+        && (turns.iter().all(|t| t.is_sign_positive())
+            || turns.iter().all(|t| t.is_sign_negative()))
 }
 
 /// The whole circles icon `name` draws, as centre and radius: the lens of
@@ -484,7 +487,13 @@ mod tests {
             (0.0, 2.0)
         ]));
         assert!(!convex(&[(0.0, 0.0), (1.0, 1.0)]));
+        // An arrowhead's notch turns back.
+        assert!(!convex(&[(0.0, 0.0), (4.0, 2.0), (0.0, 4.0), (1.0, 2.0)]));
+        // A corner bent by a thousandth is still a straight side.
+        assert!(convex(&[(0.0, 0.0), (1.0, 0.0), (2.0, 0.001), (1.0, -1.0)]));
         assert_eq!(rings("search"), [(10.0, 10.0, 7.0)]);
+        assert_eq!(rings("system-image"), [(12.0, 12.0, 9.5)]);
+        assert_eq!(rings("rustup"), [(12.0, 12.0, 7.5)]);
         assert!(rings("package").is_empty());
     }
     use std::collections::HashSet;

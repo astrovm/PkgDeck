@@ -572,8 +572,12 @@ mod tests {
         let rows = f.backend.installed(&cancel).unwrap();
         let names: Vec<_> = rows.iter().map(|row| row.id.name.as_str()).collect();
         assert_eq!(names, ["oh-my-zsh", "plugin/zsh-autosuggestions"]);
+        assert_eq!(f.backend.id(), "oh-my-zsh");
+        assert!(f.backend.capabilities().contains(&Capability::Upgrade));
         assert_eq!(rows[0].display_name, "Oh My Zsh");
         assert_eq!(rows[1].display_name, "zsh-autosuggestions");
+        assert_eq!(rows[0].homepages, ["https://ohmyz.sh"]);
+        assert!(rows[1].homepages.is_empty());
         assert!(rows
             .iter()
             .all(|row| row.update == UpdateAvailability::Current));
@@ -618,6 +622,12 @@ mod tests {
         assert!(details.description.contains("fast-forwards"));
         assert_eq!(details.homepage.as_deref(), Some(HOMEPAGE));
         assert_eq!(f.backend.search("autosugg", &cancel).unwrap().len(), 1);
+        let from_id = f
+            .backend
+            .search("plugin/zsh", &cancel)
+            .expect("search by plugin ID");
+        assert_eq!(from_id.len(), 1);
+        assert_eq!(from_id[0].id, rows[1].id);
     }
 
     #[test]
@@ -726,6 +736,9 @@ mod tests {
         assert!(backend.may_have("oh-my-zsh"));
         assert!(backend.may_have("theme/agnoster"));
         assert!(!backend.may_have("plugin/../x"));
+        assert!(!backend.may_have("plugin/.hidden"));
+        assert!(!backend.may_have(&format!("plugin/{}", "a".repeat(101))));
+        assert!(backend.may_have(&format!("plugin/{}", "a".repeat(100))));
         assert!(!backend.may_have("wget"));
         let foreign = PackageId {
             backend: "homebrew".into(),
@@ -752,6 +765,33 @@ mod tests {
             backend.execute(&Operation::Install(foreign), &cancel, &mut ignore),
             Err(EngineError::Unsupported { .. })
         ));
+    }
+
+    #[test]
+    fn a_partial_checkout_or_a_lone_setup_script_is_not_the_framework() {
+        let home = TempDir::new("oh-my-zsh-partial");
+        let root = home.path().join(".oh-my-zsh");
+        let git_dir = root.join(".git");
+        let script = root.join("oh-my-zsh.sh");
+        std::fs::create_dir_all(&git_dir).expect("create a folder for Git metadata");
+        let fake = Git {
+            env: BTreeMap::from([("HOME", home.path().into())]),
+            ..Git::default()
+        };
+        let calls = fake.calls.clone();
+        let mut backend = OhMyZsh::new(DevTools(fake));
+        let cancel = Cancellation::default();
+        assert!(matches!(
+            backend.detect(&cancel),
+            Ok(Availability::Unavailable(_))
+        ));
+        std::fs::remove_dir(git_dir).expect("remove fake Git metadata");
+        std::fs::write(script, "# fixture").expect("create the lone setup script");
+        assert!(matches!(
+            backend.detect(&cancel),
+            Ok(Availability::Unavailable(_))
+        ));
+        assert!(calls.lock().unwrap().is_empty(), "neither case reaches Git");
     }
 
     #[test]

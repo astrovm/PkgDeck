@@ -489,6 +489,46 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_pip_cache_offers_nothing() {
+        let mut pip = DevTool::pip(Fake(vec![(
+            "pip cache info",
+            b"Package index page cache size: 0 bytes\nNumber of HTTP files: 0\nWheels size: 0 bytes\nNumber of locally built wheels: 0\n",
+        )]));
+        pip.home = Some(PathBuf::from("/venv"));
+        assert!(pip
+            .cleanup_cache(&Cancellation::default())
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn apt_tasks_follow_what_apt_would_do() {
+        let cancel = Cancellation::default();
+        // Each kind of line apt prints for a removal counts alone.
+        for line in ["Remv old [1.0]\n", "Purg old [1.0]\n", "Del old [1.0]\n"] {
+            let task = Apt::new(Fake(vec![("apt-get --simulate", line.as_bytes())]))
+                .cleanup_apt_task("autoremove", &cancel)
+                .unwrap();
+            assert!(task.is_some(), "{line}");
+        }
+        let task = Apt::new(Fake(vec![(
+            "apt-get --simulate",
+            b"Reading package lists...\n0 upgraded, 0 newly installed, 0 to remove\n",
+        )]))
+        .cleanup_apt_task("autoremove", &cancel)
+        .unwrap();
+        assert!(task.is_none());
+        // An empty cache path is never joined into one.
+        let error = Apt::new(Fake(vec![(
+            "apt-config shell",
+            b"ROOT=''\nCACHE='var/cache/apt/'\nARCHIVES='archives/'\n",
+        )]))
+        .cleanup_apt_task("clean", &cancel)
+        .unwrap_err();
+        assert!(reason(error).contains("missing ROOT cache path"));
+    }
+
+    #[test]
     fn cache_inventories_must_be_text() {
         let cancel = Cancellation::default();
         let error = DevTool::uv(Fake(vec![("uv cache size", b"\xff")]))

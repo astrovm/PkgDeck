@@ -1,5 +1,6 @@
 //! Exercise the page headers with the real widgets and synthetic controller.
 use super::*;
+use crate::ui::painted::shapes;
 use crate::{
     app::Launch,
     model::{Page, Source},
@@ -773,4 +774,637 @@ fn an_apps_own_data_shows_opens_and_goes_to_the_trash() {
     );
     assert!(harness.query_by_label("Open data folder").is_none());
     assert!(harness.query_by_label("Move data to Trash").is_none());
+}
+
+#[test]
+fn dependencies_open_and_close_from_their_heading() {
+    let row = row("package");
+    let mut details = fixture_details(&row);
+    details.dependencies = vec!["libfoo".into(), "libbar".into()];
+    let mut harness = draw_details(
+        app(&row, Page::Installed),
+        row,
+        details,
+        900.0,
+        false,
+        false,
+        false,
+    );
+    assert!(harness.query_by_label("libfoo").is_none());
+    for open in [true, false] {
+        harness.get_by_label("Dependencies (2)").click();
+        harness.run_steps(4);
+        assert_eq!(harness.query_by_label("libfoo").is_some(), open);
+    }
+}
+
+fn appimage_row() -> Row {
+    let mut row = row("package");
+    row.source = "appimage".into();
+    row
+}
+
+/// An installed AppImage's page, after its file and settings were read and
+/// `change` set them.
+fn appimage_page(change: fn(&mut App)) -> Harness<'static, (bool, App)> {
+    let row = appimage_row();
+    let mut harness = draw(app(&row, Page::Installed), row, 900.0, false, false);
+    change(&mut harness.state_mut().1);
+    harness.run_steps(4);
+    harness
+}
+
+#[test]
+fn an_appimage_names_the_github_project_it_updates_from() {
+    let named = appimage_page(|app| app.update_source.github = Some("owner/name".into()));
+    assert!(named.query_by_label("From GitHub, owner/name").is_some());
+    let blank = appimage_page(|app| app.update_source.github = Some(String::new()));
+    assert!(blank.query_by_label_contains("From GitHub").is_none());
+}
+
+fn launch(app: &mut App) {
+    let environment = vec![Variable {
+        name: "KEY".into(),
+        value: "on".into(),
+    }];
+    app.launch_settings = crate::model::LaunchSettings {
+        arguments: "--a".into(),
+        environment,
+        editable: true,
+        error: None,
+    };
+}
+
+#[test]
+fn launch_settings_and_the_update_source_show_only_where_they_can_be_changed() {
+    let fixed = appimage_page(|_| {});
+    assert!(fixed.query_by_label("LAUNCH SETTINGS").is_none());
+    assert!(fixed.query_by_label("UPDATES FROM GITHUB").is_none());
+    assert!(appimage_page(launch)
+        .query_by_label("LAUNCH SETTINGS")
+        .is_some());
+    assert!(appimage_page(|app| app.update_source.editable = true)
+        .query_by_label("UPDATES FROM GITHUB")
+        .is_some());
+}
+
+/// The text field that holds `value`.
+fn field<'a>(harness: &'a Harness<'_, (bool, App)>, value: &'a str) -> egui_kittest::Node<'a> {
+    harness.get(
+        egui_kittest::kittest::By::new()
+            .role(egui::accesskit::Role::TextInput)
+            .value(value),
+    )
+}
+
+#[test]
+fn launch_settings_save_only_once_edited() {
+    let mut harness = appimage_page(launch);
+    assert!(!enabled(&harness, "Save"));
+    field(&harness, "--a").click();
+    harness.run_steps(2);
+    harness.event(egui::Event::Text("b".into()));
+    harness.run_steps(2);
+    field(&harness, "--ab");
+    assert!(enabled(&harness, "Save"));
+}
+
+#[test]
+fn a_launch_draft_starts_over_when_the_saved_settings_change() {
+    let harness = appimage_page(|app| {
+        launch(app);
+        app.ui.launch_draft = Some(LaunchDraft {
+            identity: appimage_row().identity(),
+            arguments: "--stale".into(),
+            environment: Vec::new(),
+            from: ("--old".into(), Vec::new()),
+        });
+    });
+    let draft = harness.state().1.ui.launch_draft.as_ref();
+    assert_eq!(draft.map(|d| d.arguments.as_str()), Some("--a"));
+}
+
+#[test]
+fn a_launch_settings_save_error_shows_under_them() {
+    let harness = appimage_page(|app| {
+        launch(app);
+        let settings = &app.launch_settings;
+        let from = (settings.arguments.clone(), settings.environment.clone());
+        app.ui.launch_draft = Some(LaunchDraft {
+            identity: appimage_row().identity(),
+            arguments: from.0.clone(),
+            environment: from.1.clone(),
+            from,
+        });
+        app.ui.launch_save_error = "Couldn't save".into();
+    });
+    assert!(harness.query_by_label("Couldn't save").is_some());
+}
+
+#[test]
+fn a_variable_shares_its_row_between_name_and_value() {
+    let harness = appimage_page(launch);
+    // A field's text sits inside 48 points: its padding and clear button.
+    let width = |value: &str| field(&harness, value).rect().width() + 48.0;
+    let (arguments, name, value) = (width("--a"), width("KEY"), width("on"));
+    assert!(
+        (name - (arguments - 60.0) / 2.0).abs() < 0.01,
+        "{name} {arguments}"
+    );
+    assert!((value - (name - 16.0)).abs() < 0.01, "{value} {name}");
+}
+
+#[test]
+fn a_cleanup_says_what_it_frees_only_when_it_frees_something() {
+    for (bytes, shown) in [(Some(0), false), (Some(2048), true), (None, false)] {
+        let mut row = row("cleanup");
+        row.bytes = bytes;
+        let harness = draw(app(&row, Page::Clean), row, 700.0, false, false);
+        assert_eq!(
+            harness.query_by_label_contains("Frees about").is_some(),
+            shown,
+            "{bytes:?}"
+        );
+    }
+}
+
+#[test]
+fn a_long_chip_wraps_to_the_full_row() {
+    let item = "a ".repeat(200);
+    let items = vec![item.clone()];
+    let harness = Harness::builder()
+        .with_size(vec2(400.0, 400.0))
+        .build_ui(move |ui| {
+            let palette = Palette::current(ui.ctx());
+            chips(ui, &items, &palette);
+        });
+    // The window keeps 8 points round the row.
+    let chip = harness.get_by_label(&item).rect();
+    assert!(
+        chip.width() <= 384.0 && chip.width() > 370.0,
+        "{}",
+        chip.width()
+    );
+}
+
+fn github(app: &mut App) {
+    app.update_source = crate::model::UpdateSource {
+        github: Some("owner/name".into()),
+        builtin: false,
+        editable: true,
+        error: None,
+    };
+}
+
+#[test]
+fn the_update_source_saves_only_once_edited_and_keeps_the_edit() {
+    let mut harness = appimage_page(github);
+    assert!(!enabled(&harness, "Save"));
+    field(&harness, "owner/name").click();
+    harness.run_steps(2);
+    harness.event(egui::Event::Text("x".into()));
+    harness.run_steps(2);
+    field(&harness, "owner/namex");
+    assert!(enabled(&harness, "Save"));
+    assert!(harness.state().1.ui.source_save_error.is_empty());
+}
+
+#[test]
+fn the_update_source_field_leaves_room_for_its_save_button() {
+    let harness = appimage_page(|app| {
+        launch(app);
+        github(app);
+    });
+    let width = |value: &str| field(&harness, value).rect().width() + 48.0;
+    let (arguments, source) = (width("--a"), width("owner/name"));
+    assert!(
+        (source - (arguments - 90.0)).abs() < 0.01,
+        "{source} {arguments}"
+    );
+}
+
+#[test]
+fn an_update_source_save_error_shows_under_it() {
+    let harness = appimage_page(|app| {
+        github(app);
+        app.ui.source_draft = Some((appimage_row().identity(), "owner/name".into()));
+        app.ui.source_save_error = "Not a GitHub project".into();
+    });
+    assert!(harness.query_by_label("Not a GitHub project").is_some());
+}
+
+#[test]
+fn only_an_installed_appimage_whose_file_was_found_can_launch() {
+    let found = |app: &mut App| app.app_file.path = "/apps/fixture.AppImage".into();
+    assert!(appimage_page(found).query_by_label("Launch").is_some());
+    assert!(appimage_page(|_| {}).query_by_label("Launch").is_none());
+    let broken = appimage_page(|app| {
+        app.app_file.path = "/apps/fixture.AppImage".into();
+        app.launch_settings.error = Some("Unreadable".into());
+    });
+    assert!(broken.query_by_label("Launch").is_none());
+    // A file read for an AppImage earlier doesn't make a package launchable.
+    let row = row("package");
+    let mut app = app(&row, Page::Installed);
+    found(&mut app);
+    let package = draw(app, row, 900.0, false, false);
+    assert!(package.query_by_label("Launch").is_none());
+}
+
+#[test]
+fn a_change_shows_its_progress_on_the_page_it_runs_for() {
+    let shown = |how: &str| {
+        let row = row("package");
+        let mut app = app(&row, Page::Installed);
+        app.writing = true;
+        app.progress.label = "Working on it".into();
+        match how {
+            "active" => {
+                app.active_rows.insert(row.identity());
+            }
+            "target" => {
+                app.progress.targets = vec![json!({"source": row.source, "name": row.name,
+                    "architecture": row.architecture, "scope": row.scope})];
+            }
+            _ => {}
+        }
+        let harness = draw(app, row, 900.0, false, how == "opened");
+        harness.query_by_label("Working on it").is_some()
+    };
+    for how in ["active", "target", "opened"] {
+        assert!(shown(how), "{how}");
+    }
+    assert!(!shown("elsewhere"));
+}
+
+#[test]
+fn the_body_waits_for_details_unless_a_description_is_ready() {
+    let body = |more: bool, description: &str| {
+        let row = row("package");
+        let mut details = fixture_details(&row);
+        details.more = more;
+        details.description = description.into();
+        details.publisher = "Fixture publisher".into();
+        let harness = draw_details(
+            app(&row, Page::Installed),
+            row,
+            details,
+            900.0,
+            false,
+            false,
+            false,
+        );
+        harness.query_by_label("Fixture publisher").is_some()
+    };
+    assert!(body(false, ""));
+    assert!(body(true, "Fixture description"));
+    assert!(!body(true, ""));
+}
+
+#[test]
+fn a_loaded_body_fades_in_from_55_percent() {
+    fn colour(harness: &Harness<'_, (bool, App)>) -> Option<egui::Color32> {
+        harness
+            .output()
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text() == "Fixture description" => {
+                    Some(text.fallback_color)
+                }
+                _ => None,
+            })
+    }
+    let row = row("package");
+    let details = fixture_details(&row);
+    let mut harness = draw_details(
+        app(&row, Page::Installed),
+        row,
+        details,
+        900.0,
+        false,
+        false,
+        false,
+    );
+    set_reduce_motion(&harness.ctx, false);
+    let now = std::time::Instant::now();
+    harness.state_mut().1.details_loaded = now - std::time::Duration::from_secs(1);
+    harness.step();
+    let settled = colour(&harness);
+    // Details that haven't arrived yet: the body is where its fade starts.
+    harness.state_mut().1.details_loaded = now + std::time::Duration::from_secs(60);
+    harness.step();
+    assert!(settled.is_some());
+    assert_eq!(colour(&harness), settled.map(|c| c.gamma_multiply(0.55)));
+}
+
+/// Every shape of `harness`'s last frame, nested ones included.
+fn painted(harness: &Harness<'_, (bool, App)>) -> Vec<String> {
+    shapes(harness)
+        .iter()
+        .filter_map(|shape| match shape {
+            egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn rects(harness: &Harness<'_, impl Sized>) -> Vec<egui::epaint::RectShape> {
+    shapes(harness)
+        .into_iter()
+        .filter_map(|shape| match shape {
+            egui::Shape::Rect(rect) => Some(rect),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn cancel_takes_the_action_place_only_while_its_change_runs() {
+    let cancel = |writing: bool, active: bool| {
+        let row = row("package");
+        let mut app = app(&row, Page::Installed);
+        app.writing = writing;
+        if active {
+            app.active_rows.insert(row.identity());
+        }
+        let harness = draw(app, row, 900.0, false, false);
+        harness.query_by_label("Cancel").is_some()
+    };
+    assert!(cancel(true, true));
+    assert!(!cancel(true, false));
+    assert!(!cancel(false, true));
+}
+
+#[test]
+fn remove_shrinks_to_an_icon_beside_launch() {
+    fn with_remove(app: &mut App) {
+        app.catalog.push(Source {
+            source: "appimage".into(),
+            available: true,
+            capabilities: vec!["remove".into()],
+            ..Source::default()
+        });
+    }
+    let plain = appimage_page(with_remove);
+    assert!(plain.query_by_label("Launch").is_none());
+    assert!(painted(&plain).contains(&"Remove".to_owned()));
+    let launchable = appimage_page(|app| {
+        with_remove(app);
+        app.app_file.path = "/apps/fixture.AppImage".into();
+    });
+    assert!(launchable.query_by_label("Launch").is_some());
+    assert!(launchable.query_by_label("Remove").is_some());
+    assert!(!painted(&launchable).contains(&"Remove".to_owned()));
+}
+
+#[test]
+fn an_adoptable_appimage_says_what_manage_does_except_when_opened() {
+    let hint = "Manage moves it into PkgDeck, which keeps it updated.";
+    let mut row = appimage_row();
+    row.adopt_with = Some("appimage".into());
+    for opened in [false, true] {
+        let harness = draw(
+            app(&row, Page::Installed),
+            row.clone(),
+            900.0,
+            false,
+            opened,
+        );
+        assert_eq!(harness.query_by_label(hint).is_some(), !opened, "{opened}");
+    }
+}
+
+#[test]
+fn an_appimage_without_fuse_says_it_starts_unpacked() {
+    let warning = "Starts unpacked: FUSE 2 (libfuse2) is missing.";
+    let without = appimage_page(|app| app.app_file.without_fuse = true);
+    assert!(without.query_by_label(warning).is_some());
+    assert!(appimage_page(|_| {}).query_by_label(warning).is_none());
+}
+
+#[test]
+fn details_still_loading_show_as_bars_under_the_body_except_when_opened() {
+    let bars = |opened: bool, more: bool| {
+        let row = row("package");
+        let mut details = fixture_details(&row);
+        details.more = more;
+        let harness = draw_details(
+            app(&row, Page::Installed),
+            row,
+            details,
+            900.0,
+            false,
+            opened,
+            false,
+        );
+        let bar = Palette::current(&harness.ctx)
+            .hover_solid()
+            .gamma_multiply(0.75);
+        rects(&harness)
+            .iter()
+            .filter(|r| r.fill == bar && r.rect.height() == 10.0)
+            .count()
+    };
+    assert_eq!(bars(false, true), 4);
+    assert_eq!(bars(false, false), 0);
+    assert_eq!(bars(true, true), 0);
+}
+
+/// An opened file's page `width` points wide in an 800-point window. The
+/// state is (fonts ready, page shown, app).
+fn opened_harness(width: f32) -> Harness<'static, (bool, bool, App)> {
+    let mut row = row("package");
+    row.installed = None;
+    let mut app = app(&row, Page::Search);
+    app.opened = Some(fixture_details(&row));
+    let mut harness = Harness::builder()
+        .with_size(vec2(800.0, 500.0))
+        .build_ui_state(
+            move |ui, (ready, shown, app): &mut (bool, bool, App)| {
+                if !*ready {
+                    let root =
+                        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+                    crate::setup(ui.ctx(), &root, None);
+                    set_reduce_motion(ui.ctx(), true);
+                    *ready = true;
+                    return;
+                }
+                if *shown {
+                    let rect = Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 500.0));
+                    opened_page(app, ui, rect);
+                }
+            },
+            (false, true, app),
+        );
+    harness.run_steps(2);
+    harness
+}
+
+fn install_rect(harness: &Harness<'_, (bool, bool, App)>) -> Rect {
+    harness.get_by_label("Install").rect()
+}
+
+#[test]
+fn an_opened_page_slides_in_from_32_points_right() {
+    let mut harness = opened_harness(800.0);
+    let settled = install_rect(&harness).min.x;
+    harness.state_mut().1 = false;
+    harness.step();
+    set_reduce_motion(&harness.ctx, false);
+    harness.state_mut().1 = true;
+    harness.step();
+    assert!((install_rect(&harness).min.x - settled - 32.0).abs() < 0.01);
+}
+
+#[test]
+fn an_opened_page_puts_its_buttons_under_the_title_below_600_points() {
+    let top = |width: f32| install_rect(&opened_harness(width)).top();
+    assert!(top(600.0) < top(599.0));
+}
+
+#[test]
+fn the_scope_switch_knob_sits_on_the_chosen_part() {
+    for (scope, chosen) in [("user", "User"), ("system", "System")] {
+        let mut row = row("package");
+        row.source = "flatpak".into();
+        row.installed = None;
+        let details = Details {
+            package: Some(row.clone()),
+            action: "Install".into(),
+            flatpak_scope: scope.into(),
+            ..Details::default()
+        };
+        let harness = draw_details(
+            app(&row, Page::Search),
+            row,
+            details,
+            900.0,
+            false,
+            true,
+            false,
+        );
+        let surface = Palette::current(&harness.ctx).surface;
+        let knob = rects(&harness)
+            .into_iter()
+            .find(|r| r.fill == surface && r.rect.size() == vec2(69.0, 26.0))
+            .expect("knob");
+        let part = harness.get_by_label(chosen).rect();
+        assert_eq!(knob.rect.min, part.min + vec2(3.0, 3.0), "{scope}");
+    }
+}
+
+#[test]
+fn a_review_on_the_page_names_the_change_and_lists_what_it_does() {
+    let row = row("package");
+    let mut app = app(&row, Page::Installed);
+    app.review_on_page = true;
+    app.confirmation = Some(crate::model::Confirmation {
+        action: "Install".into(),
+        changes: vec!["Install fixture 1.0".into()],
+        ..Default::default()
+    });
+    let harness = draw(app, row, 900.0, false, false);
+    assert!(harness.query_by_label("Install?").is_some());
+    assert!(harness.query_by_label("Install fixture 1.0").is_some());
+}
+
+#[test]
+fn a_cleanup_title_leaves_room_for_clean_only_when_it_shows() {
+    let title = "A cleanup task with a long name that wraps over several lines here";
+    let width = |selected: bool| {
+        let mut row = row("cleanup");
+        row.display_name = title.into();
+        let mut app = app(&row, Page::Clean);
+        if !selected {
+            app.selected = None;
+        }
+        let harness = draw(app, row, 600.0, false, false);
+        assert_eq!(harness.query_by_label("Clean").is_some(), selected);
+        harness.get_by_label(title).rect().width()
+    };
+    let (with_clean, without) = (width(true), width(false));
+    assert!(without - with_clean > 100.0, "{with_clean} {without}");
+}
+
+#[test]
+fn a_description_that_repeats_the_summary_shows_once_and_only_when_opened() {
+    let shown = |opened: bool, description: &str| {
+        let row = row("package");
+        let details = Details {
+            description: description.into(),
+            ..fixture_details(&row)
+        };
+        let harness = draw_details(
+            app(&row, Page::Installed),
+            row,
+            details,
+            900.0,
+            false,
+            opened,
+            false,
+        );
+        let texts = painted(&harness);
+        ["Fixture summary", "Fixture description"]
+            .map(|text| texts.iter().filter(|t| t.as_str() == text).count())
+    };
+    // The list already shows the summary beside a page that isn't opened.
+    assert_eq!(shown(false, "Fixture summary"), [0, 0]);
+    assert_eq!(shown(true, "Fixture summary"), [1, 0]);
+    assert_eq!(shown(false, "Fixture description"), [1, 1]);
+}
+
+#[test]
+fn only_an_appimage_names_its_own_file() {
+    let file = |source: &str| {
+        let mut row = row("package");
+        row.source = source.into();
+        let details = Details {
+            location: "/usr/share/fixture".into(),
+            ..fixture_details(&row)
+        };
+        let mut harness = draw_details(
+            app(&row, Page::Installed),
+            row,
+            details,
+            900.0,
+            false,
+            false,
+            false,
+        );
+        harness.state_mut().1.app_file.path = "/apps/fixture.AppImage".into();
+        harness.run_steps(4);
+        let texts = painted(&harness);
+        ["/apps/fixture.AppImage", "/usr/share/fixture"]
+            .map(|path| texts.iter().any(|t| t.contains(path)))
+    };
+    assert_eq!(file("appimage"), [true, false]);
+    assert_eq!(file("apt"), [false, true]);
+}
+
+#[test]
+fn moving_data_to_the_trash_waits_for_a_retained_list() {
+    let row = row("package");
+    let details = Details {
+        data: Some(crate::model::AppData {
+            folder: "/home/fixture/.local/share/fixture".into(),
+            shown: "~/.local/share/fixture".into(),
+            size: "1 MB".into(),
+        }),
+        ..fixture_details(&row)
+    };
+    let mut harness = draw_details(
+        app(&row, Page::Installed),
+        row,
+        details,
+        700.0,
+        false,
+        false,
+        false,
+    );
+    assert!(enabled(&harness, "Move data to Trash"));
+    let rows = harness.state().1.rows.clone();
+    harness.state_mut().1.retained = Some(rows);
+    harness.run_steps(2);
+    assert!(!enabled(&harness, "Move data to Trash"));
 }

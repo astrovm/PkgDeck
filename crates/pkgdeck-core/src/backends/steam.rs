@@ -116,6 +116,14 @@ impl Steam {
     /// The task for `folder`, when it's a game folder no game in its
     /// library names.
     fn item(&self, folder: &Path, cancel: &Cancellation) -> Option<CleanupItem> {
+        self.item_with_clock(folder, cancel, SystemTime::now)
+    }
+    fn item_with_clock(
+        &self,
+        folder: &Path,
+        cancel: &Cancellation,
+        now: impl FnOnce() -> SystemTime,
+    ) -> Option<CleanupItem> {
         let name = folder.file_name()?.to_str()?;
         let common = folder.parent()?;
         let library = common.parent()?.parent()?;
@@ -129,7 +137,7 @@ impl Steam {
         let metadata = fs::symlink_metadata(folder).ok()?;
         let settled = metadata
             .modified()
-            .is_ok_and(|changed| changed + SETTLED < SystemTime::now());
+            .is_ok_and(|changed| changed + SETTLED < now());
         if !metadata.is_dir() || !settled {
             return None;
         }
@@ -269,15 +277,18 @@ mod tests {
         let when = SystemTime::now() - Duration::from_secs(3 * 86_400);
         fs::File::open(path).unwrap().set_modified(when).unwrap();
     }
+    fn default_library(home: &Path) -> PathBuf {
+        home.join(if cfg!(target_os = "macos") {
+            "Library/Application Support/Steam"
+        } else {
+            ".local/share/Steam"
+        })
+    }
 
     #[test]
     fn game_folders_no_installed_game_names_are_offered_and_deleted() {
         let home = scratch("leftovers");
-        let root = home.join(if cfg!(target_os = "macos") {
-            "Library/Application Support/Steam"
-        } else {
-            ".local/share/Steam"
-        });
+        let root = default_library(&home);
         let other = home.join("games/SteamLibrary");
         write(
             &root.join("steamapps/libraryfolders.vdf"),
@@ -401,6 +412,109 @@ mod tests {
             Err(EngineError::Cancelled)
         ));
         fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn reviews_accept_only_game_directories_in_known_steam_libraries() {
+        let home = scratch("review-boundaries");
+        let library = default_library(&home);
+        let apps = library.join("steamapps");
+        let own = apps.join("common/Steam Controller Configs");
+        let other_directory = library.join("elsewhere/common/Not under steamapps");
+        let other_subfolder = apps.join("not-common/Not a game folder");
+        let unknown_library = home.join("other/steamapps/common/Another library");
+        let expected = [
+            apps.join("common/Leftover A"),
+            apps.join("common/Leftover B"),
+        ];
+        for folder in [
+            &own,
+            &other_directory,
+            &other_subfolder,
+            &unknown_library,
+            &expected[0],
+            &expected[1],
+        ] {
+            write(&folder.join("data"), "example save");
+            settle(folder);
+        }
+        // Both look like manifests, but Steam only uses the complete filename.
+        write(&apps.join("notes.acf"), "\"installdir\" \"Leftover A\"\n");
+        write(
+            &apps.join("appmanifest_notes.txt"),
+            "\"installdir\" \"Leftover B\"\n",
+        );
+
+        let cancel = Cancellation::default();
+        let mut engine = crate::engine::Engine::default();
+        engine
+            .register(steam(&home))
+            .expect("register the real Steam backend");
+        let sources = engine.discover(&cancel);
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].backend, "steam");
+        assert_eq!(sources[0].capabilities, [Capability::Clean]);
+        let report = engine.cleanup(&cancel);
+        assert!(report.failures.is_empty());
+        let keys: Vec<_> = report
+            .items
+            .iter()
+            .map(|item| item.id.key.clone())
+            .collect();
+        assert_eq!(
+            keys,
+            expected.map(|folder| format!("leftover:{}", folder.display()))
+        );
+
+        let mut backend = steam(&home);
+        for folder in [own, other_directory, other_subfolder, unknown_library] {
+            let id = CleanupId {
+                backend: "steam".into(),
+                key: format!("leftover:{}", folder.display()),
+            };
+            assert!(
+                matches!(
+                    backend.cleanup_plan(&id, &cancel),
+                    Err(EngineError::NotFound)
+                ),
+                "{folder:?}"
+            );
+            assert!(folder.join("data").exists());
+        }
+        let mut foreign = report.items[0].id.clone();
+        foreign.backend = "different-source".into();
+        assert!(matches!(
+            backend.cleanup_plan(&foreign, &cancel),
+            Err(EngineError::NotFound)
+        ));
+        fs::remove_dir_all(home).expect("remove the private Steam library fixture");
+    }
+
+    #[test]
+    fn a_game_folder_must_be_more_than_one_day_old_to_offer_cleanup() {
+        let home = scratch("settling-boundary");
+        let game = default_library(&home).join("steamapps/common/Just installed");
+        write(&game.join("data"), "example save");
+        let changed = fs::symlink_metadata(&game)
+            .expect("read the game folder")
+            .modified()
+            .expect("read its filesystem timestamp");
+        let tomorrow = changed + Duration::from_secs(86_400);
+        let second = Duration::from_secs(1);
+        let backend = steam(&home);
+        let cancel = Cancellation::default();
+        for (time, offered) in [
+            (tomorrow - second, false),
+            (tomorrow, false),
+            (tomorrow + second, true),
+        ] {
+            let item = backend.item_with_clock(&game, &cancel, || time);
+            assert_eq!(item.is_some(), offered);
+            if let Some(item) = item {
+                assert!(item.id.key.ends_with("/steamapps/common/Just installed"));
+            }
+        }
+        fs::remove_dir_all(home).expect("remove the private Steam time fixture");
     }
 
     #[test]

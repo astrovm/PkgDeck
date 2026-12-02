@@ -1160,14 +1160,21 @@ fn flatpak_updates_survive_an_unreachable_remote() {
     assert!(backend.query_errors().is_empty());
 
     // With one remote there is nothing to fall back to.
-    let mut single = Flatpak::new(FlatpakFixture {
+    let single_remote = FlatpakFixture {
         installed: Some(format!(
             "io.example.Two\t{arch}\tstable\t1.0\tTwo\tastrovm\n"
         )),
         unreachable: vec!["astrovm"],
         ..FlatpakFixture::default()
-    });
+    };
+    let mut single = Flatpak::new(single_remote.clone());
     assert!(single.installed(&cancel).is_err());
+    assert!(!single_remote
+        .calls
+        .lock()
+        .expect("read the commands that listed updates")
+        .iter()
+        .any(|(args, _, _)| args.iter().any(|arg| arg == "astrovm")));
 
     // When every remote fails the source really is unreachable.
     let mut all = Flatpak::new(FlatpakFixture {
@@ -1176,6 +1183,41 @@ fn flatpak_updates_survive_an_unreachable_remote() {
         ..FlatpakFixture::default()
     });
     assert!(all.installed(&cancel).is_err());
+}
+
+#[test]
+fn flatpak_lists_reject_bad_identity_fields_without_looking_for_updates() {
+    let cancel = Cancellation::default();
+    let valid = [
+        "io.example.App",
+        std::env::consts::ARCH,
+        "stable",
+        "1.0",
+        "Test app",
+        "flathub",
+    ];
+    for column in [0, 1, 2, 5] {
+        let mut fields = valid;
+        fields[column] = "invalid identity with spaces";
+        let fixture = FlatpakFixture {
+            installed: Some(fields.join("\t")),
+            ..FlatpakFixture::default()
+        };
+        let mut backend = Flatpak::new(fixture.clone());
+        assert!(
+            matches!(
+                backend.installed(&cancel),
+                Err(EngineError::InvalidResponse { .. })
+            ),
+            "column {column}"
+        );
+        assert!(!fixture
+            .calls
+            .lock()
+            .expect("read the rejected listing's commands")
+            .iter()
+            .any(|(args, _, _)| args.iter().any(|arg| arg == "remote-ls")));
+    }
 }
 
 #[test]
@@ -1922,15 +1964,17 @@ fn native_apt_transport_reads_host_metadata_or_reports_prerequisites() {
 #[test]
 fn homebrew_reports_linked_version_when_old_kegs_are_retained() {
     let cancel = Cancellation::default();
-    let value = json!({"full_name":"fixture","desc":null,"homepage":"","versions":{"stable":"2.0"},"revision":0,"installed":[{"version":"1.0"},{"version":"2.0"}],"linked_keg":"1.0","outdated":false,"dependencies":[]});
-    let mut brew = Homebrew::new(Raw(output(json!({"formulae":[value]}).to_string())));
-    brew.detect(&cancel).unwrap();
-    assert_eq!(
-        brew.installed(&cancel).unwrap()[0]
-            .installed_version
-            .as_deref(),
-        Some("1.0")
-    );
+    for (linked, installed) in [(json!("1.0"), "1.0"), (json!(null), "2.0")] {
+        let value = json!({"full_name":"fixture","desc":null,"homepage":"","versions":{"stable":"2.0"},"revision":0,"installed":[{"version":"2.0"},{"version":"1.0"}],"linked_keg":linked,"outdated":false,"dependencies":[]});
+        let mut brew = Homebrew::new(Raw(output(json!({"formulae":[value]}).to_string())));
+        brew.detect(&cancel).unwrap();
+        assert_eq!(
+            brew.installed(&cancel).unwrap()[0]
+                .installed_version
+                .as_deref(),
+            Some(installed)
+        );
+    }
 }
 
 #[test]
@@ -2305,6 +2349,7 @@ struct DevFixture {
     list_after_write: Option<String>,
     outdated: Option<String>,
     bun_preview: Option<String>,
+    bun_lookup_truncated: bool,
     pnpm_exclusions: Option<String>,
     list_failed_stdout: Option<String>,
     fail: Option<ExecutionError>,
@@ -2623,7 +2668,10 @@ impl Transport for DevFixture {
             }
             // `bun pm view … version`: every tool's latest version.
             ("bun", Some("pm")) => match &self.outdated {
-                Some(text) => Ok(output(text)),
+                Some(text) => Ok(Completion {
+                    truncated: self.bun_lookup_truncated,
+                    ..output(text)
+                }),
                 None => Err(ExecutionError::Failed(Completion {
                     code: Some(1),
                     signal: None,
@@ -2960,10 +3008,13 @@ fn searches_reach_each_registry_through_the_managers_own_search() {
         ..DevFixture::default()
     });
     offline.detect(&cancel).unwrap();
-    assert_eq!(
-        listed(offline.search("left", &cancel).unwrap()),
-        [("left-pad".into(), "1.3.0".into(), true)]
-    );
+    for query in ["left", "LEFT", "left-pad"] {
+        assert_eq!(
+            listed(offline.search(query, &cancel).unwrap()),
+            [("left-pad".into(), "1.3.0".into(), true)]
+        );
+    }
+    assert!(listed(offline.search("missing", &cancel).unwrap()).is_empty());
     // Cancelling a registry search cancels the search.
     let mut cancelled = DevTool::npm(DevFixture {
         version: "12.0.2\n".into(),
@@ -3929,9 +3980,11 @@ fn bun_lifecycle() {
     assert!(!installed.iter().any(|p| p.id.name == "hoisted"));
     let alpha = installed.iter().find(|p| p.id.name == "alpha").unwrap();
     assert_eq!(alpha.summary, "Alpha tool");
+    assert_eq!(alpha.homepages, ["https://example.invalid"]);
     assert_eq!(alpha.update, UpdateAvailability::Current);
     let beta = installed.iter().find(|p| p.id.name == "beta").unwrap();
     assert_eq!(beta.summary, "Bun-installed command-line tool");
+    assert!(beta.homepages.is_empty());
     assert!(installed.iter().any(|p| p.id.name == "@scope/gamma"));
     let home = format!("{}/.bun/install/global", base.display());
     assert_eq!(
@@ -4297,6 +4350,18 @@ fn bun_checks_the_registry_for_newer_versions() {
         .unwrap()
         .iter()
         .all(|p| p.update == UpdateAvailability::Current));
+    let mut incomplete = DevTool::bun(DevFixture {
+        bun_lookup_truncated: true,
+        ..fixture.clone()
+    });
+    assert_eq!(incomplete.detect(&cancel), Ok(Availability::Available));
+    let unchanged = incomplete
+        .installed(&cancel)
+        .expect("keep the installed tools when a lookup is truncated");
+    assert_eq!(unchanged.len(), installed.len());
+    assert!(unchanged
+        .iter()
+        .all(|p| p.update == UpdateAvailability::Current));
     let mut cancelled = DevTool::bun(DevFixture {
         cancel_on: Some("pm".into()),
         ..fixture.clone()
@@ -4359,6 +4424,10 @@ fn dev_backends_reject_malformed_metadata() {
         "foo bar:\n",
         "bad name v1.0 (registry):\n",
         "tool v1.0 not-a-source:\n",
+        "tool v1.0 (missing-close:\n",
+        "tool v1.0 missing-open):\n",
+        "tool v:\n",
+        "tool v1.0\t0 (registry):\n",
     ] {
         let mut backend = DevTool::cargo(DevFixture {
             home: Some("/home/test".into()),
@@ -4403,19 +4472,23 @@ fn dev_backends_reject_malformed_metadata() {
         let error = failing.installed(&cancel).unwrap_err().to_string();
         assert!(error.contains(expected), "{error}");
     }
-    let long = "y".repeat(300);
-    let mut truncated = DevTool::npm(DevFixture {
-        version: "12.0.2\n".into(),
-        root: Some("/home/test/lib/node_modules".into()),
-        list_failed_stdout: Some(format!(r#"{{"error": {{"summary": "{long}"}}}}"#)),
-        ..DevFixture::default()
-    });
-    assert_eq!(truncated.detect(&cancel), Ok(Availability::Available));
-    let error = truncated.installed(&cancel).unwrap_err().to_string();
-    assert!(
-        error.contains("ls failed: ") && error.ends_with('…'),
-        "{error}"
-    );
+    let limit = "é".repeat(240);
+    for (summary, suffix) in [(limit.clone(), ""), (format!("{limit}é"), "…")] {
+        let mut backend = DevTool::npm(DevFixture {
+            version: "12.0.2\n".into(),
+            root: Some("/home/test/lib/node_modules".into()),
+            list_failed_stdout: Some(
+                serde_json::json!({"error": {"summary": summary}}).to_string(),
+            ),
+            ..DevFixture::default()
+        });
+        assert_eq!(backend.detect(&cancel), Ok(Availability::Available));
+        let error = backend.installed(&cancel).unwrap_err().to_string();
+        assert!(
+            error.ends_with(&format!("ls failed: {limit}{suffix}")),
+            "{error}"
+        );
+    }
     let mut empty = DevTool::npm(DevFixture {
         version: "12.0.2\n".into(),
         root: Some("/home/test/lib/node_modules".into()),
@@ -4438,6 +4511,61 @@ fn dev_backends_reject_malformed_metadata() {
     assert!(installed
         .iter()
         .all(|p| p.update == UpdateAvailability::Current));
+}
+
+#[test]
+fn dev_writes_reject_foreign_architectures_and_bad_names_before_launch() {
+    let fixture = DevFixture {
+        home: Some("/home/test".into()),
+        version: "cargo 1.98.1\n".into(),
+        ..DevFixture::default()
+    };
+    let cancel = Cancellation::default();
+    let mut backend = DevTool::cargo(fixture.clone());
+    assert_eq!(backend.detect(&cancel), Ok(Availability::Available));
+    let home = "/home/test/.cargo";
+    let longest = "a".repeat(214);
+    let valid = dev_id("cargo", &longest, home);
+    let foreign = PackageId {
+        architecture: "foreign-architecture".into(),
+        ..valid.clone()
+    };
+    let too_long = dev_id("cargo", &format!("{longest}a"), home);
+    for rejected in [foreign, too_long, dev_id("cargo", "", home)] {
+        assert!(matches!(
+            backend.execute(&Operation::Install(rejected), &cancel, &mut |_| {}),
+            Err(EngineError::InvalidResponse { .. })
+        ));
+    }
+    assert!(fixture.writes("cargo").is_empty());
+    backend
+        .execute(&Operation::Install(valid), &cancel, &mut |_| {})
+        .expect("install the longest supported crate name in the fixture");
+    assert_eq!(fixture.writes("cargo"), [["install", longest.as_str()]]);
+
+    let root = "/home/test/lib/node_modules";
+    let registry = DevFixture {
+        root: Some(root.into()),
+        ..DevFixture::default()
+    };
+    let mut npm = DevTool::npm(registry.clone());
+    assert_eq!(npm.detect(&cancel), Ok(Availability::Available));
+    // Both parts are short enough on their own. The limit applies to the
+    // whole scoped name, including the marker and separator.
+    let scoped = format!("@{}/{}", "s".repeat(106), "p".repeat(106));
+    let oversized = dev_id("npm", &format!("{scoped}p"), root);
+    assert!(matches!(
+        npm.execute(&Operation::Install(oversized), &cancel, &mut |_| {}),
+        Err(EngineError::InvalidResponse { .. })
+    ));
+    assert!(registry.writes("npm").is_empty());
+    let supported = dev_id("npm", &scoped, root);
+    npm.execute(&Operation::Install(supported), &cancel, &mut |_| {})
+        .expect("install the longest supported scoped name in the fixture");
+    assert_eq!(
+        registry.writes("npm"),
+        [["install", "--global", scoped.as_str()]]
+    );
 }
 
 #[test]
@@ -5000,13 +5128,20 @@ fn mise_lists_and_changes_only_global_tools() {
         ]
     );
     // Versions, paths, options and foreign scopes never reach mise.
+    let longest = "a".repeat(214);
+    let too_long = format!("{longest}a");
+    let writes_before = fixture.writes("mise").len();
     for name in [
+        "",
         "jq@1.7",
         "--global",
         "../jq",
         "npm:@scope/pkg@1",
+        "@scope",
+        "npm!extra:tool",
         "ubi:o/r[exe=x]",
         "Go Tool",
+        &too_long,
     ] {
         assert!(
             backend
@@ -5019,12 +5154,15 @@ fn mise_lists_and_changes_only_global_tools() {
             "{name}"
         );
     }
+    assert_eq!(fixture.writes("mise").len(), writes_before);
     for name in [
         "node",
         "aqua:cli/cli",
         "npm:@anthropic-ai/claude-code",
         "cargo:ripgrep",
         "go:github.com/x/y",
+        "backend-2:owner/tool",
+        &longest,
     ] {
         assert!(
             backend
@@ -5037,6 +5175,13 @@ fn mise_lists_and_changes_only_global_tools() {
             "{name}"
         );
     }
+    assert_eq!(
+        fixture
+            .writes("mise")
+            .last()
+            .expect("install the longest name"),
+        &["use", "--global", longest.as_str()]
+    );
     assert!(backend
         .execute(
             &Operation::Install(dev_id("mise", "jq", "/elsewhere")),
@@ -5240,6 +5385,42 @@ fn uv_lifecycle() {
     assert!(!writes
         .iter()
         .any(|args| args.contains(&"upgrade".to_string())));
+}
+
+#[test]
+fn uv_inventory_skips_executable_lines_and_never_checks_updates_for_an_empty_list() {
+    let cancel = Cancellation::default();
+    for (listing, expected_calls) in [
+        (" \n", 0),
+        ("No tools installed\n", 0),
+        ("virtualenv v20.36.0\n- virtualenv\n-\n\n", 1),
+    ] {
+        let fixture = DevFixture {
+            version: "uv 0.12.11\n".into(),
+            root: Some("/home/test/.local/share/uv/tools".into()),
+            list: listing.into(),
+            outdated: Some("virtualenv v20.36.0 [latest: 20.36.1]\n- virtualenv\n".into()),
+            ..DevFixture::default()
+        };
+        let mut backend = DevTool::uv(fixture.clone());
+        assert_eq!(backend.detect(&cancel), Ok(Availability::Available));
+        let packages = backend.installed(&cancel).expect("read the uv inventory");
+        assert_eq!(packages.len(), expected_calls);
+        if let Some(package) = packages.first() {
+            assert_eq!(package.id.name, "virtualenv");
+            assert_eq!(package.candidate_version.as_deref(), Some("20.36.1"));
+        }
+        assert_eq!(
+            fixture
+                .calls()
+                .iter()
+                .filter(
+                    |(manager, args, _)| manager == "uv" && args == &["tool", "list", "--outdated"]
+                )
+                .count(),
+            expected_calls
+        );
+    }
 }
 
 #[test]
@@ -6114,6 +6295,19 @@ fn flatpak_update_query_failures_are_not_reported_as_current() {
         });
         assert!(backend.installed(&cancel).is_err());
     }
+    // An app with no recorded origin is not evidence of a disabled local
+    // remote. Keep a failed update check visible instead of marking it current.
+    let mut failed_without_origin = output("");
+    failed_without_origin.code = Some(1);
+    let mut backend = Flatpak::new(FlatpakFixture {
+        installed: Some(format!(
+            "io.example.App\t{}\tstable\t1.0\tApp\t\n",
+            std::env::consts::ARCH
+        )),
+        user_updates: Some(failed_without_origin),
+        ..FlatpakFixture::default()
+    });
+    assert!(backend.installed(&cancel).is_err());
     let fixture = FlatpakFixture {
         installed: Some(String::new()),
         ..Default::default()
@@ -6136,7 +6330,11 @@ fn flatpak_asks_remotes_again_only_during_an_update_check() {
     let fixture = FlatpakFixture::default();
     let mut backend = Flatpak::new(fixture.clone());
     let update_asks = |fixture: &FlatpakFixture| {
-        std::mem::take(&mut *fixture.calls.lock().unwrap())
+        let calls = std::mem::take(&mut *fixture.calls.lock().unwrap());
+        assert!(!calls
+            .iter()
+            .any(|(args, _, _)| args.iter().any(|arg| arg == "remotes")));
+        calls
             .into_iter()
             .filter(|(args, _, _)| args.iter().any(|arg| arg == "remote-ls"))
             .map(|(args, _, _)| args.iter().any(|arg| arg == "--cached"))

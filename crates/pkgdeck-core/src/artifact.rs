@@ -157,7 +157,7 @@ fn hash(path: &Path, cancel: &Cancellation) -> Result<String, EngineError> {
     }
     let mut file = fs::File::open(path).map_err(invalid)?;
     let mut hash = Sha256::new();
-    let mut buffer = [0_u8; 64 * 1024];
+    let mut buffer = [0_u8; crate::READ_CHUNK];
     loop {
         if cancel.requested() {
             return Err(EngineError::Cancelled);
@@ -226,7 +226,7 @@ fn copy(
         .open(destination)
         .map_err(invalid)?;
     let mut total = 0_u64;
-    let mut buffer = [0_u8; 64 * 1024];
+    let mut buffer = [0_u8; crate::READ_CHUNK];
     loop {
         if cancel.requested() {
             return Err(EngineError::Cancelled);
@@ -309,7 +309,7 @@ fn materialize(
             let meta = fs::symlink_metadata(&assertion_source).map_err(invalid)?;
             if !meta.file_type().is_file() || meta.len() == 0 || meta.len() > MAX_ASSERTION_BYTES {
                 return Err(invalid(
-                    "Snap assertion must be a regular file smaller than 1 MiB",
+                    "Snap assertion must be a nonempty regular file no larger than 1 MiB",
                 ));
             }
             let source = Path::new(&assertion_source);
@@ -317,7 +317,9 @@ fn materialize(
         }
         let meta = fs::metadata(&assertion).map_err(invalid)?;
         if meta.len() == 0 || meta.len() > MAX_ASSERTION_BYTES {
-            return Err(invalid("Snap assertion must be smaller than 1 MiB"));
+            return Err(invalid(
+                "Snap assertion must be nonempty and no larger than 1 MiB",
+            ));
         }
     }
     Ok(staged)
@@ -682,6 +684,27 @@ mod tests {
         assert_eq!(kind("test.sh"), None);
         assert!(!https_source("http://example.invalid/test.rpm"));
         assert!(!https_source("https://user@example.invalid/test.rpm"));
+        assert!(!https_source(
+            "https://example.invalid/package with spaces.rpm"
+        ));
+        assert!(!https_source("https://example.invalid/package\x7f.rpm"));
+        assert!(https_source("https://example.invalid/package%20name.rpm"));
+    }
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn an_appimage_is_refused_off_linux_before_it_is_read() {
+        let cancel = Cancellation::default();
+        let missing = std::env::temp_dir().join("pkgdeck-missing-dir/Demo");
+        let appimage = format!("{}.AppImage", missing.display());
+        assert_eq!(
+            inspect(&appimage, &cancel),
+            Err(invalid("AppImage requires Linux"))
+        );
+        let deb = format!("{}.deb", missing.display());
+        assert_ne!(
+            inspect(&deb, &cancel),
+            Err(invalid("AppImage requires Linux"))
+        );
     }
     #[test]
     fn stages_regular_files_and_requires_snap_assertions() {
@@ -700,6 +723,16 @@ mod tests {
             hash(stage.path(), &cancel).unwrap(),
             hash(&rpm, &cancel).unwrap()
         );
+        let arch = base.join("fixture.pkg.tar.xz");
+        fs::write(&arch, b"synthetic Arch package").expect("write the Arch fixture");
+        let arch = materialize(
+            arch.to_str().expect("fixture path"),
+            Kind::Arch,
+            &cancel,
+            &fixture_host(&base),
+        )
+        .expect("stage the Arch archive");
+        assert!(arch.path().to_string_lossy().ends_with(".pkg.tar.xz"));
         let alias = base.join("alias.rpm");
         std::os::unix::fs::symlink(&rpm, &alias).unwrap();
         assert!(materialize(
@@ -727,6 +760,36 @@ mod tests {
             &Host::current()
         )
         .is_err());
+        fs::remove_file(&assertion).expect("remove the assertion link");
+        let local = fs::File::create(&assertion).expect("an ordinary assertion file");
+        let host = fixture_host(&base);
+        let limit = 1_048_576;
+        for (length, accepted) in [(0, false), (limit, true), (limit + 1, false)] {
+            local
+                .set_len(length)
+                .expect("set the fixture assertion length");
+            let stage = materialize(
+                snap.to_str().expect("fixture path"),
+                Kind::Snap,
+                &cancel,
+                &host,
+            );
+            if accepted {
+                let stage = stage.expect("a full-sized assertion is accepted");
+                let assertion = stage.assertion().expect("the assertion was staged");
+                assert_eq!(
+                    fs::metadata(assertion).expect("the staged assertion").len(),
+                    limit
+                );
+            } else {
+                assert_eq!(
+                    stage.err(),
+                    Some(invalid(
+                        "Snap assertion must be a nonempty regular file no larger than 1 MiB"
+                    ))
+                );
+            }
+        }
         fs::remove_dir_all(base).unwrap();
     }
     #[test]
@@ -774,12 +837,22 @@ mod tests {
         );
         let host = fixture_host(&base);
         let cancel = Cancellation::default();
-        for (file, expected_backend, expected_name) in [
-            ("sample.rpm", "dnf", "synthetic-rpm"),
-            ("sample.pkg.tar.xz", "pacman", "synthetic-arch"),
-            ("sample.snap", "snap", "synthetic-snap"),
+        for (file, expected_backend, expected_name, expected_version) in [
+            ("sample.rpm", "dnf", "synthetic-rpm", Some("1.2-3")),
+            (
+                "sample.pkg.tar.xz",
+                "pacman",
+                "synthetic-arch",
+                Some("2.0-1"),
+            ),
+            ("sample.snap", "snap", "synthetic-snap", Some("3.0")),
             // A bundle is named by the app inside, not the file.
-            ("sample.flatpak", "flatpak", "org.example.Synthetic"),
+            (
+                "sample.flatpak",
+                "flatpak",
+                "org.example.Synthetic",
+                Some("1.0"),
+            ),
         ] {
             let path = base.join(file);
             let payload: &[u8] = if file.ends_with(".flatpak") {
@@ -794,15 +867,27 @@ mod tests {
             let package = inspect_with_host(path.to_str().unwrap(), &cancel, &host).unwrap();
             assert_eq!(package.id.backend, expected_backend);
             assert_eq!(package.id.name, expected_name);
+            assert_eq!(package.candidate_version.as_deref(), expected_version);
             let staged = stage_with_host(&package.id, &cancel, &host)
                 .unwrap()
                 .unwrap();
             assert_eq!(fs::read(staged.path()).unwrap(), payload);
             if file.ends_with(".snap") {
                 assert!(staged.assertion().is_some());
+                // A changed assertion is a changed package too.
+                // The check stops before the changed files are inspected.
+                fs::write(base.join("sample.assert"), b"another signed assertion").unwrap();
+                assert_eq!(
+                    stage_with_host(&package.id, &cancel, &host).err(),
+                    Some(invalid("package file changed since preview"))
+                );
+                fs::write(base.join("sample.assert"), b"synthetic signed assertion").unwrap();
             }
             fs::write(&path, b"changed package payload").unwrap();
-            assert!(stage_with_host(&package.id, &cancel, &host).is_err());
+            assert_eq!(
+                stage_with_host(&package.id, &cancel, &host).err(),
+                Some(invalid("package file changed since preview"))
+            );
         }
         fs::remove_dir_all(base).unwrap();
     }
@@ -923,14 +1008,55 @@ mod tests {
         let empty = base.join("empty.rpm");
         fs::write(&empty, b"").unwrap();
         assert!(hash(&empty, &cancel).is_err());
+        let shortest = base.join("shortest.rpm");
+        fs::write(&shortest, b"abcdefgh").expect("eight-byte archive fixture");
+        assert_eq!(
+            hash(&shortest, &cancel).expect("hash the minimum size"),
+            "9c56cc51b374c3ba189210d5b6d4bf57790d351c96c47c02190ecf1e430635ab"
+        );
         let huge = base.join("huge.rpm");
-        fs::File::create(&huge)
-            .unwrap()
-            .set_len(MAX_BYTES + 1)
-            .unwrap();
-        assert!(materialize(huge.to_str().unwrap(), Kind::Rpm, &cancel, &host).is_err());
+        let sparse = fs::File::create(&huge).expect("sparse archive fixture");
+        let stopped = Cancellation::default();
+        stopped.cancel();
+        let limit = 2 * 1024 * 1024 * 1024;
+        sparse.set_len(limit).expect("archive exactly at the limit");
+        assert_eq!(hash(&huge, &stopped), Err(EngineError::Cancelled));
+        assert_eq!(
+            materialize(
+                huge.to_str().expect("fixture path"),
+                Kind::Rpm,
+                &stopped,
+                &host
+            )
+            .err(),
+            Some(EngineError::Cancelled)
+        );
+        sparse
+            .set_len(limit + 1)
+            .expect("archive one byte over the limit");
+        assert_eq!(
+            hash(&huge, &stopped),
+            Err(invalid(
+                "expected a regular package file no larger than 2 GiB"
+            ))
+        );
+        assert_eq!(
+            materialize(
+                huge.to_str().expect("fixture path"),
+                Kind::Rpm,
+                &stopped,
+                &host
+            )
+            .err(),
+            Some(invalid("package file exceeds 2 GiB"))
+        );
         assert!(metadata("rpm", vec![], &cancel, &host).is_err());
-        assert!(fields("name|version", '|').is_err());
+        for incomplete in ["name|version", "|version|all", "name||all"] {
+            assert_eq!(
+                fields(incomplete, '|'),
+                Err(invalid("package identity is incomplete"))
+            );
+        }
         let source = base.join("synthetic.rpm");
         fs::write(&source, b"synthetic rpm payload").unwrap();
         tool(&base, "dnf", "exit 0");
@@ -942,12 +1068,18 @@ mod tests {
         let package = inspect_with_host(source.to_str().unwrap(), &cancel, &host).unwrap();
         let mut wrong_backend = package.id.clone();
         wrong_backend.backend = "zypper".into();
-        assert!(stage_with_host(&wrong_backend, &cancel, &host).is_err());
+        assert_eq!(
+            stage_with_host(&wrong_backend, &cancel, &host).err(),
+            Some(invalid("invalid package reference"))
+        );
         let mut wrong_reference = package.id.clone();
         wrong_reference.reference = wrong_reference
             .reference
             .map(|reference| reference.replacen("artifact:rpm:", "artifact:snap:", 1));
-        assert!(stage_with_host(&wrong_reference, &cancel, &host).is_err());
+        assert_eq!(
+            stage_with_host(&wrong_reference, &cancel, &host).err(),
+            Some(invalid("invalid package reference"))
+        );
         let interrupted = Cancellation::default();
         interrupted.cancel();
         assert!(hash(&source, &interrupted).is_err());
@@ -969,10 +1101,21 @@ mod tests {
             &host
         )
         .is_err());
-        tool(&base, "pacman", "printf 'Name: missing-version\\n'");
         let arch = base.join("synthetic.pkg.tar.zst");
         fs::write(&arch, b"synthetic arch payload").unwrap();
-        assert!(inspect_with_host(arch.to_str().unwrap(), &cancel, &host).is_err());
+        // Each of the three fields is needed on its own.
+        for reply in [
+            "Version: 1.0\\nArchitecture: x86_64",
+            "Name: missing-version\\nArchitecture: x86_64",
+            "Name: missing-architecture\\nVersion: 1.0",
+        ] {
+            tool(&base, "pacman", &format!("printf '{reply}\\n'"));
+            assert_eq!(
+                inspect_with_host(arch.to_str().unwrap(), &cancel, &host),
+                Err(invalid("Arch package identity is incomplete")),
+                "{reply}"
+            );
+        }
         tool(&base, "snap", "printf 'version: 1.0\\n'");
         let snap = base.join("synthetic.snap");
         fs::write(&snap, b"synthetic snap payload").unwrap();
@@ -986,6 +1129,45 @@ mod tests {
         assert!(stage_with_host(&plain, &cancel, &host).unwrap().is_none());
         fs::remove_dir_all(base).unwrap();
     }
+    #[test]
+    fn helper_output_is_used_up_to_its_limit_and_not_after_truncation() {
+        let base = std::env::temp_dir().join(format!(
+            "pkgdeck-artifact-tool-output-{}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&base).expect("fixture tool directory");
+        let host = fixture_host(&base);
+        let cancel = Cancellation::default();
+        let output = base.join("archive.rpm");
+        for (bytes, complete) in [(16_384, true), (16_385, false)] {
+            tool(&base, "curl", &format!("printf '%{bytes}s' x"));
+            let result = download(
+                "https://example.invalid/archive.rpm",
+                &output,
+                1024,
+                &cancel,
+                &host,
+            );
+            if complete {
+                assert_eq!(result, Ok(()));
+            } else {
+                assert_eq!(result, Err(invalid("package download failed")));
+            }
+        }
+        for (bytes, complete) in [(65_536, true), (65_537, false)] {
+            tool(&base, "rpm", &format!("printf '%{bytes}s' x"));
+            let result = metadata("rpm", vec![], &cancel, &host);
+            if complete {
+                let text = result.expect("metadata at its output limit");
+                assert_eq!(text.len(), bytes);
+                assert!(text.ends_with('x'));
+            } else {
+                assert_eq!(result, Err(invalid("could not inspect package metadata")));
+            }
+        }
+        fs::remove_dir_all(base).expect("remove the helper fixtures");
+    }
+
     #[test]
     fn copies_stop_at_their_limit_and_previews_need_their_metadata_tool() {
         let base = std::env::temp_dir().join(format!(
@@ -1021,15 +1203,31 @@ mod tests {
                     if reason == "package metadata tool is unavailable"
             ));
         }
-        // A downloaded assertion must not be empty.
+        // Apply the same size limit even when the download helper returns
+        // success without enforcing its limit.
         fs::write(base.join("payload"), b"synthetic remote snap").unwrap();
-        tool(&base, "curl", &format!("output=''\nsource=''\nwhile [ \"$#\" -gt 0 ]; do\n if [ \"$1\" = '--output' ]; then shift; output=\"$1\"; else source=\"$1\"; fi\n shift\ndone\ncase \"$source\" in\n *.assert) : > \"$output\" ;;\n *) /bin/cp '{}' \"$output\" ;;\nesac", base.join("payload").display()));
+        let assertion = base.join("remote-assertion");
+        let fixture = fs::File::create(&assertion).expect("private assertion fixture");
+        tool(&base, "curl", &format!("output=''\nsource=''\nwhile [ \"$#\" -gt 0 ]; do\n if [ \"$1\" = '--output' ]; then shift; output=\"$1\"; else source=\"$1\"; fi\n shift\ndone\ncase \"$source\" in\n *.assert) /bin/cp '{}' \"$output\" ;;\n *) /bin/cp '{}' \"$output\" ;;\nesac", assertion.display(), base.join("payload").display()));
         let url = "https://example.invalid/remote.snap";
-        assert!(matches!(
-            materialize(url, Kind::Snap, &cancel, &host),
-            Err(EngineError::InvalidResponse { reason, .. })
-                if reason == "Snap assertion must be smaller than 1 MiB"
-        ));
+        for length in [0, 1_048_576, 1_048_577] {
+            fixture
+                .set_len(length)
+                .expect("set the downloaded assertion size");
+            let staged = materialize(url, Kind::Snap, &cancel, &host);
+            if length == 1_048_576 {
+                let staged = staged.expect("a full-sized assertion is accepted");
+                let path = staged.assertion().expect("the assertion was staged");
+                assert_eq!(fs::metadata(path).expect("the staged file").len(), length);
+            } else {
+                assert_eq!(
+                    staged.err(),
+                    Some(invalid(
+                        "Snap assertion must be nonempty and no larger than 1 MiB"
+                    ))
+                );
+            }
+        }
         let cancelled = Cancellation::default();
         cancelled.cancel();
         assert!(matches!(

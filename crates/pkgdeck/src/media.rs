@@ -32,6 +32,24 @@ pub struct WebLoader {
     entries: Arc<Mutex<HashMap<String, Entry>>>,
 }
 
+/// Where images are kept: `$XDG_CACHE_HOME/pkgdeck/media`, else
+/// `~/.cache/pkgdeck/media`. None for root, which must not fill a cache
+/// another person may own, or when `PKGDECK_NO_CACHE` is set.
+pub fn cache_directory(
+    root: bool,
+    var: impl Fn(&str) -> Option<String>,
+    home: Option<&Path>,
+) -> Option<PathBuf> {
+    if root || var("PKGDECK_NO_CACHE").is_some() {
+        return None;
+    }
+    var("XDG_CACHE_HOME")
+        .filter(|dir| dir.starts_with('/'))
+        .map(PathBuf::from)
+        .or_else(|| home.map(|home| home.join(".cache")))
+        .map(|dir| dir.join("pkgdeck/media"))
+}
+
 /// The cached file for `url`.
 fn cache_file(directory: &Path, url: &str) -> PathBuf {
     directory.join(hex::encode(Sha256::digest(url.as_bytes())))
@@ -205,6 +223,68 @@ mod tests {
     }
 
     #[test]
+    fn images_are_cached_for_people_who_ask_for_it() {
+        let vars = |cache: Option<&'static str>, off: bool| {
+            move |key: &str| match key {
+                "XDG_CACHE_HOME" => cache.map(String::from),
+                "PKGDECK_NO_CACHE" if off => Some("1".into()),
+                _ => None,
+            }
+        };
+        let home = Path::new("/home/someone");
+        assert_eq!(
+            cache_directory(false, vars(Some("/var/cache/someone"), false), Some(home)),
+            Some(PathBuf::from("/var/cache/someone/pkgdeck/media"))
+        );
+        assert_eq!(
+            cache_directory(false, vars(Some("relative"), false), Some(home)),
+            Some(PathBuf::from("/home/someone/.cache/pkgdeck/media"))
+        );
+        assert_eq!(cache_directory(false, vars(None, false), None), None);
+        assert_eq!(
+            cache_directory(true, vars(Some("/var/cache/someone"), false), Some(home)),
+            None
+        );
+        assert_eq!(
+            cache_directory(false, vars(Some("/var/cache/someone"), true), Some(home)),
+            None
+        );
+    }
+
+    #[test]
+    fn images_stay_fresh_for_a_week() {
+        let dir = temp("fresh");
+        let path = dir.join("image");
+        std::fs::write(&path, b"image").unwrap();
+        let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+        let day = Duration::from_secs(24 * 60 * 60);
+        assert!(fresh(&path, modified + 6 * day));
+        assert!(!fresh(&path, modified + 7 * day));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn downloads_stop_at_sixteen_megabytes() {
+        let dir = temp("limit");
+        // A stand-in for curl that keeps its arguments and fails.
+        let curl = dir.join("curl");
+        pkgdeck_core::test_support::write_executable(
+            &curl,
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\nexit 22\n",
+        )
+        .unwrap();
+        assert!(download(&curl, "https://example.invalid/big.png", &dir.join("big")).is_err());
+        let args = std::fs::read_to_string(dir.join("curl.args")).unwrap();
+        let args: Vec<&str> = args.lines().collect();
+        let at = args
+            .iter()
+            .position(|arg| *arg == "--max-filesize")
+            .expect("a size limit");
+        assert_eq!(args[at + 1], (16 * 1024 * 1024).to_string());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn trimming_drops_expired_then_oldest() {
         let dir = temp("trim");
         let now = SystemTime::now();
@@ -282,6 +362,17 @@ mod tests {
             Err(LoadError::Loading(_))
         ));
         loader.forget("https://example.invalid/fail.png");
+        assert!(
+            matches!(
+                loader.load(&ctx, "https://example.invalid/fail.png"),
+                Ok(BytesPoll::Pending { .. })
+            ),
+            "a forgotten failure is tried again"
+        );
+        assert!(matches!(
+            wait_ready(&loader, &ctx, "https://example.invalid/fail.png"),
+            Err(LoadError::Loading(_))
+        ));
         loader.forget_all();
         assert_eq!(loader.byte_size(), 0);
         // Other schemes belong to other loaders.
@@ -300,6 +391,47 @@ mod tests {
             Ok(BytesPoll::Ready { .. })
         ));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_new_loader_keeps_the_cache_under_sixty_four_megabytes() {
+        let dir = temp("cache-limit");
+        let now = SystemTime::now();
+        let file = |name: &str, size: u64, age: u64| {
+            let file = std::fs::File::create(dir.join(name)).unwrap();
+            // Sparse: the size counts, the disk stays empty.
+            file.set_len(size).unwrap();
+            file.set_modified(now - Duration::from_secs(age)).unwrap();
+        };
+        let left = || {
+            let mut names: Vec<String> = std::fs::read_dir(&dir)
+                .unwrap()
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        };
+        file("old", 64 * 1024 * 1024 - 10, 60);
+        file("new", 10, 0);
+        let _ = WebLoader::with_curl(Some(dir.clone()), "curl".into());
+        assert_eq!(left(), ["new", "old"], "exactly 64 MB stays");
+        file("newest", 1, 0);
+        let _ = WebLoader::with_curl(Some(dir.clone()), "curl".into());
+        assert_eq!(
+            left(),
+            ["new", "newest"],
+            "one byte more lets the oldest go"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn egui_finds_the_loader_by_its_name() {
+        let ctx = egui::Context::default();
+        assert!(!ctx.is_loader_installed("pkgdeck::media::WebLoader"));
+        ctx.add_bytes_loader(Arc::new(WebLoader::new(None)));
+        assert!(ctx.is_loader_installed("pkgdeck::media::WebLoader"));
     }
 
     #[test]

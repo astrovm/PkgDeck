@@ -1452,6 +1452,27 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
+    fn the_app_inventory_reports_apps_under_its_registered_source() {
+        let fixture = Fixture::new();
+        let bundle = fixture.bundle("Fixture.app", "com.example.fixture");
+        let backend = fixture.backend(Ok(BTreeMap::new()));
+        let mut engine = Engine::default();
+        engine
+            .register(backend)
+            .expect("register the app inventory");
+        let report = engine.installed(&Cancellation::default());
+        assert!(report.failures.is_empty(), "{:?}", report.failures);
+        assert_eq!(report.successful_sources, ["macos-apps"]);
+        assert_eq!(report.packages.len(), 1);
+        assert_eq!(report.packages[0].display_name, "Fixture App");
+        assert_eq!(
+            fs::canonicalize(&report.packages[0].id.name).expect("resolve the reported app"),
+            fs::canonicalize(bundle).expect("resolve the fixture app")
+        );
+    }
+
+    #[test]
     fn disappearing_entries_preserve_siblings_and_report_partial_inventory() {
         struct VanishingApp {
             path: PathBuf,
@@ -1790,12 +1811,14 @@ mod tests {
         let hidden = f.bundle("Applications/.hidden/App.app", "md.obsidian");
         let nested = f.bundle("Applications/Parent.app/Contents/Helper.app", "md.obsidian");
         let deep = f.bundle("Applications/a/b/c/d/e/App.app", "md.obsidian");
+        let wrong_extension = f.bundle("Applications/Not an app.txt", "md.obsidian");
         let outside = f.bundle("Outside/App.app", "md.obsidian");
         symlink(f.0.join("Outside"), f.0.join("Applications/Linked")).unwrap();
         for path in [
             hidden,
             nested,
             deep,
+            wrong_extension,
             outside,
             f.0.join("Applications/Linked/App.app"),
             f.0.join("Applications/../Outside/App.app"),
@@ -2040,14 +2063,26 @@ mod tests {
         assert!(owners(&root, vec![renamed(json!(["../old-viewer"]))])
             .unwrap()
             .is_empty());
+        for token in ["old viewer", "owner/tap/old-viewer"] {
+            let folder = root.join(token).join("7.1");
+            fs::create_dir_all(&folder).expect("create a non-cask fixture folder");
+            symlink(&app, folder.join("Viewer.app")).expect("link the fixture bundle");
+            assert!(owners(&root, vec![renamed(json!([token]))])
+                .expect("read valid cask records")
+                .is_empty());
+        }
     }
 
     #[test]
     fn installer_package_casks_name_their_receipts() {
+        let longest = "r".repeat(255);
         let casks = json!({"casks": [
             {"full_token": "drive", "installed": "130.0", "artifacts": [
                 {"pkg": ["Drive.pkg"]},
-                {"uninstall": [{"pkgutil": ["com.example.drive", "com.example.drive\\..*"], "delete": null}]}]},
+                {"uninstall": [{"pkgutil": [
+                    "com.example.drive", "com.example.drive\\..*", longest, "", "r".repeat(256),
+                    "com.example.ignored\nextra"
+                ], "delete": null}]}]},
             {"full_token": "vpn", "installed": "1.0", "artifacts": [
                 {"uninstall": [{"pkgutil": "com.example.vpn"}, {"pkgutil": 5}]}]},
             {"full_token": "gone", "installed": null, "artifacts": [
@@ -2061,7 +2096,8 @@ mod tests {
                     "drive".to_owned(),
                     vec![
                         "com.example.drive".to_owned(),
-                        "com.example.drive\\..*".to_owned()
+                        "com.example.drive\\..*".to_owned(),
+                        longest,
                     ]
                 ),
                 ("vpn".to_owned(), vec!["com.example.vpn".to_owned()]),
@@ -2115,13 +2151,52 @@ mod tests {
     fn ownership_rejects_malformed_and_escaping_records() {
         let f = Fixture::new();
         assert!(cask_owners(&f.0, br#"{}"#).is_err());
+        let mut wrong_full_token = record("editor", "Editor.app", json!("1"));
+        wrong_full_token["full_token"] = "".into();
         for entry in [
             record("../editor", "Editor.app", json!("1")),
+            record("owner/tap/editor", "Editor.app", json!("1")),
+            wrong_full_token,
             record("editor", "../Editor.app", json!("1")),
             record("editor", "/Applications/Editor.app", json!("1")),
             record("editor", "Editor.app", json!("../../outside")),
+            record("editor", "Editor.app", json!("..")),
+            record("editor", "Editor.app", json!("beta/14")),
         ] {
             assert!(owners(&f.0, vec![entry]).is_err());
+        }
+    }
+
+    #[test]
+    fn the_inventory_uses_a_safe_readable_name_when_the_display_name_is_invalid() {
+        let fixture = Fixture::new();
+        let bundle = fixture.bundle("Named.app", "com.example.named");
+        let cancel = Cancellation::default();
+        for (display, accepted) in [
+            ("   ".to_owned(), false),
+            ("Line\nName".to_owned(), false),
+            ("x".repeat(513), false),
+            ("x".repeat(512), true),
+        ] {
+            fs::write(
+                bundle.join("Contents/Info.plist"),
+                json!({
+                    "CFBundleIdentifier": "com.example.named",
+                    "CFBundleDisplayName": display,
+                    "CFBundleName": "Fallback name"
+                })
+                .to_string(),
+            )
+            .expect("write the fixture metadata");
+            let mut backend = fixture.backend(Ok(BTreeMap::new()));
+            let packages = backend.installed(&cancel).expect("list the fixture");
+            let expected = if accepted {
+                display.as_str()
+            } else {
+                "Fallback name"
+            };
+            assert_eq!(packages.len(), 1);
+            assert_eq!(packages[0].display_name, expected);
         }
     }
 
@@ -2161,13 +2236,21 @@ mod tests {
     fn nested_folders_are_scanned_but_directory_symlinks_are_not_followed() {
         let f = Fixture::new();
         f.bundle("Utilities/App.app", "md.obsidian");
+        f.bundle("a/b/c/d/At limit.app", "com.example.limit");
+        f.bundle("a/b/c/d/e/Too deep.app", "com.example.deep");
         symlink(&f.0, f.0.join("loop")).unwrap();
         let mut backend = f.backend(Ok(BTreeMap::new()));
         backend.roots.push((f.0.join("missing"), Scope::System));
-        assert_eq!(
-            backend.installed(&Cancellation::default()).unwrap().len(),
-            1
-        );
+        let packages = backend
+            .installed(&Cancellation::default())
+            .expect("read apps in the fixture");
+        assert_eq!(packages.len(), 2);
+        assert!(packages
+            .iter()
+            .any(|p| p.id.name.ends_with("/At limit.app")));
+        assert!(!packages
+            .iter()
+            .any(|p| p.id.name.ends_with("/Too deep.app")));
     }
 
     #[test]
@@ -2268,6 +2351,13 @@ mod tests {
         }
     }
     #[cfg(target_os = "macos")]
+    fn incomplete(stdout: impl Into<Vec<u8>>) -> Completion {
+        Completion {
+            truncated: true,
+            ..completion(0, stdout)
+        }
+    }
+    #[cfg(target_os = "macos")]
     impl Commands for Scripted {
         fn read(
             &self,
@@ -2288,15 +2378,25 @@ mod tests {
             self.calls.lock().unwrap().push(format!("pkgutil {line}"));
             match line.as_str() {
                 "--pkg-info com.example.broken" => Err(ExecutionError::TimedOut),
-                "--files com.example.truncated" => {
-                    let mut result = completion(0, "VPN.app\n");
-                    result.truncated = true;
-                    Ok(result)
+                "--pkgs=com.example.failed-list" => Ok(completion(1, "com.example.receipt\n")),
+                "--pkgs=com.example.cut-off-list" => Ok(incomplete("com.example.receipt\n")),
+                "--pkg-info com.example.cut-off-info" => {
+                    Ok(incomplete("volume: /\nlocation: Applications\n"))
                 }
-                _ => Ok(self
-                    .pkgutil
-                    .get(&line)
-                    .map_or_else(|| completion(1, ""), |out| completion(0, out.as_str()))),
+                "--pkg-info com.example.failed-info" => {
+                    Ok(completion(1, "volume: /\nlocation: Applications\n"))
+                }
+                "--files com.example.failed-files" => Ok(completion(1, "Fixture.app\n")),
+                "--files com.example.truncated" => Ok(incomplete("VPN.app\n")),
+                _ => Ok(self.pkgutil.get(&line).map_or_else(
+                    || completion(1, ""),
+                    |out| {
+                        let kept = out.len().min(limits.output_bytes);
+                        let mut result = completion(0, &out.as_bytes()[..kept]);
+                        result.truncated = kept < out.len();
+                        result
+                    },
+                )),
             }
         }
         fn brew(&self, args: &[OsString], _: &Cancellation) -> Result<Completion, ExecutionError> {
@@ -2345,6 +2445,10 @@ mod tests {
                     {"uninstall": [{"pkgutil": ["com.example.suite", "com.example.missing"]}]}]},
             ]),
         );
+        // Receipts can list many files. The ownership check must still see
+        // the bundle at the end rather than use an incomplete listing.
+        let mut suite_files = "usr/local/share/suite/content.txt\n".repeat(65_536);
+        suite_files.push_str("Docs.app\nDocs.app/Contents\nGone.app\n");
         commands.pkgutil = BTreeMap::from([
             (
                 "--pkgs=com.example.editor".into(),
@@ -2382,10 +2486,7 @@ mod tests {
                 format!("volume: {volume}\nlocation: Applications\n"),
             ),
             // A listed bundle that is no longer there is skipped.
-            (
-                "--files com.example.suite".into(),
-                "Docs.app\nDocs.app/Contents\nGone.app\n".into(),
-            ),
+            ("--files com.example.suite".into(), suite_files),
             (
                 "--pkg-info com.example.failed".into(),
                 format!("volume: {volume}\nlocation: Applications\n"),
@@ -2425,6 +2526,67 @@ mod tests {
             native.ownership(&cancel),
             Err(EngineError::Cancelled)
         ));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn partial_receipt_lists_do_not_claim_app_ownership() {
+        let fixture = Fixture::new();
+        let mut commands = Scripted::new(&fixture.0, json!([]));
+        commands.pkgutil.insert(
+            "--pkgs=com.example.complete-list".into(),
+            "com.example.receipt\n".into(),
+        );
+        commands.pkgutil.insert(
+            "--pkg-info com.example.truncated".into(),
+            "volume: /\nlocation: Applications\n".into(),
+        );
+        commands.pkgutil.insert(
+            "--files com.example.cut-off-info".into(),
+            "Fixture.app\n".into(),
+        );
+        commands.pkgutil.insert(
+            "--files com.example.failed-info".into(),
+            "Fixture.app\n".into(),
+        );
+        commands.pkgutil.insert(
+            "--pkg-info com.example.failed-files".into(),
+            "volume: /\nlocation: Applications\n".into(),
+        );
+        commands.pkgutil.insert(
+            "--pkg-info com.example.complete-list".into(),
+            "volume: /\nlocation: Applications\n".into(),
+        );
+        commands.pkgutil.insert(
+            "--files com.example.complete-list".into(),
+            "Fixture.app\n".into(),
+        );
+        let native = NativeApps(commands);
+        let cancel = Cancellation::default();
+        assert_eq!(
+            native.receipts("com.example.complete-list", &cancel),
+            ["com.example.receipt"]
+        );
+        for pattern in ["com.example.failed-list", "com.example.cut-off-list"] {
+            assert!(native.receipts(pattern, &cancel).is_empty(), "{pattern}");
+        }
+        assert_eq!(
+            native
+                .receipt_bundles("com.example.complete-list", &cancel)
+                .expect("read a complete receipt"),
+            [PathBuf::from("/Applications/Fixture.app")]
+        );
+        for id in [
+            "com.example.truncated",
+            "com.example.cut-off-info",
+            "com.example.failed-info",
+            "com.example.failed-files",
+        ] {
+            assert!(native
+                .receipt_bundles(id, &cancel)
+                .expect("discard an incomplete or failed reply")
+                .is_empty());
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -2480,6 +2642,24 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("bounded regular file"));
+        let boundary = f.0.join("boundary.plist");
+        let notes = "x".repeat(8192);
+        let plist = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+            <plist version="1.0"><dict>
+            <key>CFBundleIdentifier</key><string>com.example.Boundary</string>
+            <key>ReleaseNotes</key><string>{notes}</string>
+            </dict></plist>"#
+        );
+        let mut plist = plist.into_bytes();
+        // Valid XML can have whitespace after its root element.
+        plist.resize(1_048_576, b' ');
+        fs::write(&boundary, plist).expect("write a plist at the file size limit");
+        let decoded = native
+            .plist(&boundary, &cancel)
+            .expect("read the metadata without truncation at the size limit");
+        assert_eq!(decoded["CFBundleIdentifier"], "com.example.Boundary");
+        assert_eq!(decoded["ReleaseNotes"].as_str(), Some(notes.as_str()));
         let bad = f.0.join("bad.plist");
         fs::write(&bad, "not a plist").unwrap();
         assert!(native.plist(&bad, &cancel).is_err());
@@ -2491,18 +2671,32 @@ mod tests {
         ));
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_missing_bundle_has_no_icon_path() {
+        let fixture = Fixture::new();
+        let missing = fixture.0.join("Missing.app");
+        assert_eq!(app_icon(&missing, &Cancellation::default()), None);
+    }
+
     /// Off macOS nothing runs plutil or asks Homebrew for casks: a bundle
     /// found anyway is listed without metadata or an owner.
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn other_systems_read_no_bundles() {
         let f = Fixture::new();
-        f.bundle("Native.app", "md.obsidian");
+        let bundle = f.bundle("Native.app", "md.obsidian");
         let mut backend = f.backend(Ok(BTreeMap::new()));
         backend.io = Box::new(NativeApps);
         let cancel = Cancellation::default();
         assert!(matches!(
             backend.io.ownership(&cancel),
+            Err(EngineError::Unavailable { .. })
+        ));
+        assert!(matches!(
+            backend
+                .io
+                .plist(&bundle.join("Contents/Info.plist"), &cancel),
             Err(EngineError::Unavailable { .. })
         ));
         let rows = backend.installed(&cancel).unwrap();

@@ -91,6 +91,7 @@ mod tests {
         );
         let file = QUrl::from_local_file(&"/tmp/list.json".into());
         assert_eq!(file.to_local_file(), Some("/tmp/list.json".into()));
+        assert_eq!(QUrl::from("file:///tmp/list.json"), file);
         assert_eq!(
             QUrl::from("https://example.invalid/list.json").to_local_file(),
             None

@@ -78,6 +78,40 @@ mod tests {
     use super::*;
     use std::fs;
 
+    #[test]
+    fn the_default_fetch_delivers_the_https_provider_document() {
+        const FIXTURE: &str = "PKGDECK_TEST_FETCH_CURL";
+        if let Some(path) = std::env::var_os(FIXTURE) {
+            assert_eq!(std::env::var_os("PATH").as_ref(), Some(&path));
+            assert!(Path::new(&path).join("curl").is_file());
+            assert_eq!(
+                fetch("https://example.invalid/fixture", &Cancellation::default()),
+                "{\"fixture\":true}"
+            );
+            return;
+        }
+        let temp = pkgdeck_tools::Temp::new();
+        pkgdeck_core::test_support::write_executable(
+            temp.0.join("curl"),
+            "#!/bin/sh\nfor argument; do last=$argument; done\n[ \"$last\" = 'https://example.invalid/fixture' ] || exit 3\nprintf '%s' '{\"fixture\":true}'\n",
+        ).expect("write a curl that never uses the network");
+        let output = Command::new(std::env::current_exe().expect("find the test executable"))
+            .args([
+                "--exact",
+                "network::tests::the_default_fetch_delivers_the_https_provider_document",
+            ])
+            .env(FIXTURE, &temp.0)
+            .env("PATH", &temp.0)
+            .output()
+            .expect("run the default lookup with the fake curl");
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
     /// A curl that prints `body`, then exits with `code` after `delay`.
     fn fake(dir: &Path, name: &str, body: &str, code: i32, delay: &str) -> std::path::PathBuf {
         let path = dir.join(name);

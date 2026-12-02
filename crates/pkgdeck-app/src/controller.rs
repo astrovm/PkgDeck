@@ -882,12 +882,18 @@ fn opened_payload(package: Package) -> Payload {
 /// An opened file or link, with the copy already installed, if any, so its
 /// page can offer an update or a reinstall instead of an install.
 fn inspect_open_input(input: &str, cancel: &Cancellation) -> Result<Payload, EngineError> {
+    inspect_open_input_with(input, cancel, pkgdeck_core::installed_copy::locate)
+}
+fn inspect_open_input_with(
+    input: &str,
+    cancel: &Cancellation,
+    locate: impl FnOnce(&mut PackageId, &Cancellation) -> Option<String>,
+) -> Result<Payload, EngineError> {
     let mut payload = inspect_open_file(input, cancel)?;
     if let Payload::OpenPackage(details) = &mut payload {
         let package = &mut details.package;
         if package.id.backend != "appimage" && package.installed_version.is_none() {
-            package.installed_version =
-                pkgdeck_core::installed_copy::locate(&mut package.id, cancel);
+            package.installed_version = locate(&mut package.id, cancel);
         }
     }
     Ok(payload)
@@ -1626,6 +1632,11 @@ struct Natives {
     host: fn() -> pkgdeck_core::host::Host,
     /// Saves or removes the system update approval, behind a password.
     approve: fn(&pkgdeck_core::host::Host, bool, &Cancellation) -> Result<String, ExecutionError>,
+    /// Whether the current system helper still matches a saved approval.
+    #[cfg(target_os = "macos")]
+    approval_probe: fn() -> bool,
+    #[cfg(not(target_os = "macos"))]
+    approval_probe: fn(&pkgdeck_core::host::Host) -> Option<String>,
     root: &'static str,
     metadata: crate::metadata::Sources,
     /// Load the local app catalog in the background when sections load.
@@ -1697,6 +1708,7 @@ fn synthetic_natives(engine: EngineMaker) -> Natives {
         engine,
         host: bare_host,
         approve: no_approval,
+        approval_probe: NATIVES.approval_probe,
         root: "/nonexistent/pkgdeck",
         metadata: crate::metadata::Sources {
             catalog: no_catalog,
@@ -1712,6 +1724,10 @@ const NATIVES: Natives = Natives {
     engine: pkgdeck_core::backends::native_engine,
     host: pkgdeck_core::host::Host::current,
     approve: pkgdeck_core::unattended::set_approval,
+    #[cfg(target_os = "macos")]
+    approval_probe: pkgdeck_core::unattended::macos::approved,
+    #[cfg(not(target_os = "macos"))]
+    approval_probe: pkgdeck_core::unattended::current_runner,
     root: "/",
     metadata: crate::metadata::SYSTEM,
     warm_catalog: true,
@@ -2190,10 +2206,6 @@ impl Default for Controller {
     }
 }
 impl Controller {
-    /// Sections preload on their own worker from startup, Search included.
-    fn next_prefetch(&mut self) -> Option<String> {
-        self.prefetch.pop()
-    }
     /// Forget cached details, and drop a details lookup still running so
     /// its older reply can't refill the cache after a reload or a write.
     fn invalidate_details(&mut self) {
@@ -2273,13 +2285,11 @@ impl Controller {
         }
         #[cfg(target_os = "macos")]
         {
-            saved == pkgdeck_core::unattended::macos::KEY
-                && pkgdeck_core::unattended::macos::approved()
+            saved == pkgdeck_core::unattended::macos::KEY && (self.natives.approval_probe)()
         }
         #[cfg(not(target_os = "macos"))]
         {
-            pkgdeck_core::unattended::current_runner(&(self.natives.host)()).as_ref()
-                == Some(&saved)
+            (self.natives.approval_probe)(&(self.natives.host)()).as_ref() == Some(&saved)
         }
     }
     /// A read the user is waiting for owns the worker. A quiet refresh
@@ -3462,6 +3472,10 @@ fn prefetch_views() -> Vec<String> {
         .collect()
 }
 const VIEW_TTL: Duration = Duration::from_secs(60);
+/// Visible snapshots and the workers that make them share a freshness limit.
+fn recent_view(age: Duration) -> bool {
+    age < VIEW_TTL
+}
 /// Preloaded sections older than this are loaded again in the background
 /// while the app is open, so switching stays instant.
 const REWARM_AFTER: Duration = Duration::from_secs(300);
@@ -3527,7 +3541,7 @@ impl ViewCache {
 }
 impl CachedView {
     fn stale(&self) -> bool {
-        self.expired || self.loaded.elapsed() >= VIEW_TTL
+        self.expired || !recent_view(self.loaded.elapsed())
     }
 }
 /// The slow sections' last snapshots, kept between runs so the next launch
@@ -3556,6 +3570,12 @@ struct StoredViews {
     version: String,
     views: Vec<StoredView>,
 }
+
+#[cfg(test)]
+thread_local! {
+    static USE_TEST_VIEW_CACHE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl ViewStore {
     /// Searches are too many and Sources is quick; the rest is worth keeping.
     fn keeps(key: &str) -> bool {
@@ -3566,7 +3586,8 @@ impl ViewStore {
     /// `views.json` in PkgDeck's user cache folder, which also decides
     /// when there is none (no home, `PKGDECK_NO_CACHE`, or root).
     fn default_path() -> Option<PathBuf> {
-        if cfg!(test) {
+        #[cfg(test)]
+        if !USE_TEST_VIEW_CACHE.get() {
             return None;
         }
         pkgdeck_core::cache::Store::user().map(|store| store.dir().join("views.json"))
@@ -4192,8 +4213,15 @@ fn opened_flatpak_scope(id: &PackageId) -> &'static str {
 /// The app page of an opened file or link: the `details` shape, plus where
 /// it came from and what its button does.
 fn opened_page(details: &PackageDetails, action: &str) -> Value {
+    opened_page_with(details, action, crate::metadata::cached_info)
+}
+fn opened_page_with(
+    details: &PackageDetails,
+    action: &str,
+    cached_info: impl FnOnce(&Package) -> Option<crate::metadata::AppInfo>,
+) -> Value {
     let package = &details.package;
-    let info = crate::metadata::cached_info(package);
+    let info = cached_info(package);
     // A reference with no comment starts with where it came from, which
     // the page already shows.
     let summary = package
@@ -4999,8 +5027,11 @@ impl ffi::PackageController {
     /// Try the cleanup tasks waiting for a build again, at most once a
     /// minute and only while nothing else runs. The window calls this on a
     /// timer; a task still waiting just keeps waiting.
-    pub fn retry_waiting_cleans(mut self: Pin<&mut Self>) {
-        let now = epoch_seconds();
+    pub fn retry_waiting_cleans(self: Pin<&mut Self>) {
+        self.retry_waiting_cleans_at(epoch_seconds());
+    }
+
+    fn retry_waiting_cleans_at(mut self: Pin<&mut Self>, now: u64) {
         let rust = self.rust();
         if rust.waiting_cleans.is_empty()
             || now < rust.cleans_tried_at.saturating_add(RETRY_CLEANS_EVERY)
@@ -5955,7 +5986,7 @@ impl ffi::PackageController {
         let search_scope = engine_source(&job, &source_filter);
         let warm_search = matches!(&job, Job::Load(view, _) if view == "Search")
             && scope.as_ref().is_some_and(|(sources, sudo, born)| {
-                *sources == search_scope && *sudo == self.rust().sudo && born.elapsed() < VIEW_TTL
+                *sources == search_scope && *sudo == self.rust().sudo && recent_view(born.elapsed())
             });
         self.as_mut().rust_mut().reused_engine_born =
             scope.filter(|_| warm_search).map(|(_, _, born)| born);
@@ -7889,7 +7920,7 @@ impl ffi::PackageController {
                 .engine_scope
                 .as_ref()
                 .is_some_and(|(sources, was_sudo, born)| {
-                    *sources == scope && *was_sudo == sudo && born.elapsed() < VIEW_TTL
+                    *sources == scope && *was_sudo == sudo && recent_view(born.elapsed())
                 });
         let (cached, born) = if warm {
             let born = self.as_mut().rust_mut().engine_scope.take().map(|s| s.2);
@@ -8031,14 +8062,14 @@ impl ffi::PackageController {
         if writing {
             return;
         }
-        while let Some(view) = self.as_mut().rust_mut().next_prefetch() {
+        while let Some(view) = self.as_mut().rust_mut().prefetch.pop() {
             let key = cache_key(&view, "", &self.rust().source_filter, self.rust().sudo);
             let fresh = self.rust().view_cache.get(&key).is_some_and(|v| !v.stale())
                 || self
                     .rust()
                     .prefetched
                     .get(&key)
-                    .is_some_and(|(loaded, _)| loaded.elapsed() < VIEW_TTL);
+                    .is_some_and(|(loaded, _)| recent_view(loaded.elapsed()));
             if !fresh {
                 self.start_prefetch(view, key);
                 break;

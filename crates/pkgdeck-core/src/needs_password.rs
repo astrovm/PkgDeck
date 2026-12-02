@@ -125,4 +125,23 @@ mod tests {
         assert!(store.skips("example-app", "2.0"));
         assert!(!NeedsPassword::at(Path::new("/")).skips("example-app", "2.0"));
     }
+
+    #[test]
+    fn waiting_passwords_are_kept_only_for_that_name_and_version() {
+        let dir =
+            std::env::temp_dir().join(format!("pkgdeck-password-match-{}", std::process::id()));
+        let path = dir.join("needs-password.json");
+        let mut store = NeedsPassword::at(&path);
+        store.remember(
+            &[pair("keep", "2"), pair("bumped", "2"), pair("removed", "2")],
+            &[],
+        );
+        store.remember(
+            &[],
+            &[pair("keep", "2"), pair("bumped", "3"), pair("another", "2")],
+        );
+        let reopened = NeedsPassword::at(&path);
+        fs::remove_dir_all(dir).expect("remove the private state files");
+        assert_eq!(reopened.casks().collect::<Vec<_>>(), [("keep", "2")]);
+    }
 }

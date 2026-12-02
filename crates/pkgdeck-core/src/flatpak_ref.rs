@@ -372,17 +372,29 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         let source = base.join("reference.flatpakref");
-        fs::write(
-            &source,
-            b"[Flatpak Ref]\nName=org.example.App\nUrl=https://example.invalid/repo\n",
+        let mut reference =
+            b"[Flatpak Ref]\nName=org.example.App\nUrl=https://example.invalid/repo\n".to_vec();
+        reference.resize(65_536, b' ');
+        fs::write(&source, &reference).expect("write a reference exactly at the limit");
+        let wrong_extension = base.join("reference.txt");
+        fs::write(&wrong_extension, &reference)
+            .expect("keep the same bytes under a different suffix");
+        let cancel = Cancellation::default();
+        let valid = inspect(source.to_str().expect("fixture path is text"), &cancel)
+            .expect("the complete reference fits");
+        assert_eq!(valid.id.name, "org.example.App");
+        assert!(inspect(
+            wrong_extension.to_str().expect("fixture path is text"),
+            &cancel
         )
-        .unwrap();
+        .is_err());
         let alias = base.join("alias.flatpakref");
         std::os::unix::fs::symlink(&source, &alias).unwrap();
-        let cancel = Cancellation::default();
         assert!(inspect(alias.to_str().unwrap(), &cancel).is_err());
         let oversized = fs::OpenOptions::new().write(true).open(&source).unwrap();
-        oversized.set_len(MAX_BYTES as u64 + 1).unwrap();
+        oversized
+            .set_len(65_537)
+            .expect("extend one byte past the supported size");
         assert!(inspect(source.to_str().unwrap(), &cancel).is_err());
         fs::remove_dir_all(base).unwrap();
     }
@@ -391,11 +403,17 @@ mod tests {
         let base = std::env::temp_dir().join(format!("pkgdeck-flatpakref-{}", std::process::id()));
         fs::create_dir_all(&base).unwrap();
         let path = base.join("Example App.flatpakref");
-        fs::write(&path, "[Flatpak Ref]\nName=org.example.App\nBranch=stable\nUrl=https://example.org/repo\nRuntimeRepo=https://example.org/runtime.flatpakrepo\n").unwrap();
+        fs::write(&path, "[Flatpak Ref]\nName=org.example.App\nTitle=App [Preview]\nBranch=stable\nUrl=https://example.org/repo\nRuntimeRepo=https://example.org/runtime.flatpakrepo\n").unwrap();
         let cancel = Cancellation::default();
         let package = inspect(path.to_str().unwrap(), &cancel).unwrap();
         assert_eq!(package.id.name, "org.example.App");
+        assert_eq!(package.display_name, "App [Preview]");
         assert!(verified_source(&package.id, &cancel).unwrap().is_some());
+        let different_application = PackageId {
+            name: "org.example.Another".into(),
+            ..package.id.clone()
+        };
+        assert!(verified_source(&different_application, &cancel).is_err());
         let mut system = package.id.clone();
         system.scope = Scope::System;
         assert!(verified_source(&system, &cancel).unwrap().is_some());
@@ -514,13 +532,17 @@ mod tests {
         // with or without the trailing slash, and its catalog is gzipped.
         fs::write(
             user.join("repo/config"),
-            "[core]\nurl=https://example.invalid/repo\n[remote \"other\"]\nurl=https://other.invalid/repo\n[remote \"../bad\"]\nurl=https://example.invalid/repo/\n",
+            "[core]\nurl=https://example.invalid/repo\n[remote \"other\"]\nurl=https://other.invalid/repo\n[remote \"not a remote\"]\nurl=https://example.invalid/repo/\n",
         )
         .unwrap();
         catalog(&user, "other", "9", false);
+        catalog(&user, "not a remote", "99", false);
         fs::write(
             system.join("repo/config"),
-            "[remote \"example\"]\ngpg-verify=true\nurl=https://example.invalid/repo/\n",
+            format!(
+                "#{}\n[remote \"example\"]\ngpg-verify=true\nurl=https://example.invalid/repo/\n",
+                ".".repeat(80_000)
+            ),
         )
         .unwrap();
         catalog(&system, "example", "1.2.2", true);
@@ -541,6 +563,13 @@ mod tests {
         );
         // A plain catalog is read first; a remote with none says nothing.
         catalog(&system, "example", "1.3", false);
+        let plain_catalog = system.join("appstream/example/x86_64/active/appstream.xml");
+        let contents = fs::read_to_string(&plain_catalog).expect("read the synthetic catalog");
+        fs::write(
+            &plain_catalog,
+            format!("{}{contents}", " ".repeat(2_097_152)),
+        )
+        .expect("put the app after the catalog header and spacing");
         assert_eq!(
             remote_version(&both, url, &app("org.example.App")).as_deref(),
             Some("1.3")

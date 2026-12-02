@@ -74,8 +74,11 @@ impl Package {
     /// Whether this update is still too new. Read at the moment of asking,
     /// so a list kept from an earlier check doesn't hold it back for longer.
     pub fn waiting(&self) -> bool {
-        self.waiting_until
-            .is_some_and(|until| until > crate::release_wait::now())
+        self.waiting_with(crate::release_wait::now)
+    }
+
+    fn waiting_with(&self, now: impl FnOnce() -> u64) -> bool {
+        self.waiting_until.is_some_and(|until| until > now())
     }
     /// Whether Update all and automatic updates may install this now.
     pub fn update_ready(&self) -> bool {
@@ -571,6 +574,13 @@ pub fn same_app_sources_all(packages: &[Package]) -> Vec<Vec<String>> {
 /// links installed packages from more than one backend; callers can therefore
 /// group related rows without changing their exact package identities.
 pub fn same_app_group_keys_all(packages: &[Package]) -> Vec<Option<String>> {
+    same_app_group_keys_with(packages, std::mem::drop)
+}
+
+fn same_app_group_keys_with(
+    packages: &[Package],
+    mut on_pass: impl FnMut(usize),
+) -> Vec<Option<String>> {
     let index = installed_component_backends(packages);
     let mut labels: std::collections::BTreeMap<String, String> = index
         .iter()
@@ -579,7 +589,10 @@ pub fn same_app_group_keys_all(packages: &[Package]) -> Vec<Option<String>> {
         .collect();
     // A package carrying both a component id and a homepage joins those
     // namespaces. Propagate the smallest key until transitive links settle.
-    loop {
+    // A minimum can travel at least one link per pass. No path has as
+    // many links as there are distinct keys, even with cycles.
+    for pass in 0..labels.len() {
+        on_pass(pass);
         let mut changed = false;
         for package in packages {
             let keys: Vec<_> = app_keys(&package.component_ids, &package.homepages)
@@ -773,6 +786,31 @@ mod tests {
             ["apt", "flatpak", "snap"].into_iter().collect()
         );
     }
+
+    #[test]
+    fn only_flatpaks_use_the_last_part_of_the_id_as_an_exact_match() {
+        let mut renamed = package("apt", "renamed-tool", true, &[]);
+        renamed.display_name = "Player".into();
+        let mut rows = [
+            package("flatpak", "org.example.Animation", true, &[]),
+            package("apt", "other.Player", true, &[]),
+            package("apt", "player-editor", true, &[]),
+            renamed,
+            package("flatpak", "org.example.Player", true, &[]),
+        ];
+        rank_search_matches(&mut rows, "player");
+        assert_eq!(
+            rows.map(|row| row.id.name),
+            [
+                "org.example.Player",
+                "renamed-tool",
+                "player-editor",
+                "other.Player",
+                "org.example.Animation"
+            ]
+        );
+    }
+
     #[test]
     fn rank_search_matches_sinks_unverified_guesses() {
         let mut guess = package("npm", "fire", false, &[]);
@@ -872,6 +910,62 @@ mod tests {
         assert_eq!(groups[4], None);
         assert!(same_app_sources_all(&packages)[4].is_empty());
     }
+
+    #[test]
+    fn app_grouping_reaches_across_a_chain_but_does_not_recheck_stable_groups() {
+        assert!(same_app_group_keys_all(&[]).is_empty());
+        let no_group = [
+            package("apt", "standalone", true, &["id"]),
+            package("flatpak", "not-installed", false, &["id"]),
+        ];
+        assert_eq!(same_app_group_keys_all(&no_group), [None, None]);
+        let chain = [
+            package("flatpak", "cd", true, &["org.example.C", "org.example.D"]),
+            package("snap", "bc", true, &["org.example.B", "org.example.C"]),
+            package("homebrew", "ab", true, &["org.example.A", "org.example.B"]),
+            package("dnf", "a", true, &["org.example.A"]),
+            package("cargo", "d", true, &["org.example.D"]),
+        ];
+        let group_keys = same_app_group_keys_all(&chain);
+        let first = group_keys[0]
+            .as_ref()
+            .expect("the linked apps have one group");
+        assert!(group_keys.iter().all(|key| key.as_ref() == Some(first)));
+        let separate = [
+            package("flatpak", "first", true, &["org.example.First"]),
+            package("apt", "first", true, &["org.example.First"]),
+            package("flatpak", "second", true, &["org.example.Second"]),
+            package("apt", "second", true, &["org.example.Second"]),
+        ];
+        let mut passes = 0;
+        let stable = same_app_group_keys_with(&separate, |_| passes += 1);
+        assert_eq!(passes, 1, "stable independent groups need only one scan");
+        assert!(stable.iter().all(Option::is_some));
+        assert_eq!(stable[0], stable[1]);
+        assert_eq!(stable[2], stable[3]);
+        assert_ne!(stable[0], stable[2]);
+    }
+
+    #[test]
+    fn an_update_is_no_longer_waiting_at_its_deadline() {
+        let mut row = package("apt", "fixture", true, &[]);
+        row.update = UpdateAvailability::Available;
+        row.waiting_until = Some(100);
+        assert!(row.waiting_with(|| 99));
+        assert!(!row.waiting_with(|| 100));
+        assert!(!row.waiting_with(|| 101));
+        let reads = std::cell::Cell::new(0);
+        let now = || {
+            reads.set(reads.get() + 1);
+            0
+        };
+        row.waiting_until = Some(0);
+        assert!(!row.waiting_with(now));
+        row.waiting_until = None;
+        assert!(!row.waiting_with(now));
+        assert_eq!(reads.get(), 1, "there is no deadline to check");
+        assert!(row.update_ready());
+    }
     #[test]
     fn empty_component_stems_never_group() {
         let packages = vec![
@@ -944,6 +1038,14 @@ mod tests {
         let choices = CleanupPreferences::default();
         assert!(!choices.includes_item(&volumes));
         assert!(choices.includes_item(&item("docker", "unused-images", CleanupKind::Unused)));
+        let sccache = item("dev-caches", "sccache", CleanupKind::PackageCache);
+        let images = item("docker", "unused-images", CleanupKind::Unused);
+        for (row, unchecked) in [(&volumes, true), (&sccache, true), (&images, false)] {
+            assert_eq!(
+                CleanupPreferences::starts_unchecked(&row.id, row.opt_in()),
+                unchecked
+            );
+        }
         // The command line still takes data by name only.
         assert!(!CleanupKind::Data.in_clean_all());
         assert!(CleanupKind::Worktree.in_clean_all());

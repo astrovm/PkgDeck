@@ -279,6 +279,40 @@ mod tests {
     }
 
     #[test]
+    fn a_pressed_light_is_uploaded_dimmed_and_once() {
+        let ctx = Context::default();
+        let mut made = Vec::new();
+        let mut output = ctx.run_ui(eframe::egui::RawInput::default(), |ui| {
+            for look in [Look::Lit, Look::Pressed, Look::Lit] {
+                made.push(texture(ui.ctx(), Caption::Close, look, [28, 28]).id());
+            }
+        });
+        let uploaded: Vec<_> = made
+            .iter()
+            .map(|id| {
+                output
+                    .textures_delta
+                    .set
+                    .iter()
+                    .filter(|(texture, _)| *texture == id)
+                    .flat_map(|(_, deltas)| deltas)
+                    .map(|delta| {
+                        let eframe::egui::ImageData::Color(image) = &delta.image;
+                        image.clone()
+                    })
+                    .next()
+            })
+            .collect();
+        output.textures_delta.clear();
+        assert_eq!(made[0], made[2]);
+        let close = |look| light(Caption::Close, look);
+        let lit = image(close(Look::Lit), [28, 28], 1.0);
+        let pressed = image(close(Look::Pressed), [28, 28], 0.72);
+        assert_eq!(uploaded[0].as_deref(), Some(&lit));
+        assert_eq!(uploaded[1].as_deref(), Some(&pressed));
+    }
+
+    #[test]
     fn asleep_lights_are_grey_and_others_take_their_hue() {
         for caption in [Caption::Close, Caption::Minimize, Caption::Maximize] {
             let grey = at(light(caption, Look::Asleep), 0.0, 0.0);

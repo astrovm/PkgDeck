@@ -16,6 +16,7 @@ use pkgdeck::{
 };
 use pkgdeck_app::controller::ffi::create_synthetic_controller;
 use serde_json::json;
+use std::collections::HashSet;
 
 fn app() -> App {
     let (store, settings) = Store::open(None, None);
@@ -552,6 +553,37 @@ fn settings_switches_change_settings() {
 }
 
 #[test]
+fn clicking_roundness_allows_arrow_keys_to_change_the_setting() {
+    let mut app = app();
+    app.page = Page::Settings;
+    app.settings.style = pkgdeck::settings::Style::Modern;
+    app.settings.roundness = 1.0;
+    app.invalidate();
+    let mut harness = harness(app);
+    harness.run_steps(4);
+    harness.get_by_label("Roundness, slider").scroll_to_me();
+    harness.run_steps(4);
+    let center = harness.get_by_label("Roundness, slider").rect().center();
+    harness.hover_at(center);
+    harness.step();
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton {
+            pos: center,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+    }
+    assert_eq!(harness.state().1.settings.roundness, 1.0);
+    for (key, roundness) in [(egui::Key::ArrowLeft, 0.75), (egui::Key::ArrowUp, 1.0)] {
+        harness.key_press(key);
+        harness.run_steps(2);
+        assert_eq!(harness.state().1.settings.roundness, roundness);
+    }
+}
+
+#[test]
 fn tint_backgrounds_switch_turns_the_accent_off_the_greys() {
     let mut harness = show(Page::Settings);
     assert!(!harness.state().1.settings.tint_backgrounds);
@@ -1003,6 +1035,32 @@ fn refresh_one_header_refresh_stays_visible_and_uses_the_same_shortcut() {
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::R);
     h.run_steps(2);
     assert!(h.state().1.checking_updates);
+}
+
+#[test]
+fn ctrl_f_opens_the_source_picker_as_its_button_does() {
+    let mut h = harness(with_sources(app()));
+    h.state_mut().1.page = Page::Updates;
+    h.run_steps(3);
+    // What Installed's picker left behind.
+    h.state_mut().1.ui.picker_draft = HashSet::from(["flatpak".to_owned()]);
+    h.state_mut().1.ui.picker_search = "flat".into();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::F);
+    h.run_steps(3);
+    let app = &h.state().1;
+    assert!(app.ui.picker_open);
+    assert_eq!(app.ui.picker_search, "");
+    assert_eq!(
+        app.ui.picker_draft,
+        HashSet::from(["apt".to_owned(), "flatpak".to_owned()])
+    );
+    assert!(h.get_by_role(Role::TextInput).accesskit_node().is_focused());
+    // Again while open, it keeps what was typed.
+    h.state_mut().1.ui.picker_search = "apt".into();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::F);
+    h.run_steps(2);
+    assert!(h.state().1.ui.picker_open);
+    assert_eq!(h.state().1.ui.picker_search, "apt");
 }
 
 #[test]
@@ -2416,4 +2474,39 @@ fn settings_pick_the_tray_icon_and_what_checks_do_with_updates() {
             .count()
             >= 2
     );
+}
+
+#[test]
+fn the_failure_card_shows_its_detail_and_output_on_request() {
+    let mut app = app();
+    app.c().set_failure(
+        json!({"kind": "error", "title": "Install Vim failed", "detail": "Vim: the mirror is down",
+               "output": "E: 404 Not Found", "retry": true})
+        .to_string()
+        .into(),
+    );
+    app.react();
+    app.drawer_open = true;
+    let mut harness = harness(app);
+    harness.run_steps(4);
+    assert!(harness.query_by_label("Vim: the mirror is down").is_some());
+    assert!(!harness.get_by_label("Retry").accesskit_node().is_disabled());
+    // What it printed waits behind a button.
+    assert!(harness.query_by_label("E: 404 Not Found").is_none());
+    harness.get_by_label("Show output").click();
+    harness.run_steps(4);
+    assert!(harness.query_by_label("E: 404 Not Found").is_some());
+    harness.get_by_label("Hide output").click();
+    harness.run_steps(4);
+    assert!(harness.query_by_label("E: 404 Not Found").is_none());
+    // Without output there is nothing to show.
+    harness.state_mut().1.c().set_failure(
+        json!({"kind": "error", "title": "Install Vim failed", "detail": "", "retry": true})
+            .to_string()
+            .into(),
+    );
+    harness.state_mut().1.react();
+    harness.run_steps(4);
+    assert!(harness.query_by_label("Install Vim failed").is_some());
+    assert!(harness.query_by_label("Show output").is_none());
 }

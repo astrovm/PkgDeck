@@ -13,8 +13,8 @@ use pkgdeck_core::{
     engine::{Backend, Engine, EngineError},
     host::Authorization,
     package::{
-        Availability, Capability, Operation, OperationOutcome, Package, PackageDetails, PackageId,
-        Progress, Scope, UpdateAvailability,
+        Availability, Capability, CleanupItem, Operation, OperationOutcome, Package,
+        PackageDetails, PackageId, Progress, Scope, UpdateAvailability,
     },
     process::Cancellation,
 };
@@ -26,6 +26,8 @@ use std::{
 
 /// What the synthetic manager has, shared with its engine on worker threads.
 static WORLD: Mutex<Vec<Package>> = Mutex::new(Vec::new());
+/// The cleanup tasks the synthetic manager offers.
+static CLEANUP: Mutex<Vec<CleanupItem>> = Mutex::new(Vec::new());
 /// One test at a time owns the world.
 static TURN: Mutex<()> = Mutex::new(());
 
@@ -70,7 +72,11 @@ impl Backend for Synthetic {
             Capability::Remove,
             Capability::Upgrade,
             Capability::Refresh,
+            Capability::Clean,
         ]
+    }
+    fn cleanup(&mut self, _: &Cancellation) -> Result<Vec<CleanupItem>, EngineError> {
+        Ok(CLEANUP.lock().unwrap().clone())
     }
     fn detect(&mut self, _: &Cancellation) -> Result<Availability, EngineError> {
         Ok(Availability::Available)
@@ -148,6 +154,7 @@ fn engine(
 fn start(packages: Vec<Package>) -> (MutexGuard<'static, ()>, App) {
     let turn = TURN.lock().unwrap_or_else(|poison| poison.into_inner());
     *WORLD.lock().unwrap() = packages;
+    CLEANUP.lock().unwrap().clear();
     let (store, settings) = Store::open(None, None);
     let mut platform = Platform::start(|| {});
     platform.record_notifications();
@@ -192,6 +199,21 @@ fn titles(app: &App) -> Vec<String> {
 
 fn world() -> Vec<Package> {
     WORLD.lock().unwrap().clone()
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn the_debug_batch_helper_takes_priority_over_the_gui_version_flag() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_pkgdeck"))
+        .args(["--batch-runner", "--version"])
+        .output()
+        .expect("launch the debug binary with an invalid helper argument");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        output.stdout.is_empty(),
+        "the GUI version path must not run"
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("unknown runner arguments"));
 }
 
 #[test]
@@ -277,22 +299,31 @@ fn search_debounces_ranks_and_installs() {
     assert_eq!(app.page, Page::Search);
     app.query = "fire".into();
     app.typed_query();
-    assert!(app.search_due.is_some());
+    assert!(
+        app.search_due.is_some_and(|due| due > Instant::now()),
+        "the search waits until typing stops"
+    );
     until(&mut app, "search rows", |app| app.items.len() == 2);
     assert_eq!(app.result_query, "fire");
     assert_eq!(titles(&app)[0], "Firefox");
+    // Trying a source again searches for the same words.
+    idle(&mut app);
+    app.retry_source("apt");
+    idle(&mut app);
+    assert_eq!(titles(&app), ["Firefox", "Firefox ESR"]);
     // Quick install of one app runs without a dialog when nothing else changes.
     app.choose(0, false);
     app.run_row_action(0);
-    until(&mut app, "installed or reviewed", |app| {
-        world()[0].installed_version.is_some() || app.confirmation.is_some()
-    });
-    if app.confirmation.is_some() {
-        app.confirm(true);
-    }
-    until(&mut app, "installed", |_| {
-        world()[0].installed_version.is_some()
-    });
+    until(
+        &mut app,
+        "the quick installation completes or asks for review",
+        |app| world()[0].installed_version.is_some() || app.confirmation.is_some(),
+    );
+    assert!(
+        app.confirmation.is_none(),
+        "a single safe install is not left for review"
+    );
+    assert_eq!(world()[0].installed_version.as_deref(), Some("132"));
     idle(&mut app);
     // Clearing the search empties the page without a query.
     app.query.clear();
@@ -442,7 +473,7 @@ fn closing_hides_waits_or_quits() {
     assert!(app.force_quit);
     assert_eq!(std::mem::take(&mut app.window_request), WindowRequest::Quit);
     app.sync_tray();
-    assert!(!app.waiting_shown());
+    assert!(app.waiting_for().is_empty());
     assert_eq!(app.queued_count(), 0);
 }
 
@@ -457,4 +488,140 @@ fn opening_a_missing_file_says_so() {
     assert!(app.opened.is_none());
     assert!(!app.notice.is_empty() || app.confirmation.is_none());
     app.cancel();
+}
+
+#[test]
+fn rows_read_again_keep_the_details_already_shown() {
+    let (_turn, mut app) = start(vec![
+        package("gimp", "GIMP", Some("2"), None),
+        package("htop", "htop", Some("3"), None),
+    ]);
+    app.open_page(Page::Installed);
+    until(&mut app, "installed rows", |app| app.items.len() == 2);
+    app.choose(0, true);
+    until(&mut app, "details", |app| {
+        app.details_for_selection()
+            .is_some_and(|d| !d.more && d.description.starts_with("All"))
+    });
+    idle(&mut app);
+    app.c().set_status("details shown".into());
+    // The same rows arrive again, one with a new summary.
+    let mut rows: Vec<serde_json::Value> =
+        serde_json::from_str(&app.ctl.rows().to_string()).unwrap();
+    rows[1]["summary"] = json!("htop, read again");
+    app.c()
+        .set_rows(serde_json::Value::Array(rows).to_string().into());
+    app.react();
+    assert_eq!(
+        app.selected_row().map(|row| row.title().to_owned()),
+        Some("GIMP".to_owned())
+    );
+    assert_eq!(
+        app.ctl.status().to_string(),
+        "details shown",
+        "the details are not read again"
+    );
+}
+
+#[test]
+fn an_unchecked_cleanup_task_stays_out_of_the_review() {
+    let (_turn, mut app) = start(vec![]);
+    *CLEANUP.lock().unwrap() = vec![serde_json::from_value(json!({
+        "id": {"backend": "apt", "key": "cache"}, "kind": "package_cache",
+        "title": "Package cache", "summary": "Old downloads", "preview": "rm -r cache",
+    }))
+    .unwrap()];
+    app.open_page(Page::Clean);
+    until(&mut app, "cleanup rows", |app| {
+        app.items
+            .iter()
+            .any(|item| app.rows[item.raw].kind == "cleanup")
+    });
+    idle(&mut app);
+    let row = app
+        .rows
+        .iter()
+        .find(|row| row.kind == "cleanup")
+        .cloned()
+        .unwrap();
+    let task = json!([{"backend": "apt", "key": "cache"}]).to_string();
+    app.c().propose_clean_checked(task.clone().into());
+    app.tick(Instant::now());
+    assert!(app.confirmation.is_some(), "a checked task is reviewed");
+    app.confirm(false);
+    idle(&mut app);
+    // The controller hears about the unchecked task, so even a request for
+    // it reviews nothing.
+    app.set_row_checked(&row, false);
+    app.c().propose_clean_checked(task.into());
+    app.tick(Instant::now());
+    assert!(app.confirmation.is_none());
+}
+
+#[test]
+fn details_are_asked_again_only_once_the_job_ends() {
+    let (_turn, mut app) = start(vec![
+        package("gimp", "GIMP", Some("2"), None),
+        package("htop", "htop", Some("3"), None),
+    ]);
+    app.open_page(Page::Installed);
+    until(&mut app, "installed rows", |app| app.items.len() == 2);
+    app.choose(0, true);
+    idle(&mut app);
+    // The details went away while a job runs, and the rows arrive again.
+    app.c().set_details("{}".into());
+    app.c().set_busy(true);
+    app.react();
+    let rows = app.ctl.rows().to_string();
+    app.c().set_rows("[]".into());
+    app.react();
+    app.c().set_rows(rows.as_str().into());
+    app.react();
+    assert_eq!(
+        app.ctl.details().to_string(),
+        "{}",
+        "nothing asked while busy"
+    );
+    app.c().set_busy(false);
+    app.react();
+    assert_ne!(app.ctl.details().to_string(), "{}", "asked once it ends");
+    idle(&mut app);
+}
+
+#[test]
+fn a_change_for_the_selection_needs_one() {
+    let (_turn, mut app) = start(vec![
+        package("vim", "Vim", None, Some("9")),
+        package("vim-gtk", "Vim GTK", None, Some("9")),
+    ]);
+    app.query = "vim".into();
+    app.submit_search();
+    until(&mut app, "search rows", |app| app.items.len() == 2);
+    idle(&mut app);
+    app.propose("install");
+    idle(&mut app);
+    assert!(app.confirmation.is_none(), "nothing is selected");
+    assert!(world().iter().all(|p| p.installed_version.is_none()));
+    app.choose(1, false);
+    app.propose("install");
+    until(
+        &mut app,
+        "the selected row is reviewed or installed",
+        |app| app.confirmation.is_some() || world().iter().any(|p| p.installed_version.is_some()),
+    );
+    app.cancel();
+    idle(&mut app);
+}
+
+/// The first window asks the desktop once whether it blurs, off its own
+/// thread. No other test here opens a window, so the answer starts unknown.
+#[test]
+fn a_window_asks_the_desktop_about_blur() {
+    assert!(pkgdeck::backdrop::probe_needed());
+    pkgdeck::platform::probe_blur(&eframe::egui::Context::default());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while pkgdeck::backdrop::probe_needed() {
+        assert!(Instant::now() < deadline, "the desktop was never asked");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }

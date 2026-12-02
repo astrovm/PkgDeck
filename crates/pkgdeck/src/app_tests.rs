@@ -247,6 +247,24 @@ fn rows_stay_on_screen_while_the_same_list_reloads() {
     app.react();
     assert!(app.retained.is_none());
     assert_eq!(app.items.len(), 1);
+    // Once nothing runs, any new list replaces the old one, even a shorter one.
+    app.retained = Some(
+        app.rows
+            .clone()
+            .into_iter()
+            .chain(app.rows.clone())
+            .collect(),
+    );
+    rows(&mut app, json!([row("c", json!({}))]));
+    assert!(app.retained.is_none(), "an idle reload of fewer rows");
+    // While busy, a list at least as long as the old one replaces it.
+    app.c().set_busy(true);
+    app.react();
+    app.retained = Some(app.rows.clone());
+    rows(&mut app, json!([row("a", json!({})), row("b", json!({}))]));
+    assert!(app.retained.is_none(), "a busy reload of more rows");
+    app.c().set_busy(false);
+    app.react();
     // A search narrows retained rows by what's typed.
     app.page = Page::Search;
     app.query = "zz".into();
@@ -272,7 +290,12 @@ fn changes_flash_the_rows_they_touched() {
         &mut app,
         json!([row("a", json!({"installed": "2"})), row("b", json!({}))]),
     );
-    assert_eq!(app.flashes.len(), 1);
+    assert_eq!(
+        app.flashes.keys().collect::<Vec<_>>(),
+        [&app.rows[0].identity()],
+        "only the row that changed flashes"
+    );
+    assert_eq!(app.snapshot.len(), 2, "kept until the job ends");
     app.c().set_busy(false);
     app.react();
     assert!(
@@ -435,19 +458,29 @@ fn a_close_while_busy_waits_for_the_job() {
     app.c().set_writing(false);
     app.react();
     assert!(!app.post_write_reload);
+    // Only the job's end closes the window.
+    assert!(app.close_pending);
+    assert_eq!(app.window_request, WindowRequest::None);
 }
 
 #[test]
 fn reads_show_who_they_wait_for_after_a_moment() {
     let mut app = app();
+    app.catalog = serde_json::from_value(json!([
+        {"source": "apt", "available": true, "availability_kind": "available"},
+        {"source": "snap", "availability_kind": "unavailable"},
+    ]))
+    .expect("a catalog");
+    // Nix is not in the catalog: it doesn't run on this platform.
+    app.pending = vec!["apt".into(), "snap".into(), "nix".into()];
     app.c().set_busy(true);
     app.react();
-    assert!(!app.waiting_shown());
+    assert!(app.waiting_for().is_empty());
     app.read_started = Some(Instant::now() - Duration::from_secs(1));
-    assert!(app.waiting_shown());
+    assert_eq!(app.waiting_for(), ["APT"]);
     app.c().set_writing(true);
     app.react();
-    assert!(!app.waiting_shown());
+    assert!(app.waiting_for().is_empty());
 }
 
 #[test]
@@ -561,9 +594,13 @@ fn self_updates_restart_now_or_ask() {
     app.c().set_self_update("later".into());
     app.react();
     // Automatic: after five seconds, later while a change runs.
+    let before = Instant::now();
     app.c().set_self_update("automatic".into());
     app.react();
     let at = app.restart_at.unwrap();
+    assert!(
+        (before + Duration::from_secs(5)..=Instant::now() + Duration::from_secs(5)).contains(&at)
+    );
     app.c().set_writing(true);
     app.react();
     app.tick(at + Duration::from_millis(10));
@@ -778,6 +815,60 @@ fn background_state_saves_badges_and_notifies() {
 }
 
 #[test]
+fn only_background_mode_notifies_and_an_empty_state_keeps_the_last() {
+    let mut app = app();
+    app.c()
+        .set_background_state(json!({"available": 2}).to_string().into());
+    app.react();
+    // An empty state from the controller leaves what is known.
+    app.c().set_background_state("{}".into());
+    app.react();
+    assert_eq!(app.background.available, 2);
+    app.settings.background_mode = false;
+    app.c().set_background_state(
+        json!({"available": 3, "notify": true, "cleaned_at": 7, "cleaned": {"tasks": 1, "bytes": 10}})
+            .to_string()
+            .into(),
+    );
+    app.react();
+    assert_eq!(app.background.available, 3);
+    app.c().set_auto_update_result(
+        json!({"updated": 1, "failed": 0, "total": 1})
+            .to_string()
+            .into(),
+    );
+    app.react();
+    assert!(app.platform.recorded().is_empty());
+}
+
+#[test]
+fn an_open_review_is_asked_again_only_for_new_text() {
+    let mut app = app();
+    // A new quick review while the dialog shows the last one runs alone.
+    app.confirm_open = true;
+    app.quick_change = true;
+    app.c().set_confirmation_data(
+        json!({"action": "Install", "review": false})
+            .to_string()
+            .into(),
+    );
+    app.c().set_confirmation("Install C?".into());
+    app.react();
+    assert_eq!(app.auto_confirm.as_deref(), Some("Install C?"));
+    // New data for the review the dialog shows stays in the dialog.
+    app.auto_confirm = None;
+    app.quick_change = true;
+    app.c().set_confirmation_data(
+        json!({"action": "Install", "review": false, "notes": ["n"]})
+            .to_string()
+            .into(),
+    );
+    app.react();
+    assert!(app.confirm_open);
+    assert_eq!(app.auto_confirm, None);
+}
+
+#[test]
 fn confirmations_show_on_the_page_in_a_dialog_or_run_alone() {
     let mut app = app();
     app.page = Page::Installed;
@@ -897,15 +988,18 @@ fn flatpak_copies_switch_scope_and_reselect_when_one_goes() {
     rows(&mut app, json!([system.clone(), user.clone()]));
     assert_eq!(app.items.len(), 1);
     app.choose(0, true);
+    assert_eq!(app.scope_choices.len(), 1, "the copy chosen is remembered");
     let first = app.selected.clone().unwrap();
     app.choose_scope(1);
-    assert_ne!(app.selected.clone().unwrap(), first);
+    let second = app.selected.clone().unwrap();
+    assert_ne!(second, first);
     assert_eq!(app.scope_choices.len(), 1);
     // Out of range, nothing selected, or busy: nothing happens.
     app.choose_scope(5);
     app.c().set_busy(true);
     app.react();
     app.choose_scope(0);
+    assert_eq!(app.selected.as_deref(), Some(second.as_str()), "busy");
     app.c().set_busy(false);
     app.react();
     let chosen = app.selected.clone();
@@ -916,6 +1010,11 @@ fn flatpak_copies_switch_scope_and_reselect_when_one_goes() {
     rows(&mut app, json!([system]));
     assert_eq!(app.selected.as_deref(), Some(first.as_str()));
     assert!(app.page_open);
+    // A copy alone is a plain row: there's no other scope to remember.
+    assert!(app.items[0].variants.is_empty());
+    app.scope_choices.clear();
+    app.choose(0, false);
+    assert!(app.scope_choices.is_empty());
 }
 
 #[test]
@@ -998,12 +1097,27 @@ fn row_actions_need_a_row_an_action_and_a_free_controller() {
     app.c().set_busy(true);
     app.react();
     app.run_row_action(0);
+    assert!(app.active_rows.is_empty(), "no change while a read runs");
     app.run_adopt(1);
+    assert!(app.active_rows.is_empty(), "no adoption while a read runs");
     app.c().set_busy(false);
     app.react();
     app.run_adopt(1);
     assert!(!app.active_rows.is_empty());
+    // Moving all in takes the AppImages PkgDeck can adopt, none else.
+    rows(
+        &mut app,
+        json!([
+            row("a", json!({})),
+            row("t", json!({"source": "appimage", "adopt_with": "appimage"})),
+            row("u", json!({"source": "appimage"}))
+        ]),
+    );
+    app.active_rows.clear();
+    app.selected = None;
     app.propose("adopt-all");
+    assert_eq!(app.active_rows, HashSet::from([app.rows[1].identity()]));
+
     app.choose(0, false);
     // Updates with nothing checked do nothing.
     app.page = Page::Updates;
@@ -1033,10 +1147,22 @@ fn pages_load_what_they_show() {
     assert_eq!(app.sources_csv(Page::Installed), "apt");
     app.enabled = HashSet::from(["apt".to_owned(), "snap".to_owned()]);
     assert_eq!(app.sources_csv(Page::Updates), "apt,snap");
+    app.change_repository(json!({"backend": "flatpak"}));
+    assert!(
+        app.ctl
+            .status()
+            .to_string()
+            .starts_with("This repository change isn't valid"),
+        "{}",
+        app.ctl.status()
+    );
     app.change_repository(
         json!({"backend": "flatpak", "name": "x", "scope": "user", "action": "remove"}),
     );
+    assert!(app.confirmation.is_some(), "a removal is reviewed first");
+    app.opening = true;
     app.cancel();
+    assert!(!app.opening, "a cancel stops opening a file too");
 }
 
 #[test]
@@ -1511,6 +1637,11 @@ fn big_row_lists_come_back_the_same_from_memory() {
     // Back to one still kept.
     assert_eq!(show(&mut app, &list("d")), "d0");
     assert_eq!(app.rows.len(), 200);
+    assert_eq!(app.parsed.len(), 4);
+    // A list under 200 rows is parsed each time, not kept.
+    let small = Value::Array((0..199).map(|i| row(&format!("s{i}"), json!({}))).collect());
+    assert_eq!(show(&mut app, &small.to_string()), "s0");
+    assert!(app.parsed.iter().all(|(_, rows)| rows.len() == 200));
 }
 
 #[test]
@@ -2319,4 +2450,455 @@ fn idle_choices_cover_the_branches_a_busy_window_skips() {
     app.choose_scope(0);
     assert!(app.scope_choices.is_empty());
     assert_eq!(app.settings.sort_column, "version");
+}
+
+#[test]
+fn a_hover_warms_only_a_new_visible_package_after_the_hover_delay() {
+    let mut app = app();
+    app.settings.background_mode = false;
+    app.page = Page::Installed;
+    rows(
+        &mut app,
+        json!([row("first", json!({})), row("second", json!({}))]),
+    );
+    app.hovered_row(Some(0));
+    let (_, entered) = app.hover_warm.expect("the pointer is over a package");
+
+    app.tick(entered + WARM_AFTER - Duration::from_nanos(1));
+    assert_eq!(
+        app.warmed, None,
+        "a pointer crossing a row does not prefetch it"
+    );
+
+    app.retained = Some(app.rows.clone());
+    app.tick(entered + WARM_AFTER);
+    assert_eq!(
+        app.warmed, None,
+        "rows retained during a reload are not prefetched"
+    );
+    assert!(app.hover_warm.is_some());
+
+    app.retained = None;
+    app.tick(entered + WARM_AFTER);
+    assert_eq!(
+        app.warmed,
+        Some(0),
+        "the same visible package can now be prefetched"
+    );
+    assert!(app.hover_warm.is_none());
+
+    let now = entered + WARM_AFTER * 2;
+    for raw in [app.rows.len(), app.rows.len() + 1] {
+        // A reply can replace the list between the hover and the next tick.
+        app.hover_warm = Some((raw, entered));
+        app.tick(now);
+        assert_eq!(
+            app.warmed,
+            Some(0),
+            "a vanished row is not a prefetch target"
+        );
+        assert!(app.hover_warm.is_none());
+    }
+
+    app.hover_warm = Some((1, entered));
+    app.tick(now);
+    assert_eq!(
+        app.warmed,
+        Some(1),
+        "a different visible package can be prefetched"
+    );
+}
+
+#[test]
+fn row_highlights_stop_at_the_end_of_the_visible_flash() {
+    let mut app = app();
+    app.settings.background_mode = false;
+    let shown = Instant::now();
+    app.flashes.insert("changed-package".into(), shown);
+    app.tick(shown + FLASH - Duration::from_nanos(1));
+    assert!(app.flashes.contains_key("changed-package"));
+    app.tick(shown + FLASH);
+    assert!(!app.flashes.contains_key("changed-package"));
+}
+
+#[test]
+fn a_closed_window_stays_in_the_tray_only_in_background_mode() {
+    let mut app = app();
+    assert!(app.settings.background_mode);
+    assert_eq!(
+        app.stays_in_tray(),
+        cfg!(any(target_os = "macos", target_os = "linux"))
+    );
+    app.settings.background_mode = false;
+    assert!(!app.stays_in_tray());
+    app.settings.background_mode = true;
+    app.force_quit = true;
+    assert!(!app.stays_in_tray());
+}
+
+#[test]
+fn memory_goes_back_only_when_work_has_just_ended() {
+    assert!(went_idle(true, false));
+    assert!(!went_idle(true, true));
+    assert!(!went_idle(false, false));
+    assert!(!went_idle(false, true));
+}
+
+// The tray loop shows the menu bar icon and waits on the NSApplication,
+// which tests don't have: these run on Linux.
+
+/// Stands in for starting fresh, which a test can't: the tray quits
+/// instead.
+#[cfg(target_os = "linux")]
+fn quit_instead(app: &mut App) -> std::io::Error {
+    app.window_request = WindowRequest::Quit;
+    std::io::Error::other("no new program image in a test")
+}
+
+/// Claims a listener for `app` and hands it `input` after `after`, so a
+/// tray that waits too long still returns.
+#[cfg(target_os = "linux")]
+fn second_launch(app: &mut App, name: &str, input: &'static str, after: Duration) {
+    let path = std::env::temp_dir().join(format!("pkgdeck-tray-{name}-{}", std::process::id()));
+    app.listener = crate::opening::claim(&path, "", false, || {}).unwrap();
+    std::thread::spawn(move || {
+        std::thread::sleep(after);
+        crate::opening::forward(&path, input);
+    });
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_tray_returns_when_the_window_is_asked_for_or_quit() {
+    let mut app = app();
+    app.window_request = WindowRequest::Show;
+    assert_eq!(
+        app.wait_in_tray(false, |_| unreachable!("not idle long enough")),
+        TrayExit::Show
+    );
+    assert_eq!(app.window_request, WindowRequest::None);
+    app.window_request = WindowRequest::Quit;
+    assert_eq!(
+        app.wait_in_tray(false, |_| unreachable!("not idle long enough")),
+        TrayExit::Quit
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_second_launch_shows_the_window_and_opens_only_a_real_input() {
+    // A tray that never hears the launch quits once it settled.
+    let mut app = app();
+    second_launch(&mut app, "show", "", Duration::ZERO);
+    assert_eq!(app.wait_in_tray(true, quit_instead), TrayExit::Show);
+    // Only showing the window is no request to open a file.
+    assert!(!app.opening);
+    assert_ne!(app.ctl.status().to_string(), "Choose an installation file.");
+    let mut app = self::app();
+    second_launch(
+        &mut app,
+        "open",
+        "/nonexistent/pkgdeck/x.deb",
+        Duration::ZERO,
+    );
+    assert_eq!(app.wait_in_tray(true, quit_instead), TrayExit::Show);
+    assert!(app.opening, "the file opens");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_tray_answers_its_menu_while_it_waits() {
+    // Tests start platforms in parallel and the newest one hears the
+    // tray, so this one claims it until its Quit arrives. A wait whose
+    // Quit another test's platform heard ends once it settled, without
+    // the menu's Quit.
+    let quit = (0..200).any(|_| {
+        let mut app = app();
+        // The menu answers while the tray waits for its next event.
+        let menu = std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(50));
+            crate::platform::send(Event::Quit);
+        });
+        app.wait_in_tray(true, quit_instead);
+        menu.join().expect("the menu's thread ends");
+        app.force_quit
+    });
+    assert!(quit, "the tray heard its Quit");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_idle_tray_starts_fresh_once_it_settled() {
+    let mut app = app();
+    // Ends the test if the tray never settles.
+    second_launch(&mut app, "fresh", "", Duration::from_secs(30));
+    let started = Instant::now();
+    let mut tries = 0;
+    let exit = app.wait_in_tray(true, |app| {
+        tries += 1;
+        quit_instead(app)
+    });
+    assert_eq!(exit, TrayExit::Quit);
+    assert_eq!(tries, 1);
+    let waited = started.elapsed();
+    assert!(waited >= SETTLE, "started fresh after {waited:?}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_tray_with_nothing_due_never_starts_fresh() {
+    let mut app = app();
+    second_launch(&mut app, "stay", "", SETTLE + Duration::from_secs(1));
+    assert_eq!(
+        app.wait_in_tray(false, |_| unreachable!("starting fresh was not due")),
+        TrayExit::Show
+    );
+}
+
+#[test]
+fn update_notices_need_background_mode() {
+    let mut app = app();
+    app.settings.background_mode = false;
+    app.c().set_auto_update_result(
+        json!({"updated": 2, "failed": 0, "total": 2})
+            .to_string()
+            .into(),
+    );
+    app.react();
+    assert!(app.platform.recorded().is_empty());
+}
+
+#[test]
+fn the_request_to_restart_stays_for_a_day() {
+    let mut app = app();
+    app.c().set_self_update("manual".into());
+    app.react();
+    let shown = app.restart_toast.as_ref().expect("asks to restart").shown;
+    app.tick(shown + Duration::from_secs(23 * 60 * 60));
+    assert!(app.restart_toast.is_some());
+    app.tick(shown + Duration::from_secs(24 * 60 * 60));
+    assert!(app.restart_toast.is_none());
+}
+
+#[test]
+fn the_badge_counts_updates_and_hides_at_zero() {
+    assert_eq!(badge(0), "");
+    assert_eq!(badge(1), "1");
+    assert_eq!(badge(12), "12");
+}
+
+#[test]
+fn a_new_plan_that_must_choose_where_it_installs_asks_in_the_dialog() {
+    let mut app = app();
+    app.page = Page::Installed;
+    rows(&mut app, json!([row("a", json!({}))]));
+    app.choose(0, true);
+    app.review_on = ReviewOn::Page(app.selected.clone().unwrap());
+    app.c()
+        .set_confirmation_data(json!({"action": "Remove A"}).to_string().into());
+    app.c().set_confirmation("Remove A?".into());
+    app.react();
+    assert!(app.review_on_page && !app.confirm_open);
+    app.c().set_confirmation_data(
+        json!({"action": "Install", "flatpak_scope": "user"})
+            .to_string()
+            .into(),
+    );
+    app.c().set_confirmation("Install A?".into());
+    app.react();
+    assert!(app.confirm_open);
+}
+
+#[test]
+fn turning_a_review_down_lets_its_rows_go() {
+    let mut app = app();
+    app.active_rows.insert("a".into());
+    app.confirm(true);
+    assert!(app.active_rows.contains("a"), "an approved change runs");
+    app.confirm(false);
+    assert!(app.active_rows.is_empty());
+}
+
+#[test]
+fn hiding_a_toast_dismisses_only_the_notice_it_came_from() {
+    let mut app = app();
+    app.c().set_notice(
+        json!({"kind": "info", "title": "Nothing to do"})
+            .to_string()
+            .into(),
+    );
+    app.react();
+    assert!(app.toast.as_ref().is_some_and(|toast| toast.from_notice));
+    app.toast = Some(Toast {
+        text: "Copied".into(),
+        tone: Tone::Accent,
+        action: None,
+        shown: Instant::now(),
+        lasts: Duration::from_secs(5),
+        from_notice: false,
+    });
+    app.hide_toast();
+    assert!(app.toast.is_none());
+    assert!(!app.notice.is_empty(), "the notice stays");
+}
+
+#[test]
+fn rows_that_cannot_update_are_never_unchecked() {
+    let mut app = app();
+    app.page = Page::Updates;
+    rows(
+        &mut app,
+        json!([row("k", json!({"update": "kept_back", "candidate": "2"}))]),
+    );
+    let kept = app.rows[0].clone();
+    app.set_row_checked(&kept, false);
+    assert!(app.unchecked.is_empty());
+}
+
+#[test]
+fn opening_the_search_page_again_keeps_its_results() {
+    let mut app = app();
+    app.query = "x".into();
+    rows(&mut app, json!([row("a", json!({}))]));
+    app.open_page(Page::Search);
+    assert!(!app.busy, "no new search");
+    app.open_page(Page::Settings);
+    assert!(!app.busy, "Settings lists nothing");
+}
+
+#[test]
+fn a_reload_keeps_the_selection_only_when_asked() {
+    let mut app = app();
+    app.page = Page::Installed;
+    rows(&mut app, json!([row("a", json!({}))]));
+    app.choose(0, false);
+    app.reload(false, true);
+    assert!(app.selected.is_some());
+    app.reload(false, false);
+    assert!(app.selected.is_none());
+}
+
+#[test]
+fn a_retry_reads_the_source_again() {
+    let mut app = app();
+    app.page = Page::Installed;
+    app.retry_source("apt");
+    assert!(app.busy);
+}
+
+#[test]
+fn only_package_rows_warm_their_details() {
+    let mut app = app();
+    app.page = Page::Installed;
+    rows(
+        &mut app,
+        json!([
+            row("a", json!({})),
+            row(
+                "snap",
+                json!({"kind": "failure", "source": "snap", "summary": "down"})
+            )
+        ]),
+    );
+    app.hovered_row(Some(0));
+    assert!(app.hover_warm.is_some());
+    app.hovered_row(Some(1));
+    assert!(app.hover_warm.is_none());
+    app.hovered_row(Some(9));
+    assert!(app.hover_warm.is_none());
+}
+
+#[test]
+fn a_selection_the_filter_hides_is_let_go() {
+    let mut app = app();
+    app.page = Page::Installed;
+    rows(
+        &mut app,
+        json!([row("gimp", json!({})), row("htop", json!({}))]),
+    );
+    app.choose(1, false);
+    app.filter = "gim".into();
+    app.invalidate();
+    app.restore_selection();
+    assert!(app.selected.is_none());
+}
+
+#[test]
+fn a_row_action_reviews_on_the_page_only_for_the_open_row() {
+    let mut app = app();
+    app.page = Page::Installed;
+    rows(&mut app, json!([row("a", json!({})), row("b", json!({}))]));
+    app.choose(0, true);
+    app.run_row_action(1);
+    assert_eq!(app.review_on, ReviewOn::Dialog);
+}
+
+#[test]
+fn update_all_runs_when_everything_that_can_update_is_checked() {
+    let mut app = app();
+    app.page = Page::Updates;
+    rows(
+        &mut app,
+        json!([
+            row("a", json!({"update": "available", "candidate": "2"})),
+            row("k", json!({"update": "kept_back", "candidate": "2"}))
+        ]),
+    );
+    assert_eq!(app.items.len(), 2);
+    app.upgrade_updates();
+    // Update all covers the whole page.
+    assert_eq!(app.active_rows.len(), 2);
+}
+
+#[test]
+fn a_failure_reason_comes_from_that_sources_failure_row() {
+    let mut app = app();
+    app.page = Page::Installed;
+    rows(
+        &mut app,
+        json!([
+            row("a", json!({"summary": "An app"})),
+            // A package from that source is not its failure.
+            row("b", json!({"source": "snap", "summary": "A snap"})),
+            row(
+                "snap",
+                json!({"kind": "failure", "source": "snap", "summary": "snapd is not running"})
+            )
+        ]),
+    );
+    assert_eq!(app.failure_reason("snap"), "snapd is not running");
+}
+
+#[test]
+fn a_dropped_file_opens_like_a_second_launch() {
+    let mut app = app();
+    app.open_file(std::path::Path::new("/nonexistent/pkgdeck/x.deb"));
+    assert!(app.opening);
+}
+
+#[test]
+fn the_tray_icon_follows_the_accent() {
+    let mut app = app();
+    let green = crate::ui::theme::logo_tint(crate::settings::Accent::Green, None);
+    assert_ne!(app.platform.icon(), green);
+    app.settings.accent = crate::settings::Accent::Green;
+    app.sync_icon();
+    assert_eq!(app.platform.icon(), green);
+}
+
+#[test]
+fn updates_are_not_checked_again_while_a_review_waits() {
+    let mut app = app();
+    app.page = Page::Updates;
+    app.c().set_source_catalog(
+        json!([{"source":"npm", "available":true, "capabilities":["installed"]}])
+            .to_string()
+            .into(),
+    );
+    app.c().set_confirmation("Review npm upgrade".into());
+    app.react();
+    assert!(app.confirmation.is_some());
+    app.refresh_page();
+    assert!(!app.checking_updates);
+    assert!(!app.busy);
 }

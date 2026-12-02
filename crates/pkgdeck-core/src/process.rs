@@ -281,6 +281,20 @@ fn drain(
     Ok(true)
 }
 
+fn drain_output(
+    stdout: &mut impl Read,
+    stderr: &mut impl Read,
+    result: &mut Completion,
+    limit: usize,
+) -> io::Result<bool> {
+    let out = drain(stdout, &mut result.stdout, limit, &mut result.truncated)?;
+    let err = drain(stderr, &mut result.stderr, limit, &mut result.truncated)?;
+    // When a stream is exactly full, one more tick may prove that it was
+    // truncated. Once that's known, only keep draining to fill the other stream.
+    let needs_more = |pending, kept| pending && (kept < limit || !result.truncated);
+    Ok(needs_more(out, result.stdout.len()) || needs_more(err, result.stderr.len()))
+}
+
 pub(crate) fn run(
     command: impl Into<Launch>,
     limits: Limits,
@@ -332,12 +346,15 @@ pub(crate) fn run_observed(
     // Standard output up to here was already handed out line by line.
     let mut reported = 0;
     let mut report = |output: &[u8], last: bool| {
-        while let Some(end) = output[reported..].iter().position(|byte| *byte == b'\n') {
-            on_line(&String::from_utf8_lossy(&output[reported..reported + end]));
-            reported += end + 1;
+        let mut pending = &output[reported..];
+        while let Some(end) = pending.iter().position(|byte| *byte == b'\n') {
+            let (line, rest) = pending.split_at(end);
+            on_line(&String::from_utf8_lossy(line));
+            pending = &rest[1..];
         }
-        if last && reported < output.len() {
-            on_line(&String::from_utf8_lossy(&output[reported..]));
+        reported = output.len() - pending.len();
+        if last && !pending.is_empty() {
+            on_line(&String::from_utf8_lossy(pending));
         }
     };
     let supervise = (|| {
@@ -347,27 +364,31 @@ pub(crate) fn run_observed(
         }
         set_nonblocking(&stdout, true)?;
         set_nonblocking(&stderr, true)?;
-        let cap = limits.output_bytes;
-        // Whether either stream may hold more that would still be kept.
-        let mut drain_both = |result: &mut Completion| -> io::Result<bool> {
-            let out = drain(&mut stdout, &mut result.stdout, cap, &mut result.truncated)?;
-            let err = drain(&mut stderr, &mut result.stderr, cap, &mut result.truncated)?;
-            Ok(out && result.stdout.len() < cap || err && result.stderr.len() < cap)
-        };
         loop {
-            drain_both(&mut result)?;
+            drain_output(&mut stdout, &mut stderr, &mut result, limits.output_bytes)?;
             report(&result.stdout, false);
-            if let Some(status) = child.try_wait()? {
+            #[cfg(all(test, target_os = "linux"))]
+            let status = child.checked_try_wait()?;
+            #[cfg(not(all(test, target_os = "linux")))]
+            let status = child.try_wait()?;
+            if let Some(status) = status {
                 reaped = true;
                 // A program that grew its pipe (uutils does) can leave far
                 // more behind than one tick reads.
-                while drain_both(&mut result)? {}
+                #[cfg(test)]
+                let mut ticks = 0;
+                while drain_output(&mut stdout, &mut stderr, &mut result, limits.output_bytes)? {
+                    #[cfg(test)]
+                    check_drain_ticks(&mut ticks)?;
+                }
                 report(&result.stdout, true);
                 result.code = status.code();
                 result.signal = status.signal();
                 result.cancellation_deferred = write && cancel.requested();
                 return Ok(result);
             }
+            #[cfg(test)]
+            check_test_deadline(start)?;
             if !write {
                 if cancel.requested() {
                     return Err(ExecutionError::Cancelled);
@@ -379,9 +400,10 @@ pub(crate) fn run_observed(
             std::thread::sleep(Duration::from_millis(5));
         }
     })();
-    if supervise.is_err() && !reaped {
-        // The caller gets its answer now; the group is killed and reaped
-        // beside it, so a stop never keeps the app busy.
+    // Only an error ends supervision before the child is reaped. The caller
+    // gets its answer now; the group is killed and reaped beside it, so a
+    // stop never keeps the app busy.
+    if !reaped {
         let _ = child.signal_group(rustix::process::Signal::TERM);
         std::thread::spawn(move || stop_group(&mut child, stdout, stderr, STOP_GRACE));
     }
@@ -391,6 +413,58 @@ pub(crate) fn run_observed(
 /// How long a stopped command gets to exit before it is killed.
 const STOP_GRACE: Duration = Duration::from_millis(500);
 
+/// Start a program with `spawn`. One written just before it runs can
+/// briefly report "text file busy" while another thread's fork still holds
+/// its write descriptor. Nothing ran yet, so trying again is safe, even for
+/// writes.
+pub(crate) fn start_written<T>(mut spawn: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    for _ in 0..BUSY_RETRIES {
+        match spawn() {
+            Err(error) if error.kind() == io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            result => return result,
+        }
+    }
+    spawn()
+}
+
+/// How many times [`start_written`] tries again while a program is busy.
+const BUSY_RETRIES: usize = 20;
+
+/// How long a command may run in a test. A fixture that never ends, or
+/// never reports its end, then fails its test instead of hanging it. It is
+/// well past the longest wait a test means to make (11 seconds, to outlast
+/// the default read timeout).
+#[cfg(any(test, target_os = "linux"))]
+pub(crate) const TEST_COMMAND_LIMIT: Duration = Duration::from_secs(20);
+
+/// Fails a test whose command still runs after [`TEST_COMMAND_LIMIT`].
+#[cfg(test)]
+fn check_test_deadline(started: Instant) -> io::Result<()> {
+    if started.elapsed() >= TEST_COMMAND_LIMIT {
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "a test command never reported an exit",
+        ));
+    }
+    Ok(())
+}
+
+/// Fails a test whose finished command never stops handing out output,
+/// instead of hanging it. No test prints anywhere near this many ticks.
+#[cfg(test)]
+fn check_drain_ticks(ticks: &mut usize) -> io::Result<()> {
+    *ticks += 1;
+    if *ticks > 1000 {
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "a finished test command kept handing out output",
+        ));
+    }
+    Ok(())
+}
+
 /// Finishes stopping a child's process group that was sent SIGTERM: SIGKILL
 /// after `grace`, so a program gets to clean up first. In the Flatpak the
 /// group is on the host, and both signals go there through the portal.
@@ -398,25 +472,6 @@ const STOP_GRACE: Duration = Duration::from_millis(500);
 /// Its output keeps being read and dropped until it exits: a command that
 /// prints while it stops would otherwise die from a broken pipe, which is
 /// how grok crashed.
-/// Start a program with `spawn`. One written just before it runs can
-/// briefly report "text file busy" while another thread's fork still holds
-/// its write descriptor. Nothing ran yet, so trying again is safe, even for
-/// writes.
-pub(crate) fn start_written<T>(mut spawn: impl FnMut() -> io::Result<T>) -> io::Result<T> {
-    let mut busy_retries = 0;
-    loop {
-        match spawn() {
-            Err(error)
-                if error.kind() == io::ErrorKind::ExecutableFileBusy && busy_retries < 20 =>
-            {
-                busy_retries += 1;
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            result => return result,
-        }
-    }
-}
-
 fn stop_group(child: &mut Child, mut stdout: impl Read, mut stderr: impl Read, grace: Duration) {
     // The child is not reaped until the end, so its process-group ID
     // cannot be reused while it is signalled.
@@ -502,6 +557,88 @@ mod tests {
         assert!(!drain(&mut pipe, &mut output, usize::MAX, &mut truncated).unwrap());
         assert_eq!((output.len(), truncated), (200_000, false));
     }
+
+    #[test]
+    fn observed_stdout_keeps_empty_split_and_unterminated_lines_in_order() {
+        let observe = |script: &'static str| {
+            let (finished, result) = std::sync::mpsc::sync_channel(1);
+            let runner = std::thread::spawn(move || {
+                let mut command = Command::new("/bin/sh");
+                command.args(["-c", script]);
+                let mut lines = Vec::new();
+                let completion = run_observed(
+                    command,
+                    Limits::default(),
+                    &Cancellation::default(),
+                    false,
+                    &mut |line| lines.push(line.to_owned()),
+                );
+                let _ = finished.send((completion, lines));
+            });
+            let (completion, lines) = result
+                .recv_timeout(Duration::from_secs(4))
+                .expect("the observer must finish after the fake command exits");
+            runner.join().expect("finish the observed fixture");
+            let completion = completion.expect("collect the fake command's output");
+            assert_eq!(completion.code, Some(0));
+            (completion.stdout, lines)
+        };
+        let (bytes, lines) = observe(
+            "printf '\\nalpha\\r\\npartial'; sleep 0.05; printf ' line\\n\\377beta\\nlast'",
+        );
+        assert_eq!(bytes, b"\nalpha\r\npartial line\n\xffbeta\nlast");
+        assert_eq!(lines, ["", "alpha\r", "partial line", "�beta", "last"]);
+        let (bytes, lines) = observe("printf 'whole\\n'");
+        assert_eq!(bytes, b"whole\n");
+        assert_eq!(lines, ["whole"]);
+        let (bytes, lines) = observe(":");
+        assert!(bytes.is_empty() && lines.is_empty());
+    }
+
+    #[test]
+    fn a_full_capture_checks_for_a_leftover_byte_on_either_stream() {
+        fn capture(stdout_size: usize, stderr_size: usize, limit: usize) -> Completion {
+            let mut stdout = io::repeat(b'o').take(stdout_size as u64);
+            let mut stderr = io::repeat(b'e').take(stderr_size as u64);
+            let mut completion = Completion {
+                code: Some(0),
+                signal: None,
+                stdout: vec![],
+                stderr: vec![],
+                truncated: false,
+                cancellation_deferred: false,
+            };
+            let ended = (0..4).any(|_| {
+                !drain_output(&mut stdout, &mut stderr, &mut completion, limit)
+                    .expect("read the exited child's output")
+            });
+            assert!(
+                ended,
+                "the capture still asks for data after both streams ended"
+            );
+            completion
+        }
+
+        let limit = 131_072;
+        for (stdout, stderr, truncated) in [
+            (limit, 0, false),
+            (limit + 1, 0, true),
+            (0, limit, false),
+            (0, limit + 1, true),
+            (limit, limit + 1, true),
+        ] {
+            let completion = capture(stdout, stderr, limit);
+            assert_eq!(completion.stdout, vec![b'o'; stdout.min(limit)]);
+            assert_eq!(completion.stderr, vec![b'e'; stderr.min(limit)]);
+            assert_eq!(completion.truncated, truncated, "{stdout} / {stderr}");
+        }
+        // A truncated channel must not make the other channel lose useful bytes.
+        let limit = 262_144;
+        let completion = capture(limit + 1, limit - 1, limit);
+        assert_eq!(completion.stdout, vec![b'o'; limit]);
+        assert_eq!(completion.stderr, vec![b'e'; limit - 1]);
+        assert!(completion.truncated);
+    }
     #[cfg(target_os = "linux")]
     #[test]
     fn everything_left_in_a_grown_pipe_is_read_after_the_program_exits() {
@@ -538,6 +675,48 @@ mod tests {
     fn grown_or_plain(grown: Result<Completion, ExecutionError>, plain: impl FnOnce() -> Result<Completion, ExecutionError>) -> Completion {
         if let Err(ExecutionError::Io(message)) = &grown { assert!(message.contains("os error 1"), "{message}"); plain().unwrap() } else { grown.unwrap() }
     }
+    #[test]
+    fn a_signal_and_an_explicit_stop_reach_every_copy_of_their_job() {
+        let request = Cancellation::default();
+        let clone = request.clone();
+        let different_job = Cancellation::default();
+        assert!(!clone.requested());
+        request.flag().store(true, Ordering::Relaxed);
+        assert!(clone.requested(), "a signal stops the original job");
+        assert!(!different_job.requested(), "the other job keeps running");
+
+        let worker = different_job.clone();
+        worker.cancel();
+        assert!(different_job.requested(), "the worker can stop its caller");
+        assert!(different_job.flag().load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn setting_a_pipe_nonblocking_changes_the_actual_read_mode() {
+        use rustix::fs::{fcntl_getfl, OFlags};
+
+        let (reader, writer) = rustix::pipe::pipe().expect("create the private pipe");
+        set_nonblocking(&reader, true).expect("enable nonblocking reads");
+        assert!(fcntl_getfl(&reader)
+            .expect("read the OS pipe flags")
+            .contains(OFlags::NONBLOCK));
+        set_nonblocking(&reader, true).expect("leave nonblocking reads enabled");
+        assert!(fcntl_getfl(&reader)
+            .expect("read the OS pipe flags")
+            .contains(OFlags::NONBLOCK));
+        let mut byte = [0_u8; 1];
+        let error = rustix::io::read(&reader, &mut byte)
+            .expect_err("an empty open pipe must return immediately");
+        assert_eq!(error, rustix::io::Errno::AGAIN);
+        set_nonblocking(&reader, false).expect("restore blocking reads");
+        assert!(!fcntl_getfl(&reader)
+            .expect("read the restored pipe flags")
+            .contains(OFlags::NONBLOCK));
+        rustix::io::write(&writer, b"x").expect("write to the private pipe");
+        assert_eq!(rustix::io::read(&reader, &mut byte), Ok(1));
+        assert_eq!(byte, *b"x");
+    }
+
     #[test]
     fn failures_read_as_one_plain_sentence() {
         let rustup = "error: rustup could not choose a version of cargo to run\nhelp: run 'rustup default stable'\n";
@@ -580,6 +759,13 @@ mod tests {
         assert_eq!(
             failure_summary(long.as_bytes()).unwrap().chars().count(),
             301
+        );
+        let exact = "日".repeat(300);
+        assert_eq!(failure_summary(exact.as_bytes()), Some(exact.clone()));
+        let too_long = format!("{exact}月");
+        assert_eq!(
+            failure_summary(too_long.as_bytes()),
+            Some(format!("{exact}…"))
         );
         assert_eq!(failed(Some(2), None, "").outcome(), "exited with code 2");
         assert_eq!(
@@ -730,6 +916,58 @@ mod tests {
         assert_eq!(result.code, Some(0));
         assert_eq!(result.stdout, b"committed\n");
         assert!(result.cancellation_deferred);
+    }
+    #[test]
+    fn a_write_that_nobody_stopped_defers_no_cancellation() {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "printf done"]);
+        let result = run(command, Limits::default(), &Cancellation::default(), true).unwrap();
+        assert_eq!((result.code, result.stdout), (Some(0), b"done".to_vec()));
+        assert!(!result.cancellation_deferred);
+    }
+    #[test]
+    fn a_busy_program_is_tried_twenty_more_times_and_other_errors_end_at_once() {
+        use io::ErrorKind::{ExecutableFileBusy, NotFound};
+        // Each try gets its number; the answer decides what that try returns.
+        let tries = |answer: fn(usize) -> io::Result<usize>| {
+            let mut tries = 0;
+            let result = start_written(|| {
+                tries += 1;
+                answer(tries)
+            });
+            (result.map_err(|error| error.kind()), tries)
+        };
+        let busy_until = |n| {
+            if n < 3 {
+                Err(ExecutableFileBusy.into())
+            } else {
+                Ok(n)
+            }
+        };
+        assert_eq!(tries(busy_until), (Ok(3), 3));
+        assert_eq!(
+            tries(|_| Err(ExecutableFileBusy.into())),
+            (Err(ExecutableFileBusy), 21)
+        );
+        assert_eq!(tries(|_| Err(NotFound.into())), (Err(NotFound), 1));
+    }
+    #[test]
+    fn a_test_command_past_its_deadline_fails_its_test() {
+        let expired = Instant::now()
+            .checked_sub(TEST_COMMAND_LIMIT)
+            .expect("the clock has run longer than the limit");
+        let error = check_test_deadline(expired).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        check_test_deadline(Instant::now()).unwrap();
+    }
+    #[test]
+    fn a_test_command_that_never_stops_draining_fails_its_test() {
+        let mut ticks = 0;
+        for _ in 0..1000 {
+            check_drain_ticks(&mut ticks).unwrap();
+        }
+        let error = check_drain_ticks(&mut ticks).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
     }
     #[test]
     fn output_lines_arrive_while_the_program_runs() {

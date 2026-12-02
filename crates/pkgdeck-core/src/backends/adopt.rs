@@ -378,6 +378,16 @@ pub(super) fn run(
     }
 }
 
+/// The team identifier in a verified signature's details, if it has one.
+#[cfg(any(test, target_os = "macos"))]
+fn team_identifier(text: &str) -> Option<String> {
+    text.lines()
+        .find_map(|line| line.strip_prefix("TeamIdentifier="))
+        .map(str::trim)
+        .filter(|team| *team != "not set" && !team.is_empty())
+        .map(str::to_owned)
+}
+
 /// The real system: plutil, codesign, lipo and APFS clones.
 #[cfg(target_os = "macos")]
 pub(super) struct NativeAdopt(pub Host);
@@ -461,13 +471,7 @@ impl AdoptIo for NativeAdopt {
         let details = codesign(&["-dv", "--verbose=2", "--"])?;
         let text = String::from_utf8_lossy(&details.stderr).into_owned();
         bytes(ID, details)?;
-        let team = text
-            .lines()
-            .find_map(|line| line.strip_prefix("TeamIdentifier="))
-            .map(str::trim)
-            .filter(|team| *team != "not set" && !team.is_empty())
-            .map(str::to_owned);
-        Ok(team)
+        Ok(team_identifier(&text))
     }
     fn architectures(
         &self,
@@ -659,6 +663,20 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn only_a_named_signature_has_a_developer_team() {
+        // Two lines from codesign's details for a Developer ID-signed app.
+        let signed = "Identifier=com.google.Chrome\nTeamIdentifier=EQHXZ8M8AV\n";
+        assert_eq!(team_identifier(signed).as_deref(), Some("EQHXZ8M8AV"));
+        for no_team in [
+            "Identifier=com.apple.ls\nTeamIdentifier=not set\n",
+            "Identifier=example.app\nTeamIdentifier=  \n",
+            "Identifier=example.app\n",
+        ] {
+            assert_eq!(team_identifier(no_team), None, "{no_team:?}");
+        }
+    }
+
+    #[test]
     fn nothing_in_the_way_is_a_normal_install() {
         let absent = fake();
         *absent.present.lock().unwrap() = false;
@@ -743,6 +761,13 @@ pub(super) mod tests {
             ),
             (
                 Box::new(|_, c| c["artifacts"][2]["binary"][0] = "/elsewhere/code".into()),
+                "missing from this copy",
+            ),
+            (
+                Box::new(|_, c| {
+                    c["artifacts"][2]["binary"][0] =
+                        format!("{APP}/Contents/Resources/app/bin/missing").into();
+                }),
                 "missing from this copy",
             ),
         ];
@@ -959,6 +984,27 @@ pub(super) mod tests {
         fs::remove_dir_all(&root).unwrap();
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn native_tool_output_is_complete_up_to_one_mib() {
+        use crate::host::Runtime;
+        let root = std::env::temp_dir().join(format!("pkgdeck-adopt-limit-{}", std::process::id()));
+        fs::create_dir_all(&root).expect("create the output limit fixture directory");
+        let fixture = root.join("tool-output");
+        let io = NativeAdopt(Host::new(Runtime::Native, Default::default()));
+        let cancel = Cancellation::default();
+        for (size, truncated) in [(1_048_576, false), (1_048_577, true)] {
+            fs::write(&fixture, vec![b'x'; size]).expect("write the fixture output");
+            let output = io
+                .read("/bin/cat", &[], &fixture, &cancel)
+                .expect("read the native command output");
+            assert_eq!(output.code, Some(0));
+            assert_eq!(output.stdout.len(), 1_048_576);
+            assert_eq!(output.truncated, truncated);
+        }
+        fs::remove_dir_all(&root).expect("remove the output limit fixture directory");
+    }
+
     #[test]
     fn a_copy_that_cannot_be_put_back_is_kept_and_named() {
         let mut io = fake();
@@ -1047,6 +1093,11 @@ pub(super) mod tests {
         let mut io = fake();
         io.taken = vec!["Visual Studio Code.app"];
         assert!(reason(plan(&io, &relative, &cancel)).contains("is not an app folder"));
+        let mut occupied = cask();
+        occupied["artifacts"][1]["target"] = "/Applications/File.app".into();
+        let mut io = fake();
+        io.taken = vec!["/Applications/File.app"];
+        assert!(reason(plan(&io, &occupied, &cancel)).contains("is not an app folder"));
         // A target with no file name is named after the cask.
         let mut root = cask();
         root["artifacts"][1]["target"] = "/".into();

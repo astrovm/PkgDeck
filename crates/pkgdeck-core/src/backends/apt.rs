@@ -777,4 +777,47 @@ mod tests {
         assert_eq!(found.package.icon, None);
         assert_eq!(found.package.homepages, ["https://example.invalid/tool"]);
     }
+
+    #[test]
+    fn details_after_lookup_use_the_requested_architecture() {
+        let found = ["amd64", "arm64"].map(|architecture| PackageDetails {
+            package: Package {
+                id: PackageId {
+                    backend: "apt".into(),
+                    name: "pkgdeck-fixture-tool".into(),
+                    architecture: architecture.into(),
+                    scope: Scope::System,
+                    remote: None,
+                    reference: None,
+                },
+                display_name: "Fixture tool".into(),
+                summary: "Fixture package".into(),
+                installed_version: None,
+                candidate_version: Some("1.0".into()),
+                update: UpdateAvailability::Unknown,
+                icon: None,
+                component_ids: vec![],
+                homepages: vec![],
+                adopt_with: None,
+                waiting_until: None,
+            },
+            description: format!("Fixture details for {architecture}"),
+            homepage: None,
+            dependencies: vec![],
+            data: None,
+        });
+        let reply = serde_json::to_vec(&found).expect("encode both package records");
+        let mut apt = Apt::new(Installed(reply));
+        apt.desktop_entries = Some(Default::default());
+        apt.components = Some(Default::default());
+        let cancel = Cancellation::default();
+        let offered = apt
+            .lookup("pkgdeck-fixture-tool", &cancel)
+            .expect("look up both architectures");
+        assert_eq!(offered.len(), 2);
+        let requested = &offered[1].id;
+        let detail = apt.details(requested, &cancel).expect("read exact details");
+        assert_eq!(detail.package.id, *requested);
+        assert_eq!(detail.description, "Fixture details for arm64");
+    }
 }

@@ -316,9 +316,9 @@ mod tests {
         }
         // Not installed, a failing or missing tool, or a name that reads as
         // an option: not installed as far as anyone can tell.
-        let host = host(&base, "dpkg-query", "", 1);
+        let unavailable = host(&base, "dpkg-query", "", 1);
         assert_eq!(
-            version_with_host(&id("apt", "tool", Scope::System), &cancel, &host),
+            version_with_host(&id("apt", "tool", Scope::System), &cancel, &unavailable),
             None
         );
         for (backend, name, scope) in [
@@ -336,11 +336,91 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                version_with_host(&id(backend, name, scope), &cancel, &host),
+                version_with_host(&id(backend, name, scope), &cancel, &unavailable),
                 None
             );
         }
+        let ready = host(&base, "dpkg-query", "installed 1.2\n", 0);
+        for name in ["", "--help"] {
+            assert_eq!(
+                version_with_host(&id("apt", name, Scope::System), &cancel, &ready),
+                None
+            );
+            assert!(
+                !base.join("args").exists(),
+                "refuse an invalid name before starting a tool"
+            );
+        }
         fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn installed_version_needs_a_complete_successful_reply() {
+        let base =
+            std::env::temp_dir().join(format!("pkgdeck-installed-size-{}", std::process::id()));
+        let tool = "dpkg-query";
+        let fixture = host(&base, tool, "", 0);
+        let prefix = "installed 4.2\n";
+        for (size, exit, expected) in [
+            (4_194_304, 0, Some("4.2")),
+            (4_194_305, 0, None),
+            (64, 1, None),
+        ] {
+            let width = size - prefix.len();
+            crate::test_support::write_executable(
+                base.join(tool),
+                format!("#!/bin/sh\nprintf '{prefix}%{width}s' x\nexit {exit}\n"),
+            )
+            .expect("write a synthetic installed-version reply");
+            let version = version_with_host(
+                &id("apt", "tool", Scope::System),
+                &Cancellation::default(),
+                &fixture,
+            );
+            assert_eq!(version.as_deref(), expected, "size {size}, exit {exit}");
+        }
+        fs::remove_dir_all(base).expect("remove the fake tool");
+    }
+
+    #[test]
+    fn the_public_installed_lookup_uses_the_current_path() {
+        const FIXTURE: &str = "PKGDECK_TEST_PUBLIC_INSTALLED_LOOKUP";
+        if let Some(path) = std::env::var_os(FIXTURE) {
+            let path = Path::new(&path);
+            assert_eq!(path.parent(), Some(std::env::temp_dir().as_path()));
+            assert!(path.file_name().is_some_and(|name| name
+                .to_string_lossy()
+                .starts_with("pkgdeck-installed-public-")));
+            assert_eq!(std::env::var_os("PATH").as_deref(), Some(path.as_os_str()));
+            let mut reference = id("apt", "tool", Scope::System);
+            let version = locate(&mut reference, &Cancellation::default());
+            assert_eq!(version.as_deref(), Some("2.5"));
+            return;
+        }
+        let base =
+            std::env::temp_dir().join(format!("pkgdeck-installed-public-{}", std::process::id()));
+        let _fixture = host(&base, "dpkg-query", "installed 2.5\n", 0);
+        let output =
+            std::process::Command::new(std::env::current_exe().expect("the test executable"))
+                .args([
+                    "--exact",
+                    "installed_copy::tests::the_public_installed_lookup_uses_the_current_path",
+                ])
+                .env(FIXTURE, &base)
+                .env("PATH", &base)
+                .env("HOME", &base)
+                .env_remove("APPDIR")
+                .env_remove("FLATPAK_ID")
+                .env_remove("SNAP")
+                .output()
+                .expect("run the real lookup with a private PATH");
+        fs::remove_dir_all(base).expect("remove the fake package manager");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 
     #[test]

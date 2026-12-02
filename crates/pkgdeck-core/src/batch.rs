@@ -344,15 +344,38 @@ pub fn group_end(operations: &[Operation], index: usize) -> usize {
     let first = &operations[index];
     let mut end = index + 1;
     if joining(first).is_some() {
-        while end < operations.len()
-            && joining(&operations[end]).is_some()
-            && operations[end].backend() == first.backend()
-            && std::mem::discriminant(&operations[end]) == std::mem::discriminant(first)
-        {
+        for next in &operations[end..] {
+            if joining(next).is_none()
+                || next.backend() != first.backend()
+                || std::mem::discriminant(next) != std::mem::discriminant(first)
+            {
+                break;
+            }
             end += 1;
         }
     }
     end
+}
+
+/// The transactions in a batch. Every transaction must consume at least
+/// one operation before the next can start.
+pub(crate) fn groups(
+    operations: &[Operation],
+) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+    let mut start = 0;
+    std::iter::from_fn(move || {
+        if start == operations.len() {
+            return None;
+        }
+        let end = group_end(operations, start);
+        assert!(
+            start < end && end <= operations.len(),
+            "batch group is out of bounds or does not advance"
+        );
+        let group = start..end;
+        start = end;
+        Some(group)
+    })
 }
 
 /// The package a change that can join a transaction is for.
@@ -447,16 +470,14 @@ pub fn batch_commands(
         .iter()
         .map(protected_commands)
         .collect::<Result<Vec<_>, _>>()?;
-    let mut index = 0;
-    while index < operations.len() {
-        let end = group_end(operations, index);
+    for group in groups(operations) {
+        let (index, end) = (group.start, group.end);
         if end - index > 1 {
-            commands[index] = group_commands(&operations[index..end])?;
+            commands[index] = group_commands(&operations[group])?;
             for entry in &mut commands[index + 1..end] {
                 entry.clear();
             }
         }
-        index = end;
     }
     Ok(commands)
 }
@@ -598,15 +619,12 @@ pub fn lane(operation: &Operation) -> &'static str {
 /// split by [`lane`] in the order each lane first appears.
 pub fn lanes(operations: &[Operation]) -> Vec<Vec<std::ops::Range<usize>>> {
     let mut lanes: Vec<(&str, Vec<std::ops::Range<usize>>)> = vec![];
-    let mut index = 0;
-    while index < operations.len() {
-        let end = group_end(operations, index);
-        let (key, run) = (lane(&operations[index]), index..end);
+    for run in groups(operations) {
+        let key = lane(&operations[run.start]);
         match lanes.iter_mut().find(|(lane, _)| *lane == key) {
             Some((_, runs)) => runs.push(run),
             None => lanes.push((key, vec![run])),
         }
-        index = end;
     }
     lanes.into_iter().map(|(_, runs)| runs).collect()
 }
@@ -725,10 +743,10 @@ impl Drop for Session {
             .take();
         // Also close a runner that sent a malformed Ready frame. A batch
         // error must never leave an elevated child waiting for more input.
+        // Native children are kept until reaped. For a portal child,
+        // kill collects any recorded exit before sending a signal.
         let child = self.child.get_mut().unwrap_or_else(PoisonError::into_inner);
-        if child.try_wait().ok().flatten().is_none() {
-            let _ = child.kill();
-        }
+        let _ = child.kill();
         let _ = child.wait();
         // Its output closed with it.
         if let Some(reader) = self
@@ -1069,19 +1087,25 @@ fn runner_command(
 }
 /// How long the user has to answer the authorization prompt.
 const AUTHORIZATION_TIMEOUT: Duration = Duration::from_secs(120);
+#[cfg(test)]
+const FIXTURE_AUTHORIZATION_TIMEOUT: Duration = Duration::from_secs(10);
 fn begin_session(
     command: impl Into<Launch>,
     operations: &[Operation],
     commands: Vec<Vec<ProtectedCommand>>,
     cancel: &Cancellation,
 ) -> Result<Option<ScopeGuard>, ExecutionError> {
-    begin_session_within(
-        command.into(),
-        operations,
-        commands,
-        cancel,
-        AUTHORIZATION_TIMEOUT,
-    )
+    let timeout = AUTHORIZATION_TIMEOUT;
+    #[cfg(test)]
+    let timeout = DIRECT_RUNNER.with(|fake| {
+        if fake.borrow().is_some() {
+            // Only the test runner is active here. No person has to answer.
+            FIXTURE_AUTHORIZATION_TIMEOUT
+        } else {
+            timeout
+        }
+    });
+    begin_session_within(command.into(), operations, commands, cancel, timeout)
 }
 fn begin_session_within(
     command: Launch,
@@ -1138,42 +1162,16 @@ fn start_session(
     };
     let start = Instant::now();
     crate::process::set_nonblocking(&output, true)?;
-    let mut frame = Vec::new();
-    let ready = loop {
-        if cancel.requested() {
-            return Err(ExecutionError::AuthorizationCancelled);
-        }
-        if start.elapsed() > timeout {
-            return Err(ExecutionError::AuthorizationDenied);
-        }
+    let ready = read_ready(&mut output, wait_readable, || {
+        check_authorization(cancel, || start.elapsed(), timeout)?;
         if let Some(status) = session.child.lock().expect("runner").try_wait()? {
             return Err(match status.code() {
                 Some(126) => ExecutionError::AuthorizationCancelled,
                 _ => ExecutionError::AuthorizationDenied,
             });
         }
-        // The ready frame is short and written before any native command.
-        // stdout is nonblocking so cancellation can dismiss a pending prompt.
-        let mut chunk = [0; 8192];
-        let count = match output.read(&mut chunk) {
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                wait_readable(&output)?;
-                continue;
-            }
-            result => result?,
-        };
-        if count == 0 {
-            return Err(ExecutionError::AuthorizationDenied);
-        }
-        frame.extend_from_slice(&chunk[..count]);
-        if frame.len() > MAX_MESSAGE {
-            return Err(invalid("authorization message too large"));
-        }
-        if let Some(end) = frame.iter().position(|byte| *byte == b'\n') {
-            break serde_json::from_slice::<Response>(&frame[..end])
-                .map_err(|e| ExecutionError::Io(e.to_string()))?;
-        }
-    };
+        Ok(())
+    })?;
     crate::process::set_nonblocking(&output, false)?;
     if !matches!(ready, Response::Ready { protocol: PROTOCOL }) {
         return Err(ExecutionError::AuthorizationDenied);
@@ -1185,6 +1183,57 @@ fn start_session(
         *cell.borrow_mut() = Some(std::sync::Arc::new(session));
         Ok(Some(ScopeGuard))
     })
+}
+
+fn check_authorization(
+    cancel: &Cancellation,
+    elapsed: impl FnOnce() -> Duration,
+    timeout: Duration,
+) -> Result<(), ExecutionError> {
+    if cancel.requested() {
+        return Err(ExecutionError::AuthorizationCancelled);
+    }
+    if elapsed() > timeout {
+        return Err(ExecutionError::AuthorizationDenied);
+    }
+    Ok(())
+}
+
+/// Read the helper's first reply while still accepting cancellation. Only
+/// a nonblocking read with no bytes yet may wait for another read.
+fn read_ready<R: Read>(
+    output: &mut R,
+    mut readable: impl FnMut(&R) -> std::io::Result<()>,
+    mut pending: impl FnMut() -> Result<(), ExecutionError>,
+) -> Result<Response, ExecutionError> {
+    let mut frame = Vec::new();
+    loop {
+        pending()?;
+        // The ready frame is short and written before any native command.
+        // stdout is nonblocking so cancellation can dismiss a pending prompt.
+        let mut chunk = [0; 8192];
+        let count = match output.read(&mut chunk) {
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                readable(output)?;
+                continue;
+            }
+            result => result?,
+        };
+        if count == 0 {
+            return Err(ExecutionError::AuthorizationDenied);
+        }
+        let previous = frame.len();
+        let incoming = &chunk[..count];
+        frame.extend_from_slice(incoming);
+        if frame.len() > MAX_MESSAGE {
+            return Err(invalid("authorization message too large"));
+        }
+        // A newline in an earlier chunk would already have ended the frame.
+        if let Some(end) = incoming.iter().position(|byte| *byte == b'\n') {
+            return serde_json::from_slice::<Response>(&frame[..previous + end])
+                .map_err(|e| ExecutionError::Io(e.to_string()));
+        }
+    }
 }
 
 /// Wake as soon as a partial ready frame has more bytes, while bounding
@@ -1423,6 +1472,167 @@ fn serve_protocol(
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    /// The fake never waits for a person. If a bad frame prevents the
+    /// exchange from finishing, close just this test's owned helper.
+    struct FixtureSession {
+        _scope: ScopeGuard,
+        finished: std::sync::mpsc::Sender<()>,
+        watchdog: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl FixtureSession {
+        fn watch(scope: ScopeGuard, timeout: Duration) -> Self {
+            let session = share().expect("the fixture owns its helper").0;
+            let (finished, done) = std::sync::mpsc::channel();
+            let watchdog = std::thread::spawn(move || {
+                if done.recv_timeout(timeout).is_err() {
+                    session.input.lock().expect("fixture input").take();
+                    let _ = session.child.lock().expect("fixture child").kill();
+                    let mut replies = session.replies.lock().expect("fixture replies");
+                    replies.closed = true;
+                    replies.waiting.clear();
+                }
+            });
+            Self {
+                _scope: scope,
+                finished,
+                watchdog: Some(watchdog),
+            }
+        }
+    }
+
+    impl Drop for FixtureSession {
+        fn drop(&mut self) {
+            let _ = self.finished.send(());
+            if let Some(watchdog) = self.watchdog.take() {
+                let _ = watchdog.join();
+            }
+        }
+    }
+
+    fn fixture_session(
+        command: impl Into<Launch>,
+        operations: &[Operation],
+        commands: Vec<Vec<ProtectedCommand>>,
+        cancel: &Cancellation,
+    ) -> Result<Option<FixtureSession>, ExecutionError> {
+        begin_session_within(
+            command.into(),
+            operations,
+            commands,
+            cancel,
+            FIXTURE_AUTHORIZATION_TIMEOUT,
+        )
+        .map(|scope| scope.map(|scope| FixtureSession::watch(scope, Duration::from_secs(20))))
+    }
+
+    #[test]
+    fn only_native_launchers_fall_back_to_a_real_executable_beside_them() {
+        use std::os::unix::fs::PermissionsExt;
+        let root =
+            std::env::temp_dir().join(format!("pkgdeck-runner-lookup-{}", std::process::id()));
+        fs::create_dir_all(root.join("bin")).expect("create fixture application root");
+        fs::create_dir_all(root.join("libexec")).expect("create fixture package folder");
+        let launcher = root.join("bin/pkd");
+        let beside = root.join("bin/pkgdeck-host-runner");
+        crate::test_support::write_executable(&beside, "#!/bin/sh\nexit 0\n")
+            .expect("place the fallback helper");
+        let bundled = root.join("libexec/pkgdeck-host-runner");
+        fs::create_dir(&bundled).expect("a directory with the helper's name");
+        assert_eq!(find_runner(Runtime::AppImage, &launcher, ""), None);
+        assert_eq!(appimage_launcher(&bundled), None);
+        fs::remove_dir(&bundled).expect("remove the directory only");
+        fs::write(&bundled, b"not executable").expect("place a nonexecutable file");
+        fs::set_permissions(&bundled, fs::Permissions::from_mode(0o644))
+            .expect("disable execution");
+        assert_eq!(find_runner(Runtime::AppImage, &launcher, ""), None);
+        assert_eq!(appimage_launcher(&bundled), None);
+        assert_eq!(find_runner(Runtime::Native, &launcher, ""), Some(beside));
+        fs::remove_dir_all(root).expect("remove the fixture root");
+    }
+
+    #[test]
+    fn a_native_launcher_uses_its_bundled_runner_and_only_a_debug_build_uses_itself() {
+        const FIXTURE: &str = "PKGDECK_TEST_NATIVE_RUNNER_BIN";
+        let current = fs::canonicalize(std::env::current_exe().expect("test binary"))
+            .expect("resolve test binary");
+        if std::env::var_os(FIXTURE).is_some() {
+            let root = current
+                .parent()
+                .and_then(Path::parent)
+                .expect("fixture root");
+            let bundled = root.join("libexec/pkgdeck-host-runner");
+            let host = Host::new(Runtime::Native, Default::default());
+            assert_eq!(
+                current.file_name().and_then(|name| name.to_str()),
+                Some("pkgdeck")
+            );
+            assert_eq!(runner_path(&host), Some(bundled));
+            assert_eq!(
+                self_runner(&host, BatchMode::Reviewed),
+                cfg!(debug_assertions).then_some((current, true))
+            );
+            return;
+        }
+        // A hard link lets the real executable lookup see the `pkgdeck`
+        // name without copying the test binary or touching installed files.
+        let root = current
+            .parent()
+            .expect("test target")
+            .join(format!("pkgdeck-test-runner-{}", std::process::id()));
+        fs::create_dir_all(root.join("bin")).expect("make fixture executable folder");
+        fs::create_dir_all(root.join("libexec")).expect("make fixture helper folder");
+        let launcher = root.join("bin/pkgdeck");
+        fs::hard_link(current, &launcher).expect("make a local name for the test binary");
+        crate::test_support::write_executable(
+            root.join("libexec/pkgdeck-host-runner"),
+            "#!/bin/sh\nexit 0\n",
+        )
+        .expect("place a fake packaged runner");
+        let result = Command::new(launcher)
+            .env(FIXTURE, "1")
+            .args(["--exact", "batch::tests::a_native_launcher_uses_its_bundled_runner_and_only_a_debug_build_uses_itself"])
+            .output()
+            .expect("run the named test binary");
+        fs::remove_dir_all(root).expect("remove the fixture without touching the original link");
+        let summary = String::from_utf8_lossy(&result.stdout);
+        assert!(
+            result.status.success() && summary.contains("1 passed; 0 failed"),
+            "{summary}"
+        );
+    }
+
+    #[test]
+    fn an_unresponsive_fixture_runner_cannot_strand_the_test_suite() {
+        let mut helper = Command::new("/bin/sh");
+        helper.arg("-c").arg(
+            r#"IFS= read -r start
+printf '%s\n' '{"type":"ready","protocol":3}'
+while IFS= read -r request; do :; done"#,
+        );
+        let operations = [Operation::Install(id("apt", "demo"))];
+        let cancel = Cancellation::default();
+        let scope = begin_session_within(
+            helper.into(),
+            &operations,
+            batch_commands(&operations).expect("prepare the fixture"),
+            &cancel,
+            FIXTURE_AUTHORIZATION_TIMEOUT,
+        )
+        .expect("start the fake")
+        .expect("get a session for the fake");
+        let session = share().expect("the test holds the session").0;
+        let mut fixture = FixtureSession::watch(scope, Duration::ZERO);
+        fixture
+            .watchdog
+            .take()
+            .expect("watchdog")
+            .join()
+            .expect("stop the fake");
+        assert!(session.input.lock().expect("fixture input").is_none());
+        assert!(session.replies.lock().expect("fixture replies").closed);
+    }
 
     fn id(backend: &str, name: &str) -> PackageId {
         PackageId {
@@ -2356,7 +2566,7 @@ done"#;
         let operations = [Operation::Install(id("apt", "synthetic"))];
         let approved = batch_commands(&operations).unwrap();
         let cancel = Cancellation::default();
-        let scope = begin_session(child, &operations, approved.clone(), &cancel)
+        let scope = fixture_session(child, &operations, approved.clone(), &cancel)
             .unwrap()
             .unwrap();
         assert!(matches!(
@@ -2402,6 +2612,14 @@ done"#;
         assert!(run_in_scope(Path::new(&command.program), &args, &cancel).is_none());
     }
 
+    fn two_step_plan(operations: &[Operation; 2]) -> Vec<Vec<ProtectedCommand>> {
+        let plan = batch_commands(operations).expect("build the two-step fixture plan");
+        // The fake runner waits for both requests. Validate the plan before
+        // starting it, so one rejected command cannot strand the other step.
+        assert_eq!(plan.iter().map(Vec::len).collect::<Vec<_>>(), [1, 1]);
+        plan
+    }
+
     #[test]
     fn threads_run_their_steps_through_one_session_at_once() {
         // The runner answers only once both steps asked, the later one first.
@@ -2423,9 +2641,9 @@ done"#;
                 ..id("flatpak", "org.example.Test")
             }),
         ];
-        let approved = batch_commands(&operations).unwrap();
+        let approved = two_step_plan(&operations);
         let cancel = Cancellation::default();
-        let scope = begin_session(child, &operations, approved.clone(), &cancel)
+        let scope = fixture_session(child, &operations, approved.clone(), &cancel)
             .unwrap()
             .unwrap();
         let shared = share().unwrap();
@@ -2490,9 +2708,9 @@ done"#;
                 ..id("flatpak", "org.example.Test")
             }),
         ];
-        let approved = batch_commands(&operations).unwrap();
+        let approved = two_step_plan(&operations);
         let cancel = Cancellation::default();
-        let scope = begin_session(child, &operations, approved.clone(), &cancel)
+        let scope = fixture_session(child, &operations, approved.clone(), &cancel)
             .unwrap()
             .unwrap();
         let session = share().unwrap().0;
@@ -2564,7 +2782,7 @@ n=0; while [ $n -lt 120 ]; do sleep 1 </dev/null >/dev/null 2>&1; n=$((n+1)); do
         child.arg("-c").arg(script);
         let operations = [Operation::Install(id("apt", "synthetic"))];
         let approved = batch_commands(&operations).unwrap();
-        let scope = begin_session(child, &operations, approved, &Cancellation::default())
+        let scope = fixture_session(child, &operations, approved, &Cancellation::default())
             .unwrap()
             .unwrap();
         let runner = fs::read_to_string(&pid).unwrap();
@@ -2584,6 +2802,78 @@ n=0; while [ $n -lt 120 ]; do sleep 1 </dev/null >/dev/null 2>&1; n=$((n+1)); do
         assert!(!alive());
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn ending_a_portal_session_signals_only_a_live_runner() {
+        let dir =
+            std::env::temp_dir().join(format!("pkgdeck-portal-session-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("create the private portal fixture");
+        let bridge = crate::portal::fake_bridge(&dir);
+        let operations = [Operation::Install(id("apt", "synthetic"))];
+        let mut signals = Vec::new();
+        for (ended, after_ready) in [
+            (true, "IFS= read -r finish; exit 7"),
+            (false, "exec /bin/sleep 15"),
+        ] {
+            let (portal, calls) = crate::portal::fake_recording_signals(&bridge);
+            let script = format!(
+                "IFS= read -r start\nprintf '%s\\n' '{{\"type\":\"ready\",\"protocol\":3}}'\n{after_ready}"
+            );
+            let program = portal
+                .program(vec!["/bin/sh".into(), "-c".into(), script.into()], None)
+                .expect("the private portal can launch the fake runner");
+            let scope = start_session(
+                Launch::host(program),
+                &operations,
+                batch_commands(&operations).expect("plan the fixture operation"),
+                &Cancellation::default(),
+                Duration::from_secs(5),
+            )
+            .expect("read the fake runner's Ready reply")
+            .expect("start a portal scope");
+            let session = share().expect("the portal scope has a session").0;
+            let child_ended = || session.child.lock().expect("fixture child").ended();
+            if ended {
+                writeln!(
+                    session
+                        .input
+                        .lock()
+                        .expect("fixture input")
+                        .as_mut()
+                        .expect("open input"),
+                    "finish"
+                )
+                .expect("let the fake runner exit");
+                let until = Instant::now() + Duration::from_secs(5);
+                while !child_ended() && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            // Check the bus, without collecting the exit into the child.
+            assert_eq!(child_ended(), ended, "fixture runner state");
+            drop(session);
+            drop(scope);
+            let received = calls.lock().expect("fixture signals");
+            signals.push(
+                received
+                    .iter()
+                    .map(|&(_, signal, group)| (signal, group))
+                    .collect::<Vec<_>>(),
+            );
+        }
+        fs::remove_dir_all(dir).expect("remove the private portal fixture");
+        assert_eq!(
+            signals[0],
+            [],
+            "do not signal a runner whose exit is on the bus"
+        );
+        assert_eq!(
+            signals[1],
+            [(rustix::process::Signal::KILL.as_raw() as u32, true)],
+            "stop the live runner's process group"
+        );
+    }
+
     #[test]
     fn scoped_session_can_cancel_a_pending_authorization() {
         let mut child = Command::new("/bin/sh");
@@ -2600,7 +2890,7 @@ n=0; while [ $n -lt 120 ]; do sleep 1 </dev/null >/dev/null 2>&1; n=$((n+1)); do
             std::thread::sleep(Duration::from_millis(50));
             trigger.cancel();
         });
-        let result = begin_session(child, &operations, commands, &cancel);
+        let result = fixture_session(child, &operations, commands, &cancel);
         thread.join().unwrap();
         assert!(matches!(
             result,
@@ -2719,6 +3009,33 @@ n=0; while [ $n -lt 120 ]; do sleep 1 </dev/null >/dev/null 2>&1; n=$((n+1)); do
     }
 
     #[test]
+    fn authorization_frames_accept_exactly_four_mib_before_the_newline() {
+        // JSON uses two bytes for the quotes around an ASCII string.
+        let value = "x".repeat(4_194_302);
+        let mut wire = Vec::new();
+        send(&mut wire, &value).expect("serialize a frame at the wire limit");
+        assert_eq!(wire.len(), 4_194_305);
+        assert_eq!(wire.last(), Some(&b'\n'));
+        let bytes = line(&mut Cursor::new(&wire)).expect("read a frame at the wire limit");
+        assert_eq!(
+            serde_json::from_slice::<String>(&bytes).expect("JSON string"),
+            value
+        );
+
+        wire.insert(wire.len() - 2, b'x');
+        assert!(matches!(
+            line(&mut Cursor::new(&wire)),
+            Err(ExecutionError::Invalid(reason)) if reason == "authorization message too large"
+        ));
+        wire.clear();
+        assert!(matches!(
+            send(&mut wire, &format!("{value}x")),
+            Err(ExecutionError::Invalid(reason)) if reason == "authorization message too large"
+        ));
+        assert!(wire.is_empty(), "an oversized frame sends nothing");
+    }
+
+    #[test]
     fn authorization_session_rejects_wrong_ready_and_dismissed_prompts() {
         let operations = [Operation::Refresh {
             backend: "apt".into(),
@@ -2733,10 +3050,116 @@ n=0; while [ $n -lt 120 ]; do sleep 1 </dev/null >/dev/null 2>&1; n=$((n+1)); do
             let mut child = Command::new("/bin/sh");
             child.arg("-c").arg(script);
             assert!(matches!(
-                begin_session(child, &operations, commands.clone(), &Cancellation::default()),
+                fixture_session(child, &operations, commands.clone(), &Cancellation::default()),
                 Err(ExecutionError::AuthorizationDenied | ExecutionError::AuthorizationCancelled)
             ));
         }
+    }
+
+    #[test]
+    fn authorization_can_finish_at_the_deadline_but_not_after() {
+        let cancel = Cancellation::default();
+        let deadline = Duration::from_secs(120);
+        for age in [Duration::ZERO, deadline - Duration::from_nanos(1), deadline] {
+            assert_eq!(check_authorization(&cancel, || age, deadline), Ok(()));
+        }
+        assert_eq!(
+            check_authorization(&cancel, || deadline + Duration::from_nanos(1), deadline),
+            Err(ExecutionError::AuthorizationDenied)
+        );
+        let elapsed_checked = std::cell::Cell::new(false);
+        let elapsed = || {
+            elapsed_checked.set(true);
+            Duration::ZERO
+        };
+        assert_eq!(check_authorization(&cancel, elapsed, deadline), Ok(()));
+        assert!(elapsed_checked.replace(false));
+        cancel.cancel();
+        assert_eq!(
+            check_authorization(&cancel, elapsed, deadline),
+            Err(ExecutionError::AuthorizationCancelled)
+        );
+        assert!(
+            !elapsed_checked.get(),
+            "check cancellation before the clock"
+        );
+    }
+
+    #[test]
+    fn authorization_reply_retries_only_when_nonblocking_output_is_empty() {
+        use std::io::{self, Cursor, ErrorKind};
+        struct Reply {
+            next_error: Option<ErrorKind>,
+            rest: Cursor<&'static [u8]>,
+        }
+        impl Read for Reply {
+            fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
+                if let Some(error) = self.next_error.take() {
+                    return Err(error.into());
+                }
+                self.rest.read(output)
+            }
+        }
+        let ready = b"{\"type\":\"ready\",\"protocol\":3}\n";
+        let mut output = Reply {
+            next_error: Some(ErrorKind::WouldBlock),
+            rest: Cursor::new(ready),
+        };
+        let waited = std::cell::Cell::new(0);
+        let readable = |_: &Reply| {
+            waited.set(waited.get() + 1);
+            Ok(())
+        };
+        let result = read_ready(&mut output, readable, || Ok(()));
+        assert!(matches!(result, Ok(Response::Ready { protocol: PROTOCOL })));
+        assert_eq!(waited.get(), 1);
+
+        let mut output = Reply {
+            next_error: Some(ErrorKind::BrokenPipe),
+            rest: Cursor::new(ready),
+        };
+        let result = read_ready(&mut output, readable, || Ok(()));
+        assert!(matches!(result, Err(ExecutionError::Io(_))));
+        assert_eq!(waited.get(), 1, "don't wait on a broken pipe");
+    }
+
+    #[test]
+    fn the_ready_frame_can_fill_the_message_limit_but_not_exceed_it() {
+        use std::io::Cursor;
+        let ready = b"{\"type\":\"ready\",\"protocol\":3}\n";
+        let at_size = |size| {
+            let mut message = vec![b' '; size - ready.len()];
+            message.extend_from_slice(ready);
+            let mut output = Cursor::new(message);
+            read_ready(&mut output, |_| panic!("fixture is readable"), || Ok(()))
+        };
+        assert!(matches!(
+            at_size(4 * 1024 * 1024),
+            Ok(Response::Ready { protocol: PROTOCOL })
+        ));
+        assert!(
+            matches!(at_size(4 * 1024 * 1024 + 1), Err(ExecutionError::Invalid(reason)) if reason == "authorization message too large")
+        );
+        // Keep the existing check order when the final read contains both
+        // the newline and the byte that puts the response over the limit.
+        let spaces = Cursor::new(vec![b' '; 4_194_304 - ready.len()]);
+        let mut tail = ready.to_vec();
+        tail.push(b'x');
+        assert!(matches!(
+            read_ready(&mut spaces.chain(Cursor::new(tail)), |_| Ok(()), || Ok(())),
+            Err(ExecutionError::Invalid(reason)) if reason == "authorization message too large"
+        ));
+    }
+
+    #[test]
+    fn a_split_ready_frame_ends_at_the_first_newline() {
+        let first = Cursor::new(b"{\"type\":\"rea");
+        let rest = Cursor::new(b"dy\",\"protocol\":3}\ntrailing frame\n");
+        let mut reply = first.chain(rest);
+        assert!(matches!(
+            read_ready(&mut reply, |_| Ok(()), || Ok(())),
+            Ok(Response::Ready { protocol: 3 })
+        ));
     }
 
     #[test]
@@ -2752,7 +3175,7 @@ n=0; while [ $n -lt 120 ]; do sleep 1 </dev/null >/dev/null 2>&1; n=$((n+1)); do
             child.arg("-c").arg(format!(
                 "IFS= read -r start; sleep 2 </dev/null & exit {code}"
             ));
-            let result = begin_session(
+            let result = fixture_session(
                 child,
                 &operations,
                 commands.clone(),
@@ -2805,7 +3228,7 @@ done"#;
         let mut child = Command::new("/bin/sh");
         child.arg("-c").arg(script);
         let cancel = Cancellation::default();
-        let scope = begin_session(child, &operations, commands.clone(), &cancel)
+        let scope = fixture_session(child, &operations, commands.clone(), &cancel)
             .unwrap()
             .unwrap();
         set_operation(0);
@@ -2909,6 +3332,84 @@ done"#;
     }
 
     #[test]
+    fn a_native_batch_ignores_appimage_environment() {
+        const FIXTURE: &str = "PKGDECK_TEST_APPIMAGE_BATCH";
+        if let Some(root) = std::env::var_os(FIXTURE).map(PathBuf::from) {
+            // Start only our fixture scripts, without a privilege prompt.
+            let temporary = std::env::temp_dir()
+                .canonicalize()
+                .expect("temporary directory");
+            assert_eq!(root.parent(), Some(temporary.as_path()));
+            assert!(root
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("pkgdeck-batch-runtime-")));
+            let launcher = root.join("launcher");
+            let installed = root.join("installed");
+            assert_eq!(
+                std::env::var_os("APPIMAGE").as_deref(),
+                Some(launcher.as_os_str())
+            );
+            set_direct_runner(Some(installed.clone()));
+            let operations = [Operation::Refresh {
+                backend: "apt".into(),
+            }];
+            for (runtime, expected) in [
+                (Runtime::AppImage, &launcher),
+                (Runtime::Native, &installed),
+            ] {
+                let host = Host::new(runtime, Default::default());
+                let scope = begin(
+                    &host,
+                    Authorization::Polkit,
+                    BatchMode::Reviewed,
+                    &operations,
+                    &Cancellation::default(),
+                )
+                .expect("the fake runner answers ready")
+                .expect("the batch uses a runner");
+                let marker = root.join("which");
+                assert_eq!(
+                    fs::read_to_string(&marker).expect("record the runner used"),
+                    expected.to_string_lossy()
+                );
+                fs::remove_file(marker).expect("clear the trace");
+                drop(scope);
+            }
+            return;
+        }
+        let root =
+            std::env::temp_dir().join(format!("pkgdeck-batch-runtime-{}", std::process::id()));
+        fs::create_dir_all(&root).expect("create the fixture runner directory");
+        let root = root.canonicalize().expect("fixture runner directory");
+        let script = r#"#!/bin/sh
+IFS= read -r start || exit 1
+printf '%s' "$0" > "${0%/*}/which"
+printf '%s\n' '{"type":"ready","protocol":3}'
+cat >/dev/null
+"#;
+        for name in ["launcher", "installed"] {
+            crate::test_support::write_executable(root.join(name), script)
+                .expect("write the fixture runner");
+        }
+        let output = Command::new(std::env::current_exe().expect("test executable"))
+            .args([
+                "--exact",
+                "batch::tests::a_native_batch_ignores_appimage_environment",
+            ])
+            .env(FIXTURE, &root)
+            .env("APPIMAGE", root.join("launcher"))
+            .output()
+            .expect("run with a fixture environment");
+        fs::remove_dir_all(root).expect("remove the fixture runner directory");
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
     fn scoped_grouped_apt_write_runs_the_confirmed_targets_once() {
         use std::collections::BTreeMap;
         let script = r#"IFS= read -r start
@@ -2925,7 +3426,7 @@ done"#;
         let mut child = Command::new("/bin/sh");
         child.arg("-c").arg(script);
         let cancel = Cancellation::default();
-        let scope = begin_session(child, &operations, commands, &cancel)
+        let scope = fixture_session(child, &operations, commands, &cancel)
             .unwrap()
             .unwrap();
         set_operation(0);
@@ -2970,7 +3471,7 @@ done"#,
             let mut child = Command::new("/bin/sh");
             child.arg("-c").arg(&script);
             let commands = batch_commands(operations).unwrap();
-            let scope = begin_session(child, operations, commands, &Cancellation::default())
+            let scope = fixture_session(child, operations, commands, &Cancellation::default())
                 .unwrap()
                 .unwrap();
             set_operation(0);
@@ -3011,6 +3512,26 @@ done"#,
         drop(scope);
         assert_eq!(requests(), "");
         let _ = fs::remove_file(&log);
+    }
+
+    #[test]
+    fn an_empty_or_single_step_batch_has_no_extra_commands() {
+        assert!(batch_commands(&[])
+            .expect("empty batch compiles")
+            .is_empty());
+        assert!(lanes(&[]).is_empty());
+        let one = [Operation::Remove(id("apt", "example"))];
+        let commands = batch_commands(&one).expect("single removal compiles");
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].len(), 1);
+        let command = &commands[0][0];
+        assert_eq!(command.program, "/usr/bin/apt-get");
+        assert!(command
+            .args
+            .ends_with(&["remove".into(), "example:amd64".into()]));
+        let lanes = lanes(&one);
+        assert_eq!(lanes.len(), 1);
+        assert_eq!(lanes[0].as_slice(), std::slice::from_ref(&(0..1)));
     }
 
     #[test]
@@ -3084,6 +3605,15 @@ done"#,
             Operation::Upgrade(id("pacman", "--sysroot=/")),
         ];
         assert!(batch_commands(&bad).is_err());
+    }
+
+    #[test]
+    fn updates_from_two_sources_that_each_join_stay_apart() {
+        let operations = [
+            Operation::Upgrade(id("apt", "one")),
+            Operation::Upgrade(id("pacman", "two")),
+        ];
+        assert_eq!(group_end(&operations, 0), 1);
     }
 
     #[test]
@@ -3415,24 +3945,29 @@ done"#,
         }];
         let commands = batch_commands(&operations).unwrap();
         let mut oversized = Command::new("/bin/sh");
+        // Keep the runner alive until the reader rejects the frame. A
+        // coverage run may take more than a second to drain this pipe.
         oversized.arg("-c").arg(format!(
-            "IFS= read -r start; printf '%{}s\\n' x; sleep 1",
+            "IFS= read -r start; printf '%{}s\\n' x; exec /bin/cat >/dev/null",
             MAX_MESSAGE + 1
         ));
-        assert!(matches!(
-            begin_session(
-                oversized,
-                &operations,
-                commands.clone(),
-                &Cancellation::default()
-            ),
-            Err(ExecutionError::Helper(_))
-        ));
+        let error = fixture_session(
+            oversized,
+            &operations,
+            commands.clone(),
+            &Cancellation::default(),
+        )
+        .err()
+        .expect("oversized authorization reply must fail the handshake");
+        assert_eq!(
+            error,
+            ExecutionError::Helper("authorization message too large".into())
+        );
 
         let mut child = Command::new("/bin/sh");
         child.arg("-c").arg("IFS= read -r start; printf '%s\\n' '{\"type\":\"ready\",\"protocol\":3}'; IFS= read -r request; printf '%s\\n' '{\"type\":\"ready\",\"protocol\":3}'");
         let cancel = Cancellation::default();
-        let scope = begin_session(child, &operations, commands.clone(), &cancel)
+        let scope = fixture_session(child, &operations, commands.clone(), &cancel)
             .unwrap()
             .unwrap();
         let command = &commands[0][0];
@@ -3454,7 +3989,7 @@ done"#,
         let mut child = Command::new("/bin/sh");
         child.arg("-c").arg("IFS= read -r start; printf '%s\\n' '{\"type\":\"ready\",\"protocol\":3}'; IFS= read -r request");
         let cancel = Cancellation::default();
-        let scope = begin_session(child, &operations, commands, &cancel)
+        let scope = fixture_session(child, &operations, commands, &cancel)
             .unwrap()
             .unwrap();
         let host = Host::new(Runtime::Native, BTreeMap::new());
@@ -3484,7 +4019,7 @@ done"#,
             let mut child = Command::new("/bin/sh");
             child.arg("-c").arg(script);
             assert!(matches!(
-                begin_session(
+                fixture_session(
                     child,
                     &operations,
                     commands.clone(),
@@ -3654,7 +4189,7 @@ done"#,
         let mut child = Command::new("/bin/sh");
         child.arg("-c").arg("exec 0<&-; sleep 5");
         assert!(matches!(
-            begin_session(child, &operations, commands, &Cancellation::default()),
+            fixture_session(child, &operations, commands, &Cancellation::default()),
             Err(ExecutionError::AuthorizationDenied)
         ));
     }
@@ -3670,7 +4205,7 @@ done"#,
             "IFS= read -r start; exec 0<&-; printf '%s\\n' '{\"type\":\"ready\",\"protocol\":3}'; sleep 5",
         );
         let cancel = Cancellation::default();
-        let scope = begin_session(child, &operations, commands.clone(), &cancel)
+        let scope = fixture_session(child, &operations, commands.clone(), &cancel)
             .unwrap()
             .unwrap();
         set_operation(0);
@@ -3859,7 +4394,7 @@ done"#,
         let commands = batch_commands(&operations).unwrap();
         let missing = Command::new("/nonexistent/pkgdeck-runner");
         assert!(matches!(
-            begin_session(
+            fixture_session(
                 missing,
                 &operations,
                 commands.clone(),
@@ -3872,7 +4407,7 @@ done"#,
             .arg("-c")
             .arg("IFS= read -r start; printf 'not json\\n'; sleep 1");
         assert!(matches!(
-            begin_session(garbage, &operations, commands, &Cancellation::default()),
+            fixture_session(garbage, &operations, commands, &Cancellation::default()),
             Err(ExecutionError::Helper(_))
         ));
     }

@@ -59,6 +59,9 @@ impl InstallScope {
         }
     }
 }
+fn matches_scope(package: &Package, scope: Option<InstallScope>) -> bool {
+    scope.is_none_or(|scope| scope.native() == package.id.scope)
+}
 #[derive(Clone, Copy, ValueEnum)]
 pub enum Auth {
     Sudo,
@@ -788,7 +791,7 @@ fn dispatch_command(
             }
             inventory
                 .packages
-                .retain(|p| args.scope.is_none_or(|scope| scope.native() == p.id.scope));
+                .retain(|package| matches_scope(package, args.scope));
             let host = Host::current();
             let mut result = inspect_native(&host, command, &inventory.packages, cancel);
             // Owners found from a manager's own folders (Homebrew's Cellar,
@@ -812,9 +815,9 @@ fn dispatch_command(
                 if let Some(mut more) = more {
                     let more = more.installed(cancel);
                     inventory.packages.extend(
-                        more.packages.into_iter().filter(|p| {
-                            args.scope.is_none_or(|scope| scope.native() == p.id.scope)
-                        }),
+                        more.packages
+                            .into_iter()
+                            .filter(|package| matches_scope(package, args.scope)),
                     );
                     inventory
                         .failures
@@ -837,7 +840,7 @@ fn dispatch_command(
             let mut inventory = engine.installed(cancel);
             inventory
                 .packages
-                .retain(|p| args.scope.is_none_or(|scope| scope.native() == p.id.scope));
+                .retain(|package| matches_scope(package, args.scope));
             let code = if inventory.failures.is_empty() { 0 } else { 8 };
             return (
                 json!({"audit": audit(&inventory.packages, native_leftovers(&Host::current())), "failures": inventory.failures}),
@@ -1541,7 +1544,12 @@ pub fn run(args: &Args) -> u8 {
                 return Ok(());
             }
             if matches!(args.auth, Auth::Sudo) {
-                crate::session::sudo_login(&live, operations, &cancel)?;
+                crate::session::sudo_login(
+                    &live,
+                    operations,
+                    &cancel,
+                    crate::session::LoginEnvironment::system(),
+                )?;
             }
             // A refresh changes nothing to review, so it just starts.
             let refresh = operations
@@ -2300,9 +2308,18 @@ mod tests {
             assert_eq!(call(&mut engine, words, false).1, 0);
         }
         assert!(reads.load(Ordering::Relaxed) >= 3);
+        // An app path is a valid information lookup, not an install target.
+        let path = "/Applications/Fixture.app";
+        let before = reads.load(Ordering::Relaxed);
+        let (data, code) = call(&mut engine, &["install", path], false);
+        assert_eq!(code, 3, "{data}");
+        assert_eq!(reads.load(Ordering::Relaxed), before);
+        let (data, code) = call(&mut engine, &["info", path], false);
+        assert_eq!(code, 3, "{data}");
+        assert!(reads.load(Ordering::Relaxed) > before);
         // Removing an app by its path is the one change that asks it.
         let before = reads.load(Ordering::Relaxed);
-        let (data, code) = call(&mut engine, &["remove", "/Applications/Fixture.app"], false);
+        let (data, code) = call(&mut engine, &["remove", path], false);
         assert_eq!(code, 3, "{data}");
         assert!(reads.load(Ordering::Relaxed) > before);
     }
@@ -2408,6 +2425,58 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn remove_can_find_an_appimage_in_the_removal_only_inventory() {
+        struct ExternalFile(Package);
+        impl Backend for ExternalFile {
+            fn id(&self) -> &str {
+                "appimage"
+            }
+            fn capabilities(&self) -> &[Capability] {
+                &[Capability::Installed, Capability::Remove]
+            }
+            fn detect(&mut self, _: &Cancellation) -> Result<Availability, EngineError> {
+                Ok(Availability::Available)
+            }
+            fn installed(&mut self, _: &Cancellation) -> Result<Vec<Package>, EngineError> {
+                Ok(vec![])
+            }
+            fn installed_for_removal(
+                &mut self,
+                _: &Cancellation,
+            ) -> Result<Vec<Package>, EngineError> {
+                Ok(vec![self.0.clone()])
+            }
+        }
+
+        let name = "/fixtures/Editor.AppImage";
+        let mut image = fixture("appimage").package();
+        image.id.name = name.into();
+        let id = image.id.clone();
+        let mut engine = Engine::default();
+        engine
+            .register(ExternalFile(image))
+            .expect("register the AppImage fixture");
+        let (listed, code) = call(&mut engine, &["list"], false);
+        assert_eq!(code, 0, "{listed}");
+        assert_eq!(listed["packages"], json!([]));
+        let args = Args::parse_from(["pkd", "--from", "appimage", "remove", name]);
+        let mut reviewed = Vec::new();
+        let (data, code) = dispatch(
+            &mut engine,
+            &args,
+            &Cancellation::default(),
+            &mut |ops| {
+                reviewed.extend_from_slice(ops);
+                false
+            },
+            &mut ignore,
+        );
+        assert_eq!(code, 7, "{data}");
+        assert_eq!(reviewed, [Operation::Remove(id)]);
+    }
+
     #[test]
     fn inventory_only_installs_and_upgrades_fail_before_confirmation_or_activity_events() {
         for command in ["install", "upgrade"] {
@@ -2546,7 +2615,13 @@ mod tests {
         );
         assert_eq!(call(&mut engine, &["doctor"], false).1, 2);
         assert_eq!(call(&mut engine, &["info", "missing"], false).1, 3);
-        assert_eq!(call(&mut engine, &["install", "missing"], true).1, 3);
+        let (missing, code) = call(&mut engine, &["install", "missing"], true);
+        assert_eq!(code, 3);
+        assert!(missing.get("offers").is_none(), "{missing}");
+        assert_eq!(
+            missing["message"],
+            "No package has that exact name. Use `pkd search` to find it."
+        );
         assert_eq!(
             call(&mut engine, &["--arch", "foreign", "upgrade"], true).0["operations"],
             json!([])
@@ -2616,6 +2691,23 @@ mod tests {
             audited["audit"]["installed_copies"][0]["package"]["backend"],
             "apt"
         );
+        let mut user = fixture("flatpak").package();
+        user.id.scope = InstallScope::User.native();
+        engine
+            .register(
+                pkgdeck_core::fake::Fake::new("flatpak", &[Capability::Installed])
+                    .listing(vec![user]),
+            )
+            .expect("register a separate user installation");
+        for (scope, backend) in [("system", "apt"), ("user", "flatpak")] {
+            let (audit, code) = call(&mut engine, &["--scope", scope, "audit"], false);
+            assert_eq!(code, 0, "{audit}");
+            let copies = audit["audit"]["installed_copies"]
+                .as_array()
+                .expect("scoped inventory");
+            assert_eq!(copies.len(), 1, "{audit}");
+            assert_eq!(copies[0]["package"]["backend"], backend);
+        }
         let mut unavailable = Engine::default();
         unavailable
             .register(Fixture {
@@ -2644,6 +2736,63 @@ mod tests {
         assert_eq!(code, 8);
         assert_eq!(explicit["failures"].as_array().unwrap().len(), 1);
     }
+    #[test]
+    fn a_listed_data_task_is_not_added_to_the_plan_twice() {
+        let item = CleanupItem {
+            id: CleanupId {
+                backend: "flatpak".into(),
+                key: "data:org.example.Fixture".into(),
+            },
+            kind: CleanupKind::Data,
+            title: "Fixture data".into(),
+            summary: "Synthetic data directory".into(),
+            preview: "fixture data only".into(),
+            bytes: None,
+            restorable: true,
+        };
+        let mut engine = Engine::default();
+        engine
+            .register(
+                pkgdeck_core::fake::Fake::new("flatpak", &[Capability::Clean]).cleaning(vec![item]),
+            )
+            .expect("register the fixture cleanup source");
+        let (data, code) = call(
+            &mut engine,
+            &["clean", "flatpak:data:org.example.Fixture"],
+            true,
+        );
+        assert_eq!(code, 0, "{data}");
+        let operations = data["operations"].as_array().expect("cleanup results");
+        assert_eq!(operations.len(), 1, "{data}");
+        assert_eq!(
+            operations[0]["operation"],
+            json!({"clean":{"backend":"flatpak","key":"data:org.example.Fixture"}})
+        );
+    }
+
+    #[test]
+    fn apt_review_only_reports_nonempty_parts_of_the_plan() {
+        let mut events = vec![];
+        let args = Args::try_parse_from(["pkd", "upgrade"]).expect("upgrade command");
+        let (_, code) = dispatch(
+            &mut engine(),
+            &args,
+            &Cancellation::default(),
+            &mut decline,
+            &mut record(&mut events),
+        );
+        assert_eq!(code, 7, "the fixture declined the review");
+        assert!(
+            matches!(
+                events.as_slice(),
+                [Event::Progress {
+                    progress: Progress::Message(message), ..
+                }] if message == "Update (1): fixture"
+            ),
+            "{events:?}"
+        );
+    }
+
     #[test]
     fn apt_removals_require_separate_cli_consent() {
         let mut engine = Engine::default();
@@ -3006,6 +3155,190 @@ mod tests {
         let (data, code) = call(&mut engine, &["--from", "npm", "update"], true);
         assert_eq!((code, &data["operations"]), (0, &json!([])), "{data}");
     }
+
+    #[test]
+    fn refresh_skips_a_missing_source_unless_it_was_requested() {
+        let unavailable = || {
+            pkgdeck_core::fake::Fake::new("npm", &[Capability::Refresh, Capability::Installed])
+                .unavailable("fixture manager is not installed")
+        };
+        let mut all = engine();
+        all.register_optional(Box::new(unavailable()))
+            .expect("register optional npm");
+        let (data, code) = call(&mut all, &["refresh"], false);
+        assert_eq!(code, 0, "{data}");
+        let operations = data["operations"].as_array().expect("refresh operations");
+        assert_eq!(operations.len(), 1, "{data}");
+        assert_eq!(operations[0]["operation"]["refresh"]["backend"], "apt");
+
+        // A known manager can become unavailable after the engine was
+        // built. Running a general refresh still refreshes the others.
+        let mut all = engine();
+        all.register(unavailable()).expect("register known npm");
+        let (data, code) = call(&mut all, &["refresh"], false);
+        assert_eq!(code, 8, "{data}");
+        assert_eq!(
+            data["operations"][0]["operation"]["refresh"]["backend"],
+            "apt"
+        );
+        assert_eq!(data["failures"][0]["backend"], "npm");
+
+        let mut named = Engine::default();
+        named
+            .register(unavailable())
+            .expect("register requested npm");
+        let (data, code) = call(&mut named, &["--from", "npm", "refresh"], false);
+        assert_ne!(code, 0, "{data}");
+        assert_eq!(data["error"]["Unavailable"]["backend"], "npm");
+        assert_eq!(
+            data["error"]["Unavailable"]["reason"],
+            "fixture manager is not installed"
+        );
+    }
+
+    #[test]
+    fn refresh_keeps_apt_holdbacks_separate_from_available_and_current_packages() {
+        let package = |name: &str, update| {
+            let mut pkg = fixture("apt").package();
+            pkg.id.name = name.into();
+            pkg.update = update;
+            pkg
+        };
+        let mut engine = Engine::default();
+        engine
+            .register(
+                pkgdeck_core::fake::Fake::new("apt", &[Capability::Installed, Capability::Refresh])
+                    .listing(vec![
+                        package("kept", UpdateAvailability::KeptBack),
+                        package("ready", UpdateAvailability::Available),
+                        package("current", UpdateAvailability::Current),
+                    ]),
+            )
+            .expect("register the APT fixture");
+        let (data, code) = call(&mut engine, &["refresh"], false);
+        assert_eq!(code, 0, "{data}");
+        let held = data["kept_back"].as_array().expect("held packages");
+        let ready = data["updates"].as_array().expect("ready packages");
+        assert_eq!((held.len(), ready.len()), (1, 1), "{data}");
+        assert_eq!(held[0]["id"]["name"], "kept");
+        assert_eq!(ready[0]["id"]["name"], "ready");
+        assert_eq!(data["waiting"], json!([]));
+    }
+
+    #[test]
+    fn shared_homebrew_refresh_does_not_take_the_result_of_another_manager() {
+        let mut engine = Engine::default();
+        let apt =
+            pkgdeck_core::fake::Fake::new("apt", &[Capability::Installed, Capability::Refresh])
+                .answering(Err(ExecutionError::LockBusy.into()));
+        engine.register(apt).expect("register APT");
+        for id in ["homebrew", "homebrew-cask"] {
+            engine
+                .register(Indexed::new(id, true, false))
+                .expect("register Homebrew source");
+        }
+        let (data, code) = call(&mut engine, &["refresh"], false);
+        assert_eq!(code, 8, "{data}");
+        let operations = data["operations"].as_array().expect("all refresh results");
+        assert_eq!(operations.len(), 3, "{data}");
+        for result in operations {
+            let backend = result["operation"]["refresh"]["backend"]
+                .as_str()
+                .expect("backend ID");
+            assert_eq!(
+                result["result"].get("Ok").is_some(),
+                backend != "apt",
+                "{result}"
+            );
+        }
+    }
+
+    #[test]
+    fn search_list_and_export_respect_scope_when_a_source_has_both_scopes() {
+        let package = |name: &str, scope, architecture: &str| {
+            let mut package = fixture("flatpak").package();
+            package.id.name = name.into();
+            package.id.scope = scope;
+            package.id.architecture = architecture.into();
+            package
+        };
+        let user = InstallScope::User.native();
+        let mut engine = Engine::default();
+        engine
+            .register(
+                pkgdeck_core::fake::Fake::new(
+                    "flatpak",
+                    &[Capability::Search, Capability::Installed],
+                )
+                .listing(vec![
+                    package("user-native", user.clone(), "x86_64"),
+                    package("user-other-arch", user, "aarch64"),
+                    package("system-native", Scope::System, "x86_64"),
+                ]),
+            )
+            .expect("register both Flatpak installations");
+        for argv in [
+            &["--scope", "user", "list"][..],
+            &["--scope", "user", "search", "user"],
+        ] {
+            let (data, code) = call(&mut engine, argv, false);
+            assert_eq!(code, 0, "{data}");
+            let packages = data["packages"].as_array().expect("user packages");
+            assert_eq!(packages.len(), 2, "{data}");
+            assert!(
+                packages
+                    .iter()
+                    .all(|p| p["id"]["scope"].get("user").is_some()),
+                "{data}"
+            );
+        }
+        let dir = scratch_dir("export-scope-and-architecture");
+        std::fs::create_dir_all(&dir).expect("create directory for the export");
+        let path = dir.join("packages.json");
+        let (data, code) = call(
+            &mut engine,
+            &[
+                "--scope",
+                "user",
+                "--arch",
+                "x86_64",
+                "inventory",
+                "export",
+                path.to_str().expect("UTF-8 manifest path"),
+            ],
+            false,
+        );
+        assert_eq!(code, 0, "{data}");
+        assert_eq!(data["manifest_export"]["packages"], 1, "{data}");
+        let saved = std::fs::read_to_string(path).expect("exported manifest");
+        assert!(saved.contains("user-native"), "{saved}");
+        std::fs::remove_dir_all(dir).expect("remove manifest fixture");
+    }
+
+    #[test]
+    fn info_does_not_offer_unverified_registry_names() {
+        let mut engine = engine();
+        engine
+            .register(Fixture {
+                backend: "npm".into(),
+                installed: false,
+                fail: None,
+                read_failure: None,
+                verified: false,
+            })
+            .expect("register the fixture registry");
+        let args = Args::parse_from(["pkd", "info", "fixture"]);
+        let selection = select(
+            &mut engine,
+            &args,
+            "fixture",
+            Lookup::Details,
+            &Cancellation::default(),
+        );
+        assert_eq!(selection.result.expect("confirmed package").backend, "apt");
+        assert!(selection.offers.is_empty());
+    }
+
     /// A source with an update index, like macOS updates or Homebrew: it
     /// fetches only during an update check or its own refresh, and shows
     /// its one package, `indexed`, as updatable only once it has fetched.
@@ -3401,8 +3734,12 @@ mod tests {
         let (data, code) = call(&mut failed, &["inventory", "export", path_text], false);
         assert_eq!(code, 4, "{data}");
         assert!(!path.exists());
+        let mut multiple = engine();
+        multiple
+            .register(fixture("homebrew"))
+            .expect("another source has the same package name");
         let (data, code) = call(
-            &mut engine(),
+            &mut multiple,
             &["--from", "apt", "inventory", "export", path_text, "fixture"],
             false,
         );
@@ -3410,6 +3747,23 @@ mod tests {
         assert_eq!(manifest::read(&path).unwrap().packages[0].backend, "apt");
         std::fs::remove_file(path).unwrap();
     }
+    #[test]
+    fn an_upgrade_only_counts_waiting_releases_that_match_its_flags() {
+        let dir = scratch_dir("scoped-upgrade-wait");
+        for (flags, waiting) in [
+            (["--scope", "system", "--arch", "all"], 1),
+            (["--scope", "user", "--arch", "all"], 0),
+            (["--scope", "system", "--arch", "arm64"], 0),
+        ] {
+            let (mut engine, _) = waiting_engine(&dir);
+            let arguments = flags.into_iter().chain(["upgrade"]).collect::<Vec<_>>();
+            let (data, code) = call(&mut engine, &arguments, true);
+            assert_eq!(code, 0, "{data}");
+            assert_eq!(data["waiting"].as_u64().unwrap_or(0), waiting, "{data}");
+        }
+        std::fs::remove_dir_all(dir).expect("remove the release wait fixture");
+    }
+
     #[test]
     fn upgrade_plans_one_source_update_once_and_scope_or_arch_names_each_package() {
         let row = |name: &str| Package {

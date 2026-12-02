@@ -1057,6 +1057,7 @@ mod tests {
         du: Option<Completion>,
         write_failure: Option<ExecutionError>,
         write_code: Option<i32>,
+        write_deferred: bool,
         /// Answers to reads by how their arguments start. Container,
         /// volume and size reads answer nothing unless set here.
         answers: Vec<(String, String)>,
@@ -1077,6 +1078,7 @@ mod tests {
                 du: None,
                 write_failure: None,
                 write_code: None,
+                write_deferred: false,
                 answers: vec![],
                 replies: vec![],
             }
@@ -1194,16 +1196,19 @@ mod tests {
                     return Ok(completed(&[], self.code));
                 }
             }
-            Ok(completed(
-                if write || args.first().is_some_and(|arg| arg == "version") {
-                    &[]
-                } else if args.first().is_some_and(|arg| arg == "buildx") {
-                    self.build_cache.as_deref().unwrap_or("").as_bytes()
-                } else {
-                    &self.output
-                },
-                self.write_code.filter(|_| write).or(self.code),
-            ))
+            Ok(Completion {
+                cancellation_deferred: write && self.write_deferred,
+                ..completed(
+                    if write || args.first().is_some_and(|arg| arg == "version") {
+                        &[]
+                    } else if args.first().is_some_and(|arg| arg == "buildx") {
+                        self.build_cache.as_deref().unwrap_or("").as_bytes()
+                    } else {
+                        &self.output
+                    },
+                    self.write_code.filter(|_| write).or(self.code),
+                )
+            })
         }
     }
     fn ignore(_: Progress) {}
@@ -1421,9 +1426,19 @@ mod tests {
             backend: "podman".into(),
             ..id
         };
+        // The reviewed images are still valid, but not for the other manager.
+        backend.transport.output = b"0123456789abcdef\n".to_vec();
+        assert!(matches!(
+            backend.execute(&Operation::Clean(foreign), &cancel, &mut ignore),
+            Err(EngineError::NotFound)
+        ));
         assert!(backend
-            .execute(&Operation::Clean(foreign), &cancel, &mut |_| {})
-            .is_err());
+            .transport
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|call| !call.2));
         for fixture in [
             Fixture::new("--force"),
             Fixture::bytes(&[0xff]),
@@ -1440,6 +1455,8 @@ mod tests {
     #[test]
     fn identities_and_references_reject_option_injection() {
         assert!(safe_id("sha256:0123456789abcdef"));
+        assert!(!safe_id("0123456789a"), "a hex ID still needs 12 digits");
+        assert!(!safe_id("0123456789ag"), "a long ID must still be hex");
         assert!(!safe_id("--force"));
         assert!(safe_reference("registry.example/team/app:latest"));
         assert!(!safe_reference("--all"));
@@ -1457,10 +1474,13 @@ mod tests {
         let calls = fixture.calls.clone();
         let mut backend = Container::docker(fixture);
         let cancel = Cancellation::default();
+        assert!(backend.capabilities().contains(&Capability::Clean));
+        assert!(backend.capabilities().contains(&Capability::Upgrade));
         assert_eq!(backend.detect(&cancel).unwrap(), Availability::Available);
         let images = backend.installed(&cancel).unwrap();
         assert_eq!(images.len(), 2);
         assert_eq!(images[0].id.scope, Scope::System);
+        assert_eq!(images[0].id.remote.as_deref(), Some("Docker daemon"));
         assert_eq!(
             images[0].id.reference.as_deref(),
             Some("registry.example/app:latest")
@@ -1493,6 +1513,7 @@ mod tests {
         let cancel = Cancellation::default();
         let image = backend.installed(&cancel).unwrap().remove(0);
         assert!(matches!(image.id.scope, Scope::User { .. }));
+        assert_eq!(image.id.remote.as_deref(), Some("rootless Podman storage"));
         backend
             .execute(&Operation::Upgrade(image.id), &cancel, &mut |_| {})
             .unwrap();
@@ -1578,6 +1599,32 @@ mod tests {
         for fixture in cases {
             let mut backend = Container::docker(fixture);
             assert!(backend.installed(&cancel).is_err());
+        }
+    }
+
+    #[test]
+    fn absent_image_fields_never_appear_as_searchable_tags_or_digests() {
+        for absent in ["", "<none>", "<none>:<none>"] {
+            let inventory = serde_json::json!({
+                "ID": "0123456789abcdef",
+                "Repository": absent,
+                "Tag": "stable",
+                "Digest": absent,
+                "CreatedSince": "nine weeks ago",
+            })
+            .to_string();
+            let mut backend = Container::docker(Fixture::new(&inventory));
+            let cancel = Cancellation::default();
+            let rows = backend.installed(&cancel).expect("inventory without tags");
+            let id = &rows[0].id;
+            assert_eq!(id.reference, None);
+            assert!(!rows[0].summary.contains("Digests"));
+            // All three independent fields identify the same real row.
+            for query in ["456789abcdef", "untagged image", "nine weeks ago"] {
+                let found = backend.search(query, &cancel).expect("search inventory");
+                assert_eq!(found.len(), 1, "{query}");
+                assert_eq!(&found[0].id, id, "{query}");
+            }
         }
     }
 
@@ -1688,7 +1735,7 @@ mod tests {
             .answer("container inspect --format", &format!("sha256:{USED}\n{USED}\n"))
             .answer(
                 "image ls --no-trunc --format",
-                &format!("sha256:{USED}\tnginx:1\nsha256:{SPARE}\tredis:7\nsha256:{SPARE}\tredis:latest\nsha256:{STOPPED}\t<none>:<none>\n"),
+                &format!("sha256:{USED}\tnginx:1\nsha256:{SPARE}\tredis:7\nsha256:{SPARE}\tredis:latest\nsha256:{SPARE}\tredis invalid:7\nsha256:{STOPPED}\t<none>:<none>\n"),
             )
             .answer("image inspect --format", "1000000\n")
             .answer("volume ls", "pgdata\n")
@@ -1756,7 +1803,7 @@ mod tests {
                 .answer("container ls --all --no-trunc --quiet", "")
                 .answer(
                     "image ls --no-trunc --format",
-                    &format!("sha256:{USED}\trust:<none>\t{digest}\nsha256:{SPARE}\tlocal:<none>\t<none>\nsha256:{STOPPED}\t<none>:<none>\t{digest}\n"),
+                    &format!("sha256:{USED}\trust:<none>\t{digest}\nsha256:{SPARE}\tlocal:<none>\t<none>\nsha256:{SPARE}\tother:<none>\tsha512:abcd\nsha256:{STOPPED}\t<none>:<none>\t{digest}\n"),
                 )
                 .answer("image inspect --format", "1000000\n"),
         );
@@ -2092,6 +2139,39 @@ mod tests {
         let plan = backend.cleanup(&Cancellation::default()).unwrap().remove(0);
         assert_eq!(plan.id.key, "build-cache");
         (backend, plan.id)
+    }
+
+    #[test]
+    fn build_cache_requires_docker_and_an_available_plugin() {
+        let mut fixture = Fixture::new("");
+        fixture.build_cache = Some(r#"{"ID":"cache1","Reclaimable":true,"Mutable":false}"#.into());
+        let cancel = Cancellation::default();
+        for mut backend in [
+            Container::podman(fixture),
+            Container::docker(Fixture::new("")),
+        ] {
+            let plans = backend
+                .cleanup(&cancel)
+                .expect("other cleanup remains available");
+            assert!(plans.iter().all(|plan| plan.id.key != "build-cache"));
+            assert!(backend
+                .transport
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|call| !call.1.iter().any(|arg| arg == "du")));
+        }
+    }
+
+    #[test]
+    fn a_write_that_cannot_be_stopped_reports_deferred_cancellation() {
+        let (mut backend, id) = cache_plan(Fixture::new(""));
+        backend.transport.write_deferred = true;
+        let result = backend
+            .execute(&Operation::Clean(id), &Cancellation::default(), &mut ignore)
+            .expect("native manager completes its cleanup");
+        assert!(result.cancellation_deferred);
     }
 
     #[test]

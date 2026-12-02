@@ -258,16 +258,25 @@ const READ_AGAIN_AFTER: std::time::Duration =
 /// Timeouts aren't tried again, since that would double a long wait.
 pub(crate) fn read_again_once<T>(
     cancel: &Cancellation,
+    read: impl FnMut() -> Result<T, EngineError>,
+) -> Result<T, EngineError> {
+    read_again_once_with(cancel, read, std::time::Instant::now, std::thread::sleep)
+}
+
+fn read_again_once_with<T>(
+    cancel: &Cancellation,
     mut read: impl FnMut() -> Result<T, EngineError>,
+    mut now: impl FnMut() -> std::time::Instant,
+    mut wait: impl FnMut(std::time::Duration),
 ) -> Result<T, EngineError> {
     match read() {
         Err(EngineError::Execution(ExecutionError::Failed(_) | ExecutionError::LockBusy)) => {
-            let wake = std::time::Instant::now() + READ_AGAIN_AFTER;
-            while std::time::Instant::now() < wake {
+            let wake = now() + READ_AGAIN_AFTER;
+            while now() < wake {
                 if cancel.requested() {
                     return Err(EngineError::Cancelled);
                 }
-                std::thread::sleep(std::time::Duration::from_millis(10));
+                wait(std::time::Duration::from_millis(10));
             }
             read()
         }
@@ -1725,9 +1734,8 @@ impl Engine {
         cancel: &Cancellation,
     ) -> Vec<Operation> {
         let mut all = Vec::with_capacity(operations.len());
-        let mut index = 0;
-        while index < operations.len() {
-            let end = crate::batch::group_end(operations, index);
+        for group in crate::batch::groups(operations) {
+            let (index, end) = (group.start, group.end);
             all.extend_from_slice(&operations[index..end]);
             if matches!(operations[index], Operation::Upgrade(_)) {
                 // Without them the update fails as it would have.
@@ -1741,7 +1749,6 @@ impl Engine {
                     }
                 }
             }
-            index = end;
         }
         all
     }
@@ -1876,9 +1883,8 @@ impl Engine {
         // would share its transaction. The rest were checked and still run.
         let mut results: Vec<Option<Result<OperationOutcome, EngineError>>> =
             (0..operations.len()).map(|_| None).collect();
-        let mut index = 0;
-        while index < operations.len() {
-            let end = crate::batch::group_end(operations, index);
+        for group in crate::batch::groups(operations) {
+            let (index, end) = (group.start, group.end);
             if checked[index..end].iter().any(Result::is_err) {
                 let blamed = checked[index..end]
                     .iter()
@@ -1899,7 +1905,6 @@ impl Engine {
                     results[position] = Some(result);
                 }
             }
-            index = end;
         }
         let rest: Vec<Operation> = operations
             .iter()
@@ -3243,6 +3248,43 @@ mod apt_upgrade_tests {
     }
 
     #[test]
+    fn finishing_a_group_does_not_repeat_the_start_sent_before_approval() {
+        let member = |name: &str| {
+            let mut package = apt_id(name);
+            package.backend = "pkgdeck-fixture-group-events".into();
+            Operation::Upgrade(package)
+        };
+        let operations = [member("first"), member("second")];
+        let mut events = vec![Event::Started(operations[0].clone())];
+        let outcomes = Engine::default().run_group(
+            &operations,
+            0..2,
+            &Cancellation::default(),
+            &mut |event| events.push(event),
+            true,
+        );
+        assert_eq!(outcomes.len(), 2);
+        assert!(outcomes.iter().all(Result::is_err));
+        // Each kind of event skips the other.
+        let started: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                Event::Started(operation) => Some(operation.clone()),
+                _ => None,
+            })
+            .collect();
+        let finished: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                Event::Finished { operation, .. } => Some(operation.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(started, operations);
+        assert_eq!(finished, operations);
+    }
+
+    #[test]
     fn an_update_that_is_already_in_the_batch_is_not_added_again() {
         struct AlreadyThere;
         impl Backend for AlreadyThere {
@@ -3684,6 +3726,42 @@ mod update_check_tests {
     }
 
     #[test]
+    fn a_read_can_retry_at_the_wake_time_without_another_wait() {
+        let start = std::time::Instant::now();
+        for (first, expected_delays) in [(9, vec![Duration::from_millis(10)]), (10, vec![])] {
+            let mut clock = [
+                start,
+                start + Duration::from_millis(first),
+                start + Duration::from_millis(10),
+                start + Duration::from_millis(20),
+            ]
+            .into_iter();
+            let mut calls = 0;
+            let mut delays = Vec::new();
+            let result = read_again_once_with(
+                &Cancellation::default(),
+                || {
+                    calls += 1;
+                    if calls == 1 {
+                        Err(failed_read())
+                    } else {
+                        Ok("rows")
+                    }
+                },
+                || {
+                    clock
+                        .next()
+                        .expect("retry clock stays within the fake interval")
+                },
+                |delay| delays.push(delay),
+            );
+            assert_eq!(result, Ok("rows"));
+            assert_eq!(calls, 2);
+            assert_eq!(delays, expected_delays);
+        }
+    }
+
+    #[test]
     fn a_read_that_fails_twice_reports_the_second_failure() {
         let mut calls = 0;
         let result: Result<(), _> = read_again_once(&Cancellation::default(), || {
@@ -3777,15 +3855,38 @@ mod update_check_tests {
                 Err(EngineError::Cancelled)
             })
         });
-        started.recv().unwrap();
-        let second =
-            thread::spawn(move || once_per_check(token, || panic!("the first caller refreshes")));
+        started
+            .recv_timeout(Duration::from_secs(3))
+            .expect("the first caller started");
+        let (send, answer) = mpsc::channel();
+        let second = thread::spawn(move || {
+            let result = once_per_check(token, || Err(EngineError::NotFound));
+            let _ = send.send(result);
+        });
         // Let the second caller reach the wait before the first finishes.
         thread::sleep(Duration::from_millis(100));
         release.send(()).unwrap();
         assert_eq!(first.join().unwrap(), Err(EngineError::Cancelled));
-        assert_eq!(second.join().unwrap(), Err(EngineError::Cancelled));
-        end_update_check_token(token);
+        assert_eq!(
+            end_fixture_and_wait(token, answer, second),
+            Ok(Err(EngineError::Cancelled))
+        );
+    }
+
+    fn end_fixture_and_wait(
+        token: u64,
+        receiver: mpsc::Receiver<Result<(), EngineError>>,
+        worker: thread::JoinHandle<()>,
+    ) -> Result<Result<(), EngineError>, mpsc::RecvTimeoutError> {
+        let result = receiver.recv_timeout(Duration::from_secs(3));
+        // Removing this fixture's own token also lets it leave the wait
+        // if a mutant forgot to publish its result.
+        update_checks().remove(&token);
+        UPDATE_CHECK_TURN.notify_all();
+        worker
+            .join()
+            .expect("the fixture worker can leave after its token was removed");
+        result
     }
 
     #[test]
@@ -3794,13 +3895,17 @@ mod update_check_tests {
         let panicked =
             std::panic::catch_unwind(|| once_per_check(token, || panic!("refresh stopped")));
         assert!(panicked.is_err());
+        let (send, answer) = mpsc::channel();
+        let waiter = thread::spawn(move || {
+            let result = once_per_check(token, || Err(EngineError::NotFound));
+            let _ = send.send(result);
+        });
         assert_eq!(
-            once_per_check(token, || panic!("the check already ran")),
-            Err(EngineError::Execution(ExecutionError::Invalid(
-                "update check stopped before it finished".into()
-            )))
+            end_fixture_and_wait(token, answer, waiter),
+            Ok(Err(EngineError::Execution(ExecutionError::Invalid(
+                "update check stopped before it finished".into(),
+            )))),
         );
-        end_update_check_token(token);
     }
 }
 

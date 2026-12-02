@@ -12,6 +12,14 @@ use std::{
 /// a hard-linked file counts once, and a cancelled walk stops early with
 /// what it counted so far.
 pub fn usage(path: &Path, cancel: &Cancellation) -> u64 {
+    usage_with(path, cancel, |path| fs::symlink_metadata(path))
+}
+
+fn usage_with(
+    path: &Path,
+    cancel: &Cancellation,
+    metadata_for: impl Fn(&Path) -> io::Result<fs::Metadata>,
+) -> u64 {
     let mut seen = BTreeSet::new();
     let mut total = 0;
     let mut pending = vec![path.to_owned()];
@@ -19,7 +27,7 @@ pub fn usage(path: &Path, cancel: &Cancellation) -> u64 {
         if cancel.requested() {
             break;
         }
-        let Ok(metadata) = fs::symlink_metadata(&path) else {
+        let Ok(metadata) = metadata_for(&path) else {
             continue;
         };
         if metadata.nlink() > 1
@@ -45,10 +53,14 @@ pub fn usage(path: &Path, cancel: &Cancellation) -> u64 {
 /// Remove `path` and everything in it, without following symbolic links.
 /// Read-only folders, such as Go's module cache, are made writable first.
 pub fn remove(path: &Path) -> io::Result<()> {
-    match fs::remove_dir_all(path) {
+    remove_with(path, |path| fs::remove_dir_all(path))
+}
+
+fn remove_with(path: &Path, remove_tree: impl Fn(&Path) -> io::Result<()>) -> io::Result<()> {
+    match remove_tree(path) {
         Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
             writable(path);
-            fs::remove_dir_all(path)
+            remove_tree(path)
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotADirectory => fs::remove_file(path),
@@ -71,6 +83,13 @@ pub fn empty(dir: &Path) -> io::Result<()> {
 
 /// Let the owner change every folder under `path`, so its files can go.
 fn writable(path: &Path) {
+    writable_with(path, |path, mode| fs::set_permissions(path, mode));
+}
+
+fn writable_with(
+    path: &Path,
+    mut set_permissions: impl FnMut(&Path, fs::Permissions) -> io::Result<()>,
+) {
     let mut pending = vec![path.to_owned()];
     while let Some(path) = pending.pop() {
         // Files, links and what is already gone need nothing.
@@ -82,7 +101,7 @@ fn writable(path: &Path) {
         };
         let mode = metadata.permissions().mode();
         if mode & 0o700 != 0o700 {
-            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(mode | 0o700));
+            let _ = set_permissions(&path, fs::Permissions::from_mode(mode | 0o700));
         }
         pending.extend(
             fs::read_dir(&path)
@@ -171,6 +190,9 @@ mod tests {
         fs::write(root.join("dir/file"), vec![1; 64 * 1024]).unwrap();
         let alone = usage(&root, &Cancellation::default());
         assert!(alone >= 64 * 1024, "{alone}");
+        fs::hard_link(root.join("dir/file"), outside.join("outside-link"))
+            .expect("link the file from outside the measured tree");
+        assert_eq!(usage(&root, &Cancellation::default()), alone);
         // A hard link to the same file and a link out of the folder add
         // nothing worth counting.
         fs::hard_link(root.join("dir/file"), root.join("again")).unwrap();
@@ -185,6 +207,69 @@ mod tests {
         assert_eq!(usage(&root, &cancelled), 0);
         fs::remove_dir_all(&root).unwrap();
         fs::remove_dir_all(&outside).unwrap();
+    }
+
+    #[test]
+    fn a_single_link_visible_in_two_mounts_counts_in_each() {
+        let root = scratch("mounted-file");
+        let file = root.join("first");
+        let mount = root.join("second");
+        let contents = vec![1; 65_536];
+        fs::write(&file, &contents).expect("write one mounted file");
+        fs::write(&mount, &contents).expect("write the second mounting point");
+        let cancel = Cancellation::default();
+        let single = usage(&file, &cancel);
+        let mount_size = usage(&mount, &cancel);
+        assert!(single > 0);
+        let both = usage_with(&root, &cancel, |candidate| {
+            // Two bind mounts can expose the same inode without adding
+            // another hard link. Use its real metadata for both names.
+            fs::symlink_metadata(if candidate == mount { &file } else { candidate })
+        });
+        assert_eq!(both, usage(&root, &cancel) - mount_size + single);
+        fs::remove_dir_all(root).expect("remove the fake mounts");
+    }
+
+    #[test]
+    fn opening_directory_permissions_skips_directories_that_are_already_writable() {
+        let root = scratch("chmod");
+        let locked = root.join("locked");
+        fs::create_dir(&locked).expect("create the restricted directory");
+        let ready = root.join("ready");
+        fs::create_dir(&ready).expect("create the writable directory");
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700))
+            .expect("keep the root writable");
+        fs::set_permissions(&ready, fs::Permissions::from_mode(0o755))
+            .expect("keep the child writable");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o550)).expect("lock one child");
+        let mut touched = Vec::new();
+        writable_with(&root, |directory, permissions| {
+            touched.push(directory.to_owned());
+            fs::set_permissions(directory, permissions)
+        });
+        assert_eq!(touched.as_slice(), std::slice::from_ref(&locked));
+        assert_eq!(
+            fs::metadata(locked).expect("inspect repaired mode").mode() & 0o777,
+            0o750
+        );
+        fs::remove_dir_all(root).expect("remove the fixture directories");
+    }
+
+    #[test]
+    fn a_busy_removal_never_falls_back_to_unlinking_the_item() {
+        let root = scratch("busy");
+        let item = root.join("existing");
+        fs::write(&item, "keep this file").expect("create the refused removal");
+        let result = remove_with(&item, |_| Err(io::ErrorKind::DirectoryNotEmpty.into()));
+        assert_eq!(
+            result.expect_err("retain the original error").kind(),
+            io::ErrorKind::DirectoryNotEmpty
+        );
+        assert_eq!(
+            fs::read_to_string(item).expect("the refused item remains"),
+            "keep this file"
+        );
+        fs::remove_dir_all(root).expect("remove the fixture directory");
     }
 
     #[test]

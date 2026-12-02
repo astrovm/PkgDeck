@@ -47,13 +47,6 @@ impl DevKind {
             Self::Gem => "gem",
         }
     }
-    fn executable(self) -> &'static str {
-        match self {
-            Self::Composer => "composer",
-            Self::Gem => "gem",
-            _ => self.id(),
-        }
-    }
     /// Per-manager package-name policy. Anything resembling an option, path,
     /// URL, version specifier, or whitespace is rejected before any manager runs.
     fn valid_name(self, name: &str) -> bool {
@@ -575,7 +568,7 @@ impl<T: Transport> DevTool<T> {
         write: bool,
     ) -> Result<Completion, ExecutionError> {
         self.transport.dev_tool_with(
-            self.kind.executable(),
+            self.kind.id(),
             &args.iter().map(OsString::from).collect::<Vec<_>>(),
             &self.release_age_env(write, crate::release_wait::now()),
             cancel,
@@ -1204,7 +1197,7 @@ impl<T: Transport> DevTool<T> {
                 .map(OsString::from);
                 match self
                     .transport
-                    .dev_tool(self.kind.executable(), &args, cancel, false)
+                    .dev_tool(self.kind.id(), &args, cancel, false)
                 {
                     Err(ExecutionError::Cancelled) => return Err(EngineError::Cancelled),
                     Ok(result) if !result.truncated => String::from_utf8(result.stdout)
@@ -1341,7 +1334,7 @@ impl<T: Transport> DevTool<T> {
     /// anything else without a version is not a tool entry.
     pub(super) fn uv_entry(line: &str) -> Option<(String, String, Option<String>)> {
         let line = line.trim();
-        if line.is_empty() || line == "-" || line.starts_with("- ") {
+        if line.starts_with("- ") {
             return None;
         }
         let (name, rest) = line.split_once(' ')?;
@@ -2600,12 +2593,10 @@ impl<T: Transport> Backend for DevTool<T> {
             .into_iter()
             .map(|d| d.package)
             .collect();
+        // Inventory entries display the same name the manager uses.
         let mut results: Vec<Package> = inventory
             .iter()
-            .filter(|package| {
-                package.id.name.to_ascii_lowercase().contains(&lowered)
-                    || package.display_name.to_ascii_lowercase().contains(&lowered)
-            })
+            .filter(|package| package.id.name.to_ascii_lowercase().contains(&lowered))
             .cloned()
             .collect();
         if self.kind == DevKind::Mise {
@@ -2864,6 +2855,7 @@ mod release_age {
         /// What other commands print, by their arguments; nothing otherwise.
         outputs: Vec<(&'static str, &'static [u8])>,
         runs: Mutex<Vec<Run>>,
+        pip_homes: Mutex<Vec<PathBuf>>,
     }
     impl Manager {
         /// A manager that prints `outputs` for those commands.
@@ -2925,12 +2917,16 @@ mod release_age {
         }
         fn venv_pip_with(
             &self,
-            _: &std::path::Path,
+            venv: &std::path::Path,
             args: &[OsString],
             env: &[(&str, OsString)],
             _: &Cancellation,
             _: bool,
         ) -> Result<Completion, ExecutionError> {
+            self.pip_homes
+                .lock()
+                .expect("record the virtual environment")
+                .push(venv.to_owned());
             self.answer("pip", args, env)
         }
     }
@@ -3088,6 +3084,12 @@ mod release_age {
             let asked = manager.runs.lock().unwrap().len();
             assert_eq!(tool.limits_release_age(&cancel), expected, "{id} again");
             assert_eq!(manager.runs.lock().unwrap().len(), asked, "{id}: asks once");
+            let pip_homes = manager.pip_homes.lock().expect("read the pip targets");
+            if kind == DevKind::Pip {
+                assert_eq!(pip_homes.as_slice(), [PathBuf::from("/venv")]);
+            } else {
+                assert!(pip_homes.is_empty(), "{id}: must not query pip");
+            }
         }
     }
 

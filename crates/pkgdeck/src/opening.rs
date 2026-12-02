@@ -193,7 +193,15 @@ mod tests {
                 .unwrap(),
             ""
         );
-        // Too long to send.
+        // The longest input arrives whole; one byte more is too long to send.
+        assert!(forward(&path, &"x".repeat(LIMIT)));
+        assert_eq!(
+            listener
+                .inputs
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap(),
+            "x".repeat(LIMIT)
+        );
         assert!(!forward(&path, &"x".repeat(LIMIT + 1)));
         // Bytes without an end are dropped.
         let mut raw = UnixStream::connect(&path).unwrap();
@@ -241,6 +249,20 @@ mod tests {
         assert!(path.exists());
         let listener = claim(&path, "", false, || {}).unwrap();
         assert!(listener.is_some());
+    }
+
+    #[test]
+    fn only_a_left_socket_is_removed() {
+        // Longer than a socket address holds: binding fails for that reason,
+        // and the file already there is not PkgDeck's to remove.
+        let path = temp("long").with_file_name("x".repeat(120));
+        std::fs::write(&path, "someone else's").unwrap();
+        let error = claim(&path, "", false, || {})
+            .err()
+            .expect("a path too long to bind is an error");
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput, "{error}");
+        assert!(path.exists());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]

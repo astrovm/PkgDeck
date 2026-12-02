@@ -640,6 +640,90 @@ mod tests {
     }
 
     #[test]
+    fn dated_channels_require_the_right_length_and_ascii_digits() {
+        for (name, expected) in [
+            (
+                "nightly-2026-05-01-aarch64-apple-darwin",
+                ("nightly-2026-05-01", "aarch64-apple-darwin"),
+            ),
+            (
+                "nightly-202x-05-01-aarch64-apple-darwin",
+                ("nightly", "202x-05-01-aarch64-apple-darwin"),
+            ),
+            (
+                "nightly-2026-5-01-aarch64-apple-darwin",
+                ("nightly", "2026-5-01-aarch64-apple-darwin"),
+            ),
+        ] {
+            assert_eq!(split_version(name), Some(expected));
+        }
+    }
+
+    #[test]
+    fn rustup_lists_only_real_toolchain_names_and_does_not_invent_a_checked_version() {
+        let fixture = fake();
+        *fixture.list.lock().expect("record the toolchain listing") =
+            "no installed toolchains\n--invalid (default)\n1.80.0-aarch64-apple-darwin\n".into();
+        let mut rustup = Rustup::new(fixture);
+        let cancel = Cancellation::default();
+        assert_eq!(rustup.id(), "rustup");
+        let rows = rustup
+            .search("", &cancel)
+            .expect("the plain toolchain listing");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id.name, "1.80.0-aarch64-apple-darwin");
+        assert_eq!(rows[0].installed_version.as_deref(), Some("installed"));
+        assert_eq!(rows[0].update, UpdateAvailability::Unknown);
+        let checked = rustup
+            .installed(&cancel)
+            .expect("the toolchain listing after an update check");
+        assert_eq!(checked[0].installed_version.as_deref(), Some("1.80.0"));
+        assert_eq!(checked[0].update, UpdateAvailability::Current);
+    }
+
+    #[test]
+    fn rustup_does_not_treat_unexpected_exit_codes_as_a_check_result() {
+        struct Exits(i32);
+        impl Transport for Exits {
+            fn dev_tool(
+                &self,
+                executable: &str,
+                args: &[OsString],
+                _: &Cancellation,
+                write: bool,
+            ) -> Result<Completion, ExecutionError> {
+                assert_eq!(executable, "rustup");
+                assert_eq!(args, [OsString::from("check")]);
+                assert!(!write);
+                Err(ExecutionError::Failed(done(
+                    "synthetic check reply",
+                    self.0,
+                )))
+            }
+        }
+        let cancel = Cancellation::default();
+        let read = |code| Rustup::new(Exits(code)).run(&["check"], &cancel, false);
+        assert_eq!(read(100), Ok("synthetic check reply".into()));
+        assert!(
+            matches!(read(1), Err(EngineError::Execution(ExecutionError::Failed(result))) if result.code == Some(1))
+        );
+    }
+
+    #[test]
+    fn an_install_cannot_claim_the_manager_itself_as_a_toolchain() {
+        let mut rustup = Rustup::new(fake());
+        let id = Rustup::<Fake>::package("rustup", "Synthetic request".into(), None).id;
+        let result = rustup.execute(
+            &Operation::Install(id),
+            &Cancellation::default(),
+            &mut drop::<Progress>,
+        );
+        assert!(
+            matches!(result, Err(EngineError::InvalidResponse { reason, .. }) if reason.contains("rustup is not in the expected state"))
+        );
+    }
+
+    #[test]
     fn versions_no_project_pins_are_offered_and_uninstalled() {
         let root = std::env::temp_dir().join(format!("pkgdeck-rustup-pins-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);

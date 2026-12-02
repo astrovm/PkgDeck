@@ -63,6 +63,149 @@ fn ended(outcomes: &[Outcome]) -> Payload {
 fn because(reason: &str) -> Said {
     Said::Because(reason.into())
 }
+
+#[test]
+fn retried_rows_replace_only_the_rows_from_that_source() {
+    let prior_apt = synthetic_package("apt-old", "Old APT result");
+    let new_apt = synthetic_package("apt-new", "New APT result");
+    let mut flatpak = synthetic_package("org.example.Tool", "Unchanged Flatpak result");
+    flatpak.id.backend = "flatpak".into();
+    let failure = |source: &str| BackendFailure {
+        backend: source.into(),
+        error: EngineError::NotFound,
+    };
+    let report = merge_retried_packages(
+        &[prior_apt, flatpak.clone()],
+        &[failure("apt"), failure("snap")],
+        vec!["flatpak".into()],
+        &["apt".into()],
+        PackageReport {
+            packages: vec![new_apt.clone()],
+            successful_sources: vec!["apt".into()],
+            failures: vec![],
+        },
+    );
+    assert_eq!(report.packages, [new_apt, flatpak]);
+    assert_eq!(report.failures, [failure("snap")]);
+    assert_eq!(report.successful_sources, ["apt", "flatpak"]);
+}
+
+#[test]
+fn zero_bytes_do_not_promise_a_disk_space_saving() {
+    let mut item = sized("apt", "cache", CleanupKind::PackageCache, Some(0));
+    let zero = cleanup_label(&item);
+    assert!(zero.contains("Empties cache"));
+    assert!(!zero.contains("about"));
+    item.bytes = None;
+    assert_eq!(cleanup_label(&item), zero);
+    item.bytes = Some(1);
+    assert!(cleanup_label(&item).contains("about 1"));
+}
+
+#[test]
+fn whole_source_updates_cover_only_that_source() {
+    let apt = synthetic_package("same", "APT").id;
+    let flatpak = PackageId {
+        backend: "flatpak".into(),
+        ..apt.clone()
+    };
+    let operation = Operation::UpgradeAll {
+        backend: "apt".into(),
+    };
+    assert!(covers_update(&operation, &apt));
+    assert!(!covers_update(&operation, &flatpak));
+    assert!(!covers_update(&Operation::Install(apt.clone()), &apt));
+}
+
+#[test]
+fn only_installed_updates_with_a_live_wait_hold_the_whole_source() {
+    let mut ready = synthetic_package("ready", "Ready to update");
+    ready.update = UpdateAvailability::Available;
+    let mut current = synthetic_package("current", "Already current");
+    current.update = UpdateAvailability::Current;
+    current.waiting_until = Some(u64::MAX);
+    let mut absent = synthetic_package("absent", "Not installed");
+    absent.installed_version = None;
+    absent.update = UpdateAvailability::Available;
+    absent.waiting_until = Some(u64::MAX);
+    assert_eq!(
+        upgrade_plan(&[ready.clone(), current, absent]),
+        [Operation::UpgradeAll {
+            backend: "apt".into()
+        }]
+    );
+    let mut waiting = synthetic_package("waiting", "Still waiting");
+    waiting.update = UpdateAvailability::Available;
+    waiting.waiting_until = Some(u64::MAX);
+    assert_eq!(
+        upgrade_plan(&[ready.clone(), waiting]),
+        [Operation::Upgrade(ready.id)]
+    );
+}
+
+#[test]
+fn opened_files_use_a_catalog_description_only_when_it_has_text() {
+    let details = PackageDetails {
+        package: synthetic_package("fixture-file", "Fixture app"),
+        description: "From the opened file".into(),
+        homepage: None,
+        dependencies: vec![],
+        data: None,
+    };
+    for (cached, description) in [
+        (None, "From the opened file"),
+        (Some(""), "From the opened file"),
+        (Some("From the catalog"), "From the catalog"),
+    ] {
+        let page = opened_page_with(&details, "Install", |package| {
+            assert_eq!(package.id, details.package.id);
+            cached.map(|text| crate::metadata::AppInfo {
+                description: text.into(),
+                ..Default::default()
+            })
+        });
+        assert_eq!(page["description"], description);
+    }
+}
+
+#[test]
+fn confirmed_work_keeps_recent_names_until_the_cache_is_full() {
+    for (count, old_name_stays) in [(256, true), (257, false)] {
+        let mut owned = synthetic_controller();
+        let mut controller = owned.pin_mut();
+        let item = cleanup_item("fixture-cleanup");
+        let new = synthetic_package("reviewed", "Reviewed app");
+        let mut names = Names::new();
+        for i in 0..count - 1 {
+            let row = synthetic_package(&format!("tool-{i}"), "Old app");
+            names.insert(row.id, row.display_name);
+        }
+        names.cleanup.insert(item.id.clone(), item.title);
+        let state = controller.as_mut().rust_mut();
+        state.names = names;
+        state.packages = vec![new.clone()];
+        state.worker = Some(fake_worker(
+            Job::Write(
+                Operation::Refresh {
+                    backend: "apt".into(),
+                },
+                None,
+            ),
+            vec![],
+        ));
+        controller
+            .as_mut()
+            .accept_confirmed(Job::Write(Operation::Install(new.id.clone()), None));
+        assert_eq!(
+            controller.rust().names.cleanup.contains_key(&item.id),
+            old_name_stays
+        );
+        assert_eq!(
+            controller.rust().names.get(&new.id),
+            Some(&new.display_name)
+        );
+    }
+}
 #[test]
 fn write_progress_tracks_real_steps_and_transfer_totals() {
     let first = Operation::Refresh {
@@ -77,6 +220,16 @@ fn write_progress_tracks_real_steps_and_transfer_totals() {
         &Names::new(),
     );
     state.apply(&Event::Started(first.clone()));
+    state.apply(&Event::Progress {
+        operation: first.clone(),
+        progress: Progress::Transfer {
+            completed: 0,
+            total: Some(0),
+        },
+    });
+    let unknown: Value =
+        serde_json::from_str(&state.snapshot().to_string()).expect("decode zero-byte progress");
+    assert!(unknown["transfer_total"].is_null());
     state.apply(&Event::Progress {
         operation: first.clone(),
         progress: Progress::Transfer {
@@ -261,6 +414,9 @@ fn opening_repository_file_previews_before_any_write() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(controller.confirmation().to_string().contains("APT source"));
+    assert!(parsed(controller.confirmation_data())["summary"]
+        .as_str()
+        .is_some_and(|summary| summary.contains("APT, System")));
     assert!(matches!(
         controller.rust().pending,
         Some(Job::ImportRepository(_))
@@ -358,6 +514,9 @@ fn confirmed_flatpak_repository_reaches_the_native_manager() {
         .confirmation()
         .to_string()
         .contains("Add synthetic"));
+    assert!(parsed(controller.confirmation_data())["summary"]
+        .as_str()
+        .is_some_and(|summary| summary.contains("Flatpak, User")));
     controller.as_mut().confirm(true);
     let deadline = Instant::now() + Duration::from_secs(20);
     while Instant::now() < deadline && !base.join("record").exists() {
@@ -405,11 +564,7 @@ fn opening_local_deb_reads_metadata_without_installing_it() {
     assert!(archive.exists());
     std::fs::remove_dir_all(base).unwrap();
 }
-#[test]
-fn opening_appimage_previews_without_importing_until_confirmation() {
-    let base = std::env::temp_dir().join(format!("pkgdeck-open-appimage-{}", std::process::id()));
-    std::fs::create_dir_all(&base).unwrap();
-    let source = base.join("Sample ñ.AppImage");
+fn type2_header() -> [u8; 64] {
     let mut elf = [0_u8; 64];
     elf[..4].copy_from_slice(b"\x7fELF");
     elf[4..7].copy_from_slice(&[2, 1, 1]);
@@ -419,6 +574,14 @@ fn opening_appimage_previews_without_importing_until_confirmation() {
     elf[18..20].copy_from_slice(&machine.to_le_bytes());
     elf[20..24].copy_from_slice(&1_u32.to_le_bytes());
     elf[52..54].copy_from_slice(&64_u16.to_le_bytes());
+    elf
+}
+#[test]
+fn opening_appimage_previews_without_importing_until_confirmation() {
+    let base = std::env::temp_dir().join(format!("pkgdeck-open-appimage-{}", std::process::id()));
+    std::fs::create_dir_all(&base).unwrap();
+    let source = base.join("Sample ñ.AppImage");
+    let elf = type2_header();
     std::fs::write(&source, elf).unwrap();
     let mut controller = ffi::create_controller();
     let mut controller = controller.pin_mut();
@@ -468,6 +631,19 @@ fn opening_flatpak_reference_uses_confirmation_and_rejects_unsupported_input() {
         "[Flatpak Ref]\nName=org.example.Synthetic\nUrl=https://example.invalid/repo\n",
     )
     .unwrap();
+    let installed = inspect_open_input_with(
+        source.to_str().expect("UTF-8 fixture path"),
+        &Cancellation::default(),
+        |id, _| {
+            assert_eq!(id.backend, "flatpak");
+            assert_eq!(id.name, "org.example.Synthetic");
+            id.scope = Scope::User { uid: 1000 };
+            Some("2.0".into())
+        },
+    );
+    let installed = expect!(installed, Ok(Payload::OpenPackage(details)) => details.package);
+    assert_eq!(installed.installed_version.as_deref(), Some("2.0"));
+    assert_eq!(installed.id.scope, Scope::User { uid: 1000 });
     let mut controller = ffi::create_controller();
     let mut controller = controller.pin_mut();
     controller
@@ -1283,8 +1459,16 @@ fn opened_appimages_start_from_their_file_until_installed() {
     let page: Value = serde_json::from_str(&controller.opened().to_string()).unwrap();
     assert_eq!(page["runnable"], true);
     assert_eq!(page["launchable"], false);
+    // Linux rejects the truncated executable at spawn. Other platforms
+    // can report success at that point. Exercise the application's own
+    // file validation there by replacing the file after it was opened.
+    #[cfg(not(target_os = "linux"))]
+    std::fs::write(&file, [0_u8; 64]).expect("replace the opened AppImage with an invalid file");
     let error = controller.as_mut().launch_opened().to_string();
+    #[cfg(target_os = "linux")]
     assert!(error.contains("couldn't start it"), "{error}");
+    #[cfg(not(target_os = "linux"))]
+    assert!(error.contains("Type 2 AppImage"), "{error}");
     // Once installed, the installed copy starts instead.
     controller.as_mut().mark_opened_installed(
         &Job::Write(Operation::Install(package.id.clone()), None),
@@ -1425,6 +1609,92 @@ fn appimage_install_previews_show_icon_and_description() {
 }
 
 #[test]
+fn file_install_reviews_show_the_attachment_but_other_changes_do_not() {
+    let description = "File fixture metadata, not the name or version";
+    for (backend, reference, is_file) in [
+        ("apt", None, false),
+        ("apt", Some("local-deb:/tmp/editor.deb"), true),
+        ("flatpak", Some("flatpakref:fixture"), true),
+        ("dnf", Some("artifact:fixture"), true),
+        ("appimage", None, true),
+    ] {
+        let mut package = synthetic_package("editor", "Editor");
+        package.id.backend = backend.into();
+        package.id.reference = reference.map(str::to_owned);
+        package.summary = description.into();
+        package.icon = Some("fixture-icon.png".into());
+        for (operation, is_install) in [
+            (Operation::Install(package.id.clone()), true),
+            (Operation::Upgrade(package.id.clone()), false),
+            (Operation::Remove(package.id.clone()), false),
+        ] {
+            let report =
+                confirmation_preview(&operation, std::slice::from_ref(&package), &[], None);
+            let body = report["body"].as_str().expect("review details");
+            let summary = report["summary"].as_str().expect("review summary");
+            let image_preview = backend == "appimage" && is_install;
+            assert_eq!(
+                body.contains(description),
+                is_file && is_install,
+                "{report}"
+            );
+            assert_eq!(summary.contains(description), image_preview, "{report}");
+            assert_eq!(
+                report["icon"].as_str(),
+                image_preview.then_some("fixture-icon.png"),
+                "{report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn install_reviews_only_describe_adoption_as_a_move_for_appimages() {
+    for (backend, adopts, moving) in [
+        ("appimage", true, true),
+        ("appimage", false, false),
+        ("homebrew-cask", true, false),
+    ] {
+        let mut package = synthetic_package("editor", "");
+        package.id.backend = backend.into();
+        let operation = Operation::Install(package.id.clone());
+        let plan = TransactionPlan {
+            operation: operation.clone(),
+            native_preview: String::new(),
+            changes: vec![PlannedChange {
+                action: PlannedAction::Install,
+                name: package.id.name.clone(),
+                installed_version: None,
+                candidate_version: Some("2.0".into()),
+            }],
+            download_bytes: None,
+            disk_bytes: None,
+            restart_required: None,
+            adopts: adopts.then(|| PathBuf::from("/tmp/Editor.AppImage")),
+        };
+        let preview = |package: &Package| {
+            confirmation_preview(&operation, std::slice::from_ref(package), &[], Some(&plan))
+        };
+        let report = preview(&package);
+        let body = report["body"].as_str().expect("install review body");
+        let selected = body.lines().find(|line| line.starts_with("Selected: "));
+        assert_eq!(
+            selected,
+            Some(if moving {
+                "Selected: Move editor 2.0 into PkgDeck"
+            } else {
+                "Selected: Install editor (2.0)"
+            }),
+            "{report}"
+        );
+        // No extra line repeats a package's name just because a backend
+        // supplied it as its display name too.
+        package.display_name.clone_from(&package.id.name);
+        assert_eq!(preview(&package)["body"], report["body"]);
+    }
+}
+
+#[test]
 fn confirmation_preview_names_target_and_extra_native_changes() {
     let package: Package = serde_json::from_value(json!({
             "id": {"backend":"apt", "name":"anonymous", "architecture":"amd64", "scope":"system"},
@@ -1488,13 +1758,30 @@ fn confirmation_preview_names_target_and_extra_native_changes() {
         installed_version: Some("1".into()),
         candidate_version: None,
     });
+    plan.changes.push(PlannedChange {
+        action: PlannedAction::Upgrade,
+        name: "new-library".into(),
+        installed_version: Some("3".into()),
+        candidate_version: Some("4".into()),
+    });
     plan.download_bytes = Some(2048);
     plan.disk_bytes = Some(-512);
     plan.restart_required = Some(true);
     let preview =
         confirmation_preview(&operation, std::slice::from_ref(&package), &[], Some(&plan));
     let body = preview["body"].as_str().unwrap();
-    assert!(body.contains("Selected: Update anonymous (1 → 2)"));
+    assert_eq!(
+        body.lines().find(|line| line.starts_with("Selected: ")),
+        Some("Selected: Update anonymous (1 → 2)")
+    );
+    assert_eq!(
+        preview["changes"],
+        json!([
+            "Remove old-library (1)",
+            "Remove anonymous (1)",
+            "Update new-library (3 → 4)"
+        ])
+    );
     assert!(body.contains("Installed: 1\n\nAvailable: 2"), "{body}");
     assert!(body.contains("Remove anonymous (1)"));
     assert!(body.contains("Download: 2.0 KB, Disk: -512 bytes"));
@@ -1605,6 +1892,13 @@ fn confirmation_preview_names_target_and_extra_native_changes() {
         .as_str()
         .unwrap()
         .contains(&long.display_name));
+    let mut at_limit = long;
+    at_limit.display_name = "é".repeat(29);
+    let preview = confirmation_preview(&operation, std::slice::from_ref(&at_limit), &[], None);
+    assert_eq!(
+        preview["action"],
+        format!("Update {}", at_limit.display_name)
+    );
 }
 #[test]
 fn retry_merges_only_target_and_preserves_other_check_times() {
@@ -1850,7 +2144,12 @@ fn retry_cleanup_and_sources_replace_only_failed_source() {
         .as_mut()
         .apply(Ok(Payload::Cleanup(CleanupReport {
             items: vec![item("apt", "keep"), item("npm", "old")],
-            failures: vec![],
+            failures: ["apt", "npm"]
+                .map(|backend| BackendFailure {
+                    backend: backend.into(),
+                    error: EngineError::Execution(ExecutionError::TimedOut),
+                })
+                .to_vec(),
         })));
     controller.as_mut().apply(Ok(Payload::RetryCleanup(
         "npm".into(),
@@ -1867,6 +2166,15 @@ fn retry_cleanup_and_sources_replace_only_failed_source() {
             .map(|item| item.title.as_str())
             .collect::<Vec<_>>(),
         ["keep", "new"]
+    );
+    assert_eq!(
+        controller
+            .rust()
+            .failures
+            .iter()
+            .map(|failure| failure.backend.as_str())
+            .collect::<Vec<_>>(),
+        ["apt"]
     );
     controller.as_mut().apply(Ok(Payload::Sources(vec![
         source("apt", true),
@@ -2472,6 +2780,65 @@ fn kept_sections_show_at_once_on_the_next_launch() {
 }
 
 #[test]
+fn the_default_views_file_uses_the_private_user_cache() {
+    use std::os::unix::fs::MetadataExt;
+
+    const FIXTURE: &str = "PKGDECK_TEST_DEFAULT_VIEW_CACHE";
+    if let Some(root) = std::env::var_os(FIXTURE).map(PathBuf::from) {
+        assert_eq!(root.parent(), Some(std::env::temp_dir().as_path()));
+        assert!(root.file_name().is_some_and(|name| name
+            .to_string_lossy()
+            .starts_with("pkgdeck-default-view-cache-")));
+        assert_eq!(
+            std::env::var_os("XDG_CACHE_HOME").as_deref(),
+            Some(root.as_os_str())
+        );
+        assert_eq!(
+            ViewStore::default_path(),
+            None,
+            "the other tests do not use the user cache"
+        );
+        USE_TEST_VIEW_CACHE.set(true);
+        let root_owned = std::fs::metadata(&root)
+            .expect("inspect the test cache")
+            .uid()
+            == 0;
+        let enabled = std::env::var_os("PKGDECK_NO_CACHE").is_none();
+        assert_eq!(
+            ViewStore::default_path(),
+            (!root_owned && enabled).then(|| root.join("pkgdeck/views.json"))
+        );
+        return;
+    }
+    let root = Scratch::new("default-view-cache");
+    for enabled in [true, false] {
+        let mut child =
+            std::process::Command::new(std::env::current_exe().expect("find the test executable"));
+        child
+            .args([
+                "--exact",
+                "controller::tests::the_default_views_file_uses_the_private_user_cache",
+            ])
+            .env(FIXTURE, root.path())
+            .env("XDG_CACHE_HOME", root.path());
+        if enabled {
+            child.env_remove("PKGDECK_NO_CACHE");
+        } else {
+            child.env("PKGDECK_NO_CACHE", "1");
+        }
+        let output = child
+            .output()
+            .expect("check the cache with a fixture environment");
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
 fn searches_and_sources_are_not_kept() {
     let dir = Scratch::new("unkept-views");
     let path = dir.path().join("views.json");
@@ -2536,6 +2903,28 @@ fn an_older_write_never_replaces_a_newer_one() {
         3,
         &written
     ));
+    // Retrying that same generation after an I/O failure is not stale.
+    assert!(write_view(&path, stored("Clean", "recovered"), 3, &written));
+    let views = stored_views(&path);
+    assert!(views
+        .iter()
+        .any(|view| view.key == "Clean" && view.status == "recovered"));
+
+    // Test the generations that real calls to keep give their workers.
+    let mut store = ViewStore::open(path.clone());
+    store.keep(stored("Updates", "first-request"));
+    store.keep(stored("Updates", "second-request"));
+    wait_for_file(&path, "second-request");
+    assert!(!write_view(
+        &path,
+        stored("Updates", "too-late"),
+        1,
+        &store.written
+    ));
+    let persisted = stored_views(&path);
+    assert!(persisted
+        .iter()
+        .any(|view| view.key == "Updates" && view.status == "second-request"));
 }
 
 #[test]
@@ -3506,9 +3895,26 @@ fn label_helpers_cover_scopes_sources_and_cleanup_operations() {
     };
     let other = firmware("other-device");
     let target = firmware("target-device");
-    let label = confirmation_label(&Operation::Upgrade(target.id.clone()), &[other, target]);
+    let mut current = firmware("current-device");
+    current.update = UpdateAvailability::Current;
+    let mut foreign = firmware("foreign-device");
+    foreign.id.backend = "flatpak".into();
+    let label = confirmation_label(
+        &Operation::Upgrade(target.id.clone()),
+        &[other.clone(), target.clone()],
+    );
     assert!(label.contains("target-device: synthetic firmware"));
     assert!(!label.contains("other-device: synthetic firmware"));
+    let whole = confirmation_label(
+        &Operation::UpgradeAll {
+            backend: "fwupd".into(),
+        },
+        &[other, target, current, foreign],
+    );
+    assert!(whole.contains("target-device:"));
+    assert!(whole.contains("other-device:"));
+    assert!(!whole.contains("current-device:"));
+    assert!(!whole.contains("foreign-device:"));
 }
 #[test]
 fn jobs_route_to_their_own_sources_and_errors_have_a_kind() {
@@ -3521,9 +3927,24 @@ fn jobs_route_to_their_own_sources_and_errors_have_a_kind() {
         backend: "flatpak".into(),
         key: "unused".into(),
     });
+    let install = Operation::Install(id.clone());
+    let mut old_cache = cleanup_item("cache");
+    old_cache.id.backend = "cargo".into();
     for (job, sources) in [
         (Job::RetryFailedUpdates(vec!["snap".into()]), vec!["snap"]),
         (Job::BackgroundUpdates(vec!["dnf".into()]), vec!["dnf"]),
+        (Job::PlanOperation(install.clone()), vec!["apt"]),
+        (Job::Write(install.clone(), None), vec!["apt"]),
+        (Job::PlanAdoptAll(vec![]), vec!["appimage"]),
+        (Job::UpgradeAll(vec![upgrade("npm")], None), vec!["npm"]),
+        (
+            Job::AutoUpgrade(vec![upgrade("cargo")], false),
+            vec!["cargo"],
+        ),
+        (Job::CleanAll(vec![clean.clone()]), vec!["flatpak"]),
+        (Job::PlanCleanup(old_cache.id.clone()), vec!["cargo"]),
+        (Job::RetryCleans(vec![old_cache]), vec!["cargo"]),
+        (Job::Load("Sources".into(), String::new()), vec![]),
         (Job::PlanCleanAll(vec![clean.clone()]), vec!["flatpak"]),
         (
             Job::ManifestPreview(PathBuf::from("inventory.json")),
@@ -3542,7 +3963,6 @@ fn jobs_route_to_their_own_sources_and_errors_have_a_kind() {
         assert_eq!(engine_source(&job, &filter), sources);
     }
 
-    let install = Operation::Install(id.clone());
     assert!(same_target(&install, &Operation::Remove(id.clone())));
     assert!(same_target(&clean, &clean.clone()));
     assert!(!same_target(
@@ -3673,13 +4093,16 @@ fn removal_confirmation_lists_the_selected_and_other_native_changes() {
 #[test]
 fn activity_reads_report_an_unreadable_lock() {
     let temp = pkgdeck_tools::Temp::new();
-    let file = temp.0.join("not-a-directory");
-    std::fs::write(&file, "").unwrap();
-    let error = read_activity(&file.join("activity.json")).unwrap_err();
-    assert_ne!(error.kind(), std::io::ErrorKind::NotFound);
-    assert!(read_activity(&temp.0.join("activity.json"))
-        .unwrap()
+    let activity = temp.0.join("activity.json");
+    assert!(read_activity(&activity)
+        .expect("missing history")
         .is_empty());
+    // The history is still missing, but reading its lock now fails with
+    // a symlink loop rather than NotFound. Do not hide that failure.
+    std::os::unix::fs::symlink("activity.lock", activity.with_extension("lock"))
+        .expect("create a loop in the lock path");
+    let error = read_activity(&activity).expect_err("the lock cannot be opened");
+    assert_ne!(error.kind(), std::io::ErrorKind::NotFound);
 }
 
 #[test]
@@ -3722,13 +4145,44 @@ fn superseded_search_drops_late_successful_payloads() {
 
 #[test]
 fn sections_preload_from_startup_in_order() {
-    let mut controller = Controller::default();
-    assert_eq!(controller.active_view, "Search");
-    let order: Vec<_> = std::iter::from_fn(|| controller.next_prefetch()).collect();
-    assert_eq!(order, ["Installed", "Updates", "Clean", "Sources"]);
-    assert!(controller.prefetch.is_empty());
-    controller.invalidate_prefetch();
-    assert_eq!(controller.prefetch.len(), 4);
+    let mut controller = ffi::create_synthetic_controller(|_, _, _, _| Ok(Engine::default()));
+    let mut controller = controller.pin_mut();
+    assert_eq!(controller.rust().active_view, "Search");
+    for view in ["Installed", "Updates", "Clean", "Sources"] {
+        controller.as_mut().poll_prefetch();
+        let worker = controller
+            .rust()
+            .prefetch_worker
+            .as_ref()
+            .expect("start next preload");
+        assert_eq!(worker.view, view);
+        let key = cache_key(view, "", &[], false);
+        assert!(controller.rust().awaits_prefetch(&key));
+        assert!(!controller.rust().awaits_prefetch("a different view"));
+        if let Some(worker) = &mut controller.as_mut().rust_mut().prefetch_worker {
+            worker.stale = true;
+        }
+        assert!(!controller.rust().awaits_prefetch(&key));
+        // Drop this worker before starting the next one so the assertions
+        // do not depend on when the fake engine finishes.
+        let worker = controller
+            .as_mut()
+            .rust_mut()
+            .prefetch_worker
+            .take()
+            .expect("running preload");
+        worker.handle.join().expect("preload exits");
+    }
+    controller.as_mut().poll_prefetch();
+    assert!(controller.rust().prefetch_worker.is_none());
+    controller.as_mut().rust_mut().invalidate_prefetch();
+    controller.as_mut().poll_prefetch();
+    let worker = controller
+        .rust()
+        .prefetch_worker
+        .as_ref()
+        .expect("restart preloads");
+    assert_eq!(worker.view, "Installed");
 }
 fn synthetic_package(name: &str, display_name: &str) -> Package {
     Package {
@@ -4466,14 +4920,171 @@ fn preloads_start_on_their_own_worker_and_report_back() {
     assert!(controller.rust().prefetch_worker.is_some());
     assert!(controller.rust().worker.is_none());
     wait_until(&mut controller, |c| c.rust().prefetch_worker.is_none());
-    assert!(
+    assert!(controller.rust().prefetched.contains_key(&cache_key(
+        "Clean",
+        "",
+        &["grok".into()],
+        false
+    )));
+}
+#[test]
+fn a_finished_preload_keeps_its_rows_but_does_not_replace_an_open_section() {
+    let mut controller = idle_controller();
+    let mut controller = controller.pin_mut();
+    let key = cache_key("Installed", "", &[], false);
+    controller
+        .as_mut()
+        .rust_mut()
+        .view_cache
+        .insert(key.clone(), cached_view("already on screen"));
+    let packages = vec![synthetic_package("another", "Another package")];
+    let rows = PreparedRows::new(&packages);
+    let report = PackageReport {
+        packages: packages.clone(),
+        ..PackageReport::default()
+    };
+    controller.as_mut().rust_mut().prefetch_worker = Some(fake_prefetch(
+        "Installed",
+        key.clone(),
+        vec![
+            Reply::Rows(rows),
+            Reply::Done(Ok(Payload::Packages(report))),
+            Reply::Engine(Box::default()),
+        ],
+        false,
+    ));
+    controller
+        .as_mut()
+        .load("Installed".into(), "".into(), "".into(), false, false);
+    let shown = controller.rows().clone();
+    assert!(shown.to_string().contains("already on screen"));
+    assert!(!controller.rust().awaiting_prefetch);
+    controller.as_mut().rust_mut().worker = Some(fake_worker(
+        Job::Load("Search".into(), "foreground".into()),
+        vec![],
+    ));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while controller.rust().prefetch_worker.is_some() && Instant::now() < deadline {
+        controller.as_mut().poll_prefetch();
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert!(controller.rust().prefetch_worker.is_none());
+    assert!(controller.rust().engine.is_none());
+    assert_eq!(controller.rows(), &shown);
+    assert!(controller.rust().prefetched.contains_key(&key));
+    assert_eq!(controller.rust().prepared_rows.0.len(), 1);
+    assert_eq!(controller.rust().prepared_rows.0[0].packages, packages);
+}
+
+#[test]
+fn background_sections_wait_for_the_active_preload_and_for_each_write_stage() {
+    let mut controller = idle_controller();
+    let mut controller = controller.pin_mut();
+    let (release, held) = mpsc::channel::<()>();
+    controller.as_mut().rust_mut().prefetch_worker = Some(PrefetchWorker {
+        handle: thread::spawn(move || {
+            let _ = held.recv_timeout(Duration::from_secs(10));
+        }),
+        receiver: mpsc::channel().1,
+        cancel: Cancellation::default(),
+        view: "Clean".into(),
+        key: cache_key("Clean", "", &[], false),
+        stale: false,
+        asked: vec![],
+        answered: vec![],
+        scope: (vec![], false, Instant::now()),
+    });
+    controller.as_mut().rust_mut().prefetch = vec!["Installed".into()];
+    controller.as_mut().poll_prefetch();
+    assert_eq!(controller.rust().prefetch, ["Installed"]);
+    release.send(()).expect("let the cleanup preload finish");
+    controller
+        .as_mut()
+        .rust_mut()
+        .prefetch_worker
+        .take()
+        .expect("same preload still running")
+        .handle
+        .join()
+        .expect("let the preload finish");
+
+    for blocked_by in ["running", "approved", "review"] {
+        match blocked_by {
+            "running" => {
+                controller.as_mut().rust_mut().worker =
+                    Some(fake_worker(Job::CleanAll(vec![]), vec![]));
+            }
+            "approved" => controller
+                .as_mut()
+                .rust_mut()
+                .confirmed_queue
+                .push_back(Confirmed {
+                    job: Job::CleanAll(vec![]),
+                    activity_id: None,
+                    cleanup_preview: vec![],
+                }),
+            _ => controller.as_mut().rust_mut().pending = Some(Job::CleanAll(vec![])),
+        }
+        controller.as_mut().poll_prefetch();
+        assert!(controller.rust().prefetch_worker.is_none(), "{blocked_by}");
+        assert_eq!(controller.rust().prefetch, ["Installed"], "{blocked_by}");
+        controller.as_mut().rust_mut().worker = None;
+        controller.as_mut().rust_mut().confirmed_queue.clear();
+        controller.as_mut().rust_mut().pending = None;
+    }
+    controller.as_mut().poll_prefetch();
+    assert_eq!(
         controller
             .rust()
-            .prefetched
-            .contains_key(&cache_key("Clean", "", &["grok".into()], false))
-            || controller.rust().prefetch_worker.is_none()
+            .prefetch_worker
+            .as_ref()
+            .map(|worker| worker.view.as_str()),
+        Some("Installed")
     );
 }
+
+#[test]
+fn background_sections_skip_fresh_snapshots_and_refresh_expired_ones() {
+    let mut controller = idle_controller();
+    let mut controller = controller.pin_mut();
+    controller.as_mut().rust_mut().prefetch =
+        vec!["Installed".into(), "Clean".into(), "Updates".into()];
+    controller.as_mut().rust_mut().view_cache.insert(
+        cache_key("Updates", "", &[], false),
+        cached_view("warm updates"),
+    );
+    controller.as_mut().rust_mut().prefetched.insert(
+        cache_key("Clean", "", &[], false),
+        (Instant::now(), Payload::Cleanup(CleanupReport::default())),
+    );
+    let old = Instant::now() - VIEW_TTL - Duration::from_secs(1);
+    controller.as_mut().rust_mut().prefetched.insert(
+        cache_key("Installed", "", &[], false),
+        (old, Payload::Packages(PackageReport::default())),
+    );
+    controller.as_mut().poll_prefetch();
+    assert_eq!(
+        controller
+            .rust()
+            .prefetch_worker
+            .as_ref()
+            .map(|worker| worker.view.as_str()),
+        Some("Installed")
+    );
+}
+
+#[test]
+fn preloads_reuse_results_for_less_than_one_minute() {
+    assert!(recent_view(Duration::ZERO));
+    assert!(recent_view(
+        Duration::from_secs(60) - Duration::from_nanos(1)
+    ));
+    assert!(!recent_view(Duration::from_secs(60)));
+    assert!(!recent_view(
+        Duration::from_secs(60) + Duration::from_nanos(1)
+    ));
+}
+
 #[test]
 fn searches_reuse_a_recent_engine_and_keep_its_detection_time() {
     let mut controller = ffi::create_controller();
@@ -4500,6 +5111,46 @@ fn searches_reuse_a_recent_engine_and_keep_its_detection_time() {
     assert!(controller.rust().engine_scope.is_none());
     assert!(controller.rows().to_string().contains("apt only"));
 }
+
+#[test]
+fn searches_only_reuse_engines_with_the_same_sources_elevation_and_age() {
+    for (view, other_sources, other_elevation, seconds, reused) in [
+        ("Search", false, false, 5, true),
+        ("Search", true, false, 5, false),
+        ("Search", false, true, 5, false),
+        ("Search", false, false, 61, false),
+        ("Installed", false, false, 5, false),
+    ] {
+        let mut controller = ffi::create_synthetic_controller(|_, _, _, _| Ok(Engine::default()));
+        let mut controller = controller.pin_mut();
+        controller.as_mut().rust_mut().prefetch.clear();
+        let job = Job::Load(view.into(), "example".into());
+        let current_sources = engine_source(&job, &[]);
+        let sources = if other_sources {
+            vec!["different-source".into()]
+        } else {
+            current_sources.clone()
+        };
+        let born = Instant::now() - Duration::from_secs(seconds);
+        controller.as_mut().rust_mut().engine = Some(Engine::default());
+        controller.as_mut().rust_mut().engine_scope = Some((sources, other_elevation, born));
+        controller.as_mut().start(job);
+        wait_until(&mut controller, |c| c.rust().worker.is_none());
+        let (listed_sources, sudo, detected) = controller
+            .rust()
+            .engine_scope
+            .as_ref()
+            .expect("the read returns an engine for the selected view");
+        assert_eq!(listed_sources, &current_sources);
+        assert!(!sudo);
+        assert_eq!(
+            *detected == born,
+            reused,
+            "{view}, other sources {other_sources}, other elevation {other_elevation}, age {seconds}s"
+        );
+    }
+}
+
 #[test]
 fn rows_stay_actionable_only_while_rows_load() {
     let mut controller = idle_controller();
@@ -5681,6 +6332,11 @@ fn new_view_discards_superseded_reports_and_cancellation_errors() {
     let status = controller.status().to_string();
     controller.as_mut().apply(Err(EngineError::Cancelled));
     assert_eq!(controller.status().to_string(), status);
+    controller.as_mut().apply(Err(EngineError::NotFound));
+    assert!(controller
+        .status()
+        .to_string()
+        .contains("No package matches"));
     controller
         .as_mut()
         .apply(Ok(Payload::Packages(PackageReport::default())));
@@ -5701,11 +6357,8 @@ fn new_view_discards_superseded_reports_and_cancellation_errors() {
         .join()
         .unwrap();
     controller.as_mut().rust_mut().queued = None;
-    controller.as_mut().apply(Err(EngineError::NotFound));
-    assert!(controller
-        .status()
-        .to_string()
-        .contains("No package matches"));
+    controller.as_mut().apply(Err(EngineError::Cancelled));
+    assert_eq!(controller.status().to_string(), "Cancelled.");
 }
 struct Fixture {
     package: Package,
@@ -6916,6 +7569,25 @@ fn a_refused_password_is_urgent_and_a_step_that_works_clears_its_row() {
         parsed(controller.failed_rows()).as_array().unwrap().len(),
         1
     );
+    // A search can offer the target without it being installed. Another
+    // installed package is not evidence about the failed target either.
+    let mut offered = package.clone();
+    offered.installed_version = None;
+    controller
+        .as_mut()
+        .apply(Ok(Payload::Packages(PackageReport {
+            packages: vec![offered, synthetic_package("vim", "vim")],
+            failures: vec![],
+            successful_sources: vec!["apt".into()],
+        })));
+    assert_eq!(
+        parsed(controller.failed_rows())
+            .as_array()
+            .expect("failure rows")
+            .len(),
+        1
+    );
+    assert!(controller.rust().retry_job.is_some());
     // Installed after all: the row and the failure clear.
     let mut installed = package.clone();
     installed.installed_version = Some("1".into());
@@ -7755,10 +8427,15 @@ fn automatic_updates_leave_the_sources_you_picked_for_you() {
     controller.as_mut().rust_mut().activity_store = Some(store.clone());
     controller.as_mut().set_auto_update(true);
     controller.as_mut().set_manual_sources(vec!["cargo".into()]);
+    assert_eq!(controller.manual_sources(), ["cargo"]);
     let both = report(vec![
         available("homebrew", "wget"),
         available("cargo", "ripgrep"),
         available("cargo", "bat"),
+        Package {
+            update: UpdateAvailability::Current,
+            ..available("homebrew", "current-tool")
+        },
     ]);
     assert_eq!(controller.as_mut().schedule_auto_update(&both), Some(2));
     let queued = controller
@@ -7784,6 +8461,23 @@ fn automatic_updates_leave_the_sources_you_picked_for_you() {
             }]
         )
     );
+    let operations = queued.expect("Homebrew was queued");
+    controller
+        .as_mut()
+        .set_background_state(encoded(json!({"available": 3, "notify": true})));
+    let Payload::Batch(finished) = ran(&[("Update Homebrew", Outcome::Finished, Said::Completed)])
+    else {
+        panic!("a completed batch");
+    };
+    controller
+        .as_mut()
+        .forget_finished_updates(&operations, &finished);
+    let state: Value = parsed(controller.background_state());
+    assert_eq!(
+        state["available"], 2,
+        "only Homebrew's ready update finished"
+    );
+    assert_eq!(state["notify"], false);
     // Only sources left for you: nothing runs, and the check tells.
     let mut controller = ffi::create_controller();
     let mut controller = controller.pin_mut();
@@ -8774,6 +9468,11 @@ fn rows_made_on_the_worker_match_rows_made_here() {
     prepared.json = "[\"from the worker\"]".into();
     cache.insert(*prepared);
     assert_eq!(cache.json(&packages), "[\"from the worker\"]");
+    let mut replacement = PreparedRows::new(&packages);
+    replacement.json = "[\"newer work\"]".into();
+    cache.insert(*replacement);
+    assert_eq!(cache.json(&packages), "[\"newer work\"]");
+    assert_eq!(cache.0.len(), 1, "the old copy must not use a cache slot");
     let mut changed = packages.clone();
     changed[1].installed_version = Some("2".into());
     assert_ne!(cache.json(&changed), "[\"from the worker\"]");
@@ -8803,6 +9502,28 @@ fn rows_made_on_the_worker_match_rows_made_here() {
         r#"[1,{"kind":"failure"}]"#
     );
     assert_eq!(append_rows("[1]".into(), &[]), "[1]");
+}
+
+#[test]
+fn prepared_rows_keep_both_entries_at_the_budget_boundary() {
+    let fixture = synthetic_package("fixture", "Fixture");
+    let small = PreparedRows::new(&[fixture]);
+    let bytes_left = 64 * 1024 * 1024 - small.json.len() - std::mem::size_of::<Package>();
+    let mut cache = RowsCache::default();
+    cache.insert(*small);
+    cache.insert(PreparedRows {
+        packages: vec![],
+        json: format!("[]{}", " ".repeat(bytes_left - 2)),
+    });
+    assert_eq!(cache.0.len(), 2, "both entries fit exactly");
+    assert_eq!(cache.json(&[]).len(), bytes_left);
+
+    cache.insert(PreparedRows {
+        packages: vec![],
+        json: format!("[]{}", " ".repeat(bytes_left - 1)),
+    });
+    assert_eq!(cache.0.len(), 1, "one extra byte evicts the older entry");
+    assert_eq!(cache.json(&[]).len(), bytes_left + 1);
 }
 #[test]
 fn a_batch_of_partials_shows_only_the_newest() {
@@ -8901,6 +9622,12 @@ fn huge_searches_keep_only_the_best_matches() {
     assert_eq!(keep_best_matches(&mut small, "v"), 2);
     let names: Vec<_> = small.packages.iter().map(|p| p.id.name.as_str()).collect();
     assert_eq!(names, ["vlc", "v"]);
+
+    small
+        .packages
+        .extend((2..SEARCH_ROW_LIMIT).map(|index| package(format!("lib-{index:04}-v"))));
+    assert_eq!(keep_best_matches(&mut small, "v"), SEARCH_ROW_LIMIT);
+    assert_eq!(small.packages[0].id.name, "vlc");
 
     // The page says how many matched in all.
     let mut controller = synthetic_controller();
@@ -9257,20 +9984,59 @@ fn installed_and_updates_loads_stream_filtered_partials() {
         adopt_with: None,
         waiting_until: None,
     };
+    struct UpdatingInventory {
+        package: Package,
+        update_check: bool,
+    }
+    impl Backend for UpdatingInventory {
+        fn id(&self) -> &str {
+            "fixture"
+        }
+        fn capabilities(&self) -> &[Capability] {
+            &[Capability::Installed, Capability::Search]
+        }
+        fn detect(&mut self, _: &Cancellation) -> Result<Availability, EngineError> {
+            Ok(Availability::Available)
+        }
+        fn has_update_index(&self) -> bool {
+            true
+        }
+        fn arm_update_check(&mut self, token: Option<u64>) {
+            self.update_check = token.is_some();
+        }
+        fn installed(&mut self, _: &Cancellation) -> Result<Vec<Package>, EngineError> {
+            let mut unchanged = self.package.clone();
+            unchanged.id.name = "stable".into();
+            unchanged.candidate_version = None;
+            unchanged.update = UpdateAvailability::Current;
+            let mut indexed = self.package.clone();
+            if !self.update_check {
+                indexed.candidate_version = None;
+                indexed.update = UpdateAvailability::Current;
+            }
+            Ok(vec![unchanged, indexed])
+        }
+        fn search(&mut self, _: &str, _: &Cancellation) -> Result<Vec<Package>, EngineError> {
+            let mut offered = self.package.clone();
+            offered.id.name = "offered".into();
+            offered.installed_version = None;
+            Ok(vec![offered])
+        }
+    }
     let mut engine = Engine::default();
     engine
-        .register(Fixture {
-            package: package.clone(),
-            fail: false,
+        .register(UpdatingInventory {
+            package,
+            update_check: false,
         })
-        .unwrap();
+        .expect("register an inventory that updates only on explicit checks");
     // Both views stream one partial per backend, each carrying the
     // same view filter as the terminal report.
     for view in ["Installed", "Updates"] {
         let mut replies = vec![];
         execute(
             &mut engine,
-            Job::Load(view.into(), "".into()),
+            Job::Load(view.into(), "stable".into()),
             &Cancellation::default(),
             &mut |r| replies.push(r),
         );
@@ -9278,7 +10044,13 @@ fn installed_and_updates_loads_stream_filtered_partials() {
         let asked = expect!(replies.remove(0), Reply::Asked(sources) => sources);
         assert_eq!(asked, ["fixture"]);
         let partial = expect!(replies.remove(0), Reply::Partial(report) => report);
-        assert_eq!(partial.packages, vec![package.clone()]);
+        let expected = if view == "Updates" {
+            "synthetic"
+        } else {
+            "stable"
+        };
+        assert_eq!(partial.packages.len(), 1);
+        assert_eq!(partial.packages[0].id.name, expected);
         assert!(matches!(
             replies.remove(0),
             Reply::Inventory(_, refreshed) if refreshed == (view == "Updates")
@@ -9286,6 +10058,24 @@ fn installed_and_updates_loads_stream_filtered_partials() {
         let terminal =
             expect!(replies.remove(0), Reply::Done(Ok(Payload::Packages(report))) => report);
         assert_eq!(terminal, partial);
+    }
+    for (view, query, expected) in [
+        ("Search", "offer", "offered"),
+        ("Installed", "stable", "stable"),
+        ("Updates", "stable", "synthetic"),
+    ] {
+        let mut replies = Vec::new();
+        execute(
+            &mut engine,
+            Job::RetrySource(view.into(), query.into(), "fixture".into()),
+            &Cancellation::default(),
+            &mut |reply| replies.push(reply),
+        );
+        let result = replies.pop().expect("terminal retry reply");
+        let (source, report) = expect!(result, Reply::Done(Ok(Payload::RetryPackages(source, report))) => (source, report));
+        assert_eq!(source, "fixture");
+        assert_eq!(report.packages.len(), 1, "{view}");
+        assert_eq!(report.packages[0].id.name, expected, "{view}");
     }
 }
 #[test]
@@ -9437,6 +10227,28 @@ fn jobs_keep_source_identity_native_updates_and_typed_failures() {
                 &Cancellation::default(),
                 &mut |r| replies.push(r),
             );
+            if let Job::Write(operation, _) = &job {
+                assert_eq!(
+                    replies
+                        .iter()
+                        .filter(|reply| matches!(reply, Reply::Progress(text) if text == "Synthetic progress"))
+                        .count(),
+                    1
+                );
+                assert!(replies.iter().any(
+                    |reply| matches!(reply, Reply::ProgressEvent(Event::Started(op)) if op == operation)
+                ));
+                assert!(replies.iter().any(
+                    |reply| matches!(reply, Reply::ProgressEvent(Event::Finished { operation: op, .. }) if op == operation)
+                ));
+                assert!(!replies.iter().any(|reply| matches!(
+                    reply,
+                    Reply::ProgressEvent(Event::Progress {
+                        progress: Progress::Message(_),
+                        ..
+                    })
+                )));
+            }
             match replies.pop().unwrap() {
                 Reply::Done(Ok(Payload::Packages(report))) => {
                     assert_eq!(report.packages[0].id, id)
@@ -9471,6 +10283,74 @@ fn jobs_keep_source_identity_native_updates_and_typed_failures() {
             }
         }
     }
+}
+#[test]
+fn update_batches_keep_source_guidance_and_only_show_real_command_output() {
+    let mut engine = Engine::default();
+    let job = |backends: &[&str]| {
+        let operations = backends
+            .iter()
+            .map(|backend| {
+                let mut id = fixture_row().id;
+                id.backend = (*backend).into();
+                Operation::Upgrade(id)
+            })
+            .collect();
+        Job::UpgradeAll(operations, None)
+    };
+    for backend in ["fixture", "mas"] {
+        engine
+            .register(
+                Fake::new(backend, &[Capability::Upgrade])
+                    .answering(Err(ExecutionError::AuthorizationDenied.into())),
+            )
+            .expect("register the fake source that refuses its upgrade");
+    }
+    let cancel = Cancellation::default();
+    let denied = run_job(&mut engine, job(&["fixture", "mas"]), &cancel);
+    let batch = expect!(
+        denied.last().expect("an update batch always finishes with a report"),
+        Reply::Done(Ok(Payload::Batch(batch))) => batch
+    );
+    assert!(batch.steps[0].said.text(false).contains("administrator"));
+    assert!(batch.steps[0].said.text(true).contains("sudo login"));
+    assert!(batch.steps[1]
+        .said
+        .text(false)
+        .contains("pkd upgrade --from mas"));
+    assert!(batch.steps[1]
+        .said
+        .text(true)
+        .contains("pkd upgrade --from mas"));
+    assert!(!denied
+        .iter()
+        .any(|reply| matches!(reply, Reply::FailureOutput(_))));
+
+    engine
+        .register(
+            Fake::new("with-output", &[Capability::Upgrade]).answering(Err(
+                ExecutionError::Failed(pkgdeck_core::process::Completion {
+                    code: Some(1),
+                    signal: None,
+                    stdout: b"Reading update".to_vec(),
+                    stderr: b"Update rejected by the source".to_vec(),
+                    truncated: false,
+                    cancellation_deferred: false,
+                })
+                .into(),
+            )),
+        )
+        .expect("register the fake source with a failing command");
+    let failed = run_job(&mut engine, job(&["with-output"]), &cancel);
+    let output: Vec<_> = failed
+        .iter()
+        .filter_map(|reply| match reply {
+            Reply::FailureOutput(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(output.len(), 1);
+    assert!(output[0].ends_with("\nReading update\nUpdate rejected by the source"));
 }
 fn fake_worker(job: Job, replies: Vec<Reply>) -> Worker {
     let (sender, receiver) = mpsc::channel();
@@ -9586,6 +10466,10 @@ fn source_and_scope_names_read_as_people_know_them() {
     id.backend = "flatpak".into();
     id.reference = Some("app/org.example.Tool/x86_64/stable".into());
     assert_eq!(package_name(&id), "app/org.example.Tool/x86_64/stable");
+    id.backend = "apt".into();
+    id.name = "local-archive".into();
+    id.reference = Some("artifact:sha".into());
+    assert_eq!(package_name(&id), "local-archive");
     // An App Store app shows its name, not its App Store ID.
     id.backend = "mas".into();
     id.name = "iMovie".into();
@@ -9720,6 +10604,16 @@ fn failed_commands_keep_their_output_for_the_banner() {
     let accents = format!("{}x", "é".repeat(FAILURE_OUTPUT_LIMIT));
     let kept = raw_failure_output(&failed("", &accents)).unwrap();
     assert!(kept.starts_with("…é") && kept.ends_with('x'));
+    let exact = "x".repeat(FAILURE_OUTPUT_LIMIT);
+    assert_eq!(
+        raw_failure_output(&failed("", &exact)).as_deref(),
+        Some(exact.as_str())
+    );
+    for dropped in [1, 2, 3] {
+        let suffix = "x".repeat(FAILURE_OUTPUT_LIMIT - dropped);
+        let output = failed("", &format!("🦀{suffix}"));
+        assert_eq!(raw_failure_output(&output), Some(format!("…{suffix}")));
+    }
 }
 #[test]
 fn retry_runs_only_the_steps_that_failed() {
@@ -9730,15 +10624,33 @@ fn retry_runs_only_the_steps_that_failed() {
     let upgrade = |backend: &str| Operation::UpgradeAll {
         backend: backend.into(),
     };
-    let job = Job::UpgradeAll(vec![upgrade("cargo"), upgrade("npm")], None);
+    let plan = AptUpgradePlan {
+        preview: "Inst editor [1] (2)".into(),
+        upgrades: vec!["editor".into()],
+        installs: vec![],
+        removals: vec![],
+    };
+    let job = Job::UpgradeAll(vec![upgrade("apt"), upgrade("npm")], Some(plan.clone()));
     let partial = Ok(ended(&[Outcome::Finished, Outcome::Failed]));
     assert_eq!(names(&retry_job(&job, &partial)), 1);
+    assert!(matches!(retry_job(&job, &partial),
+        Some(Job::UpgradeAll(ops, None)) if ops == [upgrade("npm")]
+    ));
     let none_failed = Ok(ended(&[Outcome::Finished, Outcome::Finished]));
     assert!(retry_job(&job, &none_failed).is_none());
     assert_eq!(names(&retry_job(&job, &Err(EngineError::NotFound))), 2);
+    assert!(matches!(retry_job(&job, &Err(EngineError::NotFound)),
+        Some(Job::UpgradeAll(ops, Some(review))) if ops == [upgrade("apt"), upgrade("npm")] && review == plan
+    ));
     assert!(retry_job(&job, &Err(EngineError::Cancelled)).is_none());
     // A step that finished has nothing to retry.
     assert!(retry_job(&job, &Ok(Payload::Written(OperationOutcome::default()))).is_none());
+    let single = Job::Write(Operation::Upgrade(fixture_row().id), None);
+    assert!(retry_job(&single, &Ok(ended(&[Outcome::Finished]))).is_none());
+    assert!(matches!(
+        retry_job(&single, &Ok(ended(&[Outcome::Failed]))),
+        Some(Job::Write(..))
+    ));
     assert_eq!(names(&None), 0);
     // Cleanups retry the same way.
     let cache = |backend: &str| {
@@ -10050,12 +10962,25 @@ fn engine_errors_become_one_plain_sentence() {
 fn errors_shown_by_the_controller_are_plain() {
     let mut controller = idle_controller();
     let mut controller = controller.pin_mut();
-    controller.as_mut().apply(Err(EngineError::Execution(
-        pkgdeck_core::process::ExecutionError::Disabled(
-            "run the frontend as an unprivileged user".into(),
-        ),
-    )));
-    assert_eq!(controller.status().to_string(), ROOT_MESSAGE);
+    for reason in [
+        "run the frontend as an unprivileged user",
+        "the frontend is running as root",
+        "the frontend runs as root",
+    ] {
+        controller.as_mut().apply(Err(EngineError::Execution(
+            pkgdeck_core::process::ExecutionError::Disabled(reason.into()),
+        )));
+        assert_eq!(controller.status().to_string(), ROOT_MESSAGE, "{reason}");
+    }
+    let expected = "Cargo couldn't run: rustup has no default toolchain.";
+    for output in ["no default toolchain", "no default is configured"] {
+        let error = EngineError::InvalidResponse {
+            backend: "cargo".into(),
+            reason: format!("host command failed (Some(1)): error: {output}"),
+        };
+        controller.as_mut().apply(Err(error));
+        assert_eq!(controller.status().to_string(), expected);
+    }
     let failure = BackendFailure {
             backend: "cargo".into(),
             error: EngineError::InvalidResponse {
@@ -10070,7 +10995,6 @@ fn errors_shown_by_the_controller_are_plain() {
             failures: vec![failure.clone()],
             successful_sources: vec!["apt".into()],
         })));
-    let expected = "Cargo couldn't run: rustup has no default toolchain.";
     // The sentence already names Cargo first.
     assert_eq!(
         controller.status().to_string(),
@@ -11065,14 +11989,14 @@ impl Backend for AppImageFixture {
         operation: &Operation,
         _: &Cancellation,
     ) -> Result<Option<TransactionPlan>, EngineError> {
-        Ok(self.adopts.clone().map(|original| TransactionPlan {
+        Ok(Some(TransactionPlan {
                 operation: operation.clone(),
                 native_preview: "Moves ~/AppImages/demo.appimage into PkgDeck's folder and replaces its menu entries.".into(),
                 changes: vec![],
                 download_bytes: None,
                 disk_bytes: None,
                 restart_required: None,
-                adopts: Some(original),
+                adopts: self.adopts.clone(),
             }))
     }
 }
@@ -11117,7 +12041,7 @@ fn appimage_adoption_previews_the_move_the_appimage_source_plans() {
                 && id.name == app.id.name
                 && plan.adopts.as_deref() == Some(std::path::Path::new(&app.id.name))
     ));
-    // No longer installed elsewhere: nothing to take over.
+    // An ordinary install plan exists, but it won't take over this file.
     assert!(matches!(
         plan_appimage_adoption_with(None, app.clone()),
         Reply::Done(Err(EngineError::Refused { refusal: Refusal::Explained(reason), .. })) if reason.contains("isn't installed some other way anymore")
@@ -11496,14 +12420,21 @@ fn adoption_resolves_the_real_cask_and_previews_only_this_copy() {
 fn appimages_open_whatever_their_file_is_called() {
     let dir = std::env::temp_dir().join(format!("pkgdeck-appimage-magic-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let mut header = vec![0_u8; 64];
-    header[..4].copy_from_slice(b"\x7fELF");
-    header[8..11].copy_from_slice(b"AI\x02");
+    let mut header = type2_header();
     let named = dir.join("tool");
-    std::fs::write(&named, &header).unwrap();
+    std::fs::write(&named, header).expect("write the AppImage fixture");
     assert!(is_appimage(&named));
+    let opened = inspect_open_input_with(
+        named.to_str().expect("UTF-8 fixture path"),
+        &Cancellation::default(),
+        |_, _| panic!("the AppImage inspector already knows whether the file is installed"),
+    );
+    let details = expect!(opened, Ok(Payload::OpenPackage(details)) => details);
+    assert_eq!(details.package.id.backend, "appimage");
+    assert_eq!(details.package.display_name, "tool");
+    assert!(details.package.id.reference.is_some());
     header[8] = 0;
-    std::fs::write(&named, &header).unwrap();
+    std::fs::write(&named, header).expect("clear the AppImage marker");
     assert!(!is_appimage(&named));
     assert!(!is_appimage(&dir.join("missing")));
     std::fs::remove_dir_all(dir).unwrap();
@@ -11734,6 +12665,7 @@ pub(super) const NO_MANAGERS: Natives = Natives {
     engine: no_engine,
     host: bare_host,
     approve: no_approval,
+    approval_probe: NATIVES.approval_probe,
     root: "/nonexistent/pkgdeck-tests",
     metadata: NO_METADATA,
     warm_catalog: false,
@@ -11830,6 +12762,7 @@ const SYNTHETIC: Natives = Natives {
     engine: fixture_engine,
     host: bare_host,
     approve: no_approval,
+    approval_probe: NATIVES.approval_probe,
     root: "/nonexistent/pkgdeck-tests",
     metadata: NO_METADATA,
     warm_catalog: false,
@@ -13492,8 +14425,20 @@ fn automatic_worktree_cleanup_is_independent_and_only_runs_project_tasks() {
                 &Cancellation::default(),
             );
             let cleaned = usize::from(caches) * 2 + usize::from(worktrees);
-            assert!(
-                matches!(replies.last(), Some(Reply::Done(Ok(Payload::AutoCleaned { cleaned: actual, failed: 0, .. }))) if *actual == cleaned)
+            let (actual, tasks) = expect!(
+                replies.last().expect("the automatic cleanup reports its work"),
+                Reply::Done(Ok(Payload::AutoCleaned { cleaned, failed: 0, tasks, .. })) =>
+                    (cleaned, tasks)
+            );
+            assert_eq!(*actual, cleaned);
+            let worktree_sources: Vec<_> = tasks
+                .iter()
+                .filter(|(item, ..)| item.kind == CleanupKind::Worktree)
+                .map(|(item, ..)| item.id.backend.as_str())
+                .collect();
+            assert_eq!(
+                worktree_sources,
+                if worktrees { &["projects"][..] } else { &[] }
             );
             let keys = ran.lock().unwrap();
             assert_eq!(
@@ -13768,6 +14713,9 @@ fn automatic_cleaning_waits_a_day_for_power_builds_and_other_work() {
     controller.as_mut().rust_mut().validated_confirmed = None;
 
     // What it did is kept for the window to tell and remember.
+    controller
+        .as_mut()
+        .set_background_state(encoded(json!({"available": 3, "notify": true})));
     controller.as_mut().apply(Ok(Payload::AutoCleaned {
         cleaned: 2,
         failed: 1,
@@ -13777,6 +14725,8 @@ fn automatic_cleaning_waits_a_day_for_power_builds_and_other_work() {
     }));
     let after = controller.rust().auto_cleaned_at;
     assert!(after >= now);
+    assert_eq!(state(&controller)["available"], 3);
+    assert_eq!(state(&controller)["notify"], false);
     assert_eq!(state(&controller)["cleaned_at"], after);
     assert_eq!(
         state(&controller)["cleaned"],
@@ -14117,6 +15067,154 @@ fn reads_report_unsupported_sources_and_ignore_invalid_requests() {
     settle(&mut controller);
     assert!(controller.rows().to_string().contains("synthetic"));
 }
+
+#[test]
+fn a_source_retry_or_refresh_does_not_interrupt_a_pending_confirmation() {
+    let mut owned = synthetic_controller();
+    let mut controller = owned.pin_mut();
+    let change = Job::Write(Operation::Install(fixture_row().id), None);
+    controller.as_mut().rust_mut().pending = Some(change);
+    controller.as_mut().set_phase("stale");
+    let before = controller.report_state().to_string();
+
+    controller
+        .as_mut()
+        .retry_source("Updates".into(), "".into(), "flatpak".into());
+    assert_eq!(controller.report_state().to_string(), before);
+    assert!(controller.rust().worker.is_none());
+
+    controller.as_mut().refresh_sources("flatpak".into());
+    assert_eq!(controller.report_state().to_string(), before);
+    assert!(controller.rust().worker.is_none());
+    assert!(matches!(controller.rust().pending, Some(Job::Write(..))));
+}
+
+#[test]
+fn a_background_check_leaves_confirmed_work_next_in_line() {
+    let mut owned = synthetic_controller();
+    let mut controller = owned.pin_mut();
+    controller
+        .as_mut()
+        .rust_mut()
+        .confirmed_queue
+        .push_back(Confirmed {
+            job: Job::Write(Operation::Install(fixture_row().id), None),
+            cleanup_preview: vec![],
+            activity_id: None,
+        });
+    controller
+        .as_mut()
+        .check_updates("flatpak".into(), true, false, false, true);
+    assert_eq!(controller.rust().confirmed_queue.len(), 1);
+    assert!(!controller.rust().background);
+    assert!(controller.rust().worker.is_none());
+}
+
+#[test]
+fn the_automatic_cleanup_setting_reads_back_both_states() {
+    let mut owned = synthetic_controller();
+    let mut controller = owned.pin_mut();
+    for enabled in [true, false] {
+        controller.as_mut().set_auto_clean(enabled, 100);
+        assert_eq!(controller.auto_clean(), enabled);
+    }
+}
+
+#[test]
+fn a_failure_row_opens_its_own_details_after_packages_or_cleanup_tasks() {
+    let failures = || {
+        vec![
+            BackendFailure {
+                backend: "dnf".into(),
+                error: EngineError::NotFound,
+            },
+            BackendFailure {
+                backend: "snap".into(),
+                error: EngineError::Cancelled,
+            },
+        ]
+    };
+    for payload in [
+        Payload::Packages(PackageReport {
+            packages: vec![fixture_row()],
+            failures: failures(),
+            successful_sources: vec!["fixture".into()],
+        }),
+        Payload::Cleanup(CleanupReport {
+            items: vec![cleanup_item("caches")],
+            failures: failures(),
+        }),
+    ] {
+        let mut owned = synthetic_controller();
+        let mut controller = owned.pin_mut();
+        controller.as_mut().apply(Ok(payload));
+        let rows: Vec<Value> =
+            serde_json::from_str(&controller.rows().to_string()).expect("read the displayed rows");
+        let index = rows
+            .iter()
+            .position(|row| row["kind"] == "failure" && row["source"] == "dnf")
+            .expect("the first source failure is shown");
+        controller
+            .as_mut()
+            .select(i32::try_from(index).expect("the fixture row has a small index"));
+        let details: Value = serde_json::from_str(&controller.details().to_string())
+            .expect("the selected row shows source failure details");
+        assert_eq!(details["failure"]["backend"], "dnf");
+    }
+}
+
+#[test]
+fn cleanup_only_settles_failures_for_tasks_that_are_gone() {
+    let mut owned = synthetic_controller();
+    let mut controller = owned.pin_mut();
+    let kept = cleanup_item("kept");
+    let gone = cleanup_item("gone");
+    let installed = fixture_row();
+    let keep_failure = Operation::Clean(kept.id.clone());
+    let install_failure = Operation::Install(installed.id.clone());
+    let gone_failure = Operation::Clean(gone.id);
+    let rust = controller.as_mut().rust_mut();
+    rust.packages = vec![installed];
+    rust.failed = [keep_failure.clone(), install_failure.clone(), gone_failure]
+        .map(|operation| (operation, "a known failure".into()))
+        .into();
+
+    controller.as_mut().settle_failures(Some(&CleanupReport {
+        items: vec![kept],
+        failures: vec![],
+    }));
+    let left: Vec<_> = controller.rust().failed.iter().map(|(op, _)| op).collect();
+    assert_eq!(left, [&keep_failure, &install_failure]);
+
+    // Finding the same catalog ID is not proof the package was installed.
+    controller.as_mut().rust_mut().packages[0].installed_version = None;
+    controller.as_mut().settle_failures(None);
+    let left: Vec<_> = controller.rust().failed.iter().map(|(op, _)| op).collect();
+    assert_eq!(left, [&keep_failure, &install_failure]);
+    controller.as_mut().rust_mut().packages[0].installed_version = Some("2".into());
+    controller.as_mut().settle_failures(None);
+    let left: Vec<_> = controller.rust().failed.iter().map(|(op, _)| op).collect();
+    assert_eq!(left, [&keep_failure]);
+}
+
+#[test]
+fn a_finished_retry_forgets_only_its_old_failure() {
+    let mut owned = synthetic_controller();
+    let mut controller = owned.pin_mut();
+    let first = Operation::Clean(cleanup_item("first").id);
+    let second = Operation::Clean(cleanup_item("second").id);
+    let job = Job::CleanAll(vec![first, second.clone()]);
+    controller
+        .as_mut()
+        .remember_failed_rows(&job, &Err(EngineError::NotFound));
+    assert_eq!(controller.rust().failed.len(), 2);
+    controller
+        .as_mut()
+        .remember_failed_rows(&job, &Ok(ended(&[Outcome::Finished, Outcome::Cancelled])));
+    let left: Vec<_> = controller.rust().failed.iter().map(|(op, _)| op).collect();
+    assert_eq!(left, [&second]);
+}
+
 #[test]
 fn reviewed_plans_travel_to_the_write_engine() {
     let mut controller = synthetic_controller();
@@ -14346,6 +15444,79 @@ fn approval_failures_read_as_one_sentence() {
     }
 }
 #[test]
+fn automatic_updates_wait_for_changes_already_approved_by_the_user() {
+    let mut package = synthetic_package("wget", "wget");
+    package.id.backend = "homebrew".into();
+    package.update = UpdateAvailability::Available;
+    let report = PackageReport {
+        packages: vec![package],
+        successful_sources: vec!["homebrew".into()],
+        ..PackageReport::default()
+    };
+    for validated in [true, false] {
+        let mut controller = idle_controller();
+        let mut controller = controller.pin_mut();
+        controller.as_mut().set_auto_update(true);
+        let existing = Operation::Refresh {
+            backend: "apt".into(),
+        };
+        let entry = Confirmed {
+            job: Job::Write(existing.clone(), None),
+            activity_id: None,
+            cleanup_preview: vec![],
+        };
+        if validated {
+            controller.as_mut().rust_mut().validated_confirmed = Some(entry);
+        } else {
+            controller
+                .as_mut()
+                .rust_mut()
+                .confirmed_queue
+                .push_back(entry);
+        }
+        assert_eq!(
+            controller.as_mut().schedule_auto_update(&report),
+            None,
+            "validated = {validated}"
+        );
+        let next = if validated {
+            controller.rust().validated_confirmed.as_ref()
+        } else {
+            controller.rust().confirmed_queue.front()
+        };
+        assert_eq!(
+            next.expect("user's change stays queued").job.operations(),
+            [existing]
+        );
+    }
+}
+
+#[test]
+fn only_a_truncated_search_reports_a_larger_match_count() {
+    let mut controller = idle_controller();
+    let mut controller = controller.pin_mut();
+    let report = PackageReport {
+        packages: vec![synthetic_package("visible", "Visible result")],
+        successful_sources: vec!["apt".into()],
+        ..PackageReport::default()
+    };
+    for (view, total, expected) in [
+        ("Search", 1, Value::Null),
+        ("Search", 2, json!(2)),
+        ("Installed", 2, Value::Null),
+    ] {
+        controller.as_mut().rust_mut().active_view = view.into();
+        controller.as_mut().rust_mut().search_matches = total;
+        controller.as_mut().set_package_report_state(&report, false);
+        assert_eq!(
+            parsed(controller.report_state())["matches"],
+            expected,
+            "{view}, {total}"
+        );
+    }
+}
+
+#[test]
 fn a_saved_approval_counts_only_for_the_helper_it_names() {
     let mut controller = idle_controller();
     let mut controller = controller.pin_mut();
@@ -14373,6 +15544,78 @@ fn a_saved_approval_counts_only_for_the_helper_it_names() {
     assert_eq!(controller.as_mut().schedule_auto_update(&report), None);
     assert!(controller.rust().validated_confirmed.is_none());
 }
+
+#[test]
+fn only_a_current_approval_queues_a_system_update() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static AVAILABLE: AtomicBool = AtomicBool::new(false);
+    #[cfg(target_os = "macos")]
+    const KEY: &str = pkgdeck_core::unattended::macos::KEY;
+    #[cfg(not(target_os = "macos"))]
+    const KEY: &str = "/fixture/pkgdeck-host-runner";
+    #[cfg(target_os = "macos")]
+    const SOURCE: &str = "macos-updates";
+    #[cfg(not(target_os = "macos"))]
+    const SOURCE: &str = "apt";
+    #[cfg(target_os = "macos")]
+    fn probe() -> bool {
+        AVAILABLE.load(Ordering::Relaxed)
+    }
+    #[cfg(not(target_os = "macos"))]
+    fn probe(_: &pkgdeck_core::host::Host) -> Option<String> {
+        AVAILABLE.load(Ordering::Relaxed).then(|| KEY.to_owned())
+    }
+
+    let mut package = synthetic_package("editor", "Editor");
+    package.id.backend = SOURCE.into();
+    package.candidate_version = Some("2".into());
+    package.update = UpdateAvailability::Available;
+    let report = PackageReport {
+        packages: vec![package],
+        failures: vec![],
+        successful_sources: vec![SOURCE.into()],
+    };
+    for (key, available, expected) in [
+        ("", true, None),
+        ("some-other-helper", true, None),
+        ("sudoers:macports", true, None),
+        (KEY, false, None),
+        (KEY, true, Some(0)),
+    ] {
+        AVAILABLE.store(available, Ordering::Relaxed);
+        let mut controller = idle_controller();
+        let mut controller = controller.pin_mut();
+        controller.as_mut().rust_mut().natives.approval_probe = probe;
+        controller.as_mut().set_auto_update(true);
+        controller.as_mut().restore_system_approval(key.into());
+        #[cfg(target_os = "macos")]
+        if key == "sudoers:macports" {
+            assert!(controller.system_approval().is_empty());
+        } else {
+            assert_eq!(controller.system_approval().as_str(), key);
+        }
+        #[cfg(not(target_os = "macos"))]
+        assert_eq!(controller.system_approval().as_str(), key);
+
+        assert_eq!(
+            controller.as_mut().schedule_auto_update(&report),
+            expected,
+            "approval {key:?}, helper available {available}"
+        );
+        let queued = controller.rust().validated_confirmed.as_ref();
+        if expected.is_some() {
+            assert_eq!(
+                queued.expect("approved update is queued").job.operations(),
+                [Operation::UpgradeAll {
+                    backend: SOURCE.into()
+                }]
+            );
+        } else {
+            assert!(queued.is_none(), "unapproved changes must not be queued");
+        }
+    }
+}
+
 #[test]
 fn automatic_runs_without_apt_skip_its_plan_and_hold_it_when_planning_fails() {
     let all = |backend: &str| Operation::UpgradeAll {
@@ -14578,6 +15821,12 @@ fn proposals_review_native_plans_and_retry_failed_sources_first() {
         data["summary"],
         "Update 2 selected packages\nIf one update fails, the others can still finish."
     );
+    // One update has no others to finish.
+    controller
+        .as_mut()
+        .propose_checked(r#"[["fixture","synthetic","all",null,"system",null]]"#.into());
+    let data: Value = serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
+    assert_eq!(data["summary"], "Update 1 selected package");
 
     // The Software Sources editor opens without a confirmation.
     controller.as_mut().rust_mut().pending = None;
@@ -15035,6 +16284,54 @@ fn a_cleanup_a_build_uses_waits_and_cleans_once_the_build_ends() {
     assert!(!retrying(&controller));
 }
 #[test]
+fn a_cleanup_retry_yields_to_approved_work_and_runs_on_its_first_due_tick() {
+    let mut controller = ffi::create_synthetic_controller(|_, _, _, _| Ok(Engine::default()));
+    let mut controller = controller.pin_mut();
+    let waiting = sized("dev-caches", "cargo", CleanupKind::PackageCache, None);
+    let approved = || Confirmed {
+        job: Job::Write(Operation::Clean(waiting.id.clone()), None),
+        activity_id: None,
+        cleanup_preview: vec![],
+    };
+    let started_at = 1_000;
+    let due = started_at + RETRY_CLEANS_EVERY;
+    let rust = controller.as_mut().rust_mut();
+    rust.cleans_tried_at = started_at;
+    rust.waiting_cleans.push(WaitingClean {
+        item: waiting.clone(),
+        activity: vec![],
+    });
+    controller.as_mut().retry_waiting_cleans_at(due - 1);
+    assert!(controller.rust().worker.is_none());
+    controller.as_mut().rust_mut().validated_confirmed = Some(approved());
+    controller.as_mut().retry_waiting_cleans_at(due);
+    assert!(
+        controller.rust().worker.is_none(),
+        "approved work runs first"
+    );
+    controller.as_mut().rust_mut().validated_confirmed = None;
+    controller
+        .as_mut()
+        .rust_mut()
+        .confirmed_queue
+        .push_back(approved());
+    controller.as_mut().retry_waiting_cleans_at(due);
+    assert!(
+        controller.rust().worker.is_none(),
+        "confirmed queue runs first"
+    );
+    assert_eq!(controller.rust().cleans_tried_at, started_at);
+    controller.as_mut().rust_mut().confirmed_queue.clear();
+    controller.as_mut().retry_waiting_cleans_at(due);
+    assert_eq!(controller.rust().cleans_tried_at, due);
+    assert!(controller.rust().background);
+    assert!(matches!(
+        controller.rust().worker.as_ref().map(|worker| &worker.job),
+        Some(Job::RetryCleans(items)) if items == std::slice::from_ref(&waiting)
+    ));
+}
+
+#[test]
 fn a_retry_settles_only_the_tasks_it_ran() {
     let temp = pkgdeck_tools::Temp::new();
     let store = ActivityStore::at(temp.0.join("activity.json"));
@@ -15064,6 +16361,11 @@ fn a_retry_settles_only_the_tasks_it_ran() {
         waiting(&gradle, 1),
         waiting(&bun, 2),
     ]);
+    let cache_key = "retry-test-inventory".to_owned();
+    controller.as_mut().rust_mut().prefetched.insert(
+        cache_key.clone(),
+        (Instant::now(), Payload::Packages(PackageReport::default())),
+    );
     let step = |outcome, kept: Option<&str>| Ended {
         title: String::new(),
         outcome,
@@ -15100,6 +16402,10 @@ fn a_retry_settles_only_the_tasks_it_ran() {
         .map(|waiting| waiting.item.id.key.as_str())
         .collect();
     assert_eq!(left, ["cargo", "bun"]);
+    assert!(
+        controller.rust().prefetched.contains_key(&cache_key),
+        "no listed cleanup finished"
+    );
     // A retry's result settles nothing when it reaches the foreground.
     controller
         .as_mut()
@@ -15135,6 +16441,10 @@ fn a_retry_settles_only_the_tasks_it_ran() {
         },
     );
     assert_eq!(controller.rust().waiting_cleans.len(), 1);
+    assert!(
+        !controller.rust().prefetched.contains_key(&cache_key),
+        "the inventory is stale after a cleanup"
+    );
 }
 #[test]
 fn activity_says_why_homebrew_stopped_without_keeping_its_output() {
@@ -15411,7 +16721,8 @@ fn automatic_updates_during_a_build_hold_only_what_a_build_may_run() {
 
 /// An app's own data folder, planned as its source plans it.
 struct DataSource {
-    item: CleanupItem,
+    listed: Vec<CleanupItem>,
+    planned: Vec<CleanupItem>,
     ran: std::sync::Arc<std::sync::Mutex<Vec<CleanupId>>>,
 }
 impl Backend for DataSource {
@@ -15426,15 +16737,17 @@ impl Backend for DataSource {
     }
     // The Clean page never lists an installed app's data.
     fn cleanup(&mut self, _: &Cancellation) -> Result<Vec<CleanupItem>, EngineError> {
-        Ok(vec![])
+        Ok(self.listed.clone())
     }
     fn cleanup_plan(
         &mut self,
         id: &CleanupId,
         _: &Cancellation,
     ) -> Result<CleanupItem, EngineError> {
-        (*id == self.item.id)
-            .then(|| self.item.clone())
+        self.planned
+            .iter()
+            .find(|item| item.id == *id)
+            .cloned()
             .ok_or(EngineError::NotFound)
     }
     fn execute(
@@ -15561,10 +16874,13 @@ fn an_apps_page_moves_its_data_to_the_trash_after_review() {
 fn app_data_plans_and_runs_through_the_engine() {
     let ran = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
     let item = app_data_item();
+    let leftover = sized("flatpak", "leftover:org.old.App", CleanupKind::Data, None);
+    let hidden = sized("flatpak", "not-listed", CleanupKind::Data, None);
     let mut engine = Engine::default();
     engine
         .register(DataSource {
-            item: item.clone(),
+            listed: vec![leftover.clone()],
+            planned: vec![item.clone(), hidden.clone()],
             ran: ran.clone(),
         })
         .unwrap();
@@ -15590,7 +16906,7 @@ fn app_data_plans_and_runs_through_the_engine() {
     );
     assert!(matches!(
         replies.last(),
-        Some(Reply::Done(Ok(Payload::CleanPreview(_, fresh)))) if fresh.is_empty()
+        Some(Reply::Done(Ok(Payload::CleanPreview(_, fresh)))) if *fresh == [leftover.clone()]
     ));
     // A queued one is checked again, though the Clean page doesn't list it.
     // Other operations are left to the engine's own check.
@@ -15599,12 +16915,14 @@ fn app_data_plans_and_runs_through_the_engine() {
         Operation::Refresh {
             backend: "flatpak".into(),
         },
+        Operation::Clean(hidden.id),
+        operations[0].clone(),
         operations[0].clone(),
     ];
     let replies = run_job(&mut engine, Job::PlanCleanAll(mixed), &cancel);
     assert!(matches!(
         replies.last(),
-        Some(Reply::Done(Ok(Payload::CleanPreview(_, fresh)))) if *fresh == [item.clone()]
+        Some(Reply::Done(Ok(Payload::CleanPreview(_, fresh)))) if *fresh == [leftover, item.clone()]
     ));
     run_job(&mut engine, Job::CleanAll(operations), &cancel);
     assert_eq!(*ran.lock().unwrap(), std::slice::from_ref(&item.id));
@@ -15918,4 +17236,573 @@ fn a_finished_refresh_records_its_time_even_without_a_readable_report_state() {
     let state: Value = serde_json::from_str(&controller.report_state().to_string()).unwrap();
     assert!(state["last_success"]["apt"].is_u64(), "{state}");
     settle(&mut controller);
+}
+
+fn cask_update(name: &str, display: &str, candidate: &str) -> Package {
+    let mut package = synthetic_package(name, display);
+    package.id.backend = "homebrew-cask".into();
+    package.installed_version = Some("1".into());
+    package.candidate_version = Some(candidate.into());
+    package.update = UpdateAvailability::Available;
+    package
+}
+#[test]
+fn an_automatic_run_keeps_a_cask_password_wait_and_names_only_what_it_runs() {
+    let waiting = cask_update("mail-app", "Mail App", "2");
+    let ready = cask_update("editor-app", "Editor App", "5");
+    let mut controller = synthetic_controller();
+    let mut controller = controller.pin_mut();
+    controller.as_mut().set_auto_update(true);
+    controller
+        .as_mut()
+        .rust_mut()
+        .needs_password
+        .remember(&[("mail-app".into(), "2".into())], &[]);
+    let report = PackageReport {
+        packages: vec![waiting.clone(), ready.clone()],
+        failures: vec![],
+        successful_sources: vec!["homebrew-cask".into()],
+    };
+    assert!(controller.as_mut().schedule_auto_update(&report).is_some());
+    // The cask still lists the version that asked for the password.
+    assert!(controller.rust().needs_password.skips("mail-app", "2"));
+    assert!(matches!(
+        &controller.rust().validated_confirmed,
+        Some(Confirmed { job: Job::AutoUpgrade(operations, _), .. })
+            if *operations == [Operation::Upgrade(ready.id.clone())]
+    ));
+    // Only the update that runs is named for its notice.
+    assert_eq!(
+        controller.rust().names.get(&ready.id).map(String::as_str),
+        Some("Editor App")
+    );
+    assert_eq!(controller.rust().names.get(&waiting.id), None);
+    controller.as_mut().rust_mut().validated_confirmed = None;
+}
+#[test]
+fn an_update_notice_nobody_saw_is_announced_again() {
+    let mut controller = synthetic_controller();
+    let mut controller = controller.pin_mut();
+    controller.as_mut().set_auto_update(false);
+    let report = PackageReport {
+        packages: vec![fixture_row()],
+        failures: vec![],
+        successful_sources: vec!["fixture".into()],
+    };
+    for _ in 0..2 {
+        controller.as_mut().finish_background_check(report.clone());
+        let state: Value =
+            serde_json::from_str(&controller.background_state().to_string()).unwrap();
+        assert_eq!(state["notify"], true);
+        assert!(!controller
+            .notification_history()
+            .to_string()
+            .contains("synthetic"));
+    }
+    controller.as_mut().acknowledge_notification();
+    assert!(controller
+        .notification_history()
+        .to_string()
+        .contains("synthetic"));
+}
+#[test]
+fn an_activity_read_that_ends_without_an_answer_is_let_go() {
+    let mut controller = idle_controller();
+    let mut controller = controller.pin_mut();
+    let (sender, receiver) = mpsc::channel();
+    drop(sender);
+    let handle = thread::spawn(|| {});
+    while !handle.is_finished() {
+        thread::yield_now();
+    }
+    controller.as_mut().rust_mut().activity_worker = Some(ActivityWorker { handle, receiver });
+    controller.as_mut().poll();
+    assert!(controller.rust().activity_worker.is_none());
+}
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn only_sudo_skips_the_password_dialog_on_linux() {
+    static ASKED: std::sync::Mutex<Vec<Authorization>> = std::sync::Mutex::new(Vec::new());
+    fn recording(
+        _: &[String],
+        _: bool,
+        authorization: Authorization,
+        _: &Cancellation,
+    ) -> Result<Engine, EngineError> {
+        ASKED.lock().unwrap().push(authorization);
+        Err(EngineError::NotFound)
+    }
+    let mut controller = synthetic_controller();
+    let mut controller = controller.pin_mut();
+    controller.as_mut().rust_mut().natives.engine = recording;
+    controller.as_mut().rust_mut().sudo = true;
+    controller
+        .as_mut()
+        .start(Job::Load("Installed".into(), String::new()));
+    settle(&mut controller);
+    // An automatic run uses the polkit rule on Linux.
+    controller.as_mut().rust_mut().sudo = false;
+    controller.as_mut().start(Job::AutoUpgrade(
+        vec![Operation::Upgrade(fixture_row().id)],
+        false,
+    ));
+    settle(&mut controller);
+    assert!(matches!(
+        ASKED.lock().unwrap().as_slice(),
+        [Authorization::SudoNonInteractive, Authorization::Polkit]
+    ));
+}
+#[test]
+fn worker_replies_carry_rows_previews_and_catalog_names() {
+    const CHILD: &str = "PKGDECK_CONTROLLER_METADATA_FIXTURE";
+    if std::env::var_os(CHILD).is_none() {
+        // The catalog cache is process-wide, and other tests drop it. Keep
+        // this fixture catalog in a fresh child.
+        let result = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "controller::tests::worker_replies_carry_rows_previews_and_catalog_names",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .expect("start isolated controller test");
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        assert!(
+            result.status.success() && stdout.contains("1 passed"),
+            "{stdout}{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        return;
+    }
+    fn player() -> Package {
+        let mut package = synthetic_package("org.example.Player", "player-bin");
+        package.id.backend = "flatpak".into();
+        package.id.remote = Some("flathub".into());
+        package
+    }
+    struct Listing;
+    impl Backend for Listing {
+        fn id(&self) -> &str {
+            "flatpak"
+        }
+        fn capabilities(&self) -> &[Capability] {
+            &[Capability::Installed, Capability::Details]
+        }
+        fn detect(&mut self, _: &Cancellation) -> Result<Availability, EngineError> {
+            Ok(Availability::Available)
+        }
+        fn search(&mut self, _: &str, _: &Cancellation) -> Result<Vec<Package>, EngineError> {
+            Ok(vec![player()])
+        }
+        fn installed(&mut self, _: &Cancellation) -> Result<Vec<Package>, EngineError> {
+            Ok(vec![player()])
+        }
+        fn details(
+            &mut self,
+            _: &PackageId,
+            _: &Cancellation,
+        ) -> Result<PackageDetails, EngineError> {
+            Ok(PackageDetails {
+                package: player(),
+                description: String::new(),
+                homepage: None,
+                dependencies: vec![],
+                data: None,
+            })
+        }
+    }
+    fn listing(
+        _: &[String],
+        _: bool,
+        _: Authorization,
+        _: &Cancellation,
+    ) -> Result<Engine, EngineError> {
+        let mut engine = Engine::default();
+        engine.register(Listing)?;
+        Ok(engine)
+    }
+    fn catalog() -> crate::metadata::Catalog {
+        let mut catalog = crate::metadata::Catalog::default();
+        catalog.xml(
+            r#"<components><component type="desktop-application"><id>org.example.Player</id>
+            <name>Example Player</name><screenshots><screenshot><image>https://example.invalid/player.png</image></screenshot></screenshots>
+            </component></components>"#,
+        );
+        catalog
+    }
+    let sources = crate::metadata::Sources {
+        catalog,
+        fetch: offline,
+    };
+    crate::metadata::warm(sources);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while crate::metadata::cached_info(&player()).is_none() {
+        assert!(Instant::now() < deadline, "the catalog never loaded");
+        thread::yield_now();
+    }
+    let mut controller = synthetic_controller();
+    let mut controller = controller.pin_mut();
+    controller.as_mut().rust_mut().natives.engine = listing;
+    controller.as_mut().rust_mut().natives.metadata = sources;
+    let mut replies = |job: Job| -> Vec<Reply> {
+        controller.as_mut().start(job);
+        let worker = controller
+            .as_mut()
+            .rust_mut()
+            .worker
+            .take()
+            .expect("the job runs");
+        worker.handle.join().unwrap();
+        worker.receiver.try_iter().collect()
+    };
+    let named = |packages: &[Package]| {
+        packages
+            .iter()
+            .map(|package| package.display_name.clone())
+            .collect::<Vec<_>>()
+    };
+    // A section's rows are made on the worker, with the catalog's names.
+    let loaded = replies(Job::Load("Installed".into(), String::new()));
+    assert!(loaded.iter().any(|reply| matches!(reply, Reply::Rows(rows)
+        if named(&rows.packages) == ["Example Player"])));
+    assert!(loaded.iter().any(
+        |reply| matches!(reply, Reply::Done(Ok(Payload::Packages(report)))
+        if named(&report.packages) == ["Example Player"])
+    ));
+    let retried = replies(Job::RetrySource(
+        "Installed".into(),
+        String::new(),
+        "flatpak".into(),
+    ));
+    assert!(retried.iter().any(|reply| matches!(reply,
+        Reply::Done(Ok(Payload::RetryPackages(_, report))) if named(&report.packages) == ["Example Player"])));
+    let retried = replies(Job::RetryFailedUpdates(vec!["flatpak".into()]));
+    assert!(retried
+        .iter()
+        .any(|reply| matches!(reply, Reply::Done(Ok(Payload::RetryFailedUpdates(_, _))))));
+    // Details show the catalog's part at once, before any lookup online.
+    let details = replies(Job::Details(player().id));
+    assert!(details
+        .iter()
+        .any(|reply| matches!(reply, Reply::DetailsPreview(details)
+        if details.package.display_name == "Example Player")));
+    assert!(details.iter().any(
+        |reply| matches!(reply, Reply::Done(Ok(Payload::Details(details)))
+        if details.package.display_name == "Example Player")
+    ));
+}
+#[test]
+fn a_forced_reload_holds_rows_only_while_something_is_on_screen() {
+    let mut controller = synthetic_controller();
+    let mut controller = controller.pin_mut();
+    controller.as_mut().rust_mut().active_view = "Installed".into();
+    controller.as_mut().set_rows("[]".into());
+    // A reload that already finished left nothing on screen to keep.
+    controller.as_mut().rust_mut().hold_partials = true;
+    controller
+        .as_mut()
+        .load("Installed".into(), "".into(), "".into(), false, true);
+    assert!(!controller.rust().hold_partials);
+    settle(&mut controller);
+}
+#[test]
+fn an_empty_search_clears_the_rows_on_screen() {
+    let mut controller = synthetic_controller();
+    let mut controller = controller.pin_mut();
+    controller.as_mut().rust_mut().packages = vec![fixture_row()];
+    controller.as_mut().set_rows(r#"[{"name":"shown"}]"#.into());
+    controller
+        .as_mut()
+        .load("Search".into(), "".into(), "".into(), false, false);
+    assert_eq!(controller.rows().to_string(), "[]");
+    assert!(controller.rust().packages.is_empty());
+}
+#[test]
+fn a_fresh_snapshot_stops_the_read_running_behind_it() {
+    for refreshing in [false, true] {
+        let mut controller = synthetic_controller();
+        let mut controller = controller.pin_mut();
+        controller
+            .as_mut()
+            .rust_mut()
+            .view_cache
+            .insert(cache_key("Installed", "", &[], false), cached_view("fresh"));
+        let (_sender, receiver) = mpsc::channel();
+        let cancel = Cancellation::default();
+        controller.as_mut().rust_mut().worker = Some(Worker {
+            handle: thread::spawn(|| {}),
+            receiver,
+            cancel: cancel.clone(),
+            job: Job::Load("Installed".into(), String::new()),
+        });
+        controller.as_mut().set_refreshing(refreshing);
+        controller
+            .as_mut()
+            .load("Installed".into(), "".into(), "".into(), false, false);
+        assert!(controller.rows().to_string().contains("fresh"));
+        assert!(cancel.requested(), "refreshing: {refreshing}");
+        assert!(controller.rust().background);
+        controller.as_mut().rust_mut().worker = None;
+    }
+}
+#[test]
+fn a_section_nobody_preloads_starts_loading_at_once() {
+    let mut controller = synthetic_controller();
+    let mut controller = controller.pin_mut();
+    controller
+        .as_mut()
+        .load("Installed".into(), "".into(), "".into(), false, false);
+    assert!(!controller.rust().awaiting_prefetch);
+    assert!(matches!(
+        &controller.rust().worker,
+        Some(worker) if matches!(&worker.job, Job::Load(view, _) if view == "Installed")
+    ));
+    settle(&mut controller);
+}
+#[test]
+fn moving_all_appimages_in_takes_only_installed_ones_pkgdeck_can_adopt() {
+    let appimage = |name: &str, adopt: Option<&str>, installed: bool| {
+        let mut package = synthetic_package(name, name);
+        package.id.backend = "appimage".into();
+        package.adopt_with = adopt.map(str::to_owned);
+        if !installed {
+            package.installed_version = None;
+        }
+        package
+    };
+    let adoptable = appimage("adoptable", Some("appimage"), true);
+    let mut controller = synthetic_controller();
+    let mut controller = controller.pin_mut();
+    controller.as_mut().rust_mut().packages = vec![
+        synthetic_package("apt-tool", "APT tool"),
+        appimage("kept", None, true),
+        adoptable.clone(),
+        appimage("gone", Some("appimage"), false),
+    ];
+    controller.as_mut().propose("adopt-all".into(), 0);
+    assert!(matches!(
+        &controller.rust().worker,
+        Some(worker) if matches!(&worker.job, Job::PlanAdoptAll(apps) if *apps == [adoptable.clone()])
+    ));
+    settle(&mut controller);
+}
+#[test]
+fn an_adoption_names_the_checked_copy_over_its_cask() {
+    let mut controller = idle_controller();
+    let mut controller = controller.pin_mut();
+    let mut other = adoptable_app();
+    other.id.name = "/Applications/Other.app".into();
+    other.display_name = "Other".into();
+    controller.as_mut().rust_mut().packages = vec![other, adoptable_app()];
+    let mut cask = obsidian_cask();
+    cask.display_name = "Obsidian (cask)".into();
+    let operation = Operation::Install(cask.id.clone());
+    let plan = TransactionPlan {
+        operation: operation.clone(),
+        native_preview: "Obsidian is already in /Applications.".into(),
+        changes: vec![],
+        download_bytes: None,
+        disk_bytes: None,
+        restart_required: None,
+        adopts: Some("/Applications/Obsidian.app".into()),
+    };
+    let summary = |controller: &mut Pin<&mut ffi::PackageController>| {
+        controller.as_mut().apply(Ok(Payload::AdoptionPreview(
+            Box::new(cask.clone()),
+            operation.clone(),
+            Box::new(plan.clone()),
+        )));
+        let data: Value =
+            serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
+        controller.as_mut().confirm(false);
+        data["summary"].as_str().unwrap().to_owned()
+    };
+    assert!(summary(&mut controller).starts_with("Manage Obsidian with Homebrew"));
+    // A checked copy without a name goes by its cask's.
+    controller.as_mut().rust_mut().packages[1]
+        .display_name
+        .clear();
+    assert!(summary(&mut controller).starts_with("Manage Obsidian (cask) with Homebrew"));
+}
+#[test]
+fn a_details_preview_fills_the_page_before_the_lookup_ends() {
+    let mut controller = idle_controller();
+    let mut controller = controller.pin_mut();
+    let package = fixture_row();
+    controller.as_mut().rust_mut().packages = vec![package.clone()];
+    controller.as_mut().rust_mut().selected = Some(package.id.clone());
+    let (sender, receiver) = mpsc::channel();
+    sender
+        .send(Reply::DetailsPreview(Box::new(PackageDetails {
+            package: package.clone(),
+            description: "From the preview".into(),
+            homepage: None,
+            dependencies: vec![],
+            data: None,
+        })))
+        .unwrap();
+    let (gate, wait) = mpsc::channel::<()>();
+    controller.as_mut().rust_mut().details_worker = Some(DetailsWorker {
+        handle: thread::spawn(move || {
+            let _ = wait.recv();
+            drop(sender);
+        }),
+        receiver,
+        cancel: Cancellation::default(),
+        id: package.id.clone(),
+    });
+    controller.as_mut().poll_details();
+    assert!(controller
+        .details()
+        .to_string()
+        .contains("From the preview"));
+    drop(gate);
+    settle(&mut controller);
+}
+#[test]
+fn a_details_failure_for_another_selection_changes_nothing() {
+    let mut controller = idle_controller();
+    let mut controller = controller.pin_mut();
+    let first = fixture_row();
+    let mut second = fixture_row();
+    second.id.name = "second".into();
+    controller.as_mut().rust_mut().packages = vec![first.clone(), second.clone()];
+    controller.as_mut().rust_mut().selected = Some(second.id.clone());
+    controller.as_mut().set_details("{}".into());
+    controller
+        .as_mut()
+        .show_details_error(&first.id, &EngineError::NotFound);
+    assert_eq!(controller.details().to_string(), "{}");
+    // The open package says why its details are missing.
+    controller
+        .as_mut()
+        .show_details_error(&second.id, &EngineError::NotFound);
+    assert!(controller
+        .details()
+        .to_string()
+        .contains("Details couldn't be loaded."));
+}
+/// A worker still running, which answered `replies` so far.
+fn running_worker(job: Job, replies: Vec<Reply>) -> (Worker, mpsc::Sender<()>) {
+    let (sender, receiver) = mpsc::channel();
+    for reply in replies {
+        sender.send(reply).unwrap();
+    }
+    let (gate, wait) = mpsc::channel::<()>();
+    let worker = Worker {
+        handle: thread::spawn(move || {
+            let _ = wait.recv();
+            drop(sender);
+        }),
+        receiver,
+        cancel: Cancellation::default(),
+        job,
+    };
+    (worker, gate)
+}
+#[test]
+fn a_read_in_the_background_shows_no_sources_it_waits_for() {
+    let mut controller = synthetic_controller();
+    let mut controller = controller.pin_mut();
+    let (worker, gate) = running_worker(
+        Job::Load("Installed".into(), String::new()),
+        vec![Reply::Asked(vec!["fixture".into()])],
+    );
+    controller.as_mut().rust_mut().worker = Some(worker);
+    controller.as_mut().rust_mut().background = true;
+    controller.as_mut().set_asked(vec!["apt".into()]);
+    controller.as_mut().poll();
+    assert!(controller.rust().asked.is_empty());
+    drop(gate);
+    settle(&mut controller);
+}
+#[test]
+fn rows_a_live_read_made_are_kept_for_its_section() {
+    let mut controller = synthetic_controller();
+    let mut controller = controller.pin_mut();
+    let (worker, gate) = running_worker(
+        Job::Load("Installed".into(), String::new()),
+        vec![Reply::Rows(PreparedRows::new(&[fixture_row()]))],
+    );
+    controller.as_mut().rust_mut().worker = Some(worker);
+    controller.as_mut().poll();
+    assert_eq!(controller.rust().prepared_rows.0.len(), 1);
+    drop(gate);
+    settle(&mut controller);
+}
+#[test]
+fn a_cleanup_retry_that_cannot_start_leaves_the_check_state_alone() {
+    let mut controller = synthetic_controller();
+    let mut controller = controller.pin_mut();
+    controller
+        .as_mut()
+        .set_background_state(r#"{"available":3}"#.into());
+    controller.as_mut().rust_mut().background = true;
+    controller.as_mut().rust_mut().worker = Some(fake_worker(
+        Job::RetryCleans(vec![]),
+        vec![Reply::Done(Err(EngineError::NotFound))],
+    ));
+    controller.as_mut().poll();
+    assert_eq!(
+        controller.background_state().to_string(),
+        r#"{"available":3}"#
+    );
+}
+#[test]
+fn a_finished_read_is_kept_unless_a_newer_load_is_waiting() {
+    let report = || PackageReport {
+        packages: vec![fixture_row()],
+        failures: vec![],
+        successful_sources: vec!["fixture".into()],
+    };
+    let installed = cache_key("Installed", "", &[], false);
+    let updates = cache_key("Updates", "", &[], false);
+    let finish = |job: Job, payload: Payload, queued: Option<Job>| {
+        let mut controller = synthetic_controller();
+        let mut controller = controller.pin_mut();
+        controller.as_mut().rust_mut().active_view = "Installed".into();
+        controller.as_mut().rust_mut().queued = queued;
+        controller.as_mut().rust_mut().worker =
+            Some(fake_worker(job, vec![Reply::Done(Ok(payload))]));
+        controller.as_mut().poll();
+        let kept =
+            [&installed, &updates].map(|key| controller.rust().view_cache.get(key).is_some());
+        settle(&mut controller);
+        kept
+    };
+    let load = || Job::Load("Installed".into(), String::new());
+    let newer = || Some(Job::Load("Search".into(), "tool".into()));
+    assert_eq!(
+        finish(load(), Payload::Packages(report()), None),
+        [true, false]
+    );
+    assert_eq!(
+        finish(load(), Payload::Packages(report()), newer()),
+        [false, false]
+    );
+    let retry = || Job::RetryFailedUpdates(vec!["fixture".into()]);
+    let retried = || Payload::RetryFailedUpdates(vec!["fixture".into()], report());
+    assert_eq!(finish(retry(), retried(), None), [false, true]);
+    assert_eq!(finish(retry(), retried(), newer()), [false, false]);
+}
+#[test]
+fn a_replaced_quiet_reload_keeps_its_spinner_for_the_next_one() {
+    let mut controller = synthetic_controller();
+    let mut controller = controller.pin_mut();
+    controller.as_mut().rust_mut().active_view = "Installed".into();
+    controller.as_mut().set_refreshing(true);
+    controller.as_mut().rust_mut().background = true;
+    controller.as_mut().rust_mut().queued = Some(Job::Load("Installed".into(), String::new()));
+    controller.as_mut().rust_mut().worker = Some(fake_worker(
+        Job::Load("Installed".into(), String::new()),
+        vec![Reply::Done(Ok(Payload::Packages(PackageReport::default())))],
+    ));
+    controller.as_mut().poll();
+    assert!(*controller.refreshing());
+    assert!(matches!(
+        &controller.rust().worker,
+        Some(worker) if matches!(&worker.job, Job::Load(view, _) if view == "Installed")
+    ));
+    settle(&mut controller);
+    assert!(!*controller.refreshing());
 }

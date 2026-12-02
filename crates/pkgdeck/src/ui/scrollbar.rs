@@ -1315,6 +1315,200 @@ mod tests {
     }
 
     #[test]
+    fn arrows_in_a_short_bar_share_it_and_leave_4_points_between() {
+        let at = Last {
+            inner: Rect::from_min_size(Pos2::ZERO, vec2(100.0, 24.0)),
+            content: 1000.0,
+            offset: 0.0,
+        };
+        let parts = Parts::of(Family::Retro, true, at, 16.0, 1.0);
+        assert_eq!((parts.back.height(), parts.forward.height()), (10.0, 10.0));
+        assert_eq!(parts.forward.top() - parts.back.bottom(), 4.0);
+    }
+
+    #[test]
+    fn content_as_long_as_its_view_needs_no_bar() {
+        let at = |content: f32| Last {
+            inner: Rect::from_min_size(Pos2::ZERO, vec2(100.0, 299.5)),
+            content,
+            offset: 0.0,
+        };
+        assert!(!at(300.0).needed(true));
+        assert!(at(300.5).needed(true));
+    }
+
+    #[test]
+    fn the_thumb_shows_how_far_the_content_is_scrolled() {
+        let thumb = |content: f32, offset: f32| {
+            let at = Last {
+                inner: Rect::from_min_size(Pos2::ZERO, vec2(100.0, 300.0)),
+                content,
+                offset,
+            };
+            let parts = Parts::of(Family::Retro, true, at, 16.0, 1.0);
+            (parts.thumb.top() - parts.track.top(), parts.travel)
+        };
+        let (at, travel) = thumb(1000.0, 350.0);
+        assert_eq!(at, (travel / 2.0).round());
+        // Nothing to scroll: the thumb rests at the start.
+        assert_eq!(thumb(300.0, 0.0).0, 0.0);
+    }
+
+    #[test]
+    fn a_held_button_repeats_only_after_the_wait() {
+        let ctx = egui::Context::default();
+        let id = Id::unique("held");
+        let at = |time: f64| {
+            let mut by = 0.0;
+            let input = RawInput {
+                time: Some(time),
+                ..RawInput::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| by = push(ui.ctx(), id, true, STEP, SPEED));
+            output.textures_delta.clear();
+            by
+        };
+        assert_eq!(at(0.0), STEP);
+        assert_eq!(at(REPEAT_AFTER), 0.0);
+        assert!(at(REPEAT_AFTER + 0.05) > 0.0);
+    }
+
+    #[test]
+    fn an_end_arrow_held_where_it_cant_go_asks_for_no_frames() {
+        let mut window = Window::new(Style::Retro, true, 2000.0);
+        let parts = window.parts();
+        let back = parts.back.center();
+        window.press(back);
+        for _ in 0..30 {
+            window.frame(vec![]);
+        }
+        assert!(!window.ctx.has_requested_repaint());
+        window.release(back);
+        let grab = parts.thumb.center();
+        window.press(grab);
+        window.drag_to(grab + vec2(0.0, 5000.0));
+        window.release(grab + vec2(0.0, 5000.0));
+        let forward = window.parts().forward.center();
+        window.press(forward);
+        for _ in 0..30 {
+            window.frame(vec![]);
+        }
+        assert!(window.offset > 0.0);
+        assert!(!window.ctx.has_requested_repaint());
+        window.release(forward);
+    }
+
+    #[test]
+    fn a_click_above_the_thumb_pages_back() {
+        let mut window = Window::new(Style::Luna, true, 2000.0);
+        let parts = window.parts();
+        let below = pos2(parts.track.center().x, parts.track.bottom() - 4.0);
+        window.press(below);
+        window.release(below);
+        window.press(below);
+        window.release(below);
+        let paged = window.offset;
+        let parts = window.parts();
+        let above = pos2(parts.track.center().x, parts.track.top() + 4.0);
+        window.press(above);
+        window.release(above);
+        assert!((paged - window.offset - window.view() * 0.9).abs() < 1.0);
+    }
+
+    #[test]
+    fn a_held_track_pages_on_after_the_wait() {
+        let mut window = Window::new(Style::Luna, true, 2000.0);
+        let parts = window.parts();
+        let at = pos2(parts.track.center().x, parts.track.bottom() - 4.0);
+        let view = window.view();
+        window.press(at);
+        assert!((window.offset - view * 0.9).abs() < 1.0);
+        for _ in 0..15 {
+            window.frame(vec![]);
+        }
+        assert!(
+            (window.offset - view * 0.9).abs() < 1.0,
+            "wait before repeating"
+        );
+        for _ in 0..30 {
+            window.frame(vec![]);
+        }
+        // Four views a second once it repeats.
+        assert!(
+            (view * 1.8..view * 2.8).contains(&window.offset),
+            "{} of {view}",
+            window.offset
+        );
+        window.release(at);
+    }
+
+    #[test]
+    fn a_style_without_the_bar_forgets_its_room() {
+        let ctx = egui::Context::default();
+        ctx.options_mut(|options| options.max_passes = std::num::NonZeroUsize::MIN);
+        // egui's own bar, shown under Modern, goes away at once.
+        ctx.all_styles_mut(|style| style.animation_time = 0.0);
+        let width = |style: Style, content: f32| {
+            theme::with_skin(skin(style), || {
+                let mut inner = Rect::NOTHING;
+                let input = RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300.0, 300.0))),
+                    ..RawInput::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    inner = vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.allocate_space(vec2(10.0, content));
+                        })
+                        .inner_rect;
+                });
+                output.textures_delta.clear();
+                inner.width()
+            })
+        };
+        let full = width(Style::Retro, 50.0);
+        width(Style::Retro, 2000.0);
+        assert!(width(Style::Retro, 2000.0) < full);
+        width(Style::Modern, 2000.0);
+        // The page got short meanwhile. A frame egui won't lay out again
+        // keeps all its width.
+        assert_eq!(width(Style::Retro, 50.0), full);
+    }
+
+    #[test]
+    fn a_long_row_gives_up_the_bars_height() {
+        let long = Window::new(Style::Retro, false, 2000.0);
+        let short = Window::new(Style::Retro, false, 50.0);
+        assert!(long.last().needed(false));
+        assert!((short.inner.height() - long.inner.height() - long.thick()).abs() < 1.0);
+    }
+
+    #[test]
+    fn a_bar_waits_for_its_room_when_egui_wont_lay_out_again() {
+        let ctx = egui::Context::default();
+        ctx.options_mut(|options| options.max_passes = std::num::NonZeroUsize::MIN);
+        let shapes = || {
+            theme::with_skin(skin(Style::Retro), || {
+                let input = RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300.0, 300.0))),
+                    ..RawInput::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    vertical().auto_shrink([false, false]).show(ui, |ui| {
+                        ui.allocate_space(vec2(10.0, 2000.0));
+                    });
+                });
+                output.textures_delta.clear();
+                output.shapes.len()
+            })
+        };
+        // The first frame has no room for the bar, so it would cover content.
+        let (first, second) = (shapes(), shapes());
+        assert!(first < second, "{first} {second}");
+    }
+
+    #[test]
     fn modern_keeps_eguis_floating_bar() {
         let long = Window::new(Style::Modern, true, 2000.0);
         let short = Window::new(Style::Modern, true, 50.0);
@@ -1394,6 +1588,10 @@ mod tests {
             (6.0 + drawn.len() as f32) * 20.0 + (294.0 - drawn.len() as f32) * 10.0
         );
         assert_eq!(heights.len(), 6 + drawn.len());
+        // An item that only touches the view counts as in it, at the top
+        // as at the bottom.
+        let (drawn, _) = frame(20.0, &mut heights);
+        assert_eq!(drawn, (0..=6).collect::<Vec<_>>());
     }
 
     #[test]
@@ -1430,6 +1628,47 @@ mod tests {
         window.press(parts.back.center());
         window.release(parts.back.center());
         assert_eq!(window.offset, 0.0);
+    }
+
+    #[test]
+    fn a_held_end_arrow_repeats_and_releasing_it_stops_scrolling() {
+        for style in [Style::Retro, Style::Aqua] {
+            for vertical in [true, false] {
+                let mut window = Window::new(style, vertical, 2000.0);
+                // The forward arrow sits at the far end in both styles.
+                // Aim by the visible edge, not by Parts::of's hit test.
+                let end = window.inner.right_bottom();
+                let at = end
+                    + if vertical {
+                        vec2(window.thick() / 2.0, -4.0)
+                    } else {
+                        vec2(-4.0, window.thick() / 2.0)
+                    };
+                window.press(at);
+                assert_eq!(window.offset, 40.0, "{style:?}, vertical={vertical}");
+                for _ in 0..15 {
+                    window.frame(vec![]);
+                }
+                assert_eq!(window.offset, 40.0, "wait before repeating");
+                for _ in 0..30 {
+                    window.frame(vec![]);
+                }
+                assert!(
+                    (200.0..350.0).contains(&window.offset),
+                    "{style:?}, vertical={vertical}: {}",
+                    window.offset
+                );
+                window.release(at);
+                let released = window.offset;
+                for _ in 0..30 {
+                    window.frame(vec![]);
+                }
+                assert_eq!(window.offset, released);
+                window.press(at);
+                assert!((window.offset - released - 40.0).abs() < 0.01);
+                window.release(at);
+            }
+        }
     }
 
     #[test]

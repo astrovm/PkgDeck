@@ -11,7 +11,6 @@ use crate::{
 use eframe::egui::{
     self, pos2, vec2, Align2, CursorIcon, Id, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2,
 };
-use std::time::Instant;
 
 #[cfg(test)]
 #[path = "page_tests.rs"]
@@ -59,7 +58,12 @@ pub fn opened_page(app: &mut App, ui: &mut Ui, rect: Rect) {
         return;
     };
     let row = opened.package.clone().unwrap_or_default();
-    let entered = ease(ui.ctx(), Id::unique("opened-in"), true, REVEAL);
+    let entered = appear(
+        ui.ctx(),
+        Id::unique("opened-in"),
+        REVEAL,
+        egui::emath::easing::cubic_out,
+    );
     let rect = rect.translate(vec2((1.0 - entered) * 32.0, 0.0));
     ui.scope_builder(UiBuilder::new().max_rect(rect).id_salt("opened"), |ui| {
         ui.multiply_opacity(entered);
@@ -721,7 +725,12 @@ fn review_card(app: &mut App, ui: &mut Ui) {
     } else {
         palette.accent
     };
-    let entered = ease(ui.ctx(), Id::unique("review-in"), true, REVEAL);
+    let entered = appear(
+        ui.ctx(),
+        Id::unique("review-in"),
+        REVEAL,
+        egui::emath::easing::cubic_out,
+    );
     egui::Frame::new()
         .fill(alpha(color, 0.09 * entered))
         .stroke(Stroke::new(1.0, alpha(color, 0.35 * entered)))
@@ -1250,5 +1259,4 @@ fn source_editor(app: &mut App, ui: &mut Ui, raw: usize, identity: &str) {
     if !app.ui.source_save_error.is_empty() {
         ui.label(egui::RichText::new(&app.ui.source_save_error).color(palette.danger));
     }
-    let _ = Instant::now();
 }

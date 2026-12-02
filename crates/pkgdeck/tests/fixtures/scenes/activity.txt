@@ -1,0 +1,2264 @@
+== drawer compact
+clip 0.0,0.0..520.0,760.0
+rect 8.0,8.0..498.0,738.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
+rect 8.0,8.0..512.0,752.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
+clip 8.0,8.0..76.0,752.0
+rect 8.0,8.0..76.0,752.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #1d1d1dff
+line 75.5,8.0 75.5,752.0 stroke 1.0/#1d1d1d1f
+path 4 closed true fill #60a5faff stroke 0.0/#00000000 points 42.0,33.9 53.2,40.4 42.0,47.0 30.8,40.4
+path 4 closed true fill #2563ebff stroke 0.0/#00000000 points 30.8,40.4 42.0,47.0 42.0,60.1 30.8,53.6
+path 4 closed true fill #3b82f6ff stroke 0.0/#00000000 points 42.0,47.0 53.2,40.4 53.2,53.6 42.0,60.1
+rect 20.0,180.0..64.0,220.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #18213333
+rect 20.0,92.0..64.0,132.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 44.5,114.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 49.5,119.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 44.5,114.5 49.5,119.5
+path 33 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 46.2,110.3 46.1,111.5 45.7,112.6 45.2,113.6 44.5,114.5 43.6,115.2 42.6,115.7 41.5,116.1 40.3,116.2 39.2,116.1 38.1,115.7 37.1,115.2 36.2,114.5 35.5,113.6 34.9,112.6 34.6,111.5 34.5,110.3 34.6,109.2 34.9,108.1 35.5,107.1 36.2,106.2 37.1,105.5 38.1,104.9 39.2,104.6 40.3,104.5 41.5,104.6 42.6,104.9 43.6,105.5 44.5,106.2 45.2,107.1 45.7,108.1 46.1,109.2 46.2,110.3
+rect 20.0,136.0..64.0,176.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 34.5,156.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 49.5,150.2 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 34.5,156.0 39.5,161.0 49.5,150.2
+rect 20.0,180.0..64.0,220.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 42.0,207.5 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 42.0,192.5 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#7aa7ffff points 42.0,207.5 42.0,192.5
+circle 36.2,198.3 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 47.8,198.3 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.4/#7aa7ffff points 36.2,198.3 42.0,192.5 47.8,198.3
+clip 0.0,0.0..520.0,760.0
+rect 49.0,178.0..65.0,194.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #7aa7ffff
+text "3" at 54.1,180.5 size 5.8,11.0 ink #121212ff
+clip 8.0,8.0..76.0,752.0
+rect 20.0,224.0..64.0,264.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 35.3,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 48.7,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 35.3,239.0 48.7,239.0
+circle 39.5,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 44.5,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 39.5,239.0 39.5,236.5 44.5,236.5 44.5,239.0
+circle 37.0,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 47.0,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 37.0,239.0 37.8,251.5 46.2,251.5 47.0,239.0
+circle 40.3,242.3 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 40.3,248.2 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 40.3,242.3 40.3,248.2
+circle 43.7,242.3 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 43.7,248.2 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 43.7,242.3 43.7,248.2
+rect 20.0,268.0..64.0,308.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 34.5,283.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 38.7,283.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 34.5,283.0 38.7,283.0
+circle 42.0,283.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 49.5,283.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 42.0,283.0 49.5,283.0
+circle 34.5,288.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 43.7,288.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 34.5,288.0 43.7,288.0
+circle 47.0,288.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 49.5,288.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 47.0,288.0 49.5,288.0
+circle 34.5,293.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 37.0,293.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 34.5,293.0 37.0,293.0
+circle 40.3,293.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 49.5,293.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 40.3,293.0 49.5,293.0
+circle 38.7,280.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 38.7,280.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 38.7,280.5 38.7,285.5 42.0,285.5 42.0,280.5 38.7,280.5
+circle 43.7,285.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 43.7,285.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 43.7,285.5 43.7,290.5 47.0,290.5 47.0,285.5 43.7,285.5
+circle 37.0,290.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 37.0,290.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 37.0,290.5 37.0,295.5 40.3,295.5 40.3,290.5 37.0,290.5
+clip 0.0,0.0..520.0,760.0
+text "Updates" at 90.0,28.0 size 105.1,31.0 ink #ecececff
+text " " at 90.0,68.0 size 3.7,16.0 ink #a3a3a3ff fallback #ecececff
+rect 462.0,42.5..498.0,78.5 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
+circle 473.2,55.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 473.2,55.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 7 closed false fill #00000000 stroke 1.3/#ecececff points 473.2,55.2 486.8,55.2 481.5,61.2 481.5,66.5 478.5,68.0 478.5,61.2 473.2,55.2
+rect 416.0,42.5..452.0,78.5 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
+circle 426.5,60.5 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 441.5,60.5 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 6 closed false fill #00000000 stroke 1.3/#ecececff points 426.5,60.5 429.5,60.5 431.8,54.5 436.2,66.5 438.5,60.5 441.5,60.5
+rect 370.0,42.5..406.0,78.5 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
+circle 394.0,53.8 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 389.5,58.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#ecececff points 394.0,53.8 394.0,58.2 389.5,58.2
+circle 382.0,67.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 386.5,62.8 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#ecececff points 382.0,67.2 382.0,62.8 386.5,62.8
+path 33 closed false fill #00000000 stroke 1.3/#ecececff points 381.7,58.0 381.9,57.6 382.2,57.1 382.4,56.7 382.7,56.3 383.1,55.9 383.4,55.5 383.8,55.2 384.2,54.9 384.6,54.6 385.1,54.4 385.5,54.2 386.0,54.0 386.5,53.9 387.0,53.8 387.5,53.8 388.0,53.8 388.5,53.8 389.0,53.8 389.5,53.9 390.0,54.0 390.5,54.2 390.9,54.4 391.4,54.6 391.8,54.9 392.2,55.2 392.6,55.5 392.9,55.9 393.3,56.3 393.6,56.7 393.8,57.1 394.1,57.6 394.3,58.0
+path 33 closed false fill #00000000 stroke 1.3/#ecececff points 394.3,63.0 394.1,63.4 393.8,63.9 393.6,64.3 393.3,64.7 392.9,65.1 392.6,65.5 392.2,65.8 391.8,66.1 391.4,66.4 390.9,66.6 390.5,66.8 390.0,67.0 389.5,67.1 389.0,67.2 388.5,67.2 388.0,67.2 387.5,67.2 387.0,67.2 386.5,67.1 386.0,67.0 385.5,66.8 385.1,66.6 384.6,66.4 384.2,66.1 383.8,65.8 383.4,65.5 383.1,65.1 382.7,64.7 382.4,64.3 382.2,63.9 381.9,63.4 381.7,63.0
+rect 90.0,106.0..498.0,691.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #00000028 blur 6.0
+rect 90.0,105.0..498.0,690.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #1d1d1dff stroke 1.0/#1d1d1d1f Inside
+clip 0.0,105.0..520.0,686.0
+rect 90.0,105.0..90.0,503.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000000
+rect 108.0,139.0..126.0,157.0 radius CornerRadius { nw: 5, ne: 5, sw: 5, se: 5 } fill #7aa7ffff stroke 1.5/#7aa7ffff Inside
+circle 111.8,148.0 radius 0.5 fill #121212ff stroke 0.0/#00000000
+circle 122.2,143.9 radius 0.5 fill #121212ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.0/#121212ff points 111.8,148.0 115.2,151.5 122.2,143.9
+text "htop" at 136.0,114.0 size 31.7,18.0 ink #ecececff
+text "APT, System" at 136.0,133.0 size 75.2,15.0 ink #a3a3a3ff
+text "3.4 from 3.3" at 136.0,153.0 size 72.2,15.0 ink #7aa7ffff
+text "htop summary" at 220.2,153.0 size 84.8,15.0 ink #a3a3a3ff
+rect 455.0,132.0..487.0,164.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 471.0,154.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 471.0,141.2 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 471.0,154.8 471.0,141.2
+circle 465.8,146.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 476.2,146.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#49494973 points 465.8,146.5 471.0,141.2 476.2,146.5
+line 108.0,187.0 480.0,187.0 stroke 1.0/#10101011
+circle 117.0,222.2 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+circle 119.6,227.5 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#a3a3a3ff points 117.0,222.2 117.0,226.0 119.6,227.5
+path 33 closed false fill #00000000 stroke 1.3/#a3a3a3ff points 124.5,226.0 124.4,227.5 123.9,228.9 123.2,230.2 122.3,231.3 121.2,232.2 119.9,232.9 118.5,233.4 117.0,233.5 115.5,233.4 114.1,232.9 112.8,232.2 111.7,231.3 110.8,230.2 110.1,228.9 109.6,227.5 109.5,226.0 109.6,224.5 110.1,223.1 110.8,221.8 111.7,220.7 112.8,219.8 114.1,219.1 115.5,218.6 117.0,218.5 118.5,218.6 119.9,219.1 121.2,219.8 122.3,220.7 123.2,221.8 123.9,223.1 124.4,224.5 124.5,226.0
+text "VLC media player with a long name that has to be cut short" at 136.0,192.0 size 261.9,18.0 ink #ecececff
+text "vlc, APT, System" at 136.0,211.0 size 99.6,15.0 ink #a3a3a3ff
+text "3.0.21 from 3.0.20" at 136.0,231.0 size 106.6,15.0 ink #7aa7ffff
+text "VLC media player with a long name that has to be cut short summary" at 254.6,231.0 size 145.8,15.0 ink #a3a3a3ff
+rect 455.0,210.0..487.0,242.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 471.0,232.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 471.0,219.2 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 471.0,232.8 471.0,219.2
+circle 465.8,224.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 476.2,224.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#49494973 points 465.8,224.5 471.0,219.2 476.2,224.5
+line 108.0,265.0 480.0,265.0 stroke 1.0/#10101011
+text "linux-image" at 136.0,270.0 size 82.8,18.0 ink #ecececff
+text "APT, System" at 136.0,289.0 size 75.2,15.0 ink #a3a3a3ff
+text "Kept back" at 136.0,309.0 size 59.2,15.0 ink #a3a3a3ff
+text "linux-image summary" at 207.2,309.0 size 127.4,15.0 ink #a3a3a3ff
+line 108.0,343.0 480.0,343.0 stroke 1.0/#10101011
+rect 108.0,373.0..126.0,391.0 radius CornerRadius { nw: 5, ne: 5, sw: 5, se: 5 } fill #7aa7ffff stroke 1.5/#7aa7ffff Inside
+circle 111.8,382.0 radius 0.5 fill #121212ff stroke 0.0/#00000000
+circle 122.2,377.9 radius 0.5 fill #121212ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.0/#121212ff points 111.8,382.0 115.2,385.5 122.2,377.9
+text "Maps" at 136.0,348.0 size 38.7,18.0 ink #ecececff
+text "Flatpak, User" at 136.0,367.0 size 78.2,15.0 ink #a3a3a3ff
+text "47 from 46" at 136.0,387.0 size 65.6,15.0 ink #7aa7ffff
+text "Maps summary" at 213.6,387.0 size 90.9,15.0 ink #a3a3a3ff
+rect 455.0,366.0..487.0,398.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 471.0,388.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 471.0,375.2 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 471.0,388.8 471.0,375.2
+circle 465.8,380.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 476.2,380.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#49494973 points 465.8,380.5 471.0,375.2 476.2,380.5
+line 108.0,421.0 480.0,421.0 stroke 1.0/#10101011
+rect 108.0,451.0..126.0,469.0 radius CornerRadius { nw: 5, ne: 5, sw: 5, se: 5 } fill #7aa7ffff stroke 1.5/#7aa7ffff Inside
+circle 111.8,460.0 radius 0.5 fill #121212ff stroke 0.0/#00000000
+circle 122.2,455.9 radius 0.5 fill #121212ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.0/#121212ff points 111.8,460.0 115.2,463.5 122.2,455.9
+text "Visual Studio Code" at 136.0,426.0 size 132.8,18.0 ink #ecececff
+text "Flatpak, System" at 136.0,445.0 size 94.1,15.0 ink #a3a3a3ff
+text "1.96 from 1.95" at 136.0,465.0 size 82.5,15.0 ink #7aa7ffff
+rect 455.0,444.0..487.0,476.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 471.0,466.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 471.0,453.2 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 471.0,466.8 471.0,453.2
+circle 465.8,458.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 476.2,458.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#49494973 points 465.8,458.5 471.0,453.2 476.2,458.5
+line 108.0,499.0 480.0,499.0 stroke 1.0/#10101011
+clip 0.0,0.0..520.0,760.0
+rect 376.2,702.0..498.0,738.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #7aa7ffff
+circle 399.2,726.8 radius 0.6 fill #121212ff stroke 0.0/#00000000
+circle 399.2,713.2 radius 0.6 fill #121212ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#121212ff points 399.2,726.8 399.2,713.2
+circle 394.0,718.5 radius 0.6 fill #121212ff stroke 0.0/#00000000
+circle 404.5,718.5 radius 0.6 fill #121212ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#121212ff points 394.0,718.5 399.2,713.2 404.5,718.5
+text "Update all" at 416.2,711.5 size 67.8,17.0 ink #ecececff fallback #121212ff override #121212ff
+rect 330.2,702.0..366.2,738.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
+circle 343.0,714.8 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 353.5,725.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#ecececff points 343.0,714.8 353.5,725.2
+circle 353.5,714.8 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 343.0,725.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#ecececff points 353.5,714.8 343.0,725.2
+rect 8.0,8.0..512.0,752.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000073
+clip 8.0,8.0..512.0,752.0
+rect 26.0,8.0..506.0,752.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000078 blur 30.0
+rect 32.0,8.0..512.0,752.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #1d1d1dff
+line 32.0,8.0 32.0,752.0 stroke 1.0/#1d1d1d1f
+text "Activity" at 52.0,33.0 size 74.4,24.0 ink #ecececff
+rect 460.0,29.0..492.0,61.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 470.8,39.8 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+circle 481.2,50.2 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#a3a3a3ff points 470.8,39.8 481.2,50.2
+circle 481.2,39.8 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+circle 470.8,50.2 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#a3a3a3ff points 481.2,39.8 470.8,50.2
+clip 8.0,80.0..512.0,732.0
+rect 52.0,80.0..492.0,287.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000000
+rect 52.0,80.0..492.0,138.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #121212ff
+circle 467.3,107.0 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+circle 476.7,107.0 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.1/#a3a3a3ff points 467.3,107.0 472.0,111.7 476.7,107.0
+text <local time> right 529.4 y 101.5 height 15.0 ink #a3a3a3ff fallback #ecececff
+text "Installing Maps" at 68.0,100.0 size 106.1,18.0 ink #ecececff
+rect 52.0,90.0..55.0,128.0 radius CornerRadius { nw: 2, ne: 2, sw: 2, se: 2 } fill #6fd39aff
+rect 52.0,146.0..492.0,204.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #121212ff
+circle 467.3,173.0 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+circle 476.7,173.0 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.1/#a3a3a3ff points 467.3,173.0 472.0,177.7 476.7,173.0
+text <local time> right 529.1 y 167.5 height 15.0 ink #a3a3a3ff fallback #ecececff
+rect 319.7,158.0..368.9,192.0 radius CornerRadius { nw: 8, ne: 8, sw: 8, se: 8 } fill #221c0f24
+text "Failed" at 360.9,168.0 size 33.2,14.0 ink #f2c56bff fallback #ecececff
+text "Removing GIMP" at 68.0,166.0 size 111.0,18.0 ink #ecececff
+rect 52.0,156.0..55.0,194.0 radius CornerRadius { nw: 2, ne: 2, sw: 2, se: 2 } fill #f2c56bff
+rect 52.0,212.0..492.0,287.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #121212ff
+text <local time> right 555.4 y 233.5 height 15.0 ink #a3a3a3ff fallback #ecececff
+rect 316.2,224.0..394.6,258.0 radius CornerRadius { nw: 8, ne: 8, sw: 8, se: 8 } fill #11172424
+text "In progress" at 386.6,234.0 size 62.3,14.0 ink #7aa7ffff fallback #ecececff
+text "Updating htop" at 68.0,232.0 size 99.3,18.0 ink #ecececff
+rect 68.0,270.0..480.0,275.0 radius CornerRadius { nw: 3, ne: 3, sw: 3, se: 3 } fill #161e2e2e
+rect 212.2,270.0..335.8,275.0 radius CornerRadius { nw: 3, ne: 3, sw: 3, se: 3 } fill #7aa7ffff
+rect 52.0,222.0..55.0,277.0 radius CornerRadius { nw: 2, ne: 2, sw: 2, se: 2 } fill #7aa7ffff
+node Button "Search" at 20.0,92.0..64.0,132.0 toggled False
+node Button "Installed" at 20.0,136.0..64.0,176.0 toggled False
+node Button "Updates" at 20.0,180.0..64.0,220.0 toggled True
+node Button "Clean" at 20.0,224.0..64.0,264.0 toggled False
+node Button "Settings" at 20.0,268.0..64.0,308.0 toggled False
+node Label "" at 90.0,28.0..195.1,59.0 value "Updates"
+node Label "" at 90.0,68.0..93.7,84.0 value " "
+node Button "All sources" at 462.0,42.5..498.0,78.5
+node Button "Activity" at 416.0,42.5..452.0,78.5
+node Button "Refresh" at 370.0,42.5..406.0,78.5
+node Button "Update available. htop, APT, System, htop summary" at 96.0,111.0..492.0,185.0 toggled False
+node CheckBox "Select htop" at 106.0,137.0..128.0,159.0 toggled True
+node Button "Update htop from APT, System" at 455.0,132.0..487.0,164.0
+node Button "Waiting until <local time>. Update all and automatic updates skip it for now. Update available. VLC media player with a long name that has to be cut short, vlc, APT, System, VLC media player with a long name that has to be cut short summary" at 96.0,189.0..492.0,263.0 toggled False
+node Button "Update VLC media player with a long name that has to be cut short from vlc, APT, System" at 455.0,210.0..487.0,242.0
+node Button "Update kept back by APT. linux-image, APT, System, linux-image summary" at 96.0,267.0..492.0,341.0 toggled False
+node Button "Update available. Maps, Flatpak, User, Maps summary" at 96.0,345.0..492.0,419.0 toggled False
+node CheckBox "Select Maps" at 106.0,371.0..128.0,393.0 toggled True
+node Button "Update Maps from Flatpak, User" at 455.0,366.0..487.0,398.0
+node Button "Update available. Visual Studio Code, Flatpak, System, " at 96.0,423.0..492.0,497.0 toggled False
+node CheckBox "Select Visual Studio Code" at 106.0,449.0..128.0,471.0 toggled True
+node Button "Update Visual Studio Code from Flatpak, System" at 455.0,444.0..487.0,476.0
+node Button "Update all" at 376.2,702.0..498.0,738.0
+node Button "Select none" at 330.2,702.0..366.2,738.0
+node Label "" at 52.0,33.0..126.4,57.0 value "Activity"
+node Button "Close (Esc)" at 460.0,29.0..492.0,61.0
+node Label "" at 378.6,101.5..454.0,116.5 value "Nov 14, 22:13"
+node Label "" at 378.9,167.5..454.0,182.5 value "Nov 14, 22:15"
+node Label "" at 327.7,168.0..360.9,182.0 value "Failed"
+node Label "" at 404.6,233.5..480.0,248.5 value "Nov 14, 22:18"
+node Label "" at 324.2,234.0..386.6,248.0 value "In progress"
+== drawer wide
+clip 0.0,0.0..1200.0,800.0
+rect 8.0,8.0..1164.0,772.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
+rect 8.0,8.0..1192.0,792.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
+clip 8.0,8.0..232.0,792.0
+rect 8.0,8.0..232.0,792.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #1d1d1dff
+line 231.5,8.0 231.5,792.0 stroke 1.0/#1d1d1d1f
+path 4 closed true fill #60a5faff stroke 0.0/#00000000 points 43.0,33.9 54.2,40.4 43.0,47.0 31.8,40.4
+path 4 closed true fill #2563ebff stroke 0.0/#00000000 points 31.8,40.4 43.0,47.0 43.0,60.1 31.8,53.6
+path 4 closed true fill #3b82f6ff stroke 0.0/#00000000 points 43.0,47.0 54.2,40.4 54.2,53.6 43.0,60.1
+text "PkgDeck" at 68.0,35.5 size 81.4,23.0 ink #ecececff
+rect 24.0,180.0..216.0,220.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #18213333
+rect 24.0,190.0..27.0,210.0 radius CornerRadius { nw: 2, ne: 2, sw: 2, se: 2 } fill #7aa7ffff
+rect 24.0,92.0..216.0,132.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 50.5,114.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 55.5,119.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 50.5,114.5 55.5,119.5
+path 33 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 52.2,110.3 52.1,111.5 51.7,112.6 51.2,113.6 50.5,114.5 49.6,115.2 48.6,115.7 47.5,116.1 46.3,116.2 45.2,116.1 44.1,115.7 43.1,115.2 42.2,114.5 41.5,113.6 40.9,112.6 40.6,111.5 40.5,110.3 40.6,109.2 40.9,108.1 41.5,107.1 42.2,106.2 43.1,105.5 44.1,104.9 45.2,104.6 46.3,104.5 47.5,104.6 48.6,104.9 49.6,105.5 50.5,106.2 51.2,107.1 51.7,108.1 52.1,109.2 52.2,110.3
+text "Search" at 70.0,103.0 size 48.1,18.0 ink #cbcbcbff
+rect 24.0,136.0..216.0,176.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 40.5,156.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 55.5,150.2 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 40.5,156.0 45.5,161.0 55.5,150.2
+text "Installed" at 70.0,147.0 size 57.4,18.0 ink #cbcbcbff
+rect 24.0,180.0..216.0,220.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 48.0,207.5 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 48.0,192.5 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#7aa7ffff points 48.0,207.5 48.0,192.5
+circle 42.2,198.3 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 53.8,198.3 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.4/#7aa7ffff points 42.2,198.3 48.0,192.5 53.8,198.3
+text "Updates" at 70.0,191.0 size 58.6,18.0 ink #ecececff
+clip 0.0,0.0..1200.0,800.0
+rect 186.0,190.0..206.0,210.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #7aa7ffff
+text "3" at 192.3,193.0 size 7.3,14.0 ink #121212ff
+clip 8.0,8.0..232.0,792.0
+rect 24.0,224.0..216.0,264.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 41.3,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 54.7,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 41.3,239.0 54.7,239.0
+circle 45.5,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 50.5,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 45.5,239.0 45.5,236.5 50.5,236.5 50.5,239.0
+circle 43.0,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 53.0,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 43.0,239.0 43.8,251.5 52.2,251.5 53.0,239.0
+circle 46.3,242.3 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 46.3,248.2 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 46.3,242.3 46.3,248.2
+circle 49.7,242.3 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 49.7,248.2 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 49.7,242.3 49.7,248.2
+text "Clean" at 70.0,235.0 size 39.4,18.0 ink #cbcbcbff
+rect 24.0,268.0..216.0,308.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 40.5,283.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 44.7,283.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 40.5,283.0 44.7,283.0
+circle 48.0,283.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 55.5,283.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 48.0,283.0 55.5,283.0
+circle 40.5,288.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 49.7,288.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 40.5,288.0 49.7,288.0
+circle 53.0,288.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 55.5,288.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 53.0,288.0 55.5,288.0
+circle 40.5,293.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 43.0,293.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 40.5,293.0 43.0,293.0
+circle 46.3,293.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 55.5,293.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 46.3,293.0 55.5,293.0
+circle 44.7,280.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 44.7,280.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 44.7,280.5 44.7,285.5 48.0,285.5 48.0,280.5 44.7,280.5
+circle 49.7,285.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 49.7,285.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 49.7,285.5 49.7,290.5 53.0,290.5 53.0,285.5 49.7,285.5
+circle 43.0,290.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 43.0,290.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 43.0,290.5 43.0,295.5 46.3,295.5 46.3,290.5 43.0,290.5
+text "Settings" at 70.0,279.0 size 55.9,18.0 ink #cbcbcbff
+clip 0.0,0.0..1200.0,800.0
+text "Updates" at 260.0,28.0 size 105.1,31.0 ink #ecececff
+text " " at 260.0,68.0 size 3.7,16.0 ink #a3a3a3ff fallback #ecececff
+rect 1037.0,42.5..1164.0,78.5 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
+circle 1053.2,55.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 1053.2,55.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 7 closed false fill #00000000 stroke 1.3/#ecececff points 1053.2,55.2 1066.7,55.2 1061.5,61.2 1061.5,66.5 1058.5,68.0 1058.5,61.2 1053.2,55.2
+text "All sources" at 1077.0,52.0 size 73.0,17.0 ink #ecececff override #ecececff
+rect 923.4,42.5..1027.0,78.5 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
+circle 938.9,60.5 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 953.9,60.5 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 6 closed false fill #00000000 stroke 1.3/#ecececff points 938.9,60.5 941.9,60.5 944.1,54.5 948.6,66.5 950.9,60.5 953.9,60.5
+text "Activity" at 963.4,52.0 size 49.6,17.0 ink #ecececff override #ecececff
+rect 808.3,42.5..913.4,78.5 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
+circle 837.3,53.8 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 832.8,58.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#ecececff points 837.3,53.8 837.3,58.2 832.8,58.2
+circle 825.3,67.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 829.8,62.8 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#ecececff points 825.3,67.2 825.3,62.8 829.8,62.8
+path 33 closed false fill #00000000 stroke 1.3/#ecececff points 825.1,58.0 825.3,57.6 825.5,57.1 825.8,56.7 826.1,56.3 826.4,55.9 826.8,55.5 827.1,55.2 827.5,54.9 828.0,54.6 828.4,54.4 828.9,54.2 829.4,54.0 829.8,53.9 830.3,53.8 830.8,53.8 831.3,53.8 831.8,53.8 832.3,53.8 832.8,53.9 833.3,54.0 833.8,54.2 834.3,54.4 834.7,54.6 835.1,54.9 835.5,55.2 835.9,55.5 836.3,55.9 836.6,56.3 836.9,56.7 837.2,57.1 837.4,57.6 837.6,58.0
+path 33 closed false fill #00000000 stroke 1.3/#ecececff points 837.6,63.0 837.4,63.4 837.2,63.9 836.9,64.3 836.6,64.7 836.3,65.1 835.9,65.5 835.5,65.8 835.1,66.1 834.7,66.4 834.3,66.6 833.8,66.8 833.3,67.0 832.8,67.1 832.3,67.2 831.8,67.2 831.3,67.2 830.8,67.2 830.3,67.2 829.8,67.1 829.4,67.0 828.9,66.8 828.4,66.6 828.0,66.4 827.5,66.1 827.1,65.8 826.8,65.5 826.4,65.1 826.1,64.7 825.8,64.3 825.5,63.9 825.3,63.4 825.1,63.0
+text "Refresh" at 848.3,52.0 size 51.0,17.0 ink #ecececff override #ecececff
+rect 260.0,106.0..1164.0,725.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #00000028 blur 6.0
+rect 260.0,105.0..1164.0,724.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #1d1d1dff stroke 1.0/#1d1d1d1f Inside
+rect 278.0,112.0..296.0,130.0 radius CornerRadius { nw: 5, ne: 5, sw: 5, se: 5 } fill #7aa7ffff stroke 1.5/#7aa7ffff Inside
+circle 281.8,121.0 radius 0.5 fill #121212ff stroke 0.0/#00000000
+circle 292.2,116.9 radius 0.5 fill #121212ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.0/#121212ff points 281.8,121.0 285.2,124.5 292.2,116.9
+text "Name" at 354.0,114.5 size 31.1,13.0 ink #a3a3a3ff
+text "Version" at 623.0,114.5 size 40.6,13.0 ink #a3a3a3ff
+text "Summary" at 777.8,114.5 size 51.0,13.0 ink #a3a3a3ff
+line 617.0,114.0 617.0,128.0 stroke 1.0/#1a1a1a1c
+line 771.8,114.0 771.8,128.0 stroke 1.0/#1a1a1a1c
+line 272.0,137.0 1152.0,137.0 stroke 1.0/#14141416
+clip 0.0,137.0..1200.0,720.0
+rect 260.0,137.0..260.0,445.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000000
+rect 278.0,162.0..296.0,180.0 radius CornerRadius { nw: 5, ne: 5, sw: 5, se: 5 } fill #7aa7ffff stroke 1.5/#7aa7ffff Inside
+circle 281.8,171.0 radius 0.5 fill #121212ff stroke 0.0/#00000000
+circle 292.2,166.9 radius 0.5 fill #121212ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.0/#121212ff points 281.8,171.0 285.2,174.5 292.2,166.9
+rect 306.0,153.0..342.0,189.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #0c111a1a
+circle 317.0,164.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 317.0,164.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.3/#7aa7ffff points 317.0,164.8 331.0,164.8 331.0,168.7 317.0,168.7 317.0,164.8
+circle 318.5,168.7 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 329.5,168.7 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.3/#7aa7ffff points 318.5,168.7 318.5,178.0 329.5,178.0 329.5,168.7
+circle 321.7,171.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 326.3,171.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#7aa7ffff points 321.7,171.8 326.3,171.8
+text "htop" at 354.0,152.0 size 31.7,18.0 ink #ecececff
+text "APT, System" at 354.0,171.0 size 75.2,15.0 ink #a3a3a3ff
+text "3.4" at 623.0,153.5 size 23.5,15.0 ink #7aa7ffff
+text "from 3.3" at 623.0,173.0 size 47.5,15.0 ink #a3a3a3ff
+text "htop summary" at 777.8,163.0 size 88.2,16.0 ink #a3a3a3ff
+rect 1121.0,155.0..1153.0,187.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 1137.0,177.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1137.0,164.2 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 1137.0,177.8 1137.0,164.2
+circle 1131.8,169.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1142.2,169.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#49494973 points 1131.8,169.5 1137.0,164.2 1142.2,169.5
+line 278.0,201.0 1146.0,201.0 stroke 1.0/#10101011
+circle 287.0,227.2 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+circle 289.6,232.5 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#a3a3a3ff points 287.0,227.2 287.0,231.0 289.6,232.5
+path 33 closed false fill #00000000 stroke 1.3/#a3a3a3ff points 294.5,231.0 294.4,232.5 293.9,233.9 293.2,235.2 292.3,236.3 291.2,237.2 289.9,237.9 288.5,238.4 287.0,238.5 285.5,238.4 284.1,237.9 282.8,237.2 281.7,236.3 280.8,235.2 280.1,233.9 279.6,232.5 279.5,231.0 279.6,229.5 280.1,228.1 280.8,226.8 281.7,225.7 282.8,224.8 284.1,224.1 285.5,223.6 287.0,223.5 288.5,223.6 289.9,224.1 291.2,224.8 292.3,225.7 293.2,226.8 293.9,228.1 294.4,229.5 294.5,231.0
+rect 306.0,213.0..342.0,249.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #0c111a1a
+circle 317.0,224.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 317.0,224.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.3/#7aa7ffff points 317.0,224.8 331.0,224.8 331.0,228.7 317.0,228.7 317.0,224.8
+circle 318.5,228.7 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 329.5,228.7 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.3/#7aa7ffff points 318.5,228.7 318.5,238.0 329.5,238.0 329.5,228.7
+circle 321.7,231.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 326.3,231.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#7aa7ffff points 321.7,231.8 326.3,231.8
+text "VLC media player with a long name that has to be cut short" at 354.0,212.0 size 249.9,18.0 ink #ecececff
+text "vlc, APT, System" at 354.0,231.0 size 99.6,15.0 ink #a3a3a3ff
+text "3.0.21" at 623.0,213.5 size 47.0,15.0 ink #7aa7ffff
+text "from 3.0.20" at 623.0,233.0 size 65.8,15.0 ink #a3a3a3ff
+text "VLC media player with a long name that has to be cut short summary" at 777.8,223.0 size 287.2,16.0 ink #a3a3a3ff
+rect 1121.0,215.0..1153.0,247.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 1137.0,237.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1137.0,224.2 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 1137.0,237.8 1137.0,224.2
+circle 1131.8,229.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1142.2,229.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#49494973 points 1131.8,229.5 1137.0,224.2 1142.2,229.5
+line 278.0,261.0 1146.0,261.0 stroke 1.0/#10101011
+rect 306.0,273.0..342.0,309.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #0c111a1a
+circle 317.0,284.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 317.0,284.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.3/#7aa7ffff points 317.0,284.8 331.0,284.8 331.0,288.7 317.0,288.7 317.0,284.8
+circle 318.5,288.7 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 329.5,288.7 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.3/#7aa7ffff points 318.5,288.7 318.5,298.0 329.5,298.0 329.5,288.7
+circle 321.7,291.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 326.3,291.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#7aa7ffff points 321.7,291.8 326.3,291.8
+text "linux-image" at 354.0,272.0 size 82.8,18.0 ink #ecececff
+text "APT, System" at 354.0,291.0 size 75.2,15.0 ink #a3a3a3ff
+text "6.9" at 623.0,273.5 size 23.5,15.0 ink #a3a3a3ff
+text "Kept back" at 623.0,293.0 size 56.9,15.0 ink #a3a3a3ff
+text "linux-image summary" at 777.8,283.0 size 132.5,16.0 ink #a3a3a3ff
+line 278.0,321.0 1146.0,321.0 stroke 1.0/#10101011
+rect 278.0,342.0..296.0,360.0 radius CornerRadius { nw: 5, ne: 5, sw: 5, se: 5 } fill #7aa7ffff stroke 1.5/#7aa7ffff Inside
+circle 281.8,351.0 radius 0.5 fill #121212ff stroke 0.0/#00000000
+circle 292.2,346.9 radius 0.5 fill #121212ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.0/#121212ff points 281.8,351.0 285.2,354.5 292.2,346.9
+rect 306.0,333.0..342.0,369.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #0c111a1a
+circle 324.0,344.0 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 324.0,344.0 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.3/#7aa7ffff points 324.0,344.0 331.0,347.9 324.0,351.8 317.0,347.9 324.0,344.0
+circle 317.0,351.0 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 331.0,351.0 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#7aa7ffff points 317.0,351.0 324.0,354.9 331.0,351.0
+circle 317.0,354.1 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 331.0,354.1 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#7aa7ffff points 317.0,354.1 324.0,358.0 331.0,354.1
+text "Maps" at 354.0,332.0 size 38.7,18.0 ink #ecececff
+text "Flatpak, User" at 354.0,351.0 size 78.2,15.0 ink #a3a3a3ff
+text "47" at 623.0,333.5 size 15.7,15.0 ink #7aa7ffff
+text "from 46" at 623.0,353.0 size 45.0,15.0 ink #a3a3a3ff
+text "Maps summary" at 777.8,343.0 size 94.6,16.0 ink #a3a3a3ff
+rect 1121.0,335.0..1153.0,367.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 1137.0,357.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1137.0,344.2 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 1137.0,357.8 1137.0,344.2
+circle 1131.8,349.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1142.2,349.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#49494973 points 1131.8,349.5 1137.0,344.2 1142.2,349.5
+line 278.0,381.0 1146.0,381.0 stroke 1.0/#10101011
+rect 278.0,402.0..296.0,420.0 radius CornerRadius { nw: 5, ne: 5, sw: 5, se: 5 } fill #7aa7ffff stroke 1.5/#7aa7ffff Inside
+circle 281.8,411.0 radius 0.5 fill #121212ff stroke 0.0/#00000000
+circle 292.2,406.9 radius 0.5 fill #121212ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.0/#121212ff points 281.8,411.0 285.2,414.5 292.2,406.9
+rect 306.0,393.0..342.0,429.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #0c111a1a
+circle 324.0,404.0 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 324.0,404.0 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.3/#7aa7ffff points 324.0,404.0 331.0,407.9 324.0,411.8 317.0,407.9 324.0,404.0
+circle 317.0,411.0 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 331.0,411.0 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#7aa7ffff points 317.0,411.0 324.0,414.9 331.0,411.0
+circle 317.0,414.1 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 331.0,414.1 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#7aa7ffff points 317.0,414.1 324.0,418.0 331.0,414.1
+text "Visual Studio Code" at 354.0,392.0 size 132.8,18.0 ink #ecececff
+text "Flatpak, System" at 354.0,411.0 size 94.1,15.0 ink #a3a3a3ff
+text "1.96" at 623.0,393.5 size 31.3,15.0 ink #7aa7ffff
+text "from 1.95" at 623.0,413.0 size 52.7,15.0 ink #a3a3a3ff
+text "" at 777.8,403.0 size 0.0,16.0 ink #a3a3a3ff
+rect 1121.0,395.0..1153.0,427.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 1137.0,417.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1137.0,404.2 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 1137.0,417.8 1137.0,404.2
+circle 1131.8,409.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1142.2,409.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#49494973 points 1131.8,409.5 1137.0,404.2 1142.2,409.5
+line 278.0,441.0 1146.0,441.0 stroke 1.0/#10101011
+clip 0.0,0.0..1200.0,800.0
+rect 1042.2,736.0..1164.0,772.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #7aa7ffff
+circle 1065.2,760.8 radius 0.6 fill #121212ff stroke 0.0/#00000000
+circle 1065.2,747.2 radius 0.6 fill #121212ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#121212ff points 1065.2,760.8 1065.2,747.2
+circle 1060.0,752.5 radius 0.6 fill #121212ff stroke 0.0/#00000000
+circle 1070.5,752.5 radius 0.6 fill #121212ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#121212ff points 1060.0,752.5 1065.2,747.2 1070.5,752.5
+text "Update all" at 1082.2,745.5 size 67.8,17.0 ink #ecececff fallback #121212ff override #121212ff
+rect 899.9,736.0..1032.2,772.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
+circle 917.7,748.8 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 928.2,759.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#ecececff points 917.7,748.8 928.2,759.2
+circle 928.2,748.8 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 917.7,759.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#ecececff points 928.2,748.8 917.7,759.2
+text "Select none" at 939.9,745.5 size 78.3,17.0 ink #ecececff override #ecececff
+rect 8.0,8.0..1192.0,792.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000073
+clip 8.0,8.0..1192.0,792.0
+rect 706.0,8.0..1186.0,792.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000078 blur 30.0
+rect 712.0,8.0..1192.0,792.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #1d1d1dff
+line 712.0,8.0 712.0,792.0 stroke 1.0/#1d1d1d1f
+text "Activity" at 732.0,33.0 size 74.4,24.0 ink #ecececff
+rect 1140.0,29.0..1172.0,61.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 1150.8,39.8 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+circle 1161.2,50.2 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#a3a3a3ff points 1150.8,39.8 1161.2,50.2
+circle 1161.2,39.8 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+circle 1150.8,50.2 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#a3a3a3ff points 1161.2,39.8 1150.8,50.2
+clip 8.0,80.0..1192.0,772.0
+rect 732.0,80.0..1172.0,287.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000000
+rect 732.0,80.0..1172.0,138.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #121212ff
+circle 1147.3,107.0 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+circle 1156.7,107.0 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.1/#a3a3a3ff points 1147.3,107.0 1152.0,111.7 1156.7,107.0
+text <local time> right 1209.4 y 101.5 height 15.0 ink #a3a3a3ff fallback #ecececff
+text "Installing Maps" at 748.0,100.0 size 106.1,18.0 ink #ecececff
+rect 732.0,90.0..735.0,128.0 radius CornerRadius { nw: 2, ne: 2, sw: 2, se: 2 } fill #6fd39aff
+rect 732.0,146.0..1172.0,204.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #121212ff
+circle 1147.3,173.0 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+circle 1156.7,173.0 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.1/#a3a3a3ff points 1147.3,173.0 1152.0,177.7 1156.7,173.0
+text <local time> right 1209.1 y 167.5 height 15.0 ink #a3a3a3ff fallback #ecececff
+rect 999.7,158.0..1048.9,192.0 radius CornerRadius { nw: 8, ne: 8, sw: 8, se: 8 } fill #221c0f24
+text "Failed" at 1040.9,168.0 size 33.2,14.0 ink #f2c56bff fallback #ecececff
+text "Removing GIMP" at 748.0,166.0 size 111.0,18.0 ink #ecececff
+rect 732.0,156.0..735.0,194.0 radius CornerRadius { nw: 2, ne: 2, sw: 2, se: 2 } fill #f2c56bff
+rect 732.0,212.0..1172.0,287.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #121212ff
+text <local time> right 1235.4 y 233.5 height 15.0 ink #a3a3a3ff fallback #ecececff
+rect 996.2,224.0..1074.6,258.0 radius CornerRadius { nw: 8, ne: 8, sw: 8, se: 8 } fill #11172424
+text "In progress" at 1066.6,234.0 size 62.3,14.0 ink #7aa7ffff fallback #ecececff
+text "Updating htop" at 748.0,232.0 size 99.3,18.0 ink #ecececff
+rect 748.0,270.0..1160.0,275.0 radius CornerRadius { nw: 3, ne: 3, sw: 3, se: 3 } fill #161e2e2e
+rect 892.2,270.0..1015.8,275.0 radius CornerRadius { nw: 3, ne: 3, sw: 3, se: 3 } fill #7aa7ffff
+rect 732.0,222.0..735.0,277.0 radius CornerRadius { nw: 2, ne: 2, sw: 2, se: 2 } fill #7aa7ffff
+node Button "Search" at 24.0,92.0..216.0,132.0 toggled False
+node Button "Installed" at 24.0,136.0..216.0,176.0 toggled False
+node Button "Updates" at 24.0,180.0..216.0,220.0 toggled True
+node Button "Clean" at 24.0,224.0..216.0,264.0 toggled False
+node Button "Settings" at 24.0,268.0..216.0,308.0 toggled False
+node Label "" at 260.0,28.0..365.1,59.0 value "Updates"
+node Label "" at 260.0,68.0..263.7,84.0 value " "
+node Button "All sources" at 1037.0,42.5..1164.0,78.5
+node Button "Activity" at 923.4,42.5..1027.0,78.5
+node Button "Refresh" at 808.3,42.5..913.4,78.5
+node CheckBox "Select all tasks" at 276.0,110.0..298.0,132.0 toggled True
+node Unknown "Resize Name column" at 612.0,105.0..622.0,137.0
+node Unknown "Resize Version column" at 766.8,105.0..776.8,137.0
+node Button "Update available. htop, APT, System, htop summary" at 266.0,143.0..1158.0,199.0 toggled False
+node CheckBox "Select htop" at 276.0,160.0..298.0,182.0 toggled True
+node Button "Update htop from APT, System" at 1121.0,155.0..1153.0,187.0
+node Button "Waiting until <local time>. Update all and automatic updates skip it for now. Update available. VLC media player with a long name that has to be cut short, vlc, APT, System, VLC media player with a long name that has to be cut short summary" at 266.0,203.0..1158.0,259.0 toggled False
+node Button "Update VLC media player with a long name that has to be cut short from vlc, APT, System" at 1121.0,215.0..1153.0,247.0
+node Button "Update kept back by APT. linux-image, APT, System, linux-image summary" at 266.0,263.0..1158.0,319.0 toggled False
+node Button "Update available. Maps, Flatpak, User, Maps summary" at 266.0,323.0..1158.0,379.0 toggled False
+node CheckBox "Select Maps" at 276.0,340.0..298.0,362.0 toggled True
+node Button "Update Maps from Flatpak, User" at 1121.0,335.0..1153.0,367.0
+node Button "Update available. Visual Studio Code, Flatpak, System, " at 266.0,383.0..1158.0,439.0 toggled False
+node CheckBox "Select Visual Studio Code" at 276.0,400.0..298.0,422.0 toggled True
+node Button "Update Visual Studio Code from Flatpak, System" at 1121.0,395.0..1153.0,427.0
+node Button "Update all" at 1042.2,736.0..1164.0,772.0
+node Button "Select none" at 899.9,736.0..1032.2,772.0
+node Label "" at 732.0,33.0..806.4,57.0 value "Activity"
+node Button "Close (Esc)" at 1140.0,29.0..1172.0,61.0
+node Label "" at 1058.6,101.5..1134.0,116.5 value "Nov 14, 22:13"
+node Label "" at 1058.9,167.5..1134.0,182.5 value "Nov 14, 22:15"
+node Label "" at 1007.7,168.0..1040.9,182.0 value "Failed"
+node Label "" at 1084.6,233.5..1160.0,248.5 value "Nov 14, 22:18"
+node Label "" at 1004.2,234.0..1066.6,248.0 value "In progress"
+== notice compact
+clip 0.0,0.0..520.0,760.0
+rect 8.0,8.0..498.0,734.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
+rect 8.0,8.0..512.0,752.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
+clip 8.0,8.0..76.0,752.0
+rect 8.0,8.0..76.0,752.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #1d1d1dff
+line 75.5,8.0 75.5,752.0 stroke 1.0/#1d1d1d1f
+path 4 closed true fill #60a5faff stroke 0.0/#00000000 points 42.0,33.9 53.2,40.4 42.0,47.0 30.8,40.4
+path 4 closed true fill #2563ebff stroke 0.0/#00000000 points 30.8,40.4 42.0,47.0 42.0,60.1 30.8,53.6
+path 4 closed true fill #3b82f6ff stroke 0.0/#00000000 points 42.0,47.0 53.2,40.4 53.2,53.6 42.0,60.1
+rect 20.0,136.0..64.0,176.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #18213333
+rect 20.0,92.0..64.0,132.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 44.5,114.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 49.5,119.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 44.5,114.5 49.5,119.5
+path 33 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 46.2,110.3 46.1,111.5 45.7,112.6 45.2,113.6 44.5,114.5 43.6,115.2 42.6,115.7 41.5,116.1 40.3,116.2 39.2,116.1 38.1,115.7 37.1,115.2 36.2,114.5 35.5,113.6 34.9,112.6 34.6,111.5 34.5,110.3 34.6,109.2 34.9,108.1 35.5,107.1 36.2,106.2 37.1,105.5 38.1,104.9 39.2,104.6 40.3,104.5 41.5,104.6 42.6,104.9 43.6,105.5 44.5,106.2 45.2,107.1 45.7,108.1 46.1,109.2 46.2,110.3
+rect 20.0,136.0..64.0,176.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 34.5,156.0 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 49.5,150.2 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.4/#7aa7ffff points 34.5,156.0 39.5,161.0 49.5,150.2
+rect 20.0,180.0..64.0,220.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 42.0,207.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 42.0,192.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 42.0,207.5 42.0,192.5
+circle 36.2,198.3 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 47.8,198.3 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 36.2,198.3 42.0,192.5 47.8,198.3
+rect 20.0,224.0..64.0,264.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 35.3,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 48.7,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 35.3,239.0 48.7,239.0
+circle 39.5,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 44.5,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 39.5,239.0 39.5,236.5 44.5,236.5 44.5,239.0
+circle 37.0,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 47.0,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 37.0,239.0 37.8,251.5 46.2,251.5 47.0,239.0
+circle 40.3,242.3 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 40.3,248.2 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 40.3,242.3 40.3,248.2
+circle 43.7,242.3 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 43.7,248.2 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 43.7,242.3 43.7,248.2
+rect 20.0,268.0..64.0,308.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 34.5,283.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 38.7,283.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 34.5,283.0 38.7,283.0
+circle 42.0,283.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 49.5,283.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 42.0,283.0 49.5,283.0
+circle 34.5,288.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 43.7,288.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 34.5,288.0 43.7,288.0
+circle 47.0,288.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 49.5,288.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 47.0,288.0 49.5,288.0
+circle 34.5,293.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 37.0,293.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 34.5,293.0 37.0,293.0
+circle 40.3,293.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 49.5,293.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 40.3,293.0 49.5,293.0
+circle 38.7,280.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 38.7,280.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 38.7,280.5 38.7,285.5 42.0,285.5 42.0,280.5 38.7,280.5
+circle 43.7,285.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 43.7,285.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 43.7,285.5 43.7,290.5 47.0,290.5 47.0,285.5 43.7,285.5
+circle 37.0,290.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 37.0,290.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 37.0,290.5 37.0,295.5 40.3,295.5 40.3,290.5 37.0,290.5
+clip 0.0,0.0..520.0,760.0
+text "Installed" at 90.0,28.0 size 106.8,31.0 ink #ecececff
+text "4 packages" at 90.0,68.0 size 71.7,16.0 ink #a3a3a3ff fallback #ecececff
+rect 462.0,42.5..498.0,78.5 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
+circle 473.2,55.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 473.2,55.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 7 closed false fill #00000000 stroke 1.3/#ecececff points 473.2,55.2 486.8,55.2 481.5,61.2 481.5,66.5 478.5,68.0 478.5,61.2 473.2,55.2
+rect 416.0,42.5..452.0,78.5 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
+circle 426.5,60.5 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 441.5,60.5 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 6 closed false fill #00000000 stroke 1.3/#ecececff points 426.5,60.5 429.5,60.5 431.8,54.5 436.2,66.5 438.5,60.5 441.5,60.5
+rect 370.0,42.5..406.0,78.5 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
+circle 394.0,53.8 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 389.5,58.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#ecececff points 394.0,53.8 394.0,58.2 389.5,58.2
+circle 382.0,67.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 386.5,62.8 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#ecececff points 382.0,67.2 382.0,62.8 386.5,62.8
+path 33 closed false fill #00000000 stroke 1.3/#ecececff points 381.7,58.0 381.9,57.6 382.2,57.1 382.4,56.7 382.7,56.3 383.1,55.9 383.4,55.5 383.8,55.2 384.2,54.9 384.6,54.6 385.1,54.4 385.5,54.2 386.0,54.0 386.5,53.9 387.0,53.8 387.5,53.8 388.0,53.8 388.5,53.8 389.0,53.8 389.5,53.9 390.0,54.0 390.5,54.2 390.9,54.4 391.4,54.6 391.8,54.9 392.2,55.2 392.6,55.5 392.9,55.9 393.3,56.3 393.6,56.7 393.8,57.1 394.1,57.6 394.3,58.0
+path 33 closed false fill #00000000 stroke 1.3/#ecececff points 394.3,63.0 394.1,63.4 393.8,63.9 393.6,64.3 393.3,64.7 392.9,65.1 392.6,65.5 392.2,65.8 391.8,66.1 391.4,66.4 390.9,66.6 390.5,66.8 390.0,67.0 389.5,67.1 389.0,67.2 388.5,67.2 388.0,67.2 387.5,67.2 387.0,67.2 386.5,67.1 386.0,67.0 385.5,66.8 385.1,66.6 384.6,66.4 384.2,66.1 383.8,65.8 383.4,65.5 383.1,65.1 382.7,64.7 382.4,64.3 382.2,63.9 381.9,63.4 381.7,63.0
+rect 90.0,105.0..498.0,143.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #1d1d1dff stroke 1.0/#1d1d1d1f Inside
+circle 104.2,118.8 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+circle 104.2,118.8 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+path 7 closed false fill #00000000 stroke 1.3/#a3a3a3ff points 104.2,118.8 117.8,118.8 112.5,124.8 112.5,130.0 109.5,131.5 109.5,124.8 104.2,118.8
+rect 130.0,105.0..490.0,143.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000000
+text "Filter installed packages" at 130.0,115.0 size 166.1,18.0 ink #8e8e8e99 fallback #ecececff
+clip 129.0,114.0..297.1,134.0
+text "" at 130.0,115.0 size 0.0,18.0 ink #ecececff
+clip 0.0,0.0..520.0,760.0
+rect 90.0,155.0..498.0,301.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #1d11111f stroke 1.0/#55313359 Inside
+rect 451.0,169.0..483.0,201.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 461.8,179.8 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+circle 472.2,190.2 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#a3a3a3ff points 461.8,179.8 472.2,190.2
+circle 472.2,179.8 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+circle 461.8,190.2 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#a3a3a3ff points 472.2,179.8 461.8,190.2
+rect 355.4,170.0..441.0,200.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #10162121 stroke 1.0/#2b3a5959 Inside
+circle 382.7,179.0 radius 0.6 fill #7aa7ffff stroke 0.0/#00000000
+circle 378.7,183.0 radius 0.6 fill #7aa7ffff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.1/#7aa7ffff points 382.7,179.0 382.7,183.0 378.7,183.0
+circle 372.1,191.0 radius 0.6 fill #7aa7ffff stroke 0.0/#00000000
+circle 376.1,187.0 radius 0.6 fill #7aa7ffff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.1/#7aa7ffff points 372.1,191.0 372.1,187.0 376.1,187.0
+path 33 closed false fill #00000000 stroke 1.1/#7aa7ffff points 371.8,182.8 372.0,182.4 372.2,182.0 372.5,181.6 372.7,181.2 373.0,180.9 373.3,180.6 373.7,180.3 374.0,180.0 374.4,179.8 374.8,179.6 375.2,179.4 375.6,179.3 376.1,179.1 376.5,179.1 377.0,179.0 377.4,179.0 377.9,179.0 378.3,179.1 378.7,179.1 379.2,179.3 379.6,179.4 380.0,179.6 380.4,179.8 380.8,180.0 381.1,180.3 381.5,180.6 381.8,180.9 382.1,181.2 382.4,181.6 382.6,182.0 382.8,182.4 383.0,182.8
+path 33 closed false fill #00000000 stroke 1.1/#7aa7ffff points 383.0,187.2 382.8,187.6 382.6,188.0 382.4,188.4 382.1,188.8 381.8,189.1 381.5,189.4 381.1,189.7 380.8,190.0 380.4,190.2 380.0,190.4 379.6,190.6 379.2,190.7 378.7,190.9 378.3,190.9 377.9,191.0 377.4,191.0 377.0,191.0 376.5,190.9 376.1,190.9 375.6,190.7 375.2,190.6 374.8,190.4 374.4,190.2 374.0,190.0 373.7,189.7 373.3,189.4 373.0,189.1 372.7,188.8 372.5,188.4 372.2,188.0 372.0,187.6 371.8,187.2
+text "Retry" at 393.4,177.0 size 33.6,16.0 ink #ecececff fallback #7aa7ffff override #7aa7ffff
+text "Show details" at 253.2,177.0 size 78.2,16.0 ink #ecececff override #ecececff
+circle 115.0,176.7 radius 0.7 fill #f28b91ff stroke 0.0/#00000000
+circle 115.0,176.7 radius 0.7 fill #f28b91ff stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.4/#f28b91ff points 115.0,176.7 124.2,192.5 105.8,192.5 115.0,176.7
+circle 115.0,181.7 radius 0.7 fill #f28b91ff stroke 0.0/#00000000
+circle 115.0,186.7 radius 0.7 fill #f28b91ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#f28b91ff points 115.0,181.7 115.0,186.7
+circle 115.0,189.2 radius 0.7 fill #f28b91ff stroke 0.0/#00000000
+circle 115.0,190.0 radius 0.7 fill #f28b91ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#f28b91ff points 115.0,189.2 115.0,190.0
+text "Couldn't remove GIMP" at 135.0,168.0 size 93.3,36.0 ink #ecececff
+text "The package is in use by another program." at 135.0,216.0 size 93.1,72.0 ink #a3a3a3ff fallback #ecececff
+rect 90.0,314.0..498.0,739.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #00000028 blur 6.0
+rect 90.0,313.0..498.0,738.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #1d1d1dff stroke 1.0/#1d1d1d1f Inside
+clip 0.0,313.0..520.0,734.0
+rect 90.0,313.0..90.0,633.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000000
+text "GIMP" at 104.0,322.0 size 37.6,18.0 ink #ecececff
+text "APT, System" at 104.0,341.0 size 75.2,15.0 ink #a3a3a3ff
+text "2.10" at 104.0,361.0 size 23.1,15.0 ink #a3a3a3ff
+text "GIMP summary" at 139.1,361.0 size 90.3,15.0 ink #a3a3a3ff
+rect 455.0,340.0..487.0,372.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 465.0,351.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 477.0,351.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 465.0,351.5 477.0,351.5
+circle 468.8,351.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 473.2,351.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.3/#49494973 points 468.8,351.5 468.8,349.2 473.2,349.2 473.2,351.5
+circle 466.5,351.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 475.5,351.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.3/#49494973 points 466.5,351.5 467.2,362.8 474.8,362.8 475.5,351.5
+circle 469.5,354.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 469.5,359.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 469.5,354.5 469.5,359.8
+circle 472.5,354.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 472.5,359.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 472.5,354.5 472.5,359.8
+line 108.0,395.0 480.0,395.0 stroke 1.0/#10101011
+text "htop" at 104.0,400.0 size 31.7,18.0 ink #ecececff
+text "APT, System" at 104.0,419.0 size 75.2,15.0 ink #a3a3a3ff
+text "3.4 from 3.3" at 104.0,439.0 size 72.2,15.0 ink #7aa7ffff
+text "htop summary" at 188.2,439.0 size 84.8,15.0 ink #a3a3a3ff
+rect 455.0,418.0..487.0,450.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 465.0,429.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 477.0,429.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 465.0,429.5 477.0,429.5
+circle 468.8,429.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 473.2,429.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.3/#49494973 points 468.8,429.5 468.8,427.2 473.2,427.2 473.2,429.5
+circle 466.5,429.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 475.5,429.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.3/#49494973 points 466.5,429.5 467.2,440.8 474.8,440.8 475.5,429.5
+circle 469.5,432.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 469.5,437.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 469.5,432.5 469.5,437.8
+circle 472.5,432.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 472.5,437.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 472.5,432.5 472.5,437.8
+line 108.0,473.0 480.0,473.0 stroke 1.0/#10101011
+text "Maps" at 104.0,478.0 size 38.7,18.0 ink #ecececff
+text "Flatpak, User and system" at 104.0,497.0 size 149.7,15.0 ink #a3a3a3ff
+text "46" at 104.0,517.0 size 15.8,15.0 ink #a3a3a3ff
+text "Maps summary" at 131.8,517.0 size 90.9,15.0 ink #a3a3a3ff
+rect 455.0,496.0..487.0,528.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 465.0,507.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 477.0,507.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 465.0,507.5 477.0,507.5
+circle 468.8,507.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 473.2,507.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.3/#49494973 points 468.8,507.5 468.8,505.2 473.2,505.2 473.2,507.5
+circle 466.5,507.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 475.5,507.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.3/#49494973 points 466.5,507.5 467.2,518.8 474.8,518.8 475.5,507.5
+circle 469.5,510.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 469.5,515.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 469.5,510.5 469.5,515.8
+circle 472.5,510.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 472.5,515.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 472.5,510.5 472.5,515.8
+line 108.0,551.0 480.0,551.0 stroke 1.0/#10101011
+text "Tool" at 104.0,556.0 size 29.9,18.0 ink #ecececff
+text "AppImage, System" at 104.0,575.0 size 111.2,15.0 ink #a3a3a3ff
+text "0.4" at 104.0,595.0 size 19.2,15.0 ink #a3a3a3ff
+rect 455.0,574.0..487.0,606.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 465.0,585.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 477.0,585.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 465.0,585.5 477.0,585.5
+circle 468.8,585.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 473.2,585.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.3/#49494973 points 468.8,585.5 468.8,583.2 473.2,583.2 473.2,585.5
+circle 466.5,585.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 475.5,585.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.3/#49494973 points 466.5,585.5 467.2,596.8 474.8,596.8 475.5,585.5
+circle 469.5,588.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 469.5,593.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 469.5,588.5 469.5,593.8
+circle 472.5,588.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 472.5,593.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 472.5,588.5 472.5,593.8
+line 108.0,629.0 480.0,629.0 stroke 1.0/#10101011
+node Button "Search" at 20.0,92.0..64.0,132.0 toggled False
+node Button "Installed" at 20.0,136.0..64.0,176.0 toggled True
+node Button "Updates" at 20.0,180.0..64.0,220.0 toggled False
+node Button "Clean" at 20.0,224.0..64.0,264.0 toggled False
+node Button "Settings" at 20.0,268.0..64.0,308.0 toggled False
+node Label "" at 90.0,28.0..196.8,59.0 value "Installed"
+node Label "" at 90.0,68.0..161.7,84.0 value "4 packages"
+node Button "All sources" at 462.0,42.5..498.0,78.5
+node Button "Activity" at 416.0,42.5..452.0,78.5
+node Button "Refresh" at 370.0,42.5..406.0,78.5
+node Button "Dismiss" at 451.0,169.0..483.0,201.0
+node Button "Retry" at 355.4,170.0..441.0,200.0
+node Button "Show details" at 239.2,170.0..345.4,200.0
+node Label "" at 135.0,168.0..228.3,204.0 value "Couldn't remove GIMP"
+node Label "" at 135.0,216.0..228.1,288.0 value "The package is in use by another program."
+node Button "Installed. GIMP, APT, System, GIMP summary" at 96.0,319.0..492.0,393.0 toggled False
+node Button "Remove GIMP from APT, System" at 455.0,340.0..487.0,372.0
+node Button "Update available. htop, APT, System, htop summary" at 96.0,397.0..492.0,471.0 toggled False
+node Button "Remove htop from APT, System" at 455.0,418.0..487.0,450.0
+node Button "Installed. Maps, Flatpak, User and system, Maps summary" at 96.0,475.0..492.0,549.0 toggled False
+node Button "Remove Maps from Flatpak, User and system" at 455.0,496.0..487.0,528.0
+node Button "Installed. Tool, AppImage, System, " at 96.0,553.0..492.0,627.0 toggled False
+node Button "Remove Tool from AppImage, System" at 455.0,574.0..487.0,606.0
+== notice wide
+clip 0.0,0.0..1200.0,800.0
+rect 8.0,8.0..1164.0,768.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
+rect 8.0,8.0..1192.0,792.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
+clip 8.0,8.0..232.0,792.0
+rect 8.0,8.0..232.0,792.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #1d1d1dff
+line 231.5,8.0 231.5,792.0 stroke 1.0/#1d1d1d1f
+path 4 closed true fill #60a5faff stroke 0.0/#00000000 points 43.0,33.9 54.2,40.4 43.0,47.0 31.8,40.4
+path 4 closed true fill #2563ebff stroke 0.0/#00000000 points 31.8,40.4 43.0,47.0 43.0,60.1 31.8,53.6
+path 4 closed true fill #3b82f6ff stroke 0.0/#00000000 points 43.0,47.0 54.2,40.4 54.2,53.6 43.0,60.1
+text "PkgDeck" at 68.0,35.5 size 81.4,23.0 ink #ecececff
+rect 24.0,136.0..216.0,176.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #18213333
+rect 24.0,146.0..27.0,166.0 radius CornerRadius { nw: 2, ne: 2, sw: 2, se: 2 } fill #7aa7ffff
+rect 24.0,92.0..216.0,132.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 50.5,114.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 55.5,119.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 50.5,114.5 55.5,119.5
+path 33 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 52.2,110.3 52.1,111.5 51.7,112.6 51.2,113.6 50.5,114.5 49.6,115.2 48.6,115.7 47.5,116.1 46.3,116.2 45.2,116.1 44.1,115.7 43.1,115.2 42.2,114.5 41.5,113.6 40.9,112.6 40.6,111.5 40.5,110.3 40.6,109.2 40.9,108.1 41.5,107.1 42.2,106.2 43.1,105.5 44.1,104.9 45.2,104.6 46.3,104.5 47.5,104.6 48.6,104.9 49.6,105.5 50.5,106.2 51.2,107.1 51.7,108.1 52.1,109.2 52.2,110.3
+text "Search" at 70.0,103.0 size 48.1,18.0 ink #cbcbcbff
+rect 24.0,136.0..216.0,176.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 40.5,156.0 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 55.5,150.2 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.4/#7aa7ffff points 40.5,156.0 45.5,161.0 55.5,150.2
+text "Installed" at 70.0,147.0 size 59.6,18.0 ink #ecececff
+rect 24.0,180.0..216.0,220.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 48.0,207.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 48.0,192.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 48.0,207.5 48.0,192.5
+circle 42.2,198.3 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 53.8,198.3 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 42.2,198.3 48.0,192.5 53.8,198.3
+text "Updates" at 70.0,191.0 size 57.4,18.0 ink #cbcbcbff
+rect 24.0,224.0..216.0,264.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 41.3,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 54.7,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 41.3,239.0 54.7,239.0
+circle 45.5,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 50.5,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 45.5,239.0 45.5,236.5 50.5,236.5 50.5,239.0
+circle 43.0,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 53.0,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 43.0,239.0 43.8,251.5 52.2,251.5 53.0,239.0
+circle 46.3,242.3 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 46.3,248.2 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 46.3,242.3 46.3,248.2
+circle 49.7,242.3 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 49.7,248.2 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 49.7,242.3 49.7,248.2
+text "Clean" at 70.0,235.0 size 39.4,18.0 ink #cbcbcbff
+rect 24.0,268.0..216.0,308.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 40.5,283.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 44.7,283.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 40.5,283.0 44.7,283.0
+circle 48.0,283.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 55.5,283.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 48.0,283.0 55.5,283.0
+circle 40.5,288.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 49.7,288.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 40.5,288.0 49.7,288.0
+circle 53.0,288.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 55.5,288.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 53.0,288.0 55.5,288.0
+circle 40.5,293.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 43.0,293.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 40.5,293.0 43.0,293.0
+circle 46.3,293.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 55.5,293.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 46.3,293.0 55.5,293.0
+circle 44.7,280.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 44.7,280.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 44.7,280.5 44.7,285.5 48.0,285.5 48.0,280.5 44.7,280.5
+circle 49.7,285.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 49.7,285.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 49.7,285.5 49.7,290.5 53.0,290.5 53.0,285.5 49.7,285.5
+circle 43.0,290.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 43.0,290.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 43.0,290.5 43.0,295.5 46.3,295.5 46.3,290.5 43.0,290.5
+text "Settings" at 70.0,279.0 size 55.9,18.0 ink #cbcbcbff
+clip 0.0,0.0..1200.0,800.0
+text "Installed" at 260.0,28.0 size 106.8,31.0 ink #ecececff
+text "4 packages" at 260.0,68.0 size 71.7,16.0 ink #a3a3a3ff fallback #ecececff
+rect 1037.0,42.5..1164.0,78.5 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
+circle 1053.2,55.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 1053.2,55.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 7 closed false fill #00000000 stroke 1.3/#ecececff points 1053.2,55.2 1066.7,55.2 1061.5,61.2 1061.5,66.5 1058.5,68.0 1058.5,61.2 1053.2,55.2
+text "All sources" at 1077.0,52.0 size 73.0,17.0 ink #ecececff override #ecececff
+rect 923.4,42.5..1027.0,78.5 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
+circle 938.9,60.5 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 953.9,60.5 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 6 closed false fill #00000000 stroke 1.3/#ecececff points 938.9,60.5 941.9,60.5 944.1,54.5 948.6,66.5 950.9,60.5 953.9,60.5
+text "Activity" at 963.4,52.0 size 49.6,17.0 ink #ecececff override #ecececff
+rect 808.3,42.5..913.4,78.5 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
+circle 837.3,53.8 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 832.8,58.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#ecececff points 837.3,53.8 837.3,58.2 832.8,58.2
+circle 825.3,67.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 829.8,62.8 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#ecececff points 825.3,67.2 825.3,62.8 829.8,62.8
+path 33 closed false fill #00000000 stroke 1.3/#ecececff points 825.1,58.0 825.3,57.6 825.5,57.1 825.8,56.7 826.1,56.3 826.4,55.9 826.8,55.5 827.1,55.2 827.5,54.9 828.0,54.6 828.4,54.4 828.9,54.2 829.4,54.0 829.8,53.9 830.3,53.8 830.8,53.8 831.3,53.8 831.8,53.8 832.3,53.8 832.8,53.9 833.3,54.0 833.8,54.2 834.3,54.4 834.7,54.6 835.1,54.9 835.5,55.2 835.9,55.5 836.3,55.9 836.6,56.3 836.9,56.7 837.2,57.1 837.4,57.6 837.6,58.0
+path 33 closed false fill #00000000 stroke 1.3/#ecececff points 837.6,63.0 837.4,63.4 837.2,63.9 836.9,64.3 836.6,64.7 836.3,65.1 835.9,65.5 835.5,65.8 835.1,66.1 834.7,66.4 834.3,66.6 833.8,66.8 833.3,67.0 832.8,67.1 832.3,67.2 831.8,67.2 831.3,67.2 830.8,67.2 830.3,67.2 829.8,67.1 829.4,67.0 828.9,66.8 828.4,66.6 828.0,66.4 827.5,66.1 827.1,65.8 826.8,65.5 826.4,65.1 826.1,64.7 825.8,64.3 825.5,63.9 825.3,63.4 825.1,63.0
+text "Refresh" at 848.3,52.0 size 51.0,17.0 ink #ecececff override #ecececff
+rect 260.0,105.0..1164.0,143.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #1d1d1dff stroke 1.0/#1d1d1d1f Inside
+circle 274.2,118.8 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+circle 274.2,118.8 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+path 7 closed false fill #00000000 stroke 1.3/#a3a3a3ff points 274.2,118.8 287.8,118.8 282.5,124.8 282.5,130.0 279.5,131.5 279.5,124.8 274.2,118.8
+rect 300.0,105.0..1156.0,143.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000000
+text "Filter installed packages" at 300.0,115.0 size 166.1,18.0 ink #8e8e8e99 fallback #ecececff
+clip 299.0,114.0..467.1,134.0
+text "" at 300.0,115.0 size 0.0,18.0 ink #ecececff
+clip 0.0,0.0..1200.0,800.0
+rect 260.0,155.0..1164.0,229.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #1d11111f stroke 1.0/#55313359 Inside
+rect 1117.0,169.0..1149.0,201.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 1127.8,179.8 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+circle 1138.2,190.2 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#a3a3a3ff points 1127.8,179.8 1138.2,190.2
+circle 1138.2,179.8 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+circle 1127.8,190.2 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#a3a3a3ff points 1138.2,179.8 1127.8,190.2
+rect 1021.4,170.0..1107.0,200.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #10162121 stroke 1.0/#2b3a5959 Inside
+circle 1048.7,179.0 radius 0.6 fill #7aa7ffff stroke 0.0/#00000000
+circle 1044.7,183.0 radius 0.6 fill #7aa7ffff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.1/#7aa7ffff points 1048.7,179.0 1048.7,183.0 1044.7,183.0
+circle 1038.1,191.0 radius 0.6 fill #7aa7ffff stroke 0.0/#00000000
+circle 1042.1,187.0 radius 0.6 fill #7aa7ffff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.1/#7aa7ffff points 1038.1,191.0 1038.1,187.0 1042.1,187.0
+path 33 closed false fill #00000000 stroke 1.1/#7aa7ffff points 1037.8,182.8 1038.0,182.4 1038.2,182.0 1038.5,181.6 1038.7,181.2 1039.0,180.9 1039.3,180.6 1039.7,180.3 1040.0,180.0 1040.4,179.8 1040.8,179.6 1041.2,179.4 1041.6,179.3 1042.1,179.1 1042.5,179.1 1043.0,179.0 1043.4,179.0 1043.9,179.0 1044.3,179.1 1044.7,179.1 1045.2,179.3 1045.6,179.4 1046.0,179.6 1046.4,179.8 1046.8,180.0 1047.1,180.3 1047.5,180.6 1047.8,180.9 1048.1,181.2 1048.4,181.6 1048.6,182.0 1048.8,182.4 1049.0,182.8
+path 33 closed false fill #00000000 stroke 1.1/#7aa7ffff points 1049.0,187.2 1048.8,187.6 1048.6,188.0 1048.4,188.4 1048.1,188.8 1047.8,189.1 1047.5,189.4 1047.1,189.7 1046.8,190.0 1046.4,190.2 1046.0,190.4 1045.6,190.6 1045.2,190.7 1044.7,190.9 1044.3,190.9 1043.9,191.0 1043.4,191.0 1043.0,191.0 1042.5,190.9 1042.1,190.9 1041.6,190.7 1041.2,190.6 1040.8,190.4 1040.4,190.2 1040.0,190.0 1039.7,189.7 1039.3,189.4 1039.0,189.1 1038.7,188.8 1038.5,188.4 1038.2,188.0 1038.0,187.6 1037.8,187.2
+text "Retry" at 1059.4,177.0 size 33.6,16.0 ink #ecececff fallback #7aa7ffff override #7aa7ffff
+text "Show details" at 919.2,177.0 size 78.2,16.0 ink #ecececff override #ecececff
+circle 285.0,176.7 radius 0.7 fill #f28b91ff stroke 0.0/#00000000
+circle 285.0,176.7 radius 0.7 fill #f28b91ff stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.4/#f28b91ff points 285.0,176.7 294.2,192.5 275.8,192.5 285.0,176.7
+circle 285.0,181.7 radius 0.7 fill #f28b91ff stroke 0.0/#00000000
+circle 285.0,186.7 radius 0.7 fill #f28b91ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#f28b91ff points 285.0,181.7 285.0,186.7
+circle 285.0,189.2 radius 0.7 fill #f28b91ff stroke 0.0/#00000000
+circle 285.0,190.0 radius 0.7 fill #f28b91ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#f28b91ff points 285.0,189.2 285.0,190.0
+text "Couldn't remove GIMP" at 305.0,168.0 size 157.1,18.0 ink #ecececff
+text "The package is in use by another program." at 305.0,198.0 size 293.3,18.0 ink #a3a3a3ff fallback #ecececff
+rect 260.0,242.0..1164.0,773.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #00000028 blur 6.0
+rect 260.0,241.0..1164.0,772.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #1d1d1dff stroke 1.0/#1d1d1d1f Inside
+text "Name" at 322.0,250.5 size 31.1,13.0 ink #a3a3a3ff
+text "Version" at 602.6,250.5 size 40.6,13.0 ink #a3a3a3ff
+text "Summary" at 763.8,250.5 size 51.0,13.0 ink #a3a3a3ff
+line 596.6,250.0 596.6,264.0 stroke 1.0/#1a1a1a1c
+line 757.8,250.0 757.8,264.0 stroke 1.0/#1a1a1a1c
+line 272.0,273.0 1152.0,273.0 stroke 1.0/#14141416
+clip 0.0,273.0..1200.0,768.0
+rect 260.0,273.0..260.0,521.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000000
+rect 274.0,289.0..310.0,325.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #0c111a1a
+circle 285.0,300.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 285.0,300.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.3/#7aa7ffff points 285.0,300.8 299.0,300.8 299.0,304.7 285.0,304.7 285.0,300.8
+circle 286.5,304.7 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 297.5,304.7 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.3/#7aa7ffff points 286.5,304.7 286.5,314.0 297.5,314.0 297.5,304.7
+circle 289.7,307.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 294.3,307.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#7aa7ffff points 289.7,307.8 294.3,307.8
+text "GIMP" at 322.0,288.0 size 37.6,18.0 ink #ecececff
+text "APT, System" at 322.0,307.0 size 75.2,15.0 ink #a3a3a3ff
+text "2.10" at 602.6,299.5 size 31.3,15.0 ink #a3a3a3ff
+text "GIMP summary" at 763.8,299.0 size 93.9,16.0 ink #a3a3a3ff
+rect 1121.0,291.0..1153.0,323.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 1131.0,302.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1143.0,302.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 1131.0,302.5 1143.0,302.5
+circle 1134.8,302.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1139.2,302.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.3/#49494973 points 1134.8,302.5 1134.8,300.2 1139.2,300.2 1139.2,302.5
+circle 1132.5,302.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1141.5,302.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.3/#49494973 points 1132.5,302.5 1133.2,313.8 1140.8,313.8 1141.5,302.5
+circle 1135.5,305.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1135.5,310.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 1135.5,305.5 1135.5,310.8
+circle 1138.5,305.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1138.5,310.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 1138.5,305.5 1138.5,310.8
+line 278.0,337.0 1146.0,337.0 stroke 1.0/#10101011
+rect 274.0,349.0..310.0,385.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #0c111a1a
+circle 285.0,360.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 285.0,360.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.3/#7aa7ffff points 285.0,360.8 299.0,360.8 299.0,364.7 285.0,364.7 285.0,360.8
+circle 286.5,364.7 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 297.5,364.7 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.3/#7aa7ffff points 286.5,364.7 286.5,374.0 297.5,374.0 297.5,364.7
+circle 289.7,367.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 294.3,367.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#7aa7ffff points 289.7,367.8 294.3,367.8
+text "htop" at 322.0,348.0 size 31.7,18.0 ink #ecececff
+text "APT, System" at 322.0,367.0 size 75.2,15.0 ink #a3a3a3ff
+text "3.4" at 602.6,349.5 size 23.5,15.0 ink #7aa7ffff
+text "from 3.3" at 602.6,369.0 size 47.5,15.0 ink #a3a3a3ff
+text "htop summary" at 763.8,359.0 size 88.2,16.0 ink #a3a3a3ff
+rect 1121.0,351.0..1153.0,383.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 1131.0,362.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1143.0,362.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 1131.0,362.5 1143.0,362.5
+circle 1134.8,362.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1139.2,362.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.3/#49494973 points 1134.8,362.5 1134.8,360.2 1139.2,360.2 1139.2,362.5
+circle 1132.5,362.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1141.5,362.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.3/#49494973 points 1132.5,362.5 1133.2,373.8 1140.8,373.8 1141.5,362.5
+circle 1135.5,365.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1135.5,370.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 1135.5,365.5 1135.5,370.8
+circle 1138.5,365.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1138.5,370.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 1138.5,365.5 1138.5,370.8
+line 278.0,397.0 1146.0,397.0 stroke 1.0/#10101011
+rect 274.0,409.0..310.0,445.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #0c111a1a
+circle 292.0,420.0 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 292.0,420.0 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.3/#7aa7ffff points 292.0,420.0 299.0,423.9 292.0,427.8 285.0,423.9 292.0,420.0
+circle 285.0,427.0 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 299.0,427.0 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#7aa7ffff points 285.0,427.0 292.0,430.9 299.0,427.0
+circle 285.0,430.1 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 299.0,430.1 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#7aa7ffff points 285.0,430.1 292.0,434.0 299.0,430.1
+text "Maps" at 322.0,408.0 size 38.7,18.0 ink #ecececff
+text "Flatpak, User and system" at 322.0,427.0 size 149.7,15.0 ink #a3a3a3ff
+text "46" at 602.6,419.5 size 15.7,15.0 ink #a3a3a3ff
+text "Maps summary" at 763.8,419.0 size 94.6,16.0 ink #a3a3a3ff
+rect 1121.0,411.0..1153.0,443.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 1131.0,422.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1143.0,422.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 1131.0,422.5 1143.0,422.5
+circle 1134.8,422.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1139.2,422.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.3/#49494973 points 1134.8,422.5 1134.8,420.2 1139.2,420.2 1139.2,422.5
+circle 1132.5,422.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1141.5,422.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.3/#49494973 points 1132.5,422.5 1133.2,433.8 1140.8,433.8 1141.5,422.5
+circle 1135.5,425.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1135.5,430.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 1135.5,425.5 1135.5,430.8
+circle 1138.5,425.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1138.5,430.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 1138.5,425.5 1138.5,430.8
+line 278.0,457.0 1146.0,457.0 stroke 1.0/#10101011
+rect 274.0,469.0..310.0,505.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #0c111a1a
+circle 287.3,479.2 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 287.3,479.2 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 6 closed false fill #00000000 stroke 1.3/#7aa7ffff points 287.3,479.2 293.6,479.2 297.5,483.1 297.5,494.8 287.3,494.8 287.3,479.2
+circle 293.6,479.2 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 297.5,483.1 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#7aa7ffff points 293.6,479.2 293.6,483.1 297.5,483.1
+circle 290.4,486.2 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 290.4,486.2 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.3/#7aa7ffff points 290.4,486.2 294.3,489.0 290.4,491.7 290.4,486.2
+text "Tool" at 322.0,468.0 size 29.9,18.0 ink #ecececff
+text "AppImage, System" at 322.0,487.0 size 111.2,15.0 ink #a3a3a3ff
+text "0.4" at 602.6,479.5 size 23.5,15.0 ink #a3a3a3ff
+text "" at 763.8,479.0 size 0.0,16.0 ink #a3a3a3ff
+rect 1121.0,471.0..1153.0,503.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 1131.0,482.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1143.0,482.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 1131.0,482.5 1143.0,482.5
+circle 1134.8,482.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1139.2,482.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.3/#49494973 points 1134.8,482.5 1134.8,480.2 1139.2,480.2 1139.2,482.5
+circle 1132.5,482.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1141.5,482.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.3/#49494973 points 1132.5,482.5 1133.2,493.8 1140.8,493.8 1141.5,482.5
+circle 1135.5,485.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1135.5,490.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 1135.5,485.5 1135.5,490.8
+circle 1138.5,485.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1138.5,490.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 1138.5,485.5 1138.5,490.8
+line 278.0,517.0 1146.0,517.0 stroke 1.0/#10101011
+node Button "Search" at 24.0,92.0..216.0,132.0 toggled False
+node Button "Installed" at 24.0,136.0..216.0,176.0 toggled True
+node Button "Updates" at 24.0,180.0..216.0,220.0 toggled False
+node Button "Clean" at 24.0,224.0..216.0,264.0 toggled False
+node Button "Settings" at 24.0,268.0..216.0,308.0 toggled False
+node Label "" at 260.0,28.0..366.8,59.0 value "Installed"
+node Label "" at 260.0,68.0..331.7,84.0 value "4 packages"
+node Button "All sources" at 1037.0,42.5..1164.0,78.5
+node Button "Activity" at 923.4,42.5..1027.0,78.5
+node Button "Refresh" at 808.3,42.5..913.4,78.5
+node Button "Dismiss" at 1117.0,169.0..1149.0,201.0
+node Button "Retry" at 1021.4,170.0..1107.0,200.0
+node Button "Show details" at 905.2,170.0..1011.4,200.0
+node Label "" at 305.0,168.0..462.1,186.0 value "Couldn't remove GIMP"
+node Label "" at 305.0,198.0..598.3,216.0 value "The package is in use by another program."
+node Unknown "Resize Name column" at 591.6,241.0..601.6,273.0
+node Unknown "Resize Version column" at 752.8,241.0..762.8,273.0
+node Button "Installed. GIMP, APT, System, GIMP summary" at 266.0,279.0..1158.0,335.0 toggled False
+node Button "Remove GIMP from APT, System" at 1121.0,291.0..1153.0,323.0
+node Button "Update available. htop, APT, System, htop summary" at 266.0,339.0..1158.0,395.0 toggled False
+node Button "Remove htop from APT, System" at 1121.0,351.0..1153.0,383.0
+node Button "Installed. Maps, Flatpak, User and system, Maps summary" at 266.0,399.0..1158.0,455.0 toggled False
+node Button "Remove Maps from Flatpak, User and system" at 1121.0,411.0..1153.0,443.0
+node Button "Installed. Tool, AppImage, System, " at 266.0,459.0..1158.0,515.0 toggled False
+node Button "Remove Tool from AppImage, System" at 1121.0,471.0..1153.0,503.0
+== opened compact
+clip 0.0,0.0..520.0,760.0
+rect 8.0,8.0..498.0,738.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
+rect 8.0,8.0..512.0,752.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
+clip 8.0,8.0..76.0,752.0
+rect 8.0,8.0..76.0,752.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #1d1d1dff
+line 75.5,8.0 75.5,752.0 stroke 1.0/#1d1d1d1f
+path 4 closed true fill #60a5faff stroke 0.0/#00000000 points 42.0,33.9 53.2,40.4 42.0,47.0 30.8,40.4
+path 4 closed true fill #2563ebff stroke 0.0/#00000000 points 30.8,40.4 42.0,47.0 42.0,60.1 30.8,53.6
+path 4 closed true fill #3b82f6ff stroke 0.0/#00000000 points 42.0,47.0 53.2,40.4 53.2,53.6 42.0,60.1
+rect 20.0,180.0..64.0,220.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #18213333
+rect 20.0,92.0..64.0,132.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 44.5,114.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 49.5,119.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 44.5,114.5 49.5,119.5
+path 33 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 46.2,110.3 46.1,111.5 45.7,112.6 45.2,113.6 44.5,114.5 43.6,115.2 42.6,115.7 41.5,116.1 40.3,116.2 39.2,116.1 38.1,115.7 37.1,115.2 36.2,114.5 35.5,113.6 34.9,112.6 34.6,111.5 34.5,110.3 34.6,109.2 34.9,108.1 35.5,107.1 36.2,106.2 37.1,105.5 38.1,104.9 39.2,104.6 40.3,104.5 41.5,104.6 42.6,104.9 43.6,105.5 44.5,106.2 45.2,107.1 45.7,108.1 46.1,109.2 46.2,110.3
+rect 20.0,136.0..64.0,176.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 34.5,156.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 49.5,150.2 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 34.5,156.0 39.5,161.0 49.5,150.2
+rect 20.0,180.0..64.0,220.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 42.0,207.5 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 42.0,192.5 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#7aa7ffff points 42.0,207.5 42.0,192.5
+circle 36.2,198.3 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 47.8,198.3 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.4/#7aa7ffff points 36.2,198.3 42.0,192.5 47.8,198.3
+clip 0.0,0.0..520.0,760.0
+rect 49.0,178.0..65.0,194.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #7aa7ffff
+text "3" at 54.1,180.5 size 5.8,11.0 ink #121212ff
+clip 8.0,8.0..76.0,752.0
+rect 20.0,224.0..64.0,264.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 35.3,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 48.7,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 35.3,239.0 48.7,239.0
+circle 39.5,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 44.5,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 39.5,239.0 39.5,236.5 44.5,236.5 44.5,239.0
+circle 37.0,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 47.0,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 37.0,239.0 37.8,251.5 46.2,251.5 47.0,239.0
+circle 40.3,242.3 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 40.3,248.2 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 40.3,242.3 40.3,248.2
+circle 43.7,242.3 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 43.7,248.2 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 43.7,242.3 43.7,248.2
+rect 20.0,268.0..64.0,308.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 34.5,283.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 38.7,283.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 34.5,283.0 38.7,283.0
+circle 42.0,283.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 49.5,283.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 42.0,283.0 49.5,283.0
+circle 34.5,288.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 43.7,288.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 34.5,288.0 43.7,288.0
+circle 47.0,288.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 49.5,288.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 47.0,288.0 49.5,288.0
+circle 34.5,293.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 37.0,293.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 34.5,293.0 37.0,293.0
+circle 40.3,293.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 49.5,293.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 40.3,293.0 49.5,293.0
+circle 38.7,280.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 38.7,280.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 38.7,280.5 38.7,285.5 42.0,285.5 42.0,280.5 38.7,280.5
+circle 43.7,285.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 43.7,285.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 43.7,285.5 43.7,290.5 47.0,290.5 47.0,285.5 43.7,285.5
+circle 37.0,290.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 37.0,290.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 37.0,290.5 37.0,295.5 40.3,295.5 40.3,290.5 37.0,290.5
+clip 0.0,0.0..520.0,760.0
+text "Updates" at 90.0,28.0 size 105.1,31.0 ink #ecececff
+text " " at 90.0,68.0 size 3.7,16.0 ink #a3a3a3ff fallback #ecececff
+rect 462.0,42.5..498.0,78.5 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
+circle 473.2,55.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 473.2,55.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 7 closed false fill #00000000 stroke 1.3/#ecececff points 473.2,55.2 486.8,55.2 481.5,61.2 481.5,66.5 478.5,68.0 478.5,61.2 473.2,55.2
+rect 416.0,42.5..452.0,78.5 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
+circle 426.5,60.5 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 441.5,60.5 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 6 closed false fill #00000000 stroke 1.3/#ecececff points 426.5,60.5 429.5,60.5 431.8,54.5 436.2,66.5 438.5,60.5 441.5,60.5
+rect 370.0,42.5..406.0,78.5 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
+circle 394.0,53.8 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 389.5,58.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#ecececff points 394.0,53.8 394.0,58.2 389.5,58.2
+circle 382.0,67.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 386.5,62.8 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#ecececff points 382.0,67.2 382.0,62.8 386.5,62.8
+path 33 closed false fill #00000000 stroke 1.3/#ecececff points 381.7,58.0 381.9,57.6 382.2,57.1 382.4,56.7 382.7,56.3 383.1,55.9 383.4,55.5 383.8,55.2 384.2,54.9 384.6,54.6 385.1,54.4 385.5,54.2 386.0,54.0 386.5,53.9 387.0,53.8 387.5,53.8 388.0,53.8 388.5,53.8 389.0,53.8 389.5,53.9 390.0,54.0 390.5,54.2 390.9,54.4 391.4,54.6 391.8,54.9 392.2,55.2 392.6,55.5 392.9,55.9 393.3,56.3 393.6,56.7 393.8,57.1 394.1,57.6 394.3,58.0
+path 33 closed false fill #00000000 stroke 1.3/#ecececff points 394.3,63.0 394.1,63.4 393.8,63.9 393.6,64.3 393.3,64.7 392.9,65.1 392.6,65.5 392.2,65.8 391.8,66.1 391.4,66.4 390.9,66.6 390.5,66.8 390.0,67.0 389.5,67.1 389.0,67.2 388.5,67.2 388.0,67.2 387.5,67.2 387.0,67.2 386.5,67.1 386.0,67.0 385.5,66.8 385.1,66.6 384.6,66.4 384.2,66.1 383.8,65.8 383.4,65.5 383.1,65.1 382.7,64.7 382.4,64.3 382.2,63.9 381.9,63.4 381.7,63.0
+rect 90.0,106.0..498.0,691.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #00000028 blur 6.0
+rect 90.0,105.0..498.0,690.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #1d1d1dff stroke 1.0/#1d1d1d1f Inside
+clip 0.0,105.0..520.0,686.0
+rect 90.0,105.0..90.0,503.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000000
+rect 108.0,139.0..126.0,157.0 radius CornerRadius { nw: 5, ne: 5, sw: 5, se: 5 } fill #7aa7ffff stroke 1.5/#7aa7ffff Inside
+circle 111.8,148.0 radius 0.5 fill #121212ff stroke 0.0/#00000000
+circle 122.2,143.9 radius 0.5 fill #121212ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.0/#121212ff points 111.8,148.0 115.2,151.5 122.2,143.9
+text "htop" at 136.0,114.0 size 31.7,18.0 ink #ecececff
+text "APT, System" at 136.0,133.0 size 75.2,15.0 ink #a3a3a3ff
+text "3.4 from 3.3" at 136.0,153.0 size 72.2,15.0 ink #7aa7ffff
+text "htop summary" at 220.2,153.0 size 84.8,15.0 ink #a3a3a3ff
+rect 455.0,132.0..487.0,164.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 471.0,154.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 471.0,141.2 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 471.0,154.8 471.0,141.2
+circle 465.8,146.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 476.2,146.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#49494973 points 465.8,146.5 471.0,141.2 476.2,146.5
+line 108.0,187.0 480.0,187.0 stroke 1.0/#10101011
+circle 117.0,222.2 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+circle 119.6,227.5 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#a3a3a3ff points 117.0,222.2 117.0,226.0 119.6,227.5
+path 33 closed false fill #00000000 stroke 1.3/#a3a3a3ff points 124.5,226.0 124.4,227.5 123.9,228.9 123.2,230.2 122.3,231.3 121.2,232.2 119.9,232.9 118.5,233.4 117.0,233.5 115.5,233.4 114.1,232.9 112.8,232.2 111.7,231.3 110.8,230.2 110.1,228.9 109.6,227.5 109.5,226.0 109.6,224.5 110.1,223.1 110.8,221.8 111.7,220.7 112.8,219.8 114.1,219.1 115.5,218.6 117.0,218.5 118.5,218.6 119.9,219.1 121.2,219.8 122.3,220.7 123.2,221.8 123.9,223.1 124.4,224.5 124.5,226.0
+text "VLC media player with a long name that has to be cut short" at 136.0,192.0 size 261.9,18.0 ink #ecececff
+text "vlc, APT, System" at 136.0,211.0 size 99.6,15.0 ink #a3a3a3ff
+text "3.0.21 from 3.0.20" at 136.0,231.0 size 106.6,15.0 ink #7aa7ffff
+text "VLC media player with a long name that has to be cut short summary" at 254.6,231.0 size 145.8,15.0 ink #a3a3a3ff
+rect 455.0,210.0..487.0,242.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 471.0,232.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 471.0,219.2 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 471.0,232.8 471.0,219.2
+circle 465.8,224.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 476.2,224.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#49494973 points 465.8,224.5 471.0,219.2 476.2,224.5
+line 108.0,265.0 480.0,265.0 stroke 1.0/#10101011
+text "linux-image" at 136.0,270.0 size 82.8,18.0 ink #ecececff
+text "APT, System" at 136.0,289.0 size 75.2,15.0 ink #a3a3a3ff
+text "Kept back" at 136.0,309.0 size 59.2,15.0 ink #a3a3a3ff
+text "linux-image summary" at 207.2,309.0 size 127.4,15.0 ink #a3a3a3ff
+line 108.0,343.0 480.0,343.0 stroke 1.0/#10101011
+rect 108.0,373.0..126.0,391.0 radius CornerRadius { nw: 5, ne: 5, sw: 5, se: 5 } fill #7aa7ffff stroke 1.5/#7aa7ffff Inside
+circle 111.8,382.0 radius 0.5 fill #121212ff stroke 0.0/#00000000
+circle 122.2,377.9 radius 0.5 fill #121212ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.0/#121212ff points 111.8,382.0 115.2,385.5 122.2,377.9
+text "Maps" at 136.0,348.0 size 38.7,18.0 ink #ecececff
+text "Flatpak, User" at 136.0,367.0 size 78.2,15.0 ink #a3a3a3ff
+text "47 from 46" at 136.0,387.0 size 65.6,15.0 ink #7aa7ffff
+text "Maps summary" at 213.6,387.0 size 90.9,15.0 ink #a3a3a3ff
+rect 455.0,366.0..487.0,398.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 471.0,388.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 471.0,375.2 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 471.0,388.8 471.0,375.2
+circle 465.8,380.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 476.2,380.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#49494973 points 465.8,380.5 471.0,375.2 476.2,380.5
+line 108.0,421.0 480.0,421.0 stroke 1.0/#10101011
+rect 108.0,451.0..126.0,469.0 radius CornerRadius { nw: 5, ne: 5, sw: 5, se: 5 } fill #7aa7ffff stroke 1.5/#7aa7ffff Inside
+circle 111.8,460.0 radius 0.5 fill #121212ff stroke 0.0/#00000000
+circle 122.2,455.9 radius 0.5 fill #121212ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.0/#121212ff points 111.8,460.0 115.2,463.5 122.2,455.9
+text "Visual Studio Code" at 136.0,426.0 size 132.8,18.0 ink #ecececff
+text "Flatpak, System" at 136.0,445.0 size 94.1,15.0 ink #a3a3a3ff
+text "1.96 from 1.95" at 136.0,465.0 size 82.5,15.0 ink #7aa7ffff
+rect 455.0,444.0..487.0,476.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 471.0,466.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 471.0,453.2 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 471.0,466.8 471.0,453.2
+circle 465.8,458.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 476.2,458.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#49494973 points 465.8,458.5 471.0,453.2 476.2,458.5
+line 108.0,499.0 480.0,499.0 stroke 1.0/#10101011
+clip 0.0,0.0..520.0,760.0
+rect 376.2,702.0..498.0,738.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #7aa7ffff
+circle 399.2,726.8 radius 0.6 fill #121212ff stroke 0.0/#00000000
+circle 399.2,713.2 radius 0.6 fill #121212ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#121212ff points 399.2,726.8 399.2,713.2
+circle 394.0,718.5 radius 0.6 fill #121212ff stroke 0.0/#00000000
+circle 404.5,718.5 radius 0.6 fill #121212ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#121212ff points 394.0,718.5 399.2,713.2 404.5,718.5
+text "Update all" at 416.2,711.5 size 67.8,17.0 ink #ecececff fallback #121212ff override #121212ff
+rect 330.2,702.0..366.2,738.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
+circle 343.0,714.8 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 353.5,725.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#ecececff points 343.0,714.8 353.5,725.2
+circle 353.5,714.8 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 343.0,725.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#ecececff points 353.5,714.8 343.0,725.2
+rect 8.0,8.0..512.0,752.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000073
+clip 8.0,8.0..512.0,752.0
+rect 26.0,8.0..506.0,752.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000078 blur 30.0
+rect 32.0,8.0..512.0,752.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #1d1d1dff
+line 32.0,8.0 32.0,752.0 stroke 1.0/#1d1d1d1f
+text "Activity" at 52.0,33.0 size 74.4,24.0 ink #ecececff
+rect 460.0,29.0..492.0,61.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 470.8,39.8 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+circle 481.2,50.2 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#a3a3a3ff points 470.8,39.8 481.2,50.2
+circle 481.2,39.8 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+circle 470.8,50.2 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#a3a3a3ff points 481.2,39.8 470.8,50.2
+clip 8.0,80.0..512.0,732.0
+rect 52.0,80.0..492.0,374.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000000
+rect 52.0,80.0..492.0,138.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #121212ff
+circle 467.3,107.0 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+circle 476.7,107.0 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.1/#a3a3a3ff points 467.3,107.0 472.0,111.7 476.7,107.0
+text <local time> right 529.4 y 101.5 height 15.0 ink #a3a3a3ff fallback #ecececff
+text "Installing Maps, Weather, Clocks, Contacts, Calendar, Characters, Fonts, Logs, Disks, Boxes and Photos" at 68.0,100.0 size 291.9,18.0 ink #ecececff
+rect 52.0,90.0..55.0,128.0 radius CornerRadius { nw: 2, ne: 2, sw: 2, se: 2 } fill #6fd39aff
+rect 52.0,146.0..492.0,291.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #121212ff
+circle 467.3,177.0 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+circle 476.7,177.0 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.1/#a3a3a3ff points 467.3,177.0 472.0,172.3 476.7,177.0
+text <local time> right 529.1 y 167.5 height 15.0 ink #a3a3a3ff fallback #ecececff
+rect 319.7,158.0..368.9,192.0 radius CornerRadius { nw: 8, ne: 8, sw: 8, se: 8 } fill #221c0f24
+text "Failed" at 360.9,168.0 size 33.2,14.0 ink #f2c56bff fallback #ecececff
+text "Removing GIMP" at 68.0,166.0 size 111.0,18.0 ink #ecececff
+text "The package is in use" at 68.0,200.0 size 134.1,16.0 ink #ecececff
+text "Finished Nov 14, 22:16, took 1 min 0 s" at 68.0,224.0 size 219.5,15.0 ink #a3a3a3ff fallback #ecececff
+rect 68.0,247.0..480.0,279.0 radius CornerRadius { nw: 8, ne: 8, sw: 8, se: 8 } fill #1d1d1dff stroke 1.0/#1d1d1d1f Inside
+clip 8.0,256.0..512.0,476.0
+rect 77.0,256.0..471.0,270.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000000
+text "E: dpkg was interrupted" at 77.0,256.0 size 166.2,14.0 ink #ecececff
+clip 8.0,80.0..512.0,732.0
+rect 52.0,156.0..55.0,281.0 radius CornerRadius { nw: 2, ne: 2, sw: 2, se: 2 } fill #f2c56bff
+rect 52.0,299.0..492.0,374.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #121212ff
+text <local time> right 555.4 y 320.5 height 15.0 ink #a3a3a3ff fallback #ecececff
+rect 316.2,311.0..394.6,345.0 radius CornerRadius { nw: 8, ne: 8, sw: 8, se: 8 } fill #11172424
+text "In progress" at 386.6,321.0 size 62.3,14.0 ink #7aa7ffff fallback #ecececff
+text "Updating htop" at 68.0,319.0 size 99.3,18.0 ink #ecececff
+rect 68.0,357.0..480.0,362.0 radius CornerRadius { nw: 3, ne: 3, sw: 3, se: 3 } fill #161e2e2e
+rect 212.2,357.0..335.8,362.0 radius CornerRadius { nw: 3, ne: 3, sw: 3, se: 3 } fill #7aa7ffff
+rect 52.0,309.0..55.0,364.0 radius CornerRadius { nw: 2, ne: 2, sw: 2, se: 2 } fill #7aa7ffff
+node Button "Search" at 20.0,92.0..64.0,132.0 toggled False
+node Button "Installed" at 20.0,136.0..64.0,176.0 toggled False
+node Button "Updates" at 20.0,180.0..64.0,220.0 toggled True
+node Button "Clean" at 20.0,224.0..64.0,264.0 toggled False
+node Button "Settings" at 20.0,268.0..64.0,308.0 toggled False
+node Label "" at 90.0,28.0..195.1,59.0 value "Updates"
+node Label "" at 90.0,68.0..93.7,84.0 value " "
+node Button "All sources" at 462.0,42.5..498.0,78.5
+node Button "Activity" at 416.0,42.5..452.0,78.5
+node Button "Refresh" at 370.0,42.5..406.0,78.5
+node Button "Update available. htop, APT, System, htop summary" at 96.0,111.0..492.0,185.0 toggled False
+node CheckBox "Select htop" at 106.0,137.0..128.0,159.0 toggled True
+node Button "Update htop from APT, System" at 455.0,132.0..487.0,164.0
+node Button "Waiting until <local time>. Update all and automatic updates skip it for now. Update available. VLC media player with a long name that has to be cut short, vlc, APT, System, VLC media player with a long name that has to be cut short summary" at 96.0,189.0..492.0,263.0 toggled False
+node Button "Update VLC media player with a long name that has to be cut short from vlc, APT, System" at 455.0,210.0..487.0,242.0
+node Button "Update kept back by APT. linux-image, APT, System, linux-image summary" at 96.0,267.0..492.0,341.0 toggled False
+node Button "Update available. Maps, Flatpak, User, Maps summary" at 96.0,345.0..492.0,419.0 toggled False
+node CheckBox "Select Maps" at 106.0,371.0..128.0,393.0 toggled True
+node Button "Update Maps from Flatpak, User" at 455.0,366.0..487.0,398.0
+node Button "Update available. Visual Studio Code, Flatpak, System, " at 96.0,423.0..492.0,497.0 toggled False
+node CheckBox "Select Visual Studio Code" at 106.0,449.0..128.0,471.0 toggled True
+node Button "Update Visual Studio Code from Flatpak, System" at 455.0,444.0..487.0,476.0
+node Button "Update all" at 376.2,702.0..498.0,738.0
+node Button "Select none" at 330.2,702.0..366.2,738.0
+node Label "" at 52.0,33.0..126.4,57.0 value "Activity"
+node Button "Close (Esc)" at 460.0,29.0..492.0,61.0
+node Label "" at 378.6,101.5..454.0,116.5 value "Nov 14, 22:13"
+node Label "" at 378.9,167.5..454.0,182.5 value "Nov 14, 22:15"
+node Label "" at 327.7,168.0..360.9,182.0 value "Failed"
+node Label "" at 68.0,200.0..202.1,216.0 value "The package is in use"
+node Label "" at 68.0,224.0..287.5,239.0 value "Finished Nov 14, 22:16, took 1 min 0 s"
+node Label "" at 77.0,256.0..243.2,270.0 value "E: dpkg was interrupted"
+node TextRun "" at 77.0,256.0..243.2,270.0 value "E: dpkg was interrupted"
+node Label "" at 404.6,320.5..480.0,335.5 value "Nov 14, 22:18"
+node Label "" at 324.2,321.0..386.6,335.0 value "In progress"
+== opened wide
+clip 0.0,0.0..1200.0,800.0
+rect 8.0,8.0..1164.0,772.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
+rect 8.0,8.0..1192.0,792.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
+clip 8.0,8.0..232.0,792.0
+rect 8.0,8.0..232.0,792.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #1d1d1dff
+line 231.5,8.0 231.5,792.0 stroke 1.0/#1d1d1d1f
+path 4 closed true fill #60a5faff stroke 0.0/#00000000 points 43.0,33.9 54.2,40.4 43.0,47.0 31.8,40.4
+path 4 closed true fill #2563ebff stroke 0.0/#00000000 points 31.8,40.4 43.0,47.0 43.0,60.1 31.8,53.6
+path 4 closed true fill #3b82f6ff stroke 0.0/#00000000 points 43.0,47.0 54.2,40.4 54.2,53.6 43.0,60.1
+text "PkgDeck" at 68.0,35.5 size 81.4,23.0 ink #ecececff
+rect 24.0,180.0..216.0,220.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #18213333
+rect 24.0,190.0..27.0,210.0 radius CornerRadius { nw: 2, ne: 2, sw: 2, se: 2 } fill #7aa7ffff
+rect 24.0,92.0..216.0,132.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 50.5,114.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 55.5,119.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 50.5,114.5 55.5,119.5
+path 33 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 52.2,110.3 52.1,111.5 51.7,112.6 51.2,113.6 50.5,114.5 49.6,115.2 48.6,115.7 47.5,116.1 46.3,116.2 45.2,116.1 44.1,115.7 43.1,115.2 42.2,114.5 41.5,113.6 40.9,112.6 40.6,111.5 40.5,110.3 40.6,109.2 40.9,108.1 41.5,107.1 42.2,106.2 43.1,105.5 44.1,104.9 45.2,104.6 46.3,104.5 47.5,104.6 48.6,104.9 49.6,105.5 50.5,106.2 51.2,107.1 51.7,108.1 52.1,109.2 52.2,110.3
+text "Search" at 70.0,103.0 size 48.1,18.0 ink #cbcbcbff
+rect 24.0,136.0..216.0,176.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 40.5,156.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 55.5,150.2 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 40.5,156.0 45.5,161.0 55.5,150.2
+text "Installed" at 70.0,147.0 size 57.4,18.0 ink #cbcbcbff
+rect 24.0,180.0..216.0,220.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 48.0,207.5 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 48.0,192.5 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#7aa7ffff points 48.0,207.5 48.0,192.5
+circle 42.2,198.3 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 53.8,198.3 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.4/#7aa7ffff points 42.2,198.3 48.0,192.5 53.8,198.3
+text "Updates" at 70.0,191.0 size 58.6,18.0 ink #ecececff
+clip 0.0,0.0..1200.0,800.0
+rect 186.0,190.0..206.0,210.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #7aa7ffff
+text "3" at 192.3,193.0 size 7.3,14.0 ink #121212ff
+clip 8.0,8.0..232.0,792.0
+rect 24.0,224.0..216.0,264.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 41.3,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 54.7,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 41.3,239.0 54.7,239.0
+circle 45.5,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 50.5,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 45.5,239.0 45.5,236.5 50.5,236.5 50.5,239.0
+circle 43.0,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 53.0,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 43.0,239.0 43.8,251.5 52.2,251.5 53.0,239.0
+circle 46.3,242.3 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 46.3,248.2 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 46.3,242.3 46.3,248.2
+circle 49.7,242.3 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 49.7,248.2 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 49.7,242.3 49.7,248.2
+text "Clean" at 70.0,235.0 size 39.4,18.0 ink #cbcbcbff
+rect 24.0,268.0..216.0,308.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 40.5,283.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 44.7,283.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 40.5,283.0 44.7,283.0
+circle 48.0,283.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 55.5,283.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 48.0,283.0 55.5,283.0
+circle 40.5,288.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 49.7,288.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 40.5,288.0 49.7,288.0
+circle 53.0,288.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 55.5,288.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 53.0,288.0 55.5,288.0
+circle 40.5,293.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 43.0,293.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 40.5,293.0 43.0,293.0
+circle 46.3,293.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 55.5,293.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 46.3,293.0 55.5,293.0
+circle 44.7,280.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 44.7,280.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 44.7,280.5 44.7,285.5 48.0,285.5 48.0,280.5 44.7,280.5
+circle 49.7,285.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 49.7,285.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 49.7,285.5 49.7,290.5 53.0,290.5 53.0,285.5 49.7,285.5
+circle 43.0,290.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 43.0,290.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 43.0,290.5 43.0,295.5 46.3,295.5 46.3,290.5 43.0,290.5
+text "Settings" at 70.0,279.0 size 55.9,18.0 ink #cbcbcbff
+clip 0.0,0.0..1200.0,800.0
+text "Updates" at 260.0,28.0 size 105.1,31.0 ink #ecececff
+text " " at 260.0,68.0 size 3.7,16.0 ink #a3a3a3ff fallback #ecececff
+rect 1037.0,42.5..1164.0,78.5 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
+circle 1053.2,55.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 1053.2,55.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 7 closed false fill #00000000 stroke 1.3/#ecececff points 1053.2,55.2 1066.7,55.2 1061.5,61.2 1061.5,66.5 1058.5,68.0 1058.5,61.2 1053.2,55.2
+text "All sources" at 1077.0,52.0 size 73.0,17.0 ink #ecececff override #ecececff
+rect 923.4,42.5..1027.0,78.5 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
+circle 938.9,60.5 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 953.9,60.5 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 6 closed false fill #00000000 stroke 1.3/#ecececff points 938.9,60.5 941.9,60.5 944.1,54.5 948.6,66.5 950.9,60.5 953.9,60.5
+text "Activity" at 963.4,52.0 size 49.6,17.0 ink #ecececff override #ecececff
+rect 808.3,42.5..913.4,78.5 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
+circle 837.3,53.8 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 832.8,58.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#ecececff points 837.3,53.8 837.3,58.2 832.8,58.2
+circle 825.3,67.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 829.8,62.8 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#ecececff points 825.3,67.2 825.3,62.8 829.8,62.8
+path 33 closed false fill #00000000 stroke 1.3/#ecececff points 825.1,58.0 825.3,57.6 825.5,57.1 825.8,56.7 826.1,56.3 826.4,55.9 826.8,55.5 827.1,55.2 827.5,54.9 828.0,54.6 828.4,54.4 828.9,54.2 829.4,54.0 829.8,53.9 830.3,53.8 830.8,53.8 831.3,53.8 831.8,53.8 832.3,53.8 832.8,53.9 833.3,54.0 833.8,54.2 834.3,54.4 834.7,54.6 835.1,54.9 835.5,55.2 835.9,55.5 836.3,55.9 836.6,56.3 836.9,56.7 837.2,57.1 837.4,57.6 837.6,58.0
+path 33 closed false fill #00000000 stroke 1.3/#ecececff points 837.6,63.0 837.4,63.4 837.2,63.9 836.9,64.3 836.6,64.7 836.3,65.1 835.9,65.5 835.5,65.8 835.1,66.1 834.7,66.4 834.3,66.6 833.8,66.8 833.3,67.0 832.8,67.1 832.3,67.2 831.8,67.2 831.3,67.2 830.8,67.2 830.3,67.2 829.8,67.1 829.4,67.0 828.9,66.8 828.4,66.6 828.0,66.4 827.5,66.1 827.1,65.8 826.8,65.5 826.4,65.1 826.1,64.7 825.8,64.3 825.5,63.9 825.3,63.4 825.1,63.0
+text "Refresh" at 848.3,52.0 size 51.0,17.0 ink #ecececff override #ecececff
+rect 260.0,106.0..1164.0,725.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #00000028 blur 6.0
+rect 260.0,105.0..1164.0,724.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #1d1d1dff stroke 1.0/#1d1d1d1f Inside
+rect 278.0,112.0..296.0,130.0 radius CornerRadius { nw: 5, ne: 5, sw: 5, se: 5 } fill #7aa7ffff stroke 1.5/#7aa7ffff Inside
+circle 281.8,121.0 radius 0.5 fill #121212ff stroke 0.0/#00000000
+circle 292.2,116.9 radius 0.5 fill #121212ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.0/#121212ff points 281.8,121.0 285.2,124.5 292.2,116.9
+text "Name" at 354.0,114.5 size 31.1,13.0 ink #a3a3a3ff
+text "Version" at 623.0,114.5 size 40.6,13.0 ink #a3a3a3ff
+text "Summary" at 777.8,114.5 size 51.0,13.0 ink #a3a3a3ff
+line 617.0,114.0 617.0,128.0 stroke 1.0/#1a1a1a1c
+line 771.8,114.0 771.8,128.0 stroke 1.0/#1a1a1a1c
+line 272.0,137.0 1152.0,137.0 stroke 1.0/#14141416
+clip 0.0,137.0..1200.0,720.0
+rect 260.0,137.0..260.0,445.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000000
+rect 278.0,162.0..296.0,180.0 radius CornerRadius { nw: 5, ne: 5, sw: 5, se: 5 } fill #7aa7ffff stroke 1.5/#7aa7ffff Inside
+circle 281.8,171.0 radius 0.5 fill #121212ff stroke 0.0/#00000000
+circle 292.2,166.9 radius 0.5 fill #121212ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.0/#121212ff points 281.8,171.0 285.2,174.5 292.2,166.9
+rect 306.0,153.0..342.0,189.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #0c111a1a
+circle 317.0,164.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 317.0,164.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.3/#7aa7ffff points 317.0,164.8 331.0,164.8 331.0,168.7 317.0,168.7 317.0,164.8
+circle 318.5,168.7 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 329.5,168.7 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.3/#7aa7ffff points 318.5,168.7 318.5,178.0 329.5,178.0 329.5,168.7
+circle 321.7,171.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 326.3,171.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#7aa7ffff points 321.7,171.8 326.3,171.8
+text "htop" at 354.0,152.0 size 31.7,18.0 ink #ecececff
+text "APT, System" at 354.0,171.0 size 75.2,15.0 ink #a3a3a3ff
+text "3.4" at 623.0,153.5 size 23.5,15.0 ink #7aa7ffff
+text "from 3.3" at 623.0,173.0 size 47.5,15.0 ink #a3a3a3ff
+text "htop summary" at 777.8,163.0 size 88.2,16.0 ink #a3a3a3ff
+rect 1121.0,155.0..1153.0,187.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 1137.0,177.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1137.0,164.2 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 1137.0,177.8 1137.0,164.2
+circle 1131.8,169.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1142.2,169.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#49494973 points 1131.8,169.5 1137.0,164.2 1142.2,169.5
+line 278.0,201.0 1146.0,201.0 stroke 1.0/#10101011
+circle 287.0,227.2 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+circle 289.6,232.5 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#a3a3a3ff points 287.0,227.2 287.0,231.0 289.6,232.5
+path 33 closed false fill #00000000 stroke 1.3/#a3a3a3ff points 294.5,231.0 294.4,232.5 293.9,233.9 293.2,235.2 292.3,236.3 291.2,237.2 289.9,237.9 288.5,238.4 287.0,238.5 285.5,238.4 284.1,237.9 282.8,237.2 281.7,236.3 280.8,235.2 280.1,233.9 279.6,232.5 279.5,231.0 279.6,229.5 280.1,228.1 280.8,226.8 281.7,225.7 282.8,224.8 284.1,224.1 285.5,223.6 287.0,223.5 288.5,223.6 289.9,224.1 291.2,224.8 292.3,225.7 293.2,226.8 293.9,228.1 294.4,229.5 294.5,231.0
+rect 306.0,213.0..342.0,249.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #0c111a1a
+circle 317.0,224.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 317.0,224.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.3/#7aa7ffff points 317.0,224.8 331.0,224.8 331.0,228.7 317.0,228.7 317.0,224.8
+circle 318.5,228.7 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 329.5,228.7 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.3/#7aa7ffff points 318.5,228.7 318.5,238.0 329.5,238.0 329.5,228.7
+circle 321.7,231.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 326.3,231.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#7aa7ffff points 321.7,231.8 326.3,231.8
+text "VLC media player with a long name that has to be cut short" at 354.0,212.0 size 249.9,18.0 ink #ecececff
+text "vlc, APT, System" at 354.0,231.0 size 99.6,15.0 ink #a3a3a3ff
+text "3.0.21" at 623.0,213.5 size 47.0,15.0 ink #7aa7ffff
+text "from 3.0.20" at 623.0,233.0 size 65.8,15.0 ink #a3a3a3ff
+text "VLC media player with a long name that has to be cut short summary" at 777.8,223.0 size 287.2,16.0 ink #a3a3a3ff
+rect 1121.0,215.0..1153.0,247.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 1137.0,237.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1137.0,224.2 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 1137.0,237.8 1137.0,224.2
+circle 1131.8,229.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1142.2,229.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#49494973 points 1131.8,229.5 1137.0,224.2 1142.2,229.5
+line 278.0,261.0 1146.0,261.0 stroke 1.0/#10101011
+rect 306.0,273.0..342.0,309.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #0c111a1a
+circle 317.0,284.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 317.0,284.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.3/#7aa7ffff points 317.0,284.8 331.0,284.8 331.0,288.7 317.0,288.7 317.0,284.8
+circle 318.5,288.7 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 329.5,288.7 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.3/#7aa7ffff points 318.5,288.7 318.5,298.0 329.5,298.0 329.5,288.7
+circle 321.7,291.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 326.3,291.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#7aa7ffff points 321.7,291.8 326.3,291.8
+text "linux-image" at 354.0,272.0 size 82.8,18.0 ink #ecececff
+text "APT, System" at 354.0,291.0 size 75.2,15.0 ink #a3a3a3ff
+text "6.9" at 623.0,273.5 size 23.5,15.0 ink #a3a3a3ff
+text "Kept back" at 623.0,293.0 size 56.9,15.0 ink #a3a3a3ff
+text "linux-image summary" at 777.8,283.0 size 132.5,16.0 ink #a3a3a3ff
+line 278.0,321.0 1146.0,321.0 stroke 1.0/#10101011
+rect 278.0,342.0..296.0,360.0 radius CornerRadius { nw: 5, ne: 5, sw: 5, se: 5 } fill #7aa7ffff stroke 1.5/#7aa7ffff Inside
+circle 281.8,351.0 radius 0.5 fill #121212ff stroke 0.0/#00000000
+circle 292.2,346.9 radius 0.5 fill #121212ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.0/#121212ff points 281.8,351.0 285.2,354.5 292.2,346.9
+rect 306.0,333.0..342.0,369.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #0c111a1a
+circle 324.0,344.0 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 324.0,344.0 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.3/#7aa7ffff points 324.0,344.0 331.0,347.9 324.0,351.8 317.0,347.9 324.0,344.0
+circle 317.0,351.0 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 331.0,351.0 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#7aa7ffff points 317.0,351.0 324.0,354.9 331.0,351.0
+circle 317.0,354.1 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 331.0,354.1 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#7aa7ffff points 317.0,354.1 324.0,358.0 331.0,354.1
+text "Maps" at 354.0,332.0 size 38.7,18.0 ink #ecececff
+text "Flatpak, User" at 354.0,351.0 size 78.2,15.0 ink #a3a3a3ff
+text "47" at 623.0,333.5 size 15.7,15.0 ink #7aa7ffff
+text "from 46" at 623.0,353.0 size 45.0,15.0 ink #a3a3a3ff
+text "Maps summary" at 777.8,343.0 size 94.6,16.0 ink #a3a3a3ff
+rect 1121.0,335.0..1153.0,367.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 1137.0,357.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1137.0,344.2 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 1137.0,357.8 1137.0,344.2
+circle 1131.8,349.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1142.2,349.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#49494973 points 1131.8,349.5 1137.0,344.2 1142.2,349.5
+line 278.0,381.0 1146.0,381.0 stroke 1.0/#10101011
+rect 278.0,402.0..296.0,420.0 radius CornerRadius { nw: 5, ne: 5, sw: 5, se: 5 } fill #7aa7ffff stroke 1.5/#7aa7ffff Inside
+circle 281.8,411.0 radius 0.5 fill #121212ff stroke 0.0/#00000000
+circle 292.2,406.9 radius 0.5 fill #121212ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.0/#121212ff points 281.8,411.0 285.2,414.5 292.2,406.9
+rect 306.0,393.0..342.0,429.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #0c111a1a
+circle 324.0,404.0 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 324.0,404.0 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.3/#7aa7ffff points 324.0,404.0 331.0,407.9 324.0,411.8 317.0,407.9 324.0,404.0
+circle 317.0,411.0 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 331.0,411.0 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#7aa7ffff points 317.0,411.0 324.0,414.9 331.0,411.0
+circle 317.0,414.1 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 331.0,414.1 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#7aa7ffff points 317.0,414.1 324.0,418.0 331.0,414.1
+text "Visual Studio Code" at 354.0,392.0 size 132.8,18.0 ink #ecececff
+text "Flatpak, System" at 354.0,411.0 size 94.1,15.0 ink #a3a3a3ff
+text "1.96" at 623.0,393.5 size 31.3,15.0 ink #7aa7ffff
+text "from 1.95" at 623.0,413.0 size 52.7,15.0 ink #a3a3a3ff
+text "" at 777.8,403.0 size 0.0,16.0 ink #a3a3a3ff
+rect 1121.0,395.0..1153.0,427.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 1137.0,417.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1137.0,404.2 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 1137.0,417.8 1137.0,404.2
+circle 1131.8,409.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1142.2,409.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#49494973 points 1131.8,409.5 1137.0,404.2 1142.2,409.5
+line 278.0,441.0 1146.0,441.0 stroke 1.0/#10101011
+clip 0.0,0.0..1200.0,800.0
+rect 1042.2,736.0..1164.0,772.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #7aa7ffff
+circle 1065.2,760.8 radius 0.6 fill #121212ff stroke 0.0/#00000000
+circle 1065.2,747.2 radius 0.6 fill #121212ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#121212ff points 1065.2,760.8 1065.2,747.2
+circle 1060.0,752.5 radius 0.6 fill #121212ff stroke 0.0/#00000000
+circle 1070.5,752.5 radius 0.6 fill #121212ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#121212ff points 1060.0,752.5 1065.2,747.2 1070.5,752.5
+text "Update all" at 1082.2,745.5 size 67.8,17.0 ink #ecececff fallback #121212ff override #121212ff
+rect 899.9,736.0..1032.2,772.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
+circle 917.7,748.8 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 928.2,759.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#ecececff points 917.7,748.8 928.2,759.2
+circle 928.2,748.8 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 917.7,759.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#ecececff points 928.2,748.8 917.7,759.2
+text "Select none" at 939.9,745.5 size 78.3,17.0 ink #ecececff override #ecececff
+rect 8.0,8.0..1192.0,792.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000073
+clip 8.0,8.0..1192.0,792.0
+rect 706.0,8.0..1186.0,792.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000078 blur 30.0
+rect 712.0,8.0..1192.0,792.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #1d1d1dff
+line 712.0,8.0 712.0,792.0 stroke 1.0/#1d1d1d1f
+text "Activity" at 732.0,33.0 size 74.4,24.0 ink #ecececff
+rect 1140.0,29.0..1172.0,61.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 1150.8,39.8 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+circle 1161.2,50.2 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#a3a3a3ff points 1150.8,39.8 1161.2,50.2
+circle 1161.2,39.8 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+circle 1150.8,50.2 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#a3a3a3ff points 1161.2,39.8 1150.8,50.2
+clip 8.0,80.0..1192.0,772.0
+rect 732.0,80.0..1172.0,374.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000000
+rect 732.0,80.0..1172.0,138.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #121212ff
+circle 1147.3,107.0 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+circle 1156.7,107.0 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.1/#a3a3a3ff points 1147.3,107.0 1152.0,111.7 1156.7,107.0
+text <local time> right 1209.4 y 101.5 height 15.0 ink #a3a3a3ff fallback #ecececff
+text "Installing Maps, Weather, Clocks, Contacts, Calendar, Characters, Fonts, Logs, Disks, Boxes and Photos" at 748.0,100.0 size 291.9,18.0 ink #ecececff
+rect 732.0,90.0..735.0,128.0 radius CornerRadius { nw: 2, ne: 2, sw: 2, se: 2 } fill #6fd39aff
+rect 732.0,146.0..1172.0,291.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #121212ff
+circle 1147.3,177.0 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+circle 1156.7,177.0 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.1/#a3a3a3ff points 1147.3,177.0 1152.0,172.3 1156.7,177.0
+text <local time> right 1209.1 y 167.5 height 15.0 ink #a3a3a3ff fallback #ecececff
+rect 999.7,158.0..1048.9,192.0 radius CornerRadius { nw: 8, ne: 8, sw: 8, se: 8 } fill #221c0f24
+text "Failed" at 1040.9,168.0 size 33.2,14.0 ink #f2c56bff fallback #ecececff
+text "Removing GIMP" at 748.0,166.0 size 111.0,18.0 ink #ecececff
+text "The package is in use" at 748.0,200.0 size 134.1,16.0 ink #ecececff
+text "Finished Nov 14, 22:16, took 1 min 0 s" at 748.0,224.0 size 219.5,15.0 ink #a3a3a3ff fallback #ecececff
+rect 748.0,247.0..1160.0,279.0 radius CornerRadius { nw: 8, ne: 8, sw: 8, se: 8 } fill #1d1d1dff stroke 1.0/#1d1d1d1f Inside
+clip 8.0,256.0..1192.0,476.0
+rect 757.0,256.0..1151.0,270.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000000
+text "E: dpkg was interrupted" at 757.0,256.0 size 166.2,14.0 ink #ecececff
+clip 8.0,80.0..1192.0,772.0
+rect 732.0,156.0..735.0,281.0 radius CornerRadius { nw: 2, ne: 2, sw: 2, se: 2 } fill #f2c56bff
+rect 732.0,299.0..1172.0,374.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #121212ff
+text <local time> right 1235.4 y 320.5 height 15.0 ink #a3a3a3ff fallback #ecececff
+rect 996.2,311.0..1074.6,345.0 radius CornerRadius { nw: 8, ne: 8, sw: 8, se: 8 } fill #11172424
+text "In progress" at 1066.6,321.0 size 62.3,14.0 ink #7aa7ffff fallback #ecececff
+text "Updating htop" at 748.0,319.0 size 99.3,18.0 ink #ecececff
+rect 748.0,357.0..1160.0,362.0 radius CornerRadius { nw: 3, ne: 3, sw: 3, se: 3 } fill #161e2e2e
+rect 892.2,357.0..1015.8,362.0 radius CornerRadius { nw: 3, ne: 3, sw: 3, se: 3 } fill #7aa7ffff
+rect 732.0,309.0..735.0,364.0 radius CornerRadius { nw: 2, ne: 2, sw: 2, se: 2 } fill #7aa7ffff
+node Button "Search" at 24.0,92.0..216.0,132.0 toggled False
+node Button "Installed" at 24.0,136.0..216.0,176.0 toggled False
+node Button "Updates" at 24.0,180.0..216.0,220.0 toggled True
+node Button "Clean" at 24.0,224.0..216.0,264.0 toggled False
+node Button "Settings" at 24.0,268.0..216.0,308.0 toggled False
+node Label "" at 260.0,28.0..365.1,59.0 value "Updates"
+node Label "" at 260.0,68.0..263.7,84.0 value " "
+node Button "All sources" at 1037.0,42.5..1164.0,78.5
+node Button "Activity" at 923.4,42.5..1027.0,78.5
+node Button "Refresh" at 808.3,42.5..913.4,78.5
+node CheckBox "Select all tasks" at 276.0,110.0..298.0,132.0 toggled True
+node Unknown "Resize Name column" at 612.0,105.0..622.0,137.0
+node Unknown "Resize Version column" at 766.8,105.0..776.8,137.0
+node Button "Update available. htop, APT, System, htop summary" at 266.0,143.0..1158.0,199.0 toggled False
+node CheckBox "Select htop" at 276.0,160.0..298.0,182.0 toggled True
+node Button "Update htop from APT, System" at 1121.0,155.0..1153.0,187.0
+node Button "Waiting until <local time>. Update all and automatic updates skip it for now. Update available. VLC media player with a long name that has to be cut short, vlc, APT, System, VLC media player with a long name that has to be cut short summary" at 266.0,203.0..1158.0,259.0 toggled False
+node Button "Update VLC media player with a long name that has to be cut short from vlc, APT, System" at 1121.0,215.0..1153.0,247.0
+node Button "Update kept back by APT. linux-image, APT, System, linux-image summary" at 266.0,263.0..1158.0,319.0 toggled False
+node Button "Update available. Maps, Flatpak, User, Maps summary" at 266.0,323.0..1158.0,379.0 toggled False
+node CheckBox "Select Maps" at 276.0,340.0..298.0,362.0 toggled True
+node Button "Update Maps from Flatpak, User" at 1121.0,335.0..1153.0,367.0
+node Button "Update available. Visual Studio Code, Flatpak, System, " at 266.0,383.0..1158.0,439.0 toggled False
+node CheckBox "Select Visual Studio Code" at 276.0,400.0..298.0,422.0 toggled True
+node Button "Update Visual Studio Code from Flatpak, System" at 1121.0,395.0..1153.0,427.0
+node Button "Update all" at 1042.2,736.0..1164.0,772.0
+node Button "Select none" at 899.9,736.0..1032.2,772.0
+node Label "" at 732.0,33.0..806.4,57.0 value "Activity"
+node Button "Close (Esc)" at 1140.0,29.0..1172.0,61.0
+node Label "" at 1058.6,101.5..1134.0,116.5 value "Nov 14, 22:13"
+node Label "" at 1058.9,167.5..1134.0,182.5 value "Nov 14, 22:15"
+node Label "" at 1007.7,168.0..1040.9,182.0 value "Failed"
+node Label "" at 748.0,200.0..882.1,216.0 value "The package is in use"
+node Label "" at 748.0,224.0..967.5,239.0 value "Finished Nov 14, 22:16, took 1 min 0 s"
+node Label "" at 757.0,256.0..923.2,270.0 value "E: dpkg was interrupted"
+node TextRun "" at 757.0,256.0..923.2,270.0 value "E: dpkg was interrupted"
+node Label "" at 1084.6,320.5..1160.0,335.5 value "Nov 14, 22:18"
+node Label "" at 1004.2,321.0..1066.6,335.0 value "In progress"
+== progress compact
+clip 0.0,0.0..520.0,760.0
+rect 8.0,8.0..498.0,738.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
+rect 8.0,8.0..512.0,752.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
+clip 8.0,8.0..76.0,752.0
+rect 8.0,8.0..76.0,752.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #1d1d1dff
+line 75.5,8.0 75.5,752.0 stroke 1.0/#1d1d1d1f
+path 4 closed true fill #60a5faff stroke 0.0/#00000000 points 42.0,33.9 53.2,40.4 42.0,47.0 30.8,40.4
+path 4 closed true fill #2563ebff stroke 0.0/#00000000 points 30.8,40.4 42.0,47.0 42.0,60.1 30.8,53.6
+path 4 closed true fill #3b82f6ff stroke 0.0/#00000000 points 42.0,47.0 53.2,40.4 53.2,53.6 42.0,60.1
+rect 20.0,180.0..64.0,220.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #18213333
+rect 20.0,92.0..64.0,132.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 44.5,114.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 49.5,119.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 44.5,114.5 49.5,119.5
+path 33 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 46.2,110.3 46.1,111.5 45.7,112.6 45.2,113.6 44.5,114.5 43.6,115.2 42.6,115.7 41.5,116.1 40.3,116.2 39.2,116.1 38.1,115.7 37.1,115.2 36.2,114.5 35.5,113.6 34.9,112.6 34.6,111.5 34.5,110.3 34.6,109.2 34.9,108.1 35.5,107.1 36.2,106.2 37.1,105.5 38.1,104.9 39.2,104.6 40.3,104.5 41.5,104.6 42.6,104.9 43.6,105.5 44.5,106.2 45.2,107.1 45.7,108.1 46.1,109.2 46.2,110.3
+rect 20.0,136.0..64.0,176.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 34.5,156.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 49.5,150.2 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 34.5,156.0 39.5,161.0 49.5,150.2
+rect 20.0,180.0..64.0,220.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 42.0,207.5 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 42.0,192.5 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#7aa7ffff points 42.0,207.5 42.0,192.5
+circle 36.2,198.3 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 47.8,198.3 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.4/#7aa7ffff points 36.2,198.3 42.0,192.5 47.8,198.3
+clip 0.0,0.0..520.0,760.0
+rect 49.0,178.0..65.0,194.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #7aa7ffff
+text "3" at 54.1,180.5 size 5.8,11.0 ink #121212ff
+clip 8.0,8.0..76.0,752.0
+rect 20.0,224.0..64.0,264.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 35.3,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 48.7,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 35.3,239.0 48.7,239.0
+circle 39.5,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 44.5,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 39.5,239.0 39.5,236.5 44.5,236.5 44.5,239.0
+circle 37.0,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 47.0,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 37.0,239.0 37.8,251.5 46.2,251.5 47.0,239.0
+circle 40.3,242.3 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 40.3,248.2 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 40.3,242.3 40.3,248.2
+circle 43.7,242.3 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 43.7,248.2 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 43.7,242.3 43.7,248.2
+rect 20.0,268.0..64.0,308.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 34.5,283.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 38.7,283.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 34.5,283.0 38.7,283.0
+circle 42.0,283.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 49.5,283.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 42.0,283.0 49.5,283.0
+circle 34.5,288.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 43.7,288.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 34.5,288.0 43.7,288.0
+circle 47.0,288.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 49.5,288.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 47.0,288.0 49.5,288.0
+circle 34.5,293.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 37.0,293.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 34.5,293.0 37.0,293.0
+circle 40.3,293.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 49.5,293.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 40.3,293.0 49.5,293.0
+circle 38.7,280.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 38.7,280.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 38.7,280.5 38.7,285.5 42.0,285.5 42.0,280.5 38.7,280.5
+circle 43.7,285.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 43.7,285.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 43.7,285.5 43.7,290.5 47.0,290.5 47.0,285.5 43.7,285.5
+circle 37.0,290.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 37.0,290.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 37.0,290.5 37.0,295.5 40.3,295.5 40.3,290.5 37.0,290.5
+clip 0.0,0.0..520.0,760.0
+text "Updates" at 90.0,28.0 size 105.1,31.0 ink #ecececff
+text "3 updates, 1 waiting, 1 kept back" at 90.0,68.0 size 198.2,16.0 ink #a3a3a3ff fallback #ecececff
+rect 462.0,42.5..498.0,78.5 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
+circle 473.2,55.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 473.2,55.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 7 closed false fill #00000000 stroke 1.3/#ecececff points 473.2,55.2 486.8,55.2 481.5,61.2 481.5,66.5 478.5,68.0 478.5,61.2 473.2,55.2
+rect 416.0,42.5..452.0,78.5 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #10162121 stroke 1.0/#2b3a5959 Inside
+circle 426.5,60.5 radius 0.6 fill #7aa7ffff stroke 0.0/#00000000
+circle 441.5,60.5 radius 0.6 fill #7aa7ffff stroke 0.0/#00000000
+path 6 closed false fill #00000000 stroke 1.3/#7aa7ffff points 426.5,60.5 429.5,60.5 431.8,54.5 436.2,66.5 438.5,60.5 441.5,60.5
+rect 438.0,36.5..458.0,56.5 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #7aa7ffff
+text "1" at 445.6,39.5 size 4.9,14.0 ink #121212ff
+rect 370.0,42.5..406.0,78.5 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #0f10136b stroke 1.0/#10152020 Inside
+circle 394.0,53.8 radius 0.6 fill #6363636b stroke 0.0/#00000000
+circle 389.5,58.2 radius 0.6 fill #6363636b stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#6363636b points 394.0,53.8 394.0,58.2 389.5,58.2
+circle 382.0,67.2 radius 0.6 fill #6363636b stroke 0.0/#00000000
+circle 386.5,62.8 radius 0.6 fill #6363636b stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#6363636b points 382.0,67.2 382.0,62.8 386.5,62.8
+path 33 closed false fill #00000000 stroke 1.3/#6363636b points 381.7,58.0 381.9,57.6 382.2,57.1 382.4,56.7 382.7,56.3 383.1,55.9 383.4,55.5 383.8,55.2 384.2,54.9 384.6,54.6 385.1,54.4 385.5,54.2 386.0,54.0 386.5,53.9 387.0,53.8 387.5,53.8 388.0,53.8 388.5,53.8 389.0,53.8 389.5,53.9 390.0,54.0 390.5,54.2 390.9,54.4 391.4,54.6 391.8,54.9 392.2,55.2 392.6,55.5 392.9,55.9 393.3,56.3 393.6,56.7 393.8,57.1 394.1,57.6 394.3,58.0
+path 33 closed false fill #00000000 stroke 1.3/#6363636b points 394.3,63.0 394.1,63.4 393.8,63.9 393.6,64.3 393.3,64.7 392.9,65.1 392.6,65.5 392.2,65.8 391.8,66.1 391.4,66.4 390.9,66.6 390.5,66.8 390.0,67.0 389.5,67.1 389.0,67.2 388.5,67.2 388.0,67.2 387.5,67.2 387.0,67.2 386.5,67.1 386.0,67.0 385.5,66.8 385.1,66.6 384.6,66.4 384.2,66.1 383.8,65.8 383.4,65.5 383.1,65.1 382.7,64.7 382.4,64.3 382.2,63.9 381.9,63.4 381.7,63.0
+rect 90.0,106.0..498.0,162.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #00000028 blur 6.0
+rect 90.0,105.0..498.0,161.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #1d1d1dff stroke 1.0/#1d1d1d1f Inside
+text "Updating htop" at 131.0,124.5 size 95.9,17.0 ink #ecececff
+circle 405.7,128.3 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 415.0,137.7 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.1/#ecececff points 405.7,128.3 415.0,137.7
+circle 415.0,128.3 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 405.7,137.7 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.1/#ecececff points 415.0,128.3 405.7,137.7
+text "Cancel" at 426.4,125.0 size 42.6,16.0 ink #ecececff override #ecececff
+text "25%" at 378.4,125.5 size 23.0,15.0 ink #a3a3a3ff fallback #ecececff
+rect 236.9,130.0..345.4,136.0 radius CornerRadius { nw: 3, ne: 3, sw: 3, se: 3 } fill #161e2e2e
+rect 236.9,130.0..264.0,136.0 radius CornerRadius { nw: 3, ne: 3, sw: 3, se: 3 } fill #7aa7ffff
+rect 90.0,174.0..498.0,691.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #00000028 blur 6.0
+rect 90.0,173.0..498.0,690.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #1d1d1dff stroke 1.0/#1d1d1d1f Inside
+clip 0.0,173.0..520.0,686.0
+rect 90.0,173.0..90.0,571.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000000
+rect 108.0,207.0..126.0,225.0 radius CornerRadius { nw: 5, ne: 5, sw: 5, se: 5 } fill #7aa7ffff stroke 1.5/#7aa7ffff Inside
+circle 111.8,216.0 radius 0.5 fill #121212ff stroke 0.0/#00000000
+circle 122.2,211.9 radius 0.5 fill #121212ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.0/#121212ff points 111.8,216.0 115.2,219.5 122.2,211.9
+text "htop" at 136.0,182.0 size 31.7,18.0 ink #ecececff
+text "APT, System" at 136.0,201.0 size 75.2,15.0 ink #a3a3a3ff
+text "3.4 from 3.3" at 136.0,221.0 size 72.2,15.0 ink #7aa7ffff
+text "htop summary" at 220.2,221.0 size 84.8,15.0 ink #a3a3a3ff
+rect 455.0,200.0..487.0,232.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 471.0,222.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 471.0,209.2 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 471.0,222.8 471.0,209.2
+circle 465.8,214.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 476.2,214.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#49494973 points 465.8,214.5 471.0,209.2 476.2,214.5
+line 108.0,255.0 480.0,255.0 stroke 1.0/#10101011
+circle 117.0,290.2 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+circle 119.6,295.5 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#a3a3a3ff points 117.0,290.2 117.0,294.0 119.6,295.5
+path 33 closed false fill #00000000 stroke 1.3/#a3a3a3ff points 124.5,294.0 124.4,295.5 123.9,296.9 123.2,298.2 122.3,299.3 121.2,300.2 119.9,300.9 118.5,301.4 117.0,301.5 115.5,301.4 114.1,300.9 112.8,300.2 111.7,299.3 110.8,298.2 110.1,296.9 109.6,295.5 109.5,294.0 109.6,292.5 110.1,291.1 110.8,289.8 111.7,288.7 112.8,287.8 114.1,287.1 115.5,286.6 117.0,286.5 118.5,286.6 119.9,287.1 121.2,287.8 122.3,288.7 123.2,289.8 123.9,291.1 124.4,292.5 124.5,294.0
+text "VLC media player with a long name that has to be cut short" at 136.0,260.0 size 261.9,18.0 ink #ecececff
+text "vlc, APT, System" at 136.0,279.0 size 99.6,15.0 ink #a3a3a3ff
+text "3.0.21 from 3.0.20" at 136.0,299.0 size 106.6,15.0 ink #7aa7ffff
+text "VLC media player with a long name that has to be cut short summary" at 254.6,299.0 size 145.8,15.0 ink #a3a3a3ff
+rect 455.0,278.0..487.0,310.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 471.0,300.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 471.0,287.2 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 471.0,300.8 471.0,287.2
+circle 465.8,292.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 476.2,292.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#49494973 points 465.8,292.5 471.0,287.2 476.2,292.5
+line 108.0,333.0 480.0,333.0 stroke 1.0/#10101011
+text "linux-image" at 136.0,338.0 size 82.8,18.0 ink #ecececff
+text "APT, System" at 136.0,357.0 size 75.2,15.0 ink #a3a3a3ff
+text "Kept back" at 136.0,377.0 size 59.2,15.0 ink #a3a3a3ff
+text "linux-image summary" at 207.2,377.0 size 127.4,15.0 ink #a3a3a3ff
+line 108.0,411.0 480.0,411.0 stroke 1.0/#10101011
+rect 108.0,441.0..126.0,459.0 radius CornerRadius { nw: 5, ne: 5, sw: 5, se: 5 } fill #7aa7ffff stroke 1.5/#7aa7ffff Inside
+circle 111.8,450.0 radius 0.5 fill #121212ff stroke 0.0/#00000000
+circle 122.2,445.9 radius 0.5 fill #121212ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.0/#121212ff points 111.8,450.0 115.2,453.5 122.2,445.9
+text "Maps" at 136.0,416.0 size 38.7,18.0 ink #ecececff
+text "Flatpak, User" at 136.0,435.0 size 78.2,15.0 ink #a3a3a3ff
+text "47 from 46" at 136.0,455.0 size 65.6,15.0 ink #7aa7ffff
+text "Maps summary" at 213.6,455.0 size 90.9,15.0 ink #a3a3a3ff
+rect 455.0,434.0..487.0,466.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 471.0,456.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 471.0,443.2 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 471.0,456.8 471.0,443.2
+circle 465.8,448.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 476.2,448.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#49494973 points 465.8,448.5 471.0,443.2 476.2,448.5
+line 108.0,489.0 480.0,489.0 stroke 1.0/#10101011
+rect 108.0,519.0..126.0,537.0 radius CornerRadius { nw: 5, ne: 5, sw: 5, se: 5 } fill #7aa7ffff stroke 1.5/#7aa7ffff Inside
+circle 111.8,528.0 radius 0.5 fill #121212ff stroke 0.0/#00000000
+circle 122.2,523.9 radius 0.5 fill #121212ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.0/#121212ff points 111.8,528.0 115.2,531.5 122.2,523.9
+text "Visual Studio Code" at 136.0,494.0 size 132.8,18.0 ink #ecececff
+text "Flatpak, System" at 136.0,513.0 size 94.1,15.0 ink #a3a3a3ff
+text "1.96 from 1.95" at 136.0,533.0 size 82.5,15.0 ink #7aa7ffff
+rect 455.0,512.0..487.0,544.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 471.0,534.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 471.0,521.2 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 471.0,534.8 471.0,521.2
+circle 465.8,526.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 476.2,526.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#49494973 points 465.8,526.5 471.0,521.2 476.2,526.5
+line 108.0,567.0 480.0,567.0 stroke 1.0/#10101011
+clip 0.0,0.0..520.0,760.0
+rect 376.2,702.0..498.0,738.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #7aa7ffff
+circle 399.2,726.8 radius 0.6 fill #121212ff stroke 0.0/#00000000
+circle 399.2,713.2 radius 0.6 fill #121212ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#121212ff points 399.2,726.8 399.2,713.2
+circle 394.0,718.5 radius 0.6 fill #121212ff stroke 0.0/#00000000
+circle 404.5,718.5 radius 0.6 fill #121212ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#121212ff points 394.0,718.5 399.2,713.2 404.5,718.5
+text "Update all" at 416.2,711.5 size 67.8,17.0 ink #ecececff fallback #121212ff override #121212ff
+rect 330.2,702.0..366.2,738.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
+circle 343.0,714.8 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 353.5,725.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#ecececff points 343.0,714.8 353.5,725.2
+circle 353.5,714.8 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 343.0,725.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#ecececff points 353.5,714.8 343.0,725.2
+node Button "Search" at 20.0,92.0..64.0,132.0 toggled False
+node Button "Installed" at 20.0,136.0..64.0,176.0 toggled False
+node Button "Updates" at 20.0,180.0..64.0,220.0 toggled True
+node Button "Clean" at 20.0,224.0..64.0,264.0 toggled False
+node Button "Settings" at 20.0,268.0..64.0,308.0 toggled False
+node Label "" at 90.0,28.0..195.1,59.0 value "Updates"
+node Label "" at 90.0,68.0..288.2,84.0 value "3 updates, 1 waiting, 1 kept back"
+node Button "All sources" at 462.0,42.5..498.0,78.5
+node Button "Working" at 416.0,42.5..452.0,78.5
+node Button "Refresh" at 370.0,42.5..406.0,78.5 disabled
+node Label "" at 131.0,123.0..226.9,143.0 value "Updating htop"
+node Button "Cancel" at 388.4,118.0..483.0,148.0
+node Label "" at 355.4,125.5..378.4,140.5 value "25%"
+node Button "Update available. htop, APT, System, htop summary" at 96.0,179.0..492.0,253.0 toggled False
+node CheckBox "Select htop" at 106.0,205.0..128.0,227.0 toggled True
+node Button "Update htop from APT, System" at 455.0,200.0..487.0,232.0
+node Button "Waiting until <local time>. Update all and automatic updates skip it for now. Update available. VLC media player with a long name that has to be cut short, vlc, APT, System, VLC media player with a long name that has to be cut short summary" at 96.0,257.0..492.0,331.0 toggled False
+node Button "Update VLC media player with a long name that has to be cut short from vlc, APT, System" at 455.0,278.0..487.0,310.0
+node Button "Update kept back by APT. linux-image, APT, System, linux-image summary" at 96.0,335.0..492.0,409.0 toggled False
+node Button "Update available. Maps, Flatpak, User, Maps summary" at 96.0,413.0..492.0,487.0 toggled False
+node CheckBox "Select Maps" at 106.0,439.0..128.0,461.0 toggled True
+node Button "Update Maps from Flatpak, User" at 455.0,434.0..487.0,466.0
+node Button "Update available. Visual Studio Code, Flatpak, System, " at 96.0,491.0..492.0,565.0 toggled False
+node CheckBox "Select Visual Studio Code" at 106.0,517.0..128.0,539.0 toggled True
+node Button "Update Visual Studio Code from Flatpak, System" at 455.0,512.0..487.0,544.0
+node Button "Update all" at 376.2,702.0..498.0,738.0
+node Button "Select none" at 330.2,702.0..366.2,738.0
+== progress wide
+clip 0.0,0.0..1200.0,800.0
+rect 8.0,8.0..1164.0,772.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
+rect 8.0,8.0..1192.0,792.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #121212ff
+clip 8.0,8.0..232.0,792.0
+rect 8.0,8.0..232.0,792.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #1d1d1dff
+line 231.5,8.0 231.5,792.0 stroke 1.0/#1d1d1d1f
+path 4 closed true fill #60a5faff stroke 0.0/#00000000 points 43.0,33.9 54.2,40.4 43.0,47.0 31.8,40.4
+path 4 closed true fill #2563ebff stroke 0.0/#00000000 points 31.8,40.4 43.0,47.0 43.0,60.1 31.8,53.6
+path 4 closed true fill #3b82f6ff stroke 0.0/#00000000 points 43.0,47.0 54.2,40.4 54.2,53.6 43.0,60.1
+text "PkgDeck" at 68.0,35.5 size 81.4,23.0 ink #ecececff
+rect 24.0,180.0..216.0,220.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #18213333
+rect 24.0,190.0..27.0,210.0 radius CornerRadius { nw: 2, ne: 2, sw: 2, se: 2 } fill #7aa7ffff
+rect 24.0,92.0..216.0,132.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 50.5,114.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 55.5,119.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 50.5,114.5 55.5,119.5
+path 33 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 52.2,110.3 52.1,111.5 51.7,112.6 51.2,113.6 50.5,114.5 49.6,115.2 48.6,115.7 47.5,116.1 46.3,116.2 45.2,116.1 44.1,115.7 43.1,115.2 42.2,114.5 41.5,113.6 40.9,112.6 40.6,111.5 40.5,110.3 40.6,109.2 40.9,108.1 41.5,107.1 42.2,106.2 43.1,105.5 44.1,104.9 45.2,104.6 46.3,104.5 47.5,104.6 48.6,104.9 49.6,105.5 50.5,106.2 51.2,107.1 51.7,108.1 52.1,109.2 52.2,110.3
+text "Search" at 70.0,103.0 size 48.1,18.0 ink #cbcbcbff
+rect 24.0,136.0..216.0,176.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 40.5,156.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 55.5,150.2 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 40.5,156.0 45.5,161.0 55.5,150.2
+text "Installed" at 70.0,147.0 size 57.4,18.0 ink #cbcbcbff
+rect 24.0,180.0..216.0,220.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 48.0,207.5 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 48.0,192.5 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#7aa7ffff points 48.0,207.5 48.0,192.5
+circle 42.2,198.3 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 53.8,198.3 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.4/#7aa7ffff points 42.2,198.3 48.0,192.5 53.8,198.3
+text "Updates" at 70.0,191.0 size 58.6,18.0 ink #ecececff
+clip 0.0,0.0..1200.0,800.0
+rect 186.0,190.0..206.0,210.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #7aa7ffff
+text "3" at 192.3,193.0 size 7.3,14.0 ink #121212ff
+clip 8.0,8.0..232.0,792.0
+rect 24.0,224.0..216.0,264.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 41.3,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 54.7,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 41.3,239.0 54.7,239.0
+circle 45.5,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 50.5,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 45.5,239.0 45.5,236.5 50.5,236.5 50.5,239.0
+circle 43.0,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 53.0,239.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 43.0,239.0 43.8,251.5 52.2,251.5 53.0,239.0
+circle 46.3,242.3 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 46.3,248.2 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 46.3,242.3 46.3,248.2
+circle 49.7,242.3 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 49.7,248.2 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 49.7,242.3 49.7,248.2
+text "Clean" at 70.0,235.0 size 39.4,18.0 ink #cbcbcbff
+rect 24.0,268.0..216.0,308.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #00000000
+circle 40.5,283.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 44.7,283.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 40.5,283.0 44.7,283.0
+circle 48.0,283.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 55.5,283.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 48.0,283.0 55.5,283.0
+circle 40.5,288.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 49.7,288.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 40.5,288.0 49.7,288.0
+circle 53.0,288.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 55.5,288.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 53.0,288.0 55.5,288.0
+circle 40.5,293.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 43.0,293.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 40.5,293.0 43.0,293.0
+circle 46.3,293.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 55.5,293.0 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 46.3,293.0 55.5,293.0
+circle 44.7,280.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 44.7,280.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 44.7,280.5 44.7,285.5 48.0,285.5 48.0,280.5 44.7,280.5
+circle 49.7,285.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 49.7,285.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 49.7,285.5 49.7,290.5 53.0,290.5 53.0,285.5 49.7,285.5
+circle 43.0,290.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+circle 43.0,290.5 radius 0.7 fill #a3a3a3ff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.4/#a3a3a3ff points 43.0,290.5 43.0,295.5 46.3,295.5 46.3,290.5 43.0,290.5
+text "Settings" at 70.0,279.0 size 55.9,18.0 ink #cbcbcbff
+clip 0.0,0.0..1200.0,800.0
+text "Updates" at 260.0,28.0 size 105.1,31.0 ink #ecececff
+text "3 updates, 1 waiting, 1 kept back" at 260.0,68.0 size 198.2,16.0 ink #a3a3a3ff fallback #ecececff
+rect 1037.0,42.5..1164.0,78.5 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
+circle 1053.2,55.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 1053.2,55.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 7 closed false fill #00000000 stroke 1.3/#ecececff points 1053.2,55.2 1066.7,55.2 1061.5,61.2 1061.5,66.5 1058.5,68.0 1058.5,61.2 1053.2,55.2
+text "All sources" at 1077.0,52.0 size 73.0,17.0 ink #ecececff override #ecececff
+rect 916.1,42.5..1027.0,78.5 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #10162121 stroke 1.0/#2b3a5959 Inside
+circle 931.6,60.5 radius 0.6 fill #7aa7ffff stroke 0.0/#00000000
+circle 946.6,60.5 radius 0.6 fill #7aa7ffff stroke 0.0/#00000000
+path 6 closed false fill #00000000 stroke 1.3/#7aa7ffff points 931.6,60.5 934.6,60.5 936.9,54.5 941.4,66.5 943.6,60.5 946.6,60.5
+text "Working" at 956.1,52.0 size 56.8,17.0 ink #ecececff fallback #7aa7ffff override #7aa7ffff
+rect 1013.0,36.5..1033.0,56.5 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #7aa7ffff
+text "1" at 1020.5,39.5 size 4.9,14.0 ink #121212ff
+rect 801.1,42.5..906.1,78.5 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #0f10136b stroke 1.0/#10152020 Inside
+circle 830.1,53.8 radius 0.6 fill #6363636b stroke 0.0/#00000000
+circle 825.6,58.2 radius 0.6 fill #6363636b stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#6363636b points 830.1,53.8 830.1,58.2 825.6,58.2
+circle 818.1,67.2 radius 0.6 fill #6363636b stroke 0.0/#00000000
+circle 822.6,62.8 radius 0.6 fill #6363636b stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#6363636b points 818.1,67.2 818.1,62.8 822.6,62.8
+path 33 closed false fill #00000000 stroke 1.3/#6363636b points 817.8,58.0 818.0,57.6 818.3,57.1 818.5,56.7 818.8,56.3 819.2,55.9 819.5,55.5 819.9,55.2 820.3,54.9 820.7,54.6 821.2,54.4 821.6,54.2 822.1,54.0 822.6,53.9 823.1,53.8 823.6,53.8 824.1,53.8 824.6,53.8 825.1,53.8 825.6,53.9 826.1,54.0 826.6,54.2 827.0,54.4 827.5,54.6 827.9,54.9 828.3,55.2 828.7,55.5 829.0,55.9 829.4,56.3 829.7,56.7 829.9,57.1 830.2,57.6 830.4,58.0
+path 33 closed false fill #00000000 stroke 1.3/#6363636b points 830.4,63.0 830.2,63.4 829.9,63.9 829.7,64.3 829.4,64.7 829.0,65.1 828.7,65.5 828.3,65.8 827.9,66.1 827.5,66.4 827.0,66.6 826.6,66.8 826.1,67.0 825.6,67.1 825.1,67.2 824.6,67.2 824.1,67.2 823.6,67.2 823.1,67.2 822.6,67.1 822.1,67.0 821.6,66.8 821.2,66.6 820.7,66.4 820.3,66.1 819.9,65.8 819.5,65.5 819.2,65.1 818.8,64.7 818.5,64.3 818.3,63.9 818.0,63.4 817.8,63.0
+text "Refresh" at 841.1,52.0 size 51.0,17.0 ink #ecececff fallback #6363636b override #6363636b
+rect 260.0,106.0..1164.0,162.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #00000028 blur 6.0
+rect 260.0,105.0..1164.0,161.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #1d1d1dff stroke 1.0/#1d1d1d1f Inside
+text "Updating htop" at 301.0,124.5 size 95.9,17.0 ink #ecececff
+circle 1071.7,128.3 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 1081.0,137.7 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.1/#ecececff points 1071.7,128.3 1081.0,137.7
+circle 1081.0,128.3 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 1071.7,137.7 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.1/#ecececff points 1081.0,128.3 1071.7,137.7
+text "Cancel" at 1092.4,125.0 size 42.6,16.0 ink #ecececff override #ecececff
+text "25%" at 1044.4,125.5 size 23.0,15.0 ink #a3a3a3ff fallback #ecececff
+rect 406.9,130.0..1011.4,136.0 radius CornerRadius { nw: 3, ne: 3, sw: 3, se: 3 } fill #161e2e2e
+rect 406.9,130.0..558.0,136.0 radius CornerRadius { nw: 3, ne: 3, sw: 3, se: 3 } fill #7aa7ffff
+rect 260.0,174.0..1164.0,725.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #00000028 blur 6.0
+rect 260.0,173.0..1164.0,724.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 12 } fill #1d1d1dff stroke 1.0/#1d1d1d1f Inside
+rect 278.0,180.0..296.0,198.0 radius CornerRadius { nw: 5, ne: 5, sw: 5, se: 5 } fill #7aa7ffff stroke 1.5/#7aa7ffff Inside
+circle 281.8,189.0 radius 0.5 fill #121212ff stroke 0.0/#00000000
+circle 292.2,184.9 radius 0.5 fill #121212ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.0/#121212ff points 281.8,189.0 285.2,192.5 292.2,184.9
+text "Name" at 354.0,182.5 size 31.1,13.0 ink #a3a3a3ff
+text "Version" at 623.0,182.5 size 40.6,13.0 ink #a3a3a3ff
+text "Summary" at 777.8,182.5 size 51.0,13.0 ink #a3a3a3ff
+line 617.0,182.0 617.0,196.0 stroke 1.0/#1a1a1a1c
+line 771.8,182.0 771.8,196.0 stroke 1.0/#1a1a1a1c
+line 272.0,205.0 1152.0,205.0 stroke 1.0/#14141416
+clip 0.0,205.0..1200.0,720.0
+rect 260.0,205.0..260.0,513.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000000
+rect 278.0,230.0..296.0,248.0 radius CornerRadius { nw: 5, ne: 5, sw: 5, se: 5 } fill #7aa7ffff stroke 1.5/#7aa7ffff Inside
+circle 281.8,239.0 radius 0.5 fill #121212ff stroke 0.0/#00000000
+circle 292.2,234.9 radius 0.5 fill #121212ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.0/#121212ff points 281.8,239.0 285.2,242.5 292.2,234.9
+rect 306.0,221.0..342.0,257.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #0c111a1a
+circle 317.0,232.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 317.0,232.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.3/#7aa7ffff points 317.0,232.8 331.0,232.8 331.0,236.7 317.0,236.7 317.0,232.8
+circle 318.5,236.7 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 329.5,236.7 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.3/#7aa7ffff points 318.5,236.7 318.5,246.0 329.5,246.0 329.5,236.7
+circle 321.7,239.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 326.3,239.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#7aa7ffff points 321.7,239.8 326.3,239.8
+text "htop" at 354.0,220.0 size 31.7,18.0 ink #ecececff
+text "APT, System" at 354.0,239.0 size 75.2,15.0 ink #a3a3a3ff
+text "3.4" at 623.0,221.5 size 23.5,15.0 ink #7aa7ffff
+text "from 3.3" at 623.0,241.0 size 47.5,15.0 ink #a3a3a3ff
+text "htop summary" at 777.8,231.0 size 88.2,16.0 ink #a3a3a3ff
+rect 1121.0,223.0..1153.0,255.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 1137.0,245.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1137.0,232.2 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 1137.0,245.8 1137.0,232.2
+circle 1131.8,237.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1142.2,237.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#49494973 points 1131.8,237.5 1137.0,232.2 1142.2,237.5
+line 278.0,269.0 1146.0,269.0 stroke 1.0/#10101011
+circle 287.0,295.2 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+circle 289.6,300.5 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#a3a3a3ff points 287.0,295.2 287.0,299.0 289.6,300.5
+path 33 closed false fill #00000000 stroke 1.3/#a3a3a3ff points 294.5,299.0 294.4,300.5 293.9,301.9 293.2,303.2 292.3,304.3 291.2,305.2 289.9,305.9 288.5,306.4 287.0,306.5 285.5,306.4 284.1,305.9 282.8,305.2 281.7,304.3 280.8,303.2 280.1,301.9 279.6,300.5 279.5,299.0 279.6,297.5 280.1,296.1 280.8,294.8 281.7,293.7 282.8,292.8 284.1,292.1 285.5,291.6 287.0,291.5 288.5,291.6 289.9,292.1 291.2,292.8 292.3,293.7 293.2,294.8 293.9,296.1 294.4,297.5 294.5,299.0
+rect 306.0,281.0..342.0,317.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #0c111a1a
+circle 317.0,292.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 317.0,292.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.3/#7aa7ffff points 317.0,292.8 331.0,292.8 331.0,296.7 317.0,296.7 317.0,292.8
+circle 318.5,296.7 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 329.5,296.7 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.3/#7aa7ffff points 318.5,296.7 318.5,306.0 329.5,306.0 329.5,296.7
+circle 321.7,299.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 326.3,299.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#7aa7ffff points 321.7,299.8 326.3,299.8
+text "VLC media player with a long name that has to be cut short" at 354.0,280.0 size 249.9,18.0 ink #ecececff
+text "vlc, APT, System" at 354.0,299.0 size 99.6,15.0 ink #a3a3a3ff
+text "3.0.21" at 623.0,281.5 size 47.0,15.0 ink #7aa7ffff
+text "from 3.0.20" at 623.0,301.0 size 65.8,15.0 ink #a3a3a3ff
+text "VLC media player with a long name that has to be cut short summary" at 777.8,291.0 size 287.2,16.0 ink #a3a3a3ff
+rect 1121.0,283.0..1153.0,315.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 1137.0,305.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1137.0,292.2 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 1137.0,305.8 1137.0,292.2
+circle 1131.8,297.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1142.2,297.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#49494973 points 1131.8,297.5 1137.0,292.2 1142.2,297.5
+line 278.0,329.0 1146.0,329.0 stroke 1.0/#10101011
+rect 306.0,341.0..342.0,377.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #0c111a1a
+circle 317.0,352.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 317.0,352.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.3/#7aa7ffff points 317.0,352.8 331.0,352.8 331.0,356.7 317.0,356.7 317.0,352.8
+circle 318.5,356.7 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 329.5,356.7 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 4 closed false fill #00000000 stroke 1.3/#7aa7ffff points 318.5,356.7 318.5,366.0 329.5,366.0 329.5,356.7
+circle 321.7,359.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 326.3,359.8 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#7aa7ffff points 321.7,359.8 326.3,359.8
+text "linux-image" at 354.0,340.0 size 82.8,18.0 ink #ecececff
+text "APT, System" at 354.0,359.0 size 75.2,15.0 ink #a3a3a3ff
+text "6.9" at 623.0,341.5 size 23.5,15.0 ink #a3a3a3ff
+text "Kept back" at 623.0,361.0 size 56.9,15.0 ink #a3a3a3ff
+text "linux-image summary" at 777.8,351.0 size 132.5,16.0 ink #a3a3a3ff
+line 278.0,389.0 1146.0,389.0 stroke 1.0/#10101011
+rect 278.0,410.0..296.0,428.0 radius CornerRadius { nw: 5, ne: 5, sw: 5, se: 5 } fill #7aa7ffff stroke 1.5/#7aa7ffff Inside
+circle 281.8,419.0 radius 0.5 fill #121212ff stroke 0.0/#00000000
+circle 292.2,414.9 radius 0.5 fill #121212ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.0/#121212ff points 281.8,419.0 285.2,422.5 292.2,414.9
+rect 306.0,401.0..342.0,437.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #0c111a1a
+circle 324.0,412.0 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 324.0,412.0 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.3/#7aa7ffff points 324.0,412.0 331.0,415.9 324.0,419.8 317.0,415.9 324.0,412.0
+circle 317.0,419.0 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 331.0,419.0 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#7aa7ffff points 317.0,419.0 324.0,422.9 331.0,419.0
+circle 317.0,422.1 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 331.0,422.1 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#7aa7ffff points 317.0,422.1 324.0,426.0 331.0,422.1
+text "Maps" at 354.0,400.0 size 38.7,18.0 ink #ecececff
+text "Flatpak, User" at 354.0,419.0 size 78.2,15.0 ink #a3a3a3ff
+text "47" at 623.0,401.5 size 15.7,15.0 ink #7aa7ffff
+text "from 46" at 623.0,421.0 size 45.0,15.0 ink #a3a3a3ff
+text "Maps summary" at 777.8,411.0 size 94.6,16.0 ink #a3a3a3ff
+rect 1121.0,403.0..1153.0,435.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 1137.0,425.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1137.0,412.2 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 1137.0,425.8 1137.0,412.2
+circle 1131.8,417.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1142.2,417.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#49494973 points 1131.8,417.5 1137.0,412.2 1142.2,417.5
+line 278.0,449.0 1146.0,449.0 stroke 1.0/#10101011
+rect 278.0,470.0..296.0,488.0 radius CornerRadius { nw: 5, ne: 5, sw: 5, se: 5 } fill #7aa7ffff stroke 1.5/#7aa7ffff Inside
+circle 281.8,479.0 radius 0.5 fill #121212ff stroke 0.0/#00000000
+circle 292.2,474.9 radius 0.5 fill #121212ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.0/#121212ff points 281.8,479.0 285.2,482.5 292.2,474.9
+rect 306.0,461.0..342.0,497.0 radius CornerRadius { nw: 10, ne: 10, sw: 10, se: 10 } fill #0c111a1a
+circle 324.0,472.0 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 324.0,472.0 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 5 closed false fill #00000000 stroke 1.3/#7aa7ffff points 324.0,472.0 331.0,475.9 324.0,479.8 317.0,475.9 324.0,472.0
+circle 317.0,479.0 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 331.0,479.0 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#7aa7ffff points 317.0,479.0 324.0,482.9 331.0,479.0
+circle 317.0,482.1 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+circle 331.0,482.1 radius 0.7 fill #7aa7ffff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#7aa7ffff points 317.0,482.1 324.0,486.0 331.0,482.1
+text "Visual Studio Code" at 354.0,460.0 size 132.8,18.0 ink #ecececff
+text "Flatpak, System" at 354.0,479.0 size 94.1,15.0 ink #a3a3a3ff
+text "1.96" at 623.0,461.5 size 31.3,15.0 ink #7aa7ffff
+text "from 1.95" at 623.0,481.0 size 52.7,15.0 ink #a3a3a3ff
+text "" at 777.8,471.0 size 0.0,16.0 ink #a3a3a3ff
+rect 1121.0,463.0..1153.0,495.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #00000000
+circle 1137.0,485.8 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1137.0,472.2 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#49494973 points 1137.0,485.8 1137.0,472.2
+circle 1131.8,477.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+circle 1142.2,477.5 radius 0.6 fill #49494973 stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#49494973 points 1131.8,477.5 1137.0,472.2 1142.2,477.5
+line 278.0,509.0 1146.0,509.0 stroke 1.0/#10101011
+clip 0.0,0.0..1200.0,800.0
+rect 1042.2,736.0..1164.0,772.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #7aa7ffff
+circle 1065.2,760.8 radius 0.6 fill #121212ff stroke 0.0/#00000000
+circle 1065.2,747.2 radius 0.6 fill #121212ff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#121212ff points 1065.2,760.8 1065.2,747.2
+circle 1060.0,752.5 radius 0.6 fill #121212ff stroke 0.0/#00000000
+circle 1070.5,752.5 radius 0.6 fill #121212ff stroke 0.0/#00000000
+path 3 closed false fill #00000000 stroke 1.3/#121212ff points 1060.0,752.5 1065.2,747.2 1070.5,752.5
+text "Update all" at 1082.2,745.5 size 67.8,17.0 ink #ecececff fallback #121212ff override #121212ff
+rect 899.9,736.0..1032.2,772.0 radius CornerRadius { nw: 9, ne: 9, sw: 9, se: 9 } fill #24272dff stroke 1.0/#25324d4d Inside
+circle 917.7,748.8 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 928.2,759.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#ecececff points 917.7,748.8 928.2,759.2
+circle 928.2,748.8 radius 0.6 fill #ecececff stroke 0.0/#00000000
+circle 917.7,759.2 radius 0.6 fill #ecececff stroke 0.0/#00000000
+path 2 closed false fill #00000000 stroke 1.3/#ecececff points 928.2,748.8 917.7,759.2
+text "Select none" at 939.9,745.5 size 78.3,17.0 ink #ecececff override #ecececff
+node Button "Search" at 24.0,92.0..216.0,132.0 toggled False
+node Button "Installed" at 24.0,136.0..216.0,176.0 toggled False
+node Button "Updates" at 24.0,180.0..216.0,220.0 toggled True
+node Button "Clean" at 24.0,224.0..216.0,264.0 toggled False
+node Button "Settings" at 24.0,268.0..216.0,308.0 toggled False
+node Label "" at 260.0,28.0..365.1,59.0 value "Updates"
+node Label "" at 260.0,68.0..458.2,84.0 value "3 updates, 1 waiting, 1 kept back"
+node Button "All sources" at 1037.0,42.5..1164.0,78.5
+node Button "Working" at 916.1,42.5..1027.0,78.5
+node Button "Refresh" at 801.1,42.5..906.1,78.5 disabled
+node Label "" at 301.0,123.0..396.9,143.0 value "Updating htop"
+node Button "Cancel" at 1054.4,118.0..1149.0,148.0
+node Label "" at 1021.4,125.5..1044.4,140.5 value "25%"
+node CheckBox "Select all tasks" at 276.0,178.0..298.0,200.0 toggled True
+node Unknown "Resize Name column" at 612.0,173.0..622.0,205.0
+node Unknown "Resize Version column" at 766.8,173.0..776.8,205.0
+node Button "Update available. htop, APT, System, htop summary" at 266.0,211.0..1158.0,267.0 toggled False
+node CheckBox "Select htop" at 276.0,228.0..298.0,250.0 toggled True
+node Button "Update htop from APT, System" at 1121.0,223.0..1153.0,255.0
+node Button "Waiting until <local time>. Update all and automatic updates skip it for now. Update available. VLC media player with a long name that has to be cut short, vlc, APT, System, VLC media player with a long name that has to be cut short summary" at 266.0,271.0..1158.0,327.0 toggled False
+node Button "Update VLC media player with a long name that has to be cut short from vlc, APT, System" at 1121.0,283.0..1153.0,315.0
+node Button "Update kept back by APT. linux-image, APT, System, linux-image summary" at 266.0,331.0..1158.0,387.0 toggled False
+node Button "Update available. Maps, Flatpak, User, Maps summary" at 266.0,391.0..1158.0,447.0 toggled False
+node CheckBox "Select Maps" at 276.0,408.0..298.0,430.0 toggled True
+node Button "Update Maps from Flatpak, User" at 1121.0,403.0..1153.0,435.0
+node Button "Update available. Visual Studio Code, Flatpak, System, " at 266.0,451.0..1158.0,507.0 toggled False
+node CheckBox "Select Visual Studio Code" at 276.0,468.0..298.0,490.0 toggled True
+node Button "Update Visual Studio Code from Flatpak, System" at 1121.0,463.0..1153.0,495.0
+node Button "Update all" at 1042.2,736.0..1164.0,772.0
+node Button "Select none" at 899.9,736.0..1032.2,772.0

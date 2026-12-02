@@ -135,4 +135,45 @@ mod tests {
             assert_ne!(header(&palette, true), header(&palette, false));
         }
     }
+
+    /// The discs a button paints: radius and colour.
+    fn discs(caption: Caption, press: Press) -> Vec<(f32, Color32)> {
+        let palette = Palette::of(super::super::theme::Scheme::default(), false);
+        let rect = Rect::from_center_size(pos2(30.0, 15.0), vec2(22.0, 22.0));
+        let state = WindowState {
+            maximized: false,
+            active: true,
+        };
+        super::super::theme::painted(|ui| {
+            paint_caption(ui.painter(), rect, caption, press, &palette, state);
+        })
+        .into_iter()
+        .filter_map(|shape| match shape {
+            eframe::egui::Shape::Circle(circle) => Some((circle.radius, circle.fill)),
+            _ => None,
+        })
+        .collect()
+    }
+
+    #[test]
+    fn a_button_sits_on_a_whole_disc_under_the_pointer_red_for_close() {
+        let ink = Palette::of(super::super::theme::Scheme::default(), false).ink;
+        let hovered = Press {
+            hovered: true,
+            ..Press::default()
+        };
+        let pressed = Press {
+            pressed: true,
+            ..Press::default()
+        };
+        assert!(discs(Caption::Minimize, Press::default()).is_empty());
+        assert!(discs(Caption::Close, Press::default()).is_empty());
+        assert_eq!(discs(Caption::Close, hovered), [(9.0, rgb(RED))]);
+        assert_eq!(
+            discs(Caption::Close, pressed),
+            [(9.0, darker(rgb(RED), 0.15))]
+        );
+        assert_eq!(discs(Caption::Minimize, hovered), [(9.0, faded(ink, 0.15))]);
+        assert_eq!(discs(Caption::Maximize, pressed), [(9.0, faded(ink, 0.3))]);
+    }
 }

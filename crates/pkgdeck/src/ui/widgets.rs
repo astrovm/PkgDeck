@@ -13,6 +13,10 @@ use eframe::egui::{
     Response, Role, Sense, Stroke, Ui, Vec2, WidgetInfo,
 };
 
+#[cfg(test)]
+#[path = "widget_tests.rs"]
+mod tests;
+
 pub const CONTROL_HEIGHT: f32 = 36.0;
 /// Where something installs, in the order every control shows it, each with
 /// whether it means the whole system. **User** comes first: it's the default.
@@ -42,6 +46,24 @@ pub fn secs(ctx: &egui::Context, seconds: f32) -> f32 {
 pub fn ease(ctx: &egui::Context, id: Id, value: bool, seconds: f32) -> f32 {
     ctx.animate_bool_with_time_and_easing(id, value, secs(ctx, seconds), easing::cubic_out)
 }
+/// The shade a page takes behind a sheet or a dialog: `full` black alpha
+/// once it is all the way in, in step with it until then.
+pub fn dim(full: u8, shown: f32) -> Color32 {
+    Color32::from_black_alpha((f32::from(full) * shown) as u8)
+}
+/// The image a package's `icon` names: a web or file URL as it is, a
+/// path as a file URL, nothing for none.
+pub fn image_uri(icon: Option<&str>) -> Option<String> {
+    let icon = icon.filter(|icon| !icon.is_empty())?;
+    Some(
+        if icon.starts_with("https://") || icon.starts_with("file://") {
+            icon.to_owned()
+        } else {
+            format!("file://{icon}")
+        },
+    )
+}
+
 /// Where a [`glide`] is and how fast it moves.
 #[derive(Clone, Copy)]
 struct Spring {
@@ -106,6 +128,9 @@ pub fn spring_step(offset: f32, speed: f32, omega: f32, dt: f32) -> (f32, f32) {
 }
 /// How far along an animation that started `elapsed` seconds ago is.
 pub fn progress_since(ctx: &egui::Context, elapsed: f32, seconds: f32) -> f32 {
+    eased_since(ctx, elapsed, seconds, easing::cubic_out)
+}
+fn eased_since(ctx: &egui::Context, elapsed: f32, seconds: f32, curve: fn(f32) -> f32) -> f32 {
     let seconds = secs(ctx, seconds);
     if seconds <= 0.0 {
         return 1.0;
@@ -114,7 +139,25 @@ pub fn progress_since(ctx: &egui::Context, elapsed: f32, seconds: f32) -> f32 {
     if t < 1.0 {
         ctx.request_repaint();
     }
-    easing::cubic_out(t)
+    curve(t)
+}
+/// 0 → 1 along `curve` from the frame `id` starts to show. Ask for it on
+/// each frame it shows: after a frame without it, it starts again. (An
+/// egui animation lands on its target on its first call, so one that is
+/// only ever asked for "shown" never moves.)
+pub fn appear(ctx: &egui::Context, id: Id, seconds: f32, curve: fn(f32) -> f32) -> f32 {
+    let now = ctx.input(|input| input.time);
+    let pass = ctx.cumulative_pass_nr();
+    let id = id.with("appear");
+    let start = ctx.data_mut(|data| {
+        let start = match data.get_temp::<(f64, u64)>(id) {
+            Some((start, last)) if last + 1 >= pass => start,
+            _ => now,
+        };
+        data.insert_temp(id, (start, pass));
+        start
+    });
+    eased_since(ctx, (now - start) as f32, seconds, curve)
 }
 /// Seconds since the window started, for looping animations.
 pub fn clock(ctx: &egui::Context) -> f32 {
@@ -236,8 +279,13 @@ impl<'a> Button<'a> {
 
     /// The label to paint, if shown, and the button's width.
     fn layout(&self, ui: &Ui, show_label: bool) -> (Option<std::sync::Arc<egui::Galley>>, f32) {
-        let palette = Palette::current(ui.ctx());
         let height = if self.small { 30.0 } else { CONTROL_HEIGHT };
+        if !show_label {
+            // A collapsed icon uses a square hit area, unless the caller
+            // reserves extra space for another control.
+            return (None, self.min_width.max(height) + self.trailing);
+        }
+        let palette = Palette::current(ui.ctx());
         let font = if self.small {
             theme::font(13.0)
         } else {
@@ -251,35 +299,25 @@ impl<'a> Button<'a> {
         let strong = matches!(self.look, Look::Primary | Look::Solid(_) | Look::Soft(_));
         let text_font = if strong { bold_font } else { font };
         let icon_size = if self.small { 16.0 } else { 18.0 };
-        let galley = show_label.then(|| {
-            ui.painter()
-                .layout_no_wrap(self.label.to_owned(), text_font, palette.ink)
-        });
-        let padding = if show_label {
-            14.0
-        } else {
-            (height - icon_size) / 2.0
-        };
-        let mut width = padding * 2.0;
+        let galley = ui
+            .painter()
+            .layout_no_wrap(self.label.to_owned(), text_font, palette.ink);
+        let mut width = 28.0;
         if self.icon.is_some() {
             width += icon_size;
         }
-        if let Some(galley) = &galley {
-            width += galley.size().x;
-            if self.icon.is_some() {
-                width += 8.0;
-            }
+        width += galley.size().x;
+        if self.icon.is_some() {
+            width += 8.0;
         }
         (
-            galley,
+            Some(galley),
             width.max(self.min_width).max(height) + self.trailing,
         )
     }
 
     pub fn show(self, ui: &mut Ui) -> Response {
-        let palette = Palette::current(ui.ctx());
         let height = if self.small { 30.0 } else { CONTROL_HEIGHT };
-        let icon_size = if self.small { 16.0 } else { 18.0 };
         let (galley, width) = self.layout(ui, !self.icon_only || self.icon.is_none());
         let sense = if self.enabled {
             Sense::click()
@@ -287,7 +325,6 @@ impl<'a> Button<'a> {
             Sense::hover()
         };
         let (rect, response) = ui.allocate_exact_size(vec2(width, height), sense);
-        let id = self.id_salt.unwrap_or(response.id);
         let response = response.on_hover_cursor(if self.enabled {
             CursorIcon::PointingHand
         } else {
@@ -295,6 +332,31 @@ impl<'a> Button<'a> {
         });
         let label = self.label.to_owned();
         response.widget_info(|| WidgetInfo::labeled(Role::Button, self.enabled, &label));
+        let show_spinner = self.loading && !reduce_motion(ui.ctx());
+        self.paint_face(ui, &response, rect, galley, show_spinner);
+        let tooltip = self
+            .tooltip
+            .or_else(|| (self.icon_only && !self.label.is_empty()).then(|| self.label.to_owned()));
+        // A hover-only button cannot activate, but egui still regards its
+        // response as enabled unless the parent Ui is disabled.
+        match tooltip {
+            Some(text) if response.enabled() => response.on_hover_text(text),
+            Some(text) => response.on_disabled_hover_text(text),
+            None => response,
+        }
+    }
+
+    fn paint_face(
+        &self,
+        ui: &Ui,
+        response: &Response,
+        rect: Rect,
+        galley: Option<std::sync::Arc<egui::Galley>>,
+        show_spinner: bool,
+    ) {
+        let palette = Palette::current(ui.ctx());
+        let icon_size = if self.small { 16.0 } else { 18.0 };
+        let id = self.id_salt.unwrap_or(response.id);
         if ui.is_rect_visible(rect) {
             let ctx = ui.ctx();
             let hover = ease(
@@ -396,7 +458,7 @@ impl<'a> Button<'a> {
                     Pos2::new(x, rect.center().y - icon_size / 2.0),
                     Vec2::splat(icon_size),
                 );
-                if self.loading && !reduce_motion(ctx) {
+                if show_spinner {
                     paint_spinner(ui, icon_rect, ink);
                 } else {
                     theme::paint_icon(painter, icon_rect, icon, ink);
@@ -409,14 +471,6 @@ impl<'a> Button<'a> {
                 let pos = Pos2::new(x, rect.center().y - galley.size().y / 2.0);
                 painter.galley_with_override_text_color(pos, galley, ink);
             }
-        }
-        let tooltip = self
-            .tooltip
-            .or_else(|| (self.icon_only && !self.label.is_empty()).then(|| self.label.to_owned()));
-        match tooltip {
-            Some(text) if self.enabled => response.on_hover_text(text),
-            Some(text) => response.on_disabled_hover_text(text),
-            None => response,
         }
     }
 }
@@ -438,6 +492,27 @@ pub fn icon_button(
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), sense);
     let tip = tooltip.to_owned();
     response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &tip));
+    paint_icon_button(ui, rect, &response, icon, color, enabled);
+    let response = if enabled {
+        response.on_hover_cursor(CursorIcon::PointingHand)
+    } else {
+        response
+    };
+    if tooltip.is_empty() {
+        response
+    } else {
+        response.on_hover_text(tooltip)
+    }
+}
+
+fn paint_icon_button(
+    ui: &Ui,
+    rect: Rect,
+    response: &Response,
+    icon: &str,
+    color: Color32,
+    enabled: bool,
+) {
     if ui.is_rect_visible(rect) {
         let hover = ease(
             ui.ctx(),
@@ -458,16 +533,6 @@ pub fn icon_button(
             alpha(color, opacity),
         );
     }
-    let response = if enabled {
-        response.on_hover_cursor(CursorIcon::PointingHand)
-    } else {
-        response
-    };
-    if tooltip.is_empty() {
-        response
-    } else {
-        response.on_hover_text(tooltip)
-    }
 }
 
 /// An on/off switch. Returns the response; `on` flips on click.
@@ -486,6 +551,15 @@ pub fn switch(ui: &mut Ui, on: &mut bool, enabled: bool, label: &str) -> Respons
     let value = *on;
     let text = label.to_owned();
     response.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, value, &text));
+    paint_switch(ui, rect, &response, value, enabled);
+    if enabled {
+        response.on_hover_cursor(CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
+
+fn paint_switch(ui: &Ui, rect: Rect, response: &Response, on: bool, enabled: bool) {
     if ui.is_rect_visible(rect) && skin::switch_as_check() {
         // The older desktops had check boxes, not switches.
         let tick = Rect::from_center_size(
@@ -496,13 +570,13 @@ pub fn switch(ui: &mut Ui, on: &mut bool, enabled: bool, label: &str) -> Respons
             ui,
             tick,
             response.id,
-            *on,
+            on,
             enabled,
             response.hovered() && enabled,
         );
     } else if ui.is_rect_visible(rect) {
         let palette = Palette::current(ui.ctx());
-        let t = ease(ui.ctx(), response.id, *on, REVEAL);
+        let t = ease(ui.ctx(), response.id, on, REVEAL);
         let hover = ease(
             ui.ctx(),
             response.id.with("hover"),
@@ -519,11 +593,6 @@ pub fn switch(ui: &mut Ui, on: &mut bool, enabled: bool, label: &str) -> Respons
         let radius = 9.0 + hover * 0.6;
         let x = egui::lerp((rect.left() + 12.0)..=(rect.right() - 12.0), t);
         skin::paint_knob(ui.painter(), Pos2::new(x, rect.center().y), radius, opacity);
-    }
-    if enabled {
-        response.on_hover_cursor(CursorIcon::PointingHand)
-    } else {
-        response
     }
 }
 
@@ -732,7 +801,11 @@ pub fn paint_spinner(ui: &Ui, rect: Rect, color: Color32) {
         return;
     }
     next_frame(ui, rect);
-    let turn = clock(ui.ctx()) * std::f32::consts::TAU / 1.1;
+    paint_spinner_arc(ui.painter(), rect, color, clock(ui.ctx()));
+}
+
+fn paint_spinner_arc(painter: &egui::Painter, rect: Rect, color: Color32, time: f32) {
+    let turn = time * std::f32::consts::TAU / 1.1;
     let radius = rect.width() * 0.38;
     let points: Vec<Pos2> = (0..=24)
         .map(|i| {
@@ -740,7 +813,7 @@ pub fn paint_spinner(ui: &Ui, rect: Rect, color: Color32) {
             rect.center() + vec2(angle.cos(), angle.sin()) * radius
         })
         .collect();
-    ui.painter().add(egui::Shape::line(
+    painter.add(egui::Shape::line(
         points,
         Stroke::new((rect.width() / 12.0).max(1.6), color),
     ));
@@ -919,10 +992,25 @@ pub fn steps(
     let at = |i: usize| track.left() + track.width() * i as f32 / (count - 1).max(1) as f32;
     let before = *index;
     if let Some(pos) = response.interact_pointer_pos() {
+        if !response.has_focus() {
+            response.request_focus();
+        }
         let t = ((pos.x - track.left()) / track.width()).clamp(0.0, 1.0);
         *index = (t * (count - 1) as f32).round() as usize;
     }
     if enabled && response.has_focus() {
+        // The arrows change the value instead of moving focus to another
+        // widget. Tab and Escape still work normally.
+        ui.memory_mut(|memory| {
+            memory.set_focus_lock_filter(
+                response.id,
+                egui::EventFilter {
+                    horizontal_arrows: true,
+                    vertical_arrows: true,
+                    ..Default::default()
+                },
+            );
+        });
         let last = count.saturating_sub(1);
         ui.input(|input| {
             use egui::Key;
@@ -957,4 +1045,50 @@ pub fn steps(
         response.on_hover_cursor(CursorIcon::Grab);
     }
     *index != before
+}
+
+/// The button that shows or hides what a change printed, when it printed
+/// anything. `labels` name it to show and to hide.
+pub fn output_toggle(ui: &mut Ui, shown: &mut bool, output: &str, labels: [&str; 2]) {
+    if output.is_empty() {
+        return;
+    }
+    let label = if *shown { labels[1] } else { labels[0] };
+    if Button::new(Look::Flat, label).small().show(ui).clicked() {
+        *shown = !*shown;
+    }
+}
+
+/// What a change printed, while shown: monospace and selectable, scrolling
+/// past 200 points, with Copy under it.
+pub fn output_box(ui: &mut Ui, shown: bool, output: &str, id_salt: &str) {
+    if !shown || output.is_empty() {
+        return;
+    }
+    let palette = Palette::current(ui.ctx());
+    ui.add_space(4.0);
+    Frame::new()
+        .fill(palette.canvas)
+        .stroke(Stroke::new(1.0, palette.line))
+        .corner_radius(theme::round(8))
+        .inner_margin(Margin::same(10))
+        .show(ui, |ui| {
+            super::scrollbar::vertical()
+                .max_height(200.0)
+                .id_salt(id_salt)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(output)
+                                .font(theme::mono(12.5))
+                                .color(palette.ink),
+                        )
+                        .selectable(true),
+                    );
+                });
+        });
+    if Button::new(Look::Flat, "Copy").small().show(ui).clicked() {
+        ui.ctx().copy_text(output.to_owned());
+    }
 }

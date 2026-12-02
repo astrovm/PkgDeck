@@ -37,11 +37,19 @@ fn digest(path: &Path, cancel: &Cancellation) -> Result<String, EngineError> {
     if &magic != b"!<arch>\n" {
         return Err(invalid("invalid Debian archive header"));
     }
+    digest_body(file, magic, cancel)
+}
+
+fn digest_body(
+    file: impl Read,
+    magic: [u8; 8],
+    cancel: &Cancellation,
+) -> Result<String, EngineError> {
     let mut hash = Sha256::new();
     hash.update(magic);
     // Bytes past the limit, if the file grows meanwhile, are never read.
     let mut file = file.take(MAX_BYTES - 8);
-    let mut buffer = [0_u8; 64 * 1024];
+    let mut buffer = [0_u8; crate::READ_CHUNK];
     loop {
         if cancel.requested() {
             return Err(EngineError::Cancelled);
@@ -282,7 +290,7 @@ fn copy_reviewed(
 ) -> Result<(), EngineError> {
     let mut input = input.take(MAX_BYTES);
     let mut hash = Sha256::new();
-    let mut buffer = [0_u8; 64 * 1024];
+    let mut buffer = [0_u8; crate::READ_CHUNK];
     loop {
         if cancel.requested() {
             return Err(EngineError::Cancelled);
@@ -308,6 +316,30 @@ mod tests {
     use super::*;
     #[cfg(target_os = "linux")]
     use std::process::Command;
+
+    struct ReadTrace<R> {
+        input: R,
+        total: u64,
+        largest_request: usize,
+    }
+    impl<R: Read> ReadTrace<R> {
+        fn new(input: R) -> Self {
+            Self {
+                input,
+                total: 0,
+                largest_request: 0,
+            }
+        }
+    }
+    impl<R: Read> Read for ReadTrace<R> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.largest_request = self.largest_request.max(buf.len());
+            let bytes = self.input.read(buf)?;
+            self.total += bytes as u64;
+            Ok(bytes)
+        }
+    }
+
     #[test]
     fn rejects_malformed_archives_and_symlinks() {
         let base = std::env::temp_dir().join(format!("pkgdeck-local-deb-{}", std::process::id()));
@@ -323,11 +355,63 @@ mod tests {
         cancelled.cancel();
         let header_only = base.join("header.deb");
         fs::write(&header_only, b"!<arch>\n").unwrap();
+        fs::remove_file(&alias).expect("remove the first symlink fixture");
+        std::os::unix::fs::symlink(&header_only, &alias).expect("link to a valid archive");
+        assert!(matches!(
+            digest(&alias, &Cancellation::default()),
+            Err(EngineError::InvalidResponse { reason, .. }) if reason.contains("regular Debian archive")
+        ));
+        let short = base.join("short.deb");
+        fs::write(&short, b"!<arch>").expect("make a file shorter than the signature");
+        assert!(matches!(
+            digest(&short, &Cancellation::default()),
+            Err(EngineError::InvalidResponse { reason, .. }) if reason.contains("regular Debian archive")
+        ));
         assert_eq!(
             digest(&header_only, &cancelled),
             Err(EngineError::Cancelled)
         );
         fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn the_archive_limit_accepts_one_gibibyte_but_not_one_byte_more() {
+        let path =
+            std::env::temp_dir().join(format!("pkgdeck-deb-size-{}.deb", std::process::id()));
+        let mut archive = fs::File::create(&path).expect("open the archive fixture");
+        archive
+            .write_all(b"!<arch>\n")
+            .expect("write archive signature");
+        // The size gate runs before cancellation. A sparse file and a
+        // cancelled read exercise the boundary without hashing a gibibyte.
+        let allowed = 1_073_741_824;
+        let cancel = Cancellation::default();
+        cancel.cancel();
+        archive
+            .set_len(allowed)
+            .expect("size at the supported limit");
+        let at_limit = digest(&path, &cancel);
+        archive
+            .set_len(allowed + 1)
+            .expect("size above the supported limit");
+        let over_limit = digest(&path, &cancel);
+        fs::remove_file(path).expect("remove the archive fixture");
+        assert_eq!(at_limit, Err(EngineError::Cancelled));
+        assert!(
+            matches!(over_limit, Err(EngineError::InvalidResponse { backend, .. }) if backend == "apt")
+        );
+    }
+
+    #[test]
+    fn digest_stops_at_the_archive_limit_even_if_the_input_grows() {
+        // The caller has already read the eight-byte archive signature.
+        // Generate the rest in place so the test needs no large file or allocation.
+        let mut body = ReadTrace::new(std::io::repeat(0).take(1_073_741_817));
+        let result = digest_body(&mut body, *b"!<arch>\n", &Cancellation::default())
+            .expect("hash the bounded archive stream");
+        assert_eq!(body.total, 1_073_741_816);
+        assert_eq!(body.largest_request, 65_536);
+        assert_eq!(result.len(), 64);
     }
     #[test]
     #[cfg(target_os = "linux")]
@@ -404,6 +488,9 @@ mod tests {
         let package = inspect_with(&archive, &cancel, &host).unwrap().package;
         assert_eq!(package.id.name, "synthetic");
         assert_eq!(package.candidate_version.as_deref(), Some("1.0"));
+        let wrong_suffix = base.join("synthetic.txt");
+        fs::copy(&archive, &wrong_suffix).expect("copy the otherwise valid archive");
+        assert!(inspect_with(&wrong_suffix, &cancel, &host).is_err());
         let staged = stage_with(&package.id, &cancel, &host).unwrap().unwrap();
         assert_eq!(
             fs::read(staged.path()).unwrap(),
@@ -436,10 +523,40 @@ mod tests {
             verified_path_with(&package.id, &cancel, &host),
             Err(EngineError::InvalidResponse { reason, .. }) if reason.contains("identity changed")
         ));
-        control("Package: Not-Valid\nVersion: 1.0\nArchitecture: all\n");
+        for (name, version, architecture) in [
+            ("Not-Valid", "1.0", "all"),
+            ("x", "1.0", "all"),
+            ("synthetic", "", "all"),
+            ("synthetic", "not a version", "all"),
+            ("synthetic", "1.0", ""),
+            ("synthetic", "1.0", "arch unknown"),
+        ] {
+            control(&format!(
+                "Package: {name}\nVersion: {version}\nArchitecture: {architecture}\n"
+            ));
+            assert!(
+                matches!(
+                    inspect_with(&archive, &cancel, &host),
+                    Err(EngineError::InvalidResponse { reason, .. }) if reason == "invalid Debian package identity"
+                ),
+                "{name:?} {version:?} {architecture:?}"
+            );
+        }
+        let fields = "Package: boundary\nVersion: 1:2.0~rc-1+test\nArchitecture: linux-arm64\n";
+        let mut bounded = format!("{fields}{}", " ".repeat(65_536 - fields.len()));
+        control(&bounded);
+        let at_limit =
+            inspect_with(&archive, &cancel, &host).expect("read the full control report");
+        assert_eq!(at_limit.package.id.architecture, "linux-arm64");
+        assert_eq!(
+            at_limit.package.candidate_version.as_deref(),
+            Some("1:2.0~rc-1+test")
+        );
+        bounded.push(' ');
+        control(&bounded);
         assert!(matches!(
             inspect_with(&archive, &cancel, &host),
-            Err(EngineError::InvalidResponse { reason, .. }) if reason == "invalid Debian package identity"
+            Err(EngineError::InvalidResponse { reason, .. }) if reason.contains("bounded control metadata")
         ));
         control("Package: synthetic\nVersion: 1.0\nArchitecture: all\nDescription: Synthetic\n");
         // The archive changes right after its last check.
@@ -469,14 +586,11 @@ mod tests {
         }
         let expected = hex::encode(Sha256::digest(b"payload"));
         let mut output = Vec::new();
-        copy_reviewed(
-            &b"payload"[..],
-            &mut output,
-            &expected,
-            &Cancellation::default(),
-        )
-        .unwrap();
+        let mut input = ReadTrace::new(&b"payload"[..]);
+        copy_reviewed(&mut input, &mut output, &expected, &Cancellation::default()).unwrap();
         assert_eq!(output, b"payload");
+        assert_eq!(input.total, 7);
+        assert_eq!(input.largest_request, 65_536);
         let late = Cancellation::default();
         assert_eq!(
             copy_reviewed(

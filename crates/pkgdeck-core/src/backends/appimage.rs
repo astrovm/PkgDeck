@@ -290,7 +290,7 @@ impl AppImage {
     ) -> Result<Vec<u8>, EngineError> {
         let mut file = fs::File::open(path).map_err(|e| Self::invalid(e.to_string()))?;
         let mut hash = D::new();
-        let mut buffer = [0_u8; 64 * 1024];
+        let mut buffer = [0_u8; crate::READ_CHUNK];
         let mut total = 0_u64;
         loop {
             if cancel.requested() {
@@ -327,7 +327,7 @@ impl AppImage {
         cancel: &Cancellation,
     ) -> Result<(), EngineError> {
         let mut copied = 0_u64;
-        let mut buffer = [0_u8; 64 * 1024];
+        let mut buffer = [0_u8; crate::READ_CHUNK];
         loop {
             if cancel.requested() {
                 return Err(EngineError::Cancelled);
@@ -845,7 +845,7 @@ impl AppImage {
                 let canonical = fs::canonicalize(path).ok()?;
                 let metadata = fs::metadata(&canonical).ok()?;
                 if !canonical.is_absolute()
-                    || canonical.starts_with(&self.root)
+                    || self.in_root(&canonical)
                     || homebrew.contains(&canonical)
                     || !metadata.is_file()
                     || metadata.uid() != self.uid
@@ -936,6 +936,14 @@ impl AppImage {
             })
             .collect()
     }
+    /// Whether `path` is in PkgDeck's own folder, also when a link in
+    /// either path names it another way (on macOS, /var is /private/var).
+    fn in_root(&self, path: &Path) -> bool {
+        path.starts_with(&self.root)
+            || fs::canonicalize(path).is_ok_and(|path| {
+                fs::canonicalize(&self.root).is_ok_and(|root| path.starts_with(root))
+            })
+    }
     /// The external AppImage at `path`, when PkgDeck lists it.
     fn external_at(&self, path: &Path) -> Option<PathBuf> {
         let canonical = fs::canonicalize(path).ok()?;
@@ -977,7 +985,7 @@ impl AppImage {
             return Err(Self::invalid("expected an AppImage import path"));
         }
         let source = PathBuf::from(&id.name);
-        if !source.is_absolute() || source.starts_with(&self.root) {
+        if !source.is_absolute() || self.in_root(&source) {
             return Err(Self::invalid("expected an external absolute AppImage path"));
         }
         let architecture = Self::type2(&source)?;
@@ -1245,13 +1253,19 @@ impl AppImage {
         if let Some(present) = self.fuse2 {
             return present;
         }
-        // A Flatpak PkgDeck sees its runtime at /usr; the AppImage starts on
-        // the host, whose system is under /run/host.
-        let flatpak = crate::host::Runtime::detect(
+        Self::fuse2_under(Self::system_root(crate::host::Runtime::detect(
             &std::env::vars_os().collect(),
             Path::new("/.flatpak-info").exists(),
-        ) == crate::host::Runtime::Flatpak;
-        Self::fuse2_under(Path::new(if flatpak { "/run/host" } else { "/" }))
+        )))
+    }
+    /// Where the system an AppImage starts on is. A Flatpak PkgDeck sees its
+    /// runtime at /usr; the AppImage starts on the host, under /run/host.
+    fn system_root(runtime: crate::host::Runtime) -> &'static Path {
+        Path::new(if runtime == crate::host::Runtime::Flatpak {
+            "/run/host"
+        } else {
+            "/"
+        })
     }
     /// Whether `libfuse.so.2` is in the system whose root is `root`.
     fn fuse2_under(root: &Path) -> bool {
@@ -1544,11 +1558,12 @@ impl AppImage {
                 .args(["--connect-timeout", "5", "--max-time", "1800", "--output"])
                 .arg(&temporary)
                 .arg(url);
+            // Only the exit code is read.
             let result = process::run(
                 command,
                 Limits {
                     timeout: std::time::Duration::from_secs(1805),
-                    output_bytes: 16 * 1024,
+                    ..Limits::default()
                 },
                 cancel,
                 true,
@@ -2546,6 +2561,13 @@ mod tests {
         let command = backend.run_command(&file, uid).unwrap();
         assert_eq!(command.program, file.display().to_string());
         assert!(command.arguments.is_empty() && command.environment.is_empty());
+        // A newer runtime starts the usual way, with or without FUSE 2.
+        backend.fuse2 = Some(false);
+        assert!(backend
+            .run_command(&file, uid)
+            .unwrap()
+            .environment
+            .is_empty());
         // Allowed to run, as a file manager does, and nothing more.
         assert_eq!(mode(&file), 0o744);
         assert!(!base.join("root").exists());
@@ -2585,6 +2607,8 @@ mod tests {
 
     #[test]
     fn appimages_that_need_fuse2_start_unpacked_without_it() {
+        use std::io::{Seek, SeekFrom, Write};
+
         let base = test_base("fuse");
         let uid = rustix::process::getuid().as_raw();
         let root = base.join("data/pkgdeck/appimages");
@@ -2635,12 +2659,35 @@ mod tests {
         let here = AppImage::fuse2_under(Path::new("/"));
         assert_eq!(backend.file(&id).unwrap().without_fuse, !here);
         // A Flatpak looks in the host's system, not in its own runtime.
+        assert_eq!(
+            AppImage::system_root(crate::host::Runtime::Flatpak),
+            Path::new("/run/host")
+        );
+        for runtime in [
+            crate::host::Runtime::Native,
+            crate::host::Runtime::AppImage,
+            crate::host::Runtime::Snap,
+        ] {
+            assert_eq!(AppImage::system_root(runtime), Path::new("/"));
+        }
         let host = base.join("host");
         assert!(!AppImage::fuse2_under(&host));
         let library = host.join("usr/lib64/libfuse.so.2");
         fs::create_dir_all(library.parent().unwrap()).unwrap();
         fs::write(&library, "").unwrap();
         assert!(AppImage::fuse2_under(&host));
+
+        // Only the runtime at the front matters. A bundled library name
+        // well inside the app's data must not force an unpacked launch.
+        let modern = base.join("modern");
+        let mut runtime = fs::File::create(&modern).expect("create a modern runtime fixture");
+        runtime.set_len(1_048_576).expect("write the runtime");
+        runtime.seek(SeekFrom::End(0)).expect("append app contents");
+        runtime
+            .write_all(b"libfuse.so.2")
+            .expect("write the app contents");
+        assert!(!AppImage::needs_fuse2(&modern));
+        assert!(!AppImage::needs_fuse2(&base.join("missing")));
         fs::remove_dir_all(base).unwrap();
     }
 
@@ -2877,14 +2924,77 @@ mod tests {
         let saved = backend.save_icon("demo", &icon).unwrap();
         assert_eq!(fs::read(&saved).unwrap(), DEMO_PNG);
         // The same icon again is left as is.
-        assert_eq!(backend.save_icon("demo", &icon), Some(saved));
+        assert_eq!(backend.save_icon("demo", &icon).as_ref(), Some(&saved));
         fs::set_permissions(backend.icons(), fs::Permissions::from_mode(0o555)).unwrap();
         // Needs a non-root user: root ignores directory permissions.
         let unwritable = backend.save_icon("other", &icon);
+        // An icon already saved needs no write, even in a folder that takes none.
+        let kept = backend.save_icon("demo", &icon);
         fs::set_permissions(backend.icons(), fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(unwritable, None);
+        assert_eq!(kept.as_ref(), Some(&saved));
         assert_eq!(fs::read_dir(backend.icons()).unwrap().count(), 1);
+        // A changed icon replaces the old one.
+        let changed = Icon {
+            bytes: b"<svg/>".to_vec(),
+            extension: "png",
+        };
+        assert_eq!(backend.save_icon("demo", &changed), Some(saved.clone()));
+        assert_eq!(fs::read(&saved).unwrap(), b"<svg/>");
         fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn an_import_finds_only_its_own_earlier_copy() {
+        let base = test_base("existing-import");
+        fs::create_dir_all(&base).unwrap();
+        let destination = base.join("Demo.AppImage");
+        let entry = base.join("demo.desktop");
+        // Neither there yet: a new import.
+        assert!(!AppImage::existing_import(&destination, &entry, "ab").unwrap());
+        // A file without its menu entry, or an entry without its file, is
+        // something else in the way.
+        for (present, missing) in [(&destination, &entry), (&entry, &destination)] {
+            fs::write(present, "x").unwrap();
+            let _ = fs::remove_file(missing);
+            let error = AppImage::existing_import(&destination, &entry, "ab")
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("conflicts with an existing installation"),
+                "{error}"
+            );
+            fs::remove_file(present).unwrap();
+        }
+        // Both there, started by the entry, but with other contents: still
+        // in the way. With the reviewed contents it is the earlier import.
+        fs::write(&destination, "x").unwrap();
+        fs::write(
+            &entry,
+            format!("[Desktop Entry]\nExec=\"{}\" %U\n", destination.display()),
+        )
+        .unwrap();
+        let error = AppImage::existing_import(&destination, &entry, "ab")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("conflicts with an existing installation"),
+            "{error}"
+        );
+        let digest = AppImage::digest(&destination, &Cancellation::default()).unwrap();
+        assert!(AppImage::existing_import(&destination, &entry, &digest).unwrap());
+        // The same file started by another program is not the import.
+        fs::write(&entry, "[Desktop Entry]\nExec=/usr/bin/other %U\n").unwrap();
+        assert!(AppImage::existing_import(&destination, &entry, &digest).is_err());
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn an_external_icon_is_named_after_its_path() {
+        assert_eq!(
+            AppImage::external_icon_key(Path::new("/opt/apps/Demo.AppImage")),
+            "external-570ee64b38c1aab9"
+        );
     }
 
     /// A managed AppImage, imported from a fixture with `--no-sandbox %U`.
@@ -2915,6 +3025,106 @@ mod tests {
             &installed.id.name[8..72]
         ));
         (backend, installed.id, entry)
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn only_appimage_work_on_installed_files_reaches_the_backend() {
+        let base = test_base("installed-work");
+        let (mut backend, id, _) = managed_demo(&base);
+        let cancel = Cancellation::default();
+        // Search finds an installed AppImage by the name people see.
+        assert!(!id.name.to_ascii_lowercase().contains("demo"));
+        let found = backend.search("demo", &cancel).unwrap();
+        assert_eq!(found.iter().map(|p| &p.id).collect::<Vec<_>>(), [&id]);
+        // A path to nothing is a name to look for, not a file to import.
+        assert!(backend
+            .search("/nowhere/Missing.AppImage", &cancel)
+            .unwrap()
+            .is_empty());
+        // Another backend's work is refused before anything runs.
+        let foreign = PackageId {
+            backend: "flatpak".into(),
+            ..id.clone()
+        };
+        for operation in [
+            Operation::Upgrade(foreign),
+            Operation::UpgradeAll {
+                backend: "flatpak".into(),
+            },
+        ] {
+            let error = backend
+                .execute(&operation, &cancel, &mut ignore)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("foreign or unsupported"), "{error}");
+        }
+        // A PkgDeck name in someone else's folder isn't this backend's copy.
+        let elsewhere = PackageId {
+            scope: Scope::User {
+                uid: rustix::process::getuid().as_raw() + 1,
+            },
+            ..id
+        };
+        assert_eq!(
+            backend.update(&elsewhere, &cancel),
+            Err(EngineError::NotFound)
+        );
+        // Downloads stop above 2 GiB, and 2 GiB itself downloads and is
+        // checked. This curl only creates the file it is told to write.
+        let target = base.join("target.AppImage");
+        let curl = base.join("curl");
+        crate::test_support::write_executable(
+            &curl,
+            "#!/bin/sh\nwhile [ \"$1\" != --output ]; do shift; done\n: > \"$2\"\n",
+        )
+        .unwrap();
+        backend.curl = Some(curl);
+        let verify = |file: &Path| Err(AppImage::invalid(format!("checked {}", file.exists())));
+        let size_error = |size| {
+            backend
+                .replace_with_download(
+                    &target,
+                    "https://example.invalid/a",
+                    "A",
+                    size,
+                    "x86_64",
+                    &cancel,
+                    verify,
+                )
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(size_error(MAX_IMPORT_BYTES + 1).contains("larger than 2 GiB"));
+        assert!(size_error(MAX_IMPORT_BYTES).contains("checked true"));
+        assert!(!target.exists());
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_failed_update_says_why_after_long_progress() {
+        let base = test_base("updater-reason");
+        let (backend, id, _) = managed_demo(&base);
+        with_update_info(&base.join("pkgdeck/appimages").join(&id.name));
+        let updater = base.join("updater");
+        // Two megabytes of progress, then the reason.
+        crate::test_support::write_executable(
+            &updater,
+            "#!/bin/sh\nhead -c 2097152 /dev/zero | tr '\\0' 'x' >&2\nprintf '\\nerror: no space left\\n' >&2\nexit 1\n",
+        )
+        .unwrap();
+        let backend = backend.with_updater(updater);
+        let error = backend
+            .update(&id, &Cancellation::default())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("no space left"),
+            "{}",
+            &error[..error.len().min(200)]
+        );
+        fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
@@ -3202,6 +3412,20 @@ esac
             backend.installed(&cancel).unwrap()[0].update,
             UpdateAvailability::Current
         );
+        // Long release notes before the version are read through.
+        fs::write(
+            server.join("feed"),
+            format!(
+                "releaseNotes: {}\n{}",
+                "x".repeat(4096),
+                feed_list("2.0.0", "sum")
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            backend.installed(&cancel).unwrap()[0].update,
+            UpdateAvailability::Current
+        );
         let new = server.join("new.AppImage");
         electron_image(&new, "2.1.0.7", FEED);
         fs::copy(&new, server.join("download")).unwrap();
@@ -3393,7 +3617,16 @@ esac
         let mut record: serde_json::Value =
             serde_json::from_slice(&fs::read(&kept).unwrap()).unwrap();
         assert_eq!(record["etag"], "\"v1\"");
-        record["fetched"] = 0.into();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        // An answer 14 minutes old is still used; one 15 minutes old isn't.
+        record["fetched"] = (now - 14 * 60).into();
+        fs::write(&kept, record.to_string()).unwrap();
+        backend.installed(&cancel).unwrap();
+        assert_eq!(calls(), 1);
+        record["fetched"] = (now - 15 * 60).into();
         fs::write(&kept, record.to_string()).unwrap();
         fs::write(
             server.join("releases.json"),
@@ -3431,8 +3664,14 @@ esac
                 "{tag}"
             );
         }
-        // GitHub saying no leaves the update unknown and the list intact.
-        for status in ["403", "404", "500"] {
+        // GitHub saying no leaves the update unknown and the list intact,
+        // and the reason says which no it was.
+        for (status, reason) in [
+            ("403", "limiting how often PkgDeck can ask"),
+            ("429", "limiting how often PkgDeck can ask"),
+            ("404", "GitHub has no project example/demo"),
+            ("500", "GitHub didn't answer (500)"),
+        ] {
             let _ = fs::remove_file(&kept);
             fs::write(server.join("status"), status).unwrap();
             assert_eq!(
@@ -3440,6 +3679,11 @@ esac
                 UpdateAvailability::Unknown,
                 "{status}"
             );
+            let error = backend
+                .github_releases("example/demo", &cancel)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(reason), "{status}: {error}");
         }
         let _ = fs::remove_file(&kept);
         fs::write(server.join("status"), "200").unwrap();
@@ -3755,6 +3999,27 @@ esac
         // No usable Icon= in its entry, so the AppImage's own icon is shown.
         let icon = external.icon.clone().unwrap();
         assert_eq!(fs::read(&icon).unwrap(), DEMO_PNG);
+        for foreign in [
+            PackageId {
+                backend: "flatpak".into(),
+                ..external.id.clone()
+            },
+            PackageId {
+                scope: Scope::System,
+                ..external.id.clone()
+            },
+            PackageId {
+                remote: Some("elsewhere".into()),
+                ..external.id.clone()
+            },
+        ] {
+            assert!(matches!(
+                backend.execute(&Operation::Remove(foreign), &cancel, &mut ignore),
+                Err(EngineError::InvalidResponse { backend, .. }) if backend == "appimage"
+            ));
+            assert!(original.is_file());
+            assert!(applications.join("a.desktop").is_file());
+        }
         backend
             .execute(&Operation::Remove(external.id), &cancel, &mut ignore)
             .unwrap();
@@ -4053,6 +4318,98 @@ esac
     }
 
     #[test]
+    fn appimage_update_sections_can_end_exactly_at_the_file_boundary() {
+        let base = test_base("section-boundaries");
+        let source = base.join("header-only.AppImage");
+        type2(&source);
+        let header = fs::read(&source).expect("Type 2 header");
+        assert_eq!(AppImage::has_update_metadata(&source), Ok(false));
+
+        #[derive(Clone, Copy)]
+        enum Block {
+            Table,
+            Names,
+            Metadata,
+        }
+        use Block::{Metadata, Names, Table};
+        // These are ELF headers and section contents, not executable code.
+        // The update entry is last so a partial table can't pass unnoticed.
+        let image = |count: u16, names_len: usize, data_len: usize, order: [Block; 3]| {
+            let mut bytes = header.clone();
+            let (mut table, mut names, mut data) = (0, 0, 0);
+            for block in order {
+                let offset = bytes.len();
+                match block {
+                    Table => {
+                        table = offset;
+                        bytes.resize(offset + usize::from(count) * 64, 0);
+                    }
+                    Names => {
+                        names = offset;
+                        bytes.extend_from_slice(b"\0.shstrtab\0.upd_info\0");
+                        bytes.resize(offset + names_len, 0);
+                    }
+                    Metadata => {
+                        data = offset;
+                        bytes.extend_from_slice(b"zsync");
+                        bytes.resize(offset + data_len, 0);
+                    }
+                }
+            }
+            bytes[40..48].copy_from_slice(&(table as u64).to_le_bytes());
+            bytes[58..60].copy_from_slice(&64_u16.to_le_bytes());
+            bytes[60..62].copy_from_slice(&count.to_le_bytes());
+            bytes[62..64].copy_from_slice(&1_u16.to_le_bytes());
+            let fill = |entry: &mut [u8], index: u32, offset: usize, len: usize| {
+                entry[..4].copy_from_slice(&index.to_le_bytes());
+                entry[24..32].copy_from_slice(&(offset as u64).to_le_bytes());
+                entry[32..40].copy_from_slice(&(len as u64).to_le_bytes());
+            };
+            fill(&mut bytes[table + 64..][..64], 1, names, names_len);
+            let last = table + usize::from(count - 1) * 64;
+            fill(&mut bytes[last..][..64], 11, data, data_len);
+            bytes
+        };
+        for (order, invalid) in [
+            ([Names, Metadata, Table], "invalid ELF section table"),
+            ([Table, Metadata, Names], "invalid ELF section names"),
+            ([Table, Names, Metadata], "invalid AppImage update metadata"),
+        ] {
+            let mut bytes = image(4_096, 1_048_576, 4_096, order);
+            fs::write(&source, &bytes).expect("write the complete sections");
+            assert_eq!(AppImage::has_update_metadata(&source), Ok(true));
+            bytes.pop();
+            fs::write(&source, &bytes).expect("truncate the last section");
+            assert_eq!(
+                AppImage::has_update_metadata(&source),
+                Err(AppImage::invalid(invalid))
+            );
+        }
+
+        for (count, names, data, invalid) in [
+            (4_097, 128, 64, "invalid ELF section table"),
+            (3, 1_048_577, 64, "invalid ELF section names"),
+            (3, 128, 4_097, "invalid AppImage update metadata"),
+        ] {
+            fs::write(&source, image(count, names, data, [Table, Names, Metadata]))
+                .expect("write the oversized section fixture");
+            assert_eq!(
+                AppImage::has_update_metadata(&source),
+                Err(AppImage::invalid(invalid))
+            );
+        }
+
+        let mut bytes = image(3, 128, 64, [Table, Names, Metadata]);
+        bytes[60..62].copy_from_slice(&0_u16.to_le_bytes());
+        fs::write(&source, &bytes).expect("write an incomplete section table header");
+        assert_eq!(
+            AppImage::has_update_metadata(&source),
+            Err(AppImage::invalid("invalid ELF section table"))
+        );
+        fs::remove_dir_all(base).expect("remove the section fixtures");
+    }
+
+    #[test]
     fn desktop_exec_paths_accept_quoted_and_plain_appimages() {
         assert_eq!(
             AppImage::exec_path("\"/home/user/Apps/Audacity.AppImage\" %U"),
@@ -4137,12 +4494,12 @@ esac
             ),
         )
         .unwrap();
-        let mut backend = AppImage::new(
-            base.join("owned"),
-            applications,
-            rustix::process::getuid().as_raw(),
-        );
         let cancel = Cancellation::default();
+        // Someone else's AppImage file is not offered.
+        let me = rustix::process::getuid().as_raw();
+        let mut other = AppImage::new(base.join("owned"), applications.clone(), me + 1);
+        assert!(other.search("audacity", &cancel).unwrap().is_empty());
+        let mut backend = AppImage::new(base.join("owned"), applications, me);
         let package = backend.search("audacity", &cancel).unwrap().remove(0);
         assert_eq!(package.display_name, "Audacity Portable");
         assert_eq!(package.installed_version.as_deref(), Some("4.0"));
@@ -4156,6 +4513,71 @@ esac
             .unwrap();
         assert!(!external.exists());
         assert!(!desktop.exists());
+        // An entry that starts a file in PkgDeck's own folder is not external.
+        let inside = base.join(format!("owned/pkgdeck-{}.AppImage", "a".repeat(64)));
+        fs::create_dir_all(inside.parent().unwrap()).unwrap();
+        type2(&inside);
+        fs::write(
+            base.join("applications/inside.desktop"),
+            format!(
+                "[Desktop Entry]\nType=Application\nName=Inside Portable\nExec=\"{}\" %U\n",
+                inside.display()
+            ),
+        )
+        .unwrap();
+        let listed = backend.installed(&cancel).unwrap();
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(listed[0].adopt_with, None);
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn an_appimage_in_its_own_folder_through_a_link_is_not_external() {
+        let base = std::env::temp_dir().join(format!(
+            "pkgdeck-appimage-linked-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("real/owned")).unwrap();
+        std::os::unix::fs::symlink(base.join("real"), base.join("link")).unwrap();
+        let root = base.join("link/owned");
+        let applications = base.join("applications");
+        fs::create_dir_all(&applications).unwrap();
+        let inside = root.join(format!("pkgdeck-{}.AppImage", "a".repeat(64)));
+        type2(&inside);
+        fs::write(
+            applications.join("inside.desktop"),
+            format!(
+                "[Desktop Entry]\nType=Application\nName=Inside Portable\nExec=\"{}\" %U\n",
+                inside.display()
+            ),
+        )
+        .unwrap();
+        let cancel = Cancellation::default();
+        let me = rustix::process::getuid().as_raw();
+        let mut backend = AppImage::new(root.clone(), applications, me);
+        let listed = backend.installed(&cancel).unwrap();
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(listed[0].adopt_with, None);
+        // Named by its real path, it is still not imported.
+        let real = fs::canonicalize(&inside).unwrap();
+        assert!(!real.starts_with(&root));
+        let id = PackageId {
+            backend: "appimage".into(),
+            name: real.display().to_string(),
+            architecture: AppImage::type2(&real).unwrap(),
+            scope: Scope::Environment { path: root },
+            remote: None,
+            reference: Some(AppImage::digest(&real, &cancel).unwrap()),
+        };
+        let error = backend
+            .execute(&Operation::Install(id), &cancel, &mut |_| {})
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("expected an external absolute AppImage path"),
+            "{error}"
+        );
         fs::remove_dir_all(base).unwrap();
     }
 
@@ -4353,6 +4775,7 @@ esac
         assert!(backend
             .execute(&Operation::Install(unreviewed), &cancel, &mut |_| {})
             .is_err());
+        let candidate_id = candidate.id.clone();
         candidate.id.architecture = "aarch64".into();
         assert!(backend
             .execute(&Operation::Install(candidate.id), &cancel, &mut |_| {})
@@ -4368,9 +4791,38 @@ esac
             remote: None,
             reference: None,
         };
-        assert!(backend
-            .execute(&Operation::Install(foreign), &cancel, &mut |_| {})
-            .is_err());
+        let error = backend
+            .execute(&Operation::Install(foreign.clone()), &cancel, &mut |_| {})
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("expected an external absolute AppImage path"),
+            "{error}"
+        );
+        // Even reviewed, a file PkgDeck already manages is not imported.
+        let mut reviewed = foreign;
+        reviewed.reference = Some(AppImage::digest(&managed_source, &cancel).unwrap());
+        let error = backend
+            .execute(&Operation::Install(reviewed), &cancel, &mut |_| {})
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("expected an external absolute AppImage path"),
+            "{error}"
+        );
+        // A reviewed external file for another folder is not this import.
+        let mut elsewhere = candidate_id;
+        elsewhere.scope = Scope::Environment {
+            path: base.join("other"),
+        };
+        let error = backend
+            .execute(&Operation::Install(elsewhere), &cancel, &mut |_| {})
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("expected an AppImage import path"),
+            "{error}"
+        );
         fs::remove_dir_all(base).unwrap();
     }
 
@@ -4515,13 +4967,50 @@ esac
             Err(AppImage::invalid("expected a Type 2 AppImage ELF file"))
         );
         type2(&file);
-        let mut bytes = fs::read(&file).unwrap();
-        // A 32-bit ELF class.
-        bytes[4] = 1;
-        fs::write(&file, bytes).unwrap();
+        let header = fs::read(&file).expect("Type 2 fixture header");
+        for (offset, value) in [(0, 0), (10, 1)] {
+            let mut bytes = header.clone();
+            bytes[offset] = value;
+            fs::write(&file, bytes).expect("write the fixture header");
+            assert_eq!(
+                backend.search(file.to_str().expect("fixture name"), &cancel),
+                Err(AppImage::invalid("expected a Type 2 AppImage ELF file")),
+                "header byte {offset}"
+            );
+        }
+        // Unsupported ELF class, byte order, version, or header size.
+        for (offset, value) in [(4, 1), (5, 2), (6, 0), (20, 0), (52, 32)] {
+            let mut bytes = header.clone();
+            bytes[offset] = value;
+            fs::write(&file, bytes).expect("write the fixture header");
+            assert_eq!(
+                backend.search(file.to_str().expect("fixture name"), &cancel),
+                Err(AppImage::invalid("malformed or unsupported ELF header")),
+                "header byte {offset}"
+            );
+        }
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn the_type2_header_can_be_read_at_the_import_size_limit() {
+        let base = test_base("header-size");
+        let file = base.join("sparse.AppImage");
+        type2(&file);
+        // No data needs to be written, read, or hashed beyond the header.
+        let handle = fs::OpenOptions::new()
+            .write(true)
+            .open(&file)
+            .expect("fixture file");
+        let limit = 2 * 1024 * 1024 * 1024;
+        handle.set_len(limit).expect("make a sparse file");
+        assert_eq!(AppImage::type2(&file), Ok("x86_64".into()));
+        handle.set_len(limit + 1).expect("extend the sparse file");
         assert_eq!(
-            backend.search(file.to_str().unwrap(), &cancel),
-            Err(AppImage::invalid("malformed or unsupported ELF header"))
+            AppImage::type2(&file),
+            Err(AppImage::invalid(
+                "expected a regular AppImage no larger than 2 GiB"
+            ))
         );
         fs::remove_dir_all(base).unwrap();
     }
@@ -4542,15 +5031,22 @@ esac
         );
         fs::remove_dir_all(base).unwrap();
 
-        /// Endless input that never fills the buffer with real bytes.
-        struct Endless;
-        impl Read for Endless {
+        /// Report the size of a stream without allocating its full contents.
+        struct BytesLeft(u64);
+        impl Read for BytesLeft {
             fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-                Ok(buffer.len())
+                let count = self.0.min(buffer.len() as u64) as usize;
+                self.0 -= count as u64;
+                Ok(count)
             }
         }
+        let limit = 2 * 1024 * 1024 * 1024;
         assert_eq!(
-            AppImage::copy_bounded(&mut Endless, &mut std::io::sink(), &cancel),
+            AppImage::copy_bounded(&mut BytesLeft(limit), &mut std::io::sink(), &cancel),
+            Ok(())
+        );
+        assert_eq!(
+            AppImage::copy_bounded(&mut BytesLeft(limit + 1), &mut std::io::sink(), &cancel),
             Err(AppImage::invalid("AppImage exceeds 2 GiB"))
         );
     }

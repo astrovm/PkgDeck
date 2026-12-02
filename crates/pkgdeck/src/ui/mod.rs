@@ -15,6 +15,14 @@ mod liquid;
 mod list;
 mod luna;
 mod page;
+#[cfg(test)]
+mod painted;
+// The scenes differ by platform on purpose, so only Linux checks them.
+#[cfg(all(test, target_os = "linux"))]
+mod scene;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "scene_tests.rs"]
+mod scene_tests;
 mod scrollbar;
 mod settings_page;
 mod shade;
@@ -42,13 +50,19 @@ use widgets::*;
 #[derive(Default)]
 pub struct State {
     pub picker_open: bool,
+    /// The sources the open picker shows ticked: the page's own, read
+    /// again each frame, with the click of this frame.
     pub picker_draft: HashSet<String>,
+    /// The search field asks for focus once, as the picker opens.
+    pub picker_focus: bool,
     pub picker_search: String,
     pub picker_unavailable: bool,
     /// The picker's "Only duplicates", applied with the sources.
     pub picker_duplicates: bool,
     pub open_dialog: bool,
     pub open_link: String,
+    /// The URL field asks for focus once, after the dialog becomes interactive.
+    open_link_focused: bool,
     pub repos_open: bool,
     pub add_repo: Option<dialogs::AddRepo>,
     pub checks_open: bool,
@@ -239,7 +253,12 @@ fn keyboard(app: &mut App, ctx: &egui::Context) {
     if command(Key::F) {
         match app.page {
             Page::Installed => app.ui.focus_filter = true,
-            Page::Updates | Page::Clean => app.ui.picker_open = true,
+            Page::Updates | Page::Clean => {
+                if !app.ui.picker_open {
+                    app.ui.picker_open = true;
+                    dialogs::open_picker(app);
+                }
+            }
             _ => {
                 if app.page != Page::Search {
                     app.open_page(Page::Search);
@@ -254,7 +273,8 @@ fn keyboard(app: &mut App, ctx: &egui::Context) {
     if command(Key::R) && app.page.lists() {
         app.refresh_page();
     }
-    let can_change = !app.checking_updates && (!app.busy || app.writing);
+    // Proposals and Update all also wait while updates are checked.
+    let can_change = !app.busy || app.writing;
     if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::U))
         && app.page == Page::Updates
         && can_change
@@ -360,7 +380,10 @@ fn sidebar_ui(app: &mut App, ui: &mut Ui, rect: Rect, rail: bool) {
     );
     theme::paint_logo(&painter, logo, &palette);
     let name_shown = ease(&ctx, Id::unique("sidebar-names"), !rail, LAYOUT);
-    if name_shown > 0.02 {
+    // The names, the app's and each section's, show while more than 2% of
+    // them does.
+    let names = name_shown > 0.02;
+    if names {
         painter.text(
             pos2(logo.right() + 10.0, logo.center().y),
             Align2::LEFT_CENTER,
@@ -432,7 +455,7 @@ fn sidebar_ui(app: &mut App, ui: &mut Ui, rect: Rect, rail: bool) {
             page.icon(),
             color,
         );
-        if name_shown > 0.02 {
+        if names {
             painter.text(
                 pos2(entry.left() + 46.0, entry.center().y),
                 Align2::LEFT_CENTER,
@@ -457,10 +480,10 @@ fn sidebar_ui(app: &mut App, ui: &mut Ui, rect: Rect, rail: bool) {
         // Updates waiting, from the last background check.
         if page == Page::Updates && app.background.available > 0 {
             let count = app.background.available.to_string();
-            let pop = ui.ctx().animate_bool_with_time_and_easing(
+            let pop = appear(
+                &ctx,
                 response.id.with("badge"),
-                true,
-                secs(&ctx, REVEAL),
+                REVEAL,
                 egui::emath::easing::back_out,
             );
             // In the rail, smaller and up in the corner, clear of the icon.
@@ -673,16 +696,16 @@ fn header(app: &mut App, ui: &mut Ui) {
                 secs(ui.ctx(), REVEAL),
                 egui::emath::easing::back_out,
             );
-            if count > 0 || pop > 0.0 {
-                paint_badge(
-                    ui,
-                    response.rect.right_top() + vec2(-4.0, 4.0),
-                    &count.max(1).to_string(),
-                    palette.accent,
-                    palette.accent_ink,
-                    pop,
-                );
-            }
+            // Nothing shows at no size, so the badge shrinks away with its
+            // last count.
+            paint_badge(
+                ui,
+                response.rect.right_top() + vec2(-4.0, 4.0),
+                &count.max(1).to_string(),
+                palette.accent,
+                palette.accent_ink,
+                pop,
+            );
             // A failure waits in Activity: a dot until it is opened.
             let dot = ui.ctx().animate_bool_with_time_and_easing(
                 Id::unique("activity-failure"),
@@ -1006,45 +1029,15 @@ fn notice_banner(app: &mut App, ui: &mut Ui) {
                         app.c().retry_change();
                         app.react();
                     }
-                    if !notice.output.is_empty() {
-                        let label = if app.ui.notice_output {
-                            "Hide details"
-                        } else {
-                            "Show details"
-                        };
-                        if Button::new(Look::Flat, label).small().show(ui).clicked() {
-                            app.ui.notice_output = !app.ui.notice_output;
-                        }
-                    }
+                    output_toggle(
+                        ui,
+                        &mut app.ui.notice_output,
+                        &notice.output,
+                        ["Show details", "Hide details"],
+                    );
                 },
             );
-            if app.ui.notice_output && !notice.output.is_empty() {
-                ui.add_space(4.0);
-                egui::Frame::new()
-                    .fill(palette.canvas)
-                    .stroke(Stroke::new(1.0, palette.line))
-                    .corner_radius(theme::round(8))
-                    .inner_margin(egui::Margin::same(10))
-                    .show(ui, |ui| {
-                        scrollbar::vertical()
-                            .max_height(200.0)
-                            .id_salt("notice-output")
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(&notice.output)
-                                            .font(theme::mono(12.5))
-                                            .color(palette.ink),
-                                    )
-                                    .selectable(true),
-                                );
-                            });
-                    });
-                if Button::new(Look::Flat, "Copy").small().show(ui).clicked() {
-                    ui.ctx().copy_text(notice.output.clone());
-                }
-            }
+            output_box(ui, app.ui.notice_output, &notice.output, "notice-output");
         });
 }
 
@@ -1098,11 +1091,12 @@ fn main_area(app: &mut App, ui: &mut Ui, rect: Rect) {
             ui.scope_builder(
                 UiBuilder::new().max_rect(page_rect).id_salt("narrow-page"),
                 |ui| {
+                    // The page and its cover fade in together, once.
                     ui.multiply_opacity(open);
                     ui.painter().rect_filled(
                         page_rect,
                         theme::round(12),
-                        alpha(Palette::current(&ctx).canvas, open),
+                        Palette::current(&ctx).canvas,
                     );
                     if wants_side {
                         page::side(app, ui, page_rect, true);
@@ -1205,11 +1199,6 @@ fn page_actions(app: &mut App, ui: &mut Ui) {
     match app.page {
         Page::Updates => {
             let rows = app.shown_rows();
-            let total = app
-                .items
-                .iter()
-                .filter(|i| rows[i.raw].selectable_update())
-                .count();
             let unchecked = app
                 .items
                 .iter()
@@ -1218,7 +1207,7 @@ fn page_actions(app: &mut App, ui: &mut Ui) {
                         && app.unchecked.contains(&rows[i.raw].identity())
                 })
                 .count();
-            let checked = total - unchecked;
+            // Every update that can be selected and isn't unchecked.
             let to_run = app.updates_to_run();
             let label = if unchecked == 0 {
                 "Update all".to_owned()
@@ -1227,11 +1216,11 @@ fn page_actions(app: &mut App, ui: &mut Ui) {
             } else {
                 format!("Update selected ({to_run})")
             };
-            if checked > 0
+            if to_run > 0
                 && Button::new(Look::Primary, &label)
                     .icon("updates")
                     .tooltip("Ctrl+Shift+U")
-                    .enabled(to_run > 0 && !app.checking_updates && !(app.busy && !app.writing))
+                    .enabled(!app.checking_updates && !(app.busy && !app.writing))
                     .show(ui)
                     .clicked()
             {
@@ -1249,7 +1238,7 @@ fn page_actions(app: &mut App, ui: &mut Ui) {
                 app.unchecked.clear();
             }
             if unchecked == 0
-                && checked > 0
+                && to_run > 0
                 && Button::new(Look::Secondary, "Select none")
                     .icon("cancel")
                     .icon_only(narrow)
@@ -1533,7 +1522,10 @@ mod toast_tests {
 mod header_tests {
     use super::*;
     use crate::{app::Launch, model::Source, platform::Platform, settings::Store};
-    use egui_kittest::{kittest::Queryable, Harness};
+    use egui_kittest::{
+        kittest::{NodeT, Queryable},
+        Harness,
+    };
     use pkgdeck_app::controller::ffi::create_synthetic_controller;
 
     fn app(page: Page, rows: usize) -> App {
@@ -1569,6 +1561,7 @@ mod header_tests {
     fn draw(app: App, paint: fn(&mut App, &mut Ui)) -> Harness<'static, (bool, App)> {
         let mut harness = Harness::builder()
             .with_size(vec2(1000.0, 600.0))
+            .with_step_dt(1.0 / 60.0)
             .build_ui_state(
                 move |ui, (ready, app): &mut (bool, App)| {
                     if !*ready {
@@ -1892,6 +1885,75 @@ mod header_tests {
     }
 
     #[test]
+    fn a_header_discards_its_first_pass_only_when_it_runs_out_of_room() {
+        for (missing, expected) in [(0.0, vec![false]), (1.0, vec![false, true])] {
+            let ctx = egui::Context::default();
+            let mut passes = Vec::new();
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let button = Button::new(Look::Secondary, "All sources").icon("filter");
+                let room = button.full_width(ui) + ui.spacing().item_spacing.x - missing;
+                let mut fit = Fit::new(ui.ctx(), false, room);
+                passes.push(fit.compact);
+                fit.show(ui, button);
+                fit.keep(ui.ctx());
+            });
+            output.textures_delta.clear();
+            assert_eq!(output.platform_output.num_completed_passes, expected.len());
+            assert_eq!(passes, expected);
+        }
+    }
+
+    #[test]
+    fn typing_in_search_schedules_it_and_the_clear_button_resets_the_results() {
+        let mut start = app(Page::Search, 0);
+        start.ui.focus_search = true;
+        let mut harness = draw(start, search_field);
+        let input = egui::accesskit::Role::TextInput;
+        harness.get_by_role(input).type_text("fixture");
+        harness.step();
+        assert!(harness.state().1.search_due.is_some());
+        assert!(harness.state().1.result_query.is_empty());
+
+        harness.key_press(Key::Enter);
+        harness.run_steps(2);
+        assert_eq!(harness.state().1.result_query, "fixture");
+        assert!(harness.state().1.search_due.is_none());
+        let text = harness.get_by_role(input).rect();
+        // The field leaves room for the clear button at the right of the text.
+        let clear = pos2(text.right() + 14.0, text.center().y);
+        harness.hover_at(clear);
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton {
+                pos: clear,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            harness.step();
+        }
+        assert!(harness.state().1.query.is_empty());
+        assert!(harness.state().1.result_query.is_empty());
+    }
+
+    #[test]
+    fn the_search_field_hands_down_to_the_first_result_only_when_one_exists() {
+        for rows in [0, 2] {
+            let mut start = app(Page::Search, rows);
+            assert_eq!(start.items.len(), rows);
+            start.ui.focus_search = true;
+            let mut harness = draw(start, search_field);
+            let input = egui::accesskit::Role::TextInput;
+            assert!(harness.get_by_role(input).is_focused());
+            harness.key_press(Key::ArrowDown);
+            harness.step();
+            let app = &harness.state().1;
+            assert_eq!(app.ui.focus_list, rows != 0);
+            assert_eq!(app.ui.keyboard_nav, rows != 0);
+            assert_eq!(app.selected_index(), (rows != 0).then_some(0));
+        }
+    }
+
+    #[test]
     fn a_filtered_page_clears_from_the_filter_s_right_end() {
         let harness = draw(app(Page::Installed, 1), header);
         assert!(harness.query_by_label("Clear filter").is_none());
@@ -1984,5 +2046,1080 @@ mod header_tests {
         harness.run_steps(2);
         assert!(!harness.state().1.ui.focus_list);
         assert!(harness.state().1.selected.is_none());
+    }
+
+    /// An app on `page` whose APT check failed, with one row besides.
+    fn failed_check(page: Page) -> App {
+        let mut app = app(page, 1);
+        app.rows.push(
+            serde_json::from_value(serde_json::json!({"kind": "failure", "name": "apt",
+                "source": "apt", "failure_kind": "unavailable", "summary": "apt is broken"}))
+            .unwrap(),
+        );
+        app.invalidate();
+        app.refresh_items();
+        app
+    }
+
+    #[test]
+    fn the_failed_checks_button_shows_only_beside_a_list_with_rows() {
+        let shown = |app: App| {
+            let harness = draw(app, header);
+            harness.query_by_label("Couldn't check APT").is_some()
+        };
+        assert!(shown(failed_check(Page::Installed)));
+        // Settings lists nothing, even with rows from before.
+        let mut settings = failed_check(Page::Installed);
+        settings.page = Page::Settings;
+        assert!(!shown(settings));
+        // A page opened over the list hides it.
+        let mut opened = failed_check(Page::Installed);
+        opened.opened = Some(model::Details::default());
+        assert!(!shown(opened));
+        // An empty list says so in its own place.
+        let mut empty = failed_check(Page::Installed);
+        empty.rows.retain(|row| row.kind == "failure");
+        empty.invalidate();
+        empty.refresh_items();
+        assert!(!shown(empty));
+    }
+
+    #[test]
+    fn on_updates_the_failed_checks_button_says_update_all_retries() {
+        for (page, retries) in [(Page::Updates, true), (Page::Installed, false)] {
+            let mut harness = draw(failed_check(page), header);
+            harness.hover_at(harness.get_by_label("Couldn't check APT").rect().center());
+            harness.run_steps(60);
+            let tip = harness
+                .query_by_label_contains("Update all will retry the check")
+                .is_some();
+            assert_eq!(tip, retries, "{page:?}");
+        }
+    }
+
+    /// The page's cover in the main area: its left edge and how solid it is.
+    fn cover(harness: &Harness<'_, (bool, App)>, size: Vec2) -> Vec<(f32, f32)> {
+        fn walk(shape: &egui::Shape, canvas: Color32, size: Vec2, out: &mut Vec<(f32, f32)>) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, canvas, size, out)),
+                egui::Shape::Rect(rect) if rect.rect.size() == size && rect.fill.a() > 0 => {
+                    let share = rect.fill.a() as f32 / canvas.a() as f32;
+                    let like = canvas.gamma_multiply(share);
+                    if rect.fill.r().abs_diff(like.r()) <= 1
+                        && rect.fill.b().abs_diff(like.b()) <= 1
+                    {
+                        out.push((rect.rect.left(), share));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let canvas = Palette::current(&harness.ctx).canvas;
+        let mut out = Vec::new();
+        for clipped in &harness.output().shapes {
+            walk(&clipped.shape, canvas, size, &mut out);
+        }
+        out
+    }
+
+    fn list_drawn(harness: &Harness<'_, (bool, App)>) -> bool {
+        harness
+            .query_by_label_contains("Installed. fixture-0")
+            .is_some()
+    }
+
+    fn open_first(harness: &mut Harness<'_, (bool, App)>, open: bool) {
+        let app = &mut harness.state_mut().1;
+        app.selected = Some(app.rows[0].identity());
+        app.page_open = open;
+    }
+
+    #[test]
+    fn a_narrow_window_slides_the_page_over_the_list_and_back() {
+        let mut harness = draw(app(Page::Installed, 3), |app, ui| {
+            set_reduce_motion(ui.ctx(), false);
+            main_area(
+                app,
+                ui,
+                Rect::from_min_size(egui::Pos2::ZERO, vec2(500.0, 500.0)),
+            );
+        });
+        let size = vec2(500.0, 500.0);
+        harness.run_steps(10);
+        assert!(cover(&harness, size).is_empty());
+        assert!(list_drawn(&harness));
+        // Opening, the page comes in from 40 points right, over the list.
+        open_first(&mut harness, true);
+        harness.step();
+        let [(left, open), ..] = cover(&harness, size)[..] else {
+            panic!("a cover: {:?}", cover(&harness, size));
+        };
+        assert!(open > 0.0 && open < 0.9, "{open}");
+        assert!((left - (1.0 - open) * 40.0).abs() < 0.5, "{left} {open}");
+        assert!(list_drawn(&harness));
+        harness.run_steps(30);
+        assert_eq!(cover(&harness, size), vec![(0.0, 1.0)]);
+        assert!(!list_drawn(&harness));
+        // Closing, it fades out over the list before it goes.
+        open_first(&mut harness, false);
+        harness.step();
+        let [(_, open), ..] = cover(&harness, size)[..] else {
+            panic!("a cover: {:?}", cover(&harness, size));
+        };
+        assert!(open > 0.0 && open < 1.0, "{open}");
+        assert!(list_drawn(&harness));
+        harness.run_steps(30);
+        assert!(cover(&harness, size).is_empty());
+    }
+
+    #[test]
+    fn a_wide_windows_divider_sits_in_the_gap_between_list_and_page() {
+        let mut harness = draw(app(Page::Installed, 3), |app, ui| {
+            main_area(
+                app,
+                ui,
+                Rect::from_min_size(egui::Pos2::ZERO, vec2(1000.0, 500.0)),
+            );
+        });
+        open_first(&mut harness, true);
+        harness.run_steps(10);
+        // The page takes 44%, and 14 points keep them apart.
+        let gap = 1000.0 - 440.0 - 7.0;
+        for (x, resize) in [(gap, true), (gap - 14.0, false)] {
+            harness.hover_at(pos2(x, 250.0));
+            harness.run_steps(2);
+            let icon = harness.output().platform_output.cursor_icon;
+            assert_eq!(icon == CursorIcon::ResizeHorizontal, resize, "{x}");
+        }
+    }
+
+    /// `page_actions` in a row `width` points wide.
+    fn actions_within(app: &mut App, ui: &mut Ui, width: f32) {
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, CONTROL_HEIGHT));
+        ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| page_actions(app, ui));
+    }
+
+    /// Whether a button with `label` shows, and with its label written out.
+    fn button(harness: &Harness<'_, (bool, App)>, label: &str) -> Option<bool> {
+        harness
+            .query_by_label(label)
+            .map(|node| node.rect().width() > CONTROL_HEIGHT)
+    }
+
+    #[test]
+    fn updates_actions_follow_what_is_checked() {
+        let draw_with = |unchecked: usize, rows: usize| {
+            let mut app = app(Page::Updates, rows);
+            for row in app.rows.clone().iter().take(unchecked) {
+                app.set_row_checked(row, false);
+            }
+            draw(app, |app, ui| actions_within(app, ui, 1000.0))
+        };
+        let shown = |harness: &Harness<'_, (bool, App)>| {
+            [
+                "Update all",
+                "Update selected (1)",
+                "Select all",
+                "Select none",
+            ]
+            .into_iter()
+            .filter(|label| harness.query_by_label(label).is_some())
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&draw_with(0, 2)), ["Update all", "Select none"]);
+        assert_eq!(
+            shown(&draw_with(1, 2)),
+            ["Update selected (1)", "Select all"]
+        );
+        assert_eq!(shown(&draw_with(2, 2)), ["Select all"]);
+        assert!(shown(&draw_with(0, 0)).is_empty());
+    }
+
+    #[test]
+    fn updates_actions_shorten_in_a_narrow_row() {
+        fn draw_at(paint: fn(&mut App, &mut Ui)) -> Harness<'static, (bool, App)> {
+            let mut app = app(Page::Updates, 2);
+            let first = app.rows[0].clone();
+            app.set_row_checked(&first, false);
+            draw(app, paint)
+        }
+        let wide = draw_at(|app, ui| actions_within(app, ui, 560.0));
+        assert!(wide.query_by_label("Update selected (1)").is_some());
+        assert_eq!(button(&wide, "Select all"), Some(true));
+        let narrower = draw_at(|app, ui| actions_within(app, ui, 559.0));
+        assert!(narrower.query_by_label("Update").is_some());
+        let edge = draw_at(|app, ui| actions_within(app, ui, 420.0));
+        assert_eq!(button(&edge, "Select all"), Some(true));
+        let narrow = draw_at(|app, ui| actions_within(app, ui, 419.0));
+        assert_eq!(button(&narrow, "Select all"), Some(false));
+    }
+
+    /// An app on Clean with these tasks, the first `unchecked` of them
+    /// unchecked. A "data" task starts unchecked by itself.
+    fn cleaning(tasks: &[&str], unchecked: usize) -> App {
+        let mut app = app(Page::Clean, 0);
+        app.rows = tasks
+            .iter()
+            .enumerate()
+            .map(|(i, kind)| {
+                serde_json::from_value(serde_json::json!({
+                    "kind": "cleanup", "name": format!("task-{i}"), "source": "apt",
+                    "cleanup_kind": kind, "cleanup_opt_in": *kind == "data",
+                }))
+                .unwrap()
+            })
+            .collect();
+        app.invalidate();
+        app.refresh_items();
+        for row in app.rows.clone().iter().take(unchecked) {
+            app.set_row_checked(row, false);
+        }
+        app
+    }
+
+    #[test]
+    fn select_all_on_clean_warns_when_it_leaves_tasks_unchecked() {
+        let tip = |app: App| {
+            let mut harness = draw(app, |app, ui| actions_within(app, ui, 1000.0));
+            harness.hover_at(harness.get_by_label("Select all").rect().center());
+            harness.run_steps(60);
+            harness
+                .query_by_label_contains("Tasks that start unchecked")
+                .is_some()
+        };
+        // Select all checks both.
+        assert!(!tip(cleaning(&["package_cache", "build_files"], 1)));
+        // It leaves the data task as it is.
+        assert!(tip(cleaning(&["package_cache", "data"], 1)));
+    }
+
+    #[test]
+    fn clean_offers_select_none_only_with_something_checked() {
+        let harness = draw(cleaning(&["data"], 0), |app, ui| {
+            actions_within(app, ui, 1000.0)
+        });
+        for label in ["Select all", "Select none"] {
+            assert!(harness.query_by_label(label).is_none(), "{label}");
+        }
+        let harness = draw(cleaning(&["package_cache"], 0), |app, ui| {
+            actions_within(app, ui, 1000.0)
+        });
+        assert!(harness.query_by_label("Select none").is_some());
+        let edge = draw(cleaning(&["package_cache"], 1), |app, ui| {
+            actions_within(app, ui, 420.0)
+        });
+        assert_eq!(button(&edge, "Select all"), Some(true));
+        let narrow = draw(cleaning(&["package_cache"], 1), |app, ui| {
+            actions_within(app, ui, 419.0)
+        });
+        assert_eq!(button(&narrow, "Select all"), Some(false));
+    }
+
+    /// The right edge of the side page's card: the one 500 points tall
+    /// right of the list's middle.
+    fn rightmost(harness: &Harness<'_, (bool, App)>) -> f32 {
+        fn walk(shape: &egui::Shape, out: &mut f32) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+                egui::Shape::Rect(rect)
+                    if rect.rect.top() == 0.0
+                        && rect.rect.bottom() == 500.0
+                        && rect.rect.left() > 500.0 =>
+                {
+                    *out = out.max(rect.rect.right())
+                }
+                _ => {}
+            }
+        }
+        let mut out = f32::MIN;
+        for clipped in &harness.output().shapes {
+            walk(&clipped.shape, &mut out);
+        }
+        out
+    }
+
+    #[test]
+    fn a_wide_windows_page_slides_in_from_24_points_right() {
+        let mut harness = draw(app(Page::Installed, 3), |app, ui| {
+            set_reduce_motion(ui.ctx(), false);
+            main_area(
+                app,
+                ui,
+                Rect::from_min_size(egui::Pos2::ZERO, vec2(1000.0, 500.0)),
+            );
+        });
+        harness.run_steps(10);
+        open_first(&mut harness, true);
+        harness.step();
+        let reach = rightmost(&harness);
+        assert!(reach > 1001.0 && reach < 1024.0, "{reach}");
+        harness.run_steps(30);
+        assert_eq!(rightmost(&harness), 1000.0);
+    }
+
+    /// The divider's lit bar: its colour, when drawn.
+    fn divider_bar(harness: &Harness<'_, (bool, App)>) -> Vec<Color32> {
+        fn walk(shape: &egui::Shape, out: &mut Vec<Color32>) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+                egui::Shape::Rect(rect) if rect.rect.size() == vec2(3.0, 44.0) => {
+                    out.push(rect.fill)
+                }
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for clipped in &harness.output().shapes {
+            walk(&clipped.shape, &mut out);
+        }
+        out
+    }
+
+    #[test]
+    fn dragging_the_divider_shares_the_window_between_list_and_page() {
+        let mut harness = draw(app(Page::Installed, 3), |app, ui| {
+            main_area(
+                app,
+                ui,
+                Rect::from_min_size(egui::Pos2::ZERO, vec2(1000.0, 500.0)),
+            );
+        });
+        open_first(&mut harness, true);
+        harness.run_steps(10);
+        assert!(divider_bar(&harness).is_empty());
+        let gap = pos2(1000.0 - 440.0 - 7.0, 250.0);
+        harness.hover_at(gap);
+        harness.run_steps(2);
+        let accent = Palette::current(&harness.ctx).accent;
+        assert_eq!(divider_bar(&harness), [accent]);
+        // The page takes what's right of the pointer.
+        for (to, share) in [(500.0, 0.5), (0.0, 0.65)] {
+            let from = harness.state().1.settings.details_width;
+            let at = if from > 0.0 {
+                1000.0 * (1.0 - from) - 7.0
+            } else {
+                gap.x
+            };
+            harness.drag_at(pos2(at, 250.0));
+            harness.step();
+            harness.hover_at(pos2(to, 250.0));
+            harness.run_steps(2);
+            harness.drop_at(pos2(to, 250.0));
+            harness.run_steps(2);
+            assert_eq!(harness.state().1.settings.details_width, share, "{to}");
+        }
+    }
+
+    #[test]
+    fn a_toast_sits_above_the_pages_action_bar() {
+        let bottom = |page: Page| {
+            let mut app = app(page, 2);
+            app.toast = Some(crate::app::Toast {
+                text: "Done".into(),
+                tone: model::Tone::Success,
+                action: None,
+                shown: std::time::Instant::now(),
+                lasts: std::time::Duration::from_secs(60),
+                from_notice: false,
+            });
+            let harness = draw(app, |app, ui| {
+                toasts(
+                    app,
+                    ui,
+                    Rect::from_min_size(egui::Pos2::ZERO, vec2(1000.0, 600.0)),
+                );
+            });
+            let surface = Palette::current(&harness.ctx).surface;
+            let mut found = Vec::new();
+            fn walk(shape: &egui::Shape, surface: Color32, out: &mut Vec<f32>) {
+                match shape {
+                    egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, surface, out)),
+                    egui::Shape::Rect(rect)
+                        if rect.fill == surface && rect.rect.width() == 460.0 =>
+                    {
+                        out.push(rect.rect.bottom())
+                    }
+                    _ => {}
+                }
+            }
+            for clipped in &harness.output().shapes {
+                walk(&clipped.shape, surface, &mut found);
+            }
+            found
+        };
+        // 24 points over the window's foot, and over Updates' bar too.
+        assert_eq!(bottom(Page::Installed), [576.0]);
+        assert_eq!(bottom(Page::Updates), [576.0 - CONTROL_HEIGHT - 12.0]);
+    }
+
+    /// Where the page's title starts: right of the sidebar.
+    fn title_x(harness: &Harness<'_, (bool, App)>) -> f32 {
+        fn walk(shape: &egui::Shape, out: &mut f32) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+                egui::Shape::Text(text) if text.galley.text() == "Installed" => {
+                    *out = out.max(text.pos.x)
+                }
+                _ => {}
+            }
+        }
+        let mut out = f32::MIN;
+        for clipped in &harness.output().shapes {
+            walk(&clipped.shape, &mut out);
+        }
+        out
+    }
+
+    #[test]
+    fn the_sidebar_names_its_pages_from_its_snap_width_in_a_wide_enough_window() {
+        let x = |window: f32, sidebar: f32| {
+            let mut app = app(Page::Installed, 1);
+            app.settings.sidebar_width = sidebar;
+            let mut harness = draw(app, draw_window);
+            harness.set_size(vec2(window, 600.0));
+            harness.run_steps(3);
+            title_x(&harness)
+        };
+        // The test root keeps 8 points round the window.
+        let named = x(RAIL_BELOW + 16.0, RAIL_SNAP);
+        assert_eq!(x(RAIL_BELOW + 16.0, SIDEBAR_FLOOR), named);
+        let rail = x(RAIL_BELOW + 16.0, RAIL_SNAP - 1.0);
+        assert_eq!(rail, named - (SIDEBAR_FLOOR - RAIL_WIDTH));
+        // A narrow window shows the rail whatever the width kept.
+        let wide = x(RAIL_BELOW + 16.0, SIDEBAR_DEFAULT);
+        assert!(x(RAIL_BELOW + 15.0, SIDEBAR_DEFAULT) < wide - 50.0);
+    }
+
+    #[test]
+    fn the_sidebar_glides_to_a_new_width_unless_dragged() {
+        let mut harness = draw(app(Page::Installed, 1), |app, ui| {
+            set_reduce_motion(ui.ctx(), false);
+            show(app, ui);
+        });
+        harness.run_steps(30);
+        let named = title_x(&harness);
+        harness.state_mut().1.settings.sidebar_width = RAIL_WIDTH;
+        harness.step();
+        let moving = title_x(&harness);
+        assert!(
+            moving < named && moving > named - (SIDEBAR_DEFAULT - RAIL_WIDTH) + 1.0,
+            "{moving}"
+        );
+        harness.run_steps(30);
+        assert_eq!(title_x(&harness), named - (SIDEBAR_DEFAULT - RAIL_WIDTH));
+    }
+
+    #[test]
+    fn a_new_sidebar_width_paints_again_for_the_title_bar() {
+        // A pass reports what the one before it asked for.
+        let asked = |harness: &Harness<'_, (bool, App)>| {
+            harness
+                .ctx
+                .repaint_causes()
+                .iter()
+                .any(|cause| cause.file.ends_with("ui/mod.rs"))
+        };
+        let mut harness = draw(app(Page::Installed, 1), draw_window);
+        let mut steady = false;
+        for _ in 0..5 {
+            harness.step();
+            steady |= asked(&harness);
+        }
+        assert!(!steady);
+        harness.state_mut().1.settings.sidebar_width = 300.0;
+        let mut changed = false;
+        for _ in 0..3 {
+            harness.step();
+            changed |= asked(&harness);
+        }
+        assert!(changed);
+    }
+
+    #[test]
+    fn page_keys_wait_while_a_dialog_is_open() {
+        let opens: [fn(&mut App); 8] = [
+            |app| app.confirm_open = true,
+            |app| app.ui.repos_open = true,
+            |app| app.ui.open_dialog = true,
+            |app| app.ui.checks_open = true,
+            |app| app.ui.setup_open = true,
+            |app| app.ui.screenshot = Some(Default::default()),
+            |app| app.ui.add_repo = Some(Default::default()),
+            |app| app.ui.picker_open = true,
+        ];
+        for (index, open) in opens.into_iter().enumerate() {
+            let mut app = app(Page::Installed, 1);
+            open(&mut app);
+            let mut harness = draw(app, |app, ui| keyboard(app, ui.ctx()));
+            harness.key_press_modifiers(egui::Modifiers::COMMAND, Key::Num3);
+            harness.run_steps(2);
+            assert_eq!(harness.state().1.page, Page::Installed, "{index}");
+        }
+        let mut harness = draw(app(Page::Installed, 1), |app, ui| keyboard(app, ui.ctx()));
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, Key::Num3);
+        harness.run_steps(2);
+        assert_eq!(harness.state().1.page, Page::ALL[2]);
+    }
+
+    fn press(app: App, modifiers: egui::Modifiers, key: Key) -> App {
+        let mut harness = draw(app, |app, ui| keyboard(app, ui.ctx()));
+        harness.key_press_modifiers(modifiers, key);
+        harness.run_steps(2);
+        harness.into_state().1
+    }
+
+    fn with(page: Page, rows: usize, change: fn(&mut App)) -> App {
+        let mut app = app(page, rows);
+        change(&mut app);
+        app
+    }
+
+    #[test]
+    fn the_find_key_goes_where_each_page_searches() {
+        let command = egui::Modifiers::COMMAND;
+        let installed = press(app(Page::Installed, 1), command, Key::F);
+        assert_eq!(installed.page, Page::Installed);
+        assert!(installed.ui.focus_filter && !installed.ui.focus_search);
+        let settings = press(app(Page::Settings, 1), command, Key::F);
+        assert_eq!(settings.page, Page::Search);
+        assert!(settings.ui.focus_search);
+        let updates = press(app(Page::Updates, 1), command, Key::F);
+        assert_eq!(updates.page, Page::Updates);
+        assert!(updates.ui.picker_open);
+    }
+
+    #[test]
+    fn the_list_key_focuses_only_a_list_with_rows() {
+        let command = egui::Modifiers::COMMAND;
+        let mut harness = draw(app(Page::Installed, 1), |app, ui| keyboard(app, ui.ctx()));
+        harness.run_steps(2);
+        assert!(!harness.state().1.ui.focus_list);
+        assert!(
+            press(app(Page::Installed, 1), command, Key::L)
+                .ui
+                .focus_list
+        );
+        assert!(
+            !press(app(Page::Installed, 0), command, Key::L)
+                .ui
+                .focus_list
+        );
+    }
+
+    #[test]
+    fn the_update_all_key_runs_only_when_pressed() {
+        let mut harness = draw(app(Page::Updates, 2), |app, ui| keyboard(app, ui.ctx()));
+        harness.run_steps(2);
+        assert!(harness.state().1.active_rows.is_empty());
+        let shift = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
+        assert_eq!(
+            press(app(Page::Updates, 2), shift, Key::U)
+                .active_rows
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn the_remove_key_proposes_only_when_pressed() {
+        let selected = |app: &mut App| app.selected = Some(app.rows[0].identity());
+        let mut harness = draw(with(Page::Installed, 1, selected), |app, ui| {
+            keyboard(app, ui.ctx());
+        });
+        harness.run_steps(2);
+        assert!(harness.state().1.active_rows.is_empty());
+        let command = egui::Modifiers::COMMAND;
+        let removing = press(with(Page::Installed, 1, selected), command, Key::D);
+        assert_eq!(removing.active_rows.len(), 1);
+    }
+
+    #[test]
+    fn change_keys_wait_while_updates_are_checked() {
+        let checking = |app: &mut App| {
+            app.selected = Some(app.rows[0].identity());
+            app.checking_updates = true;
+        };
+        let shift = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
+        let command = egui::Modifiers::COMMAND;
+        for (page, modifiers, key) in [
+            (Page::Updates, shift, Key::U),
+            (Page::Installed, command, Key::I),
+            (Page::Installed, command, Key::D),
+            (Page::Updates, command, Key::U),
+        ] {
+            let app = press(with(page, 1, checking), modifiers, key);
+            assert!(app.active_rows.is_empty(), "{key:?}");
+        }
+    }
+
+    #[test]
+    fn back_closes_an_open_page() {
+        let open = |app: &mut App| app.page_open = true;
+        let alt = press(
+            with(Page::Installed, 1, open),
+            egui::Modifiers::ALT,
+            Key::ArrowLeft,
+        );
+        assert!(!alt.page_open && alt.ui.focus_list);
+        // Command and [ goes back on macOS only.
+        let bracket = press(
+            with(Page::Installed, 1, open),
+            egui::Modifiers::COMMAND,
+            Key::OpenBracket,
+        );
+        assert_eq!(bracket.page_open, !cfg!(target_os = "macos"));
+        let mut harness = draw(with(Page::Installed, 1, open), |app, ui| {
+            keyboard(app, ui.ctx());
+        });
+        harness.event(egui::Event::PointerButton {
+            pos: egui::pos2(10.0, 10.0),
+            button: egui::PointerButton::Extra1,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.run_steps(2);
+        assert!(!harness.state().1.page_open);
+    }
+
+    #[test]
+    fn escape_steps_back_one_layer() {
+        let none = egui::Modifiers::NONE;
+        let open = press(
+            with(Page::Installed, 1, |app| app.page_open = true),
+            none,
+            Key::Escape,
+        );
+        assert!(!open.page_open);
+        let search = press(
+            with(Page::Search, 0, |app| app.query = "vim".into()),
+            none,
+            Key::Escape,
+        );
+        assert_eq!(search.query, "");
+        let installed = press(
+            with(Page::Installed, 0, |app| app.query = "vim".into()),
+            none,
+            Key::Escape,
+        );
+        assert_eq!(installed.query, "vim");
+    }
+
+    #[test]
+    fn the_close_window_key_is_for_macos_only() {
+        // Each step runs one frame per queued event, so look in every frame.
+        let mut harness = Harness::builder().build_ui_state(
+            |ui, (app, closed): &mut (App, bool)| {
+                keyboard(app, ui.ctx());
+                *closed |= ui
+                    .ctx()
+                    .viewport(|viewport| viewport.commands.contains(&egui::ViewportCommand::Close));
+            },
+            (app(Page::Installed, 1), false),
+        );
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, Key::W);
+        harness.run_steps(2);
+        assert_eq!(harness.state().1, cfg!(target_os = "macos"));
+    }
+
+    #[test]
+    fn a_page_key_focuses_the_list_but_not_on_settings() {
+        let command = egui::Modifiers::COMMAND;
+        let updates = press(app(Page::Installed, 1), command, Key::Num3);
+        assert_eq!(updates.page, Page::Updates);
+        assert!(updates.ui.focus_list);
+        let settings = press(app(Page::Installed, 1), command, Key::Num5);
+        assert_eq!(settings.page, Page::Settings);
+        assert!(!settings.ui.focus_list && !settings.ui.focus_search);
+    }
+
+    #[derive(Debug)]
+    struct Dropped(&'static str);
+
+    impl egui::DroppedFile for Dropped {
+        fn path(&self) -> &std::path::Path {
+            std::path::Path::new(self.0)
+        }
+
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            Err("not read".into())
+        }
+    }
+
+    #[test]
+    fn one_dropped_file_opens() {
+        let drop = |files: Vec<&'static str>| {
+            let mut harness = draw(app(Page::Installed, 0), |app, ui| {
+                dropped_files(app, ui.ctx());
+            });
+            harness.input_mut().dropped_files = files
+                .into_iter()
+                .map(|path| -> egui::DroppedFileHandle { std::sync::Arc::new(Dropped(path)) })
+                .collect();
+            harness.step();
+            harness.state().1.opening
+        };
+        assert!(drop(vec!["/nonexistent/pkgdeck/x.deb"]));
+        assert!(!drop(vec![""]));
+        assert!(!drop(vec!["/nonexistent/a.deb", "/nonexistent/b.deb"]));
+    }
+
+    fn texts(harness: &Harness<'_, (bool, App)>) -> Vec<(String, egui::Pos2, egui::Color32)> {
+        fn walk(shape: &egui::Shape, out: &mut Vec<(String, egui::Pos2, egui::Color32)>) {
+            match shape {
+                egui::Shape::Text(text) => {
+                    out.push((text.galley.text().to_owned(), text.pos, text.fallback_color));
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for clipped in &harness.output().shapes {
+            walk(&clipped.shape, &mut out);
+        }
+        out
+    }
+
+    #[test]
+    fn a_hovered_section_lights_unless_it_is_the_current_one() {
+        let mut harness = draw(app(Page::Installed, 0), |app, ui| {
+            sidebar_ui(
+                app,
+                ui,
+                Rect::from_min_size(egui::Pos2::ZERO, vec2(224.0, 600.0)),
+                false,
+            );
+        });
+        let palette = Palette::current(&harness.ctx);
+        let lit = alpha(palette.ink, 0.05);
+        let lit_entries = |harness: &Harness<'_, (bool, App)>| {
+            let mut found = Vec::new();
+            for clipped in &harness.output().shapes {
+                if let egui::Shape::Rect(rect) = &clipped.shape {
+                    if rect.fill == lit {
+                        found.push(rect.rect);
+                    }
+                }
+            }
+            found
+        };
+        // Each section is 40 points tall with 4 between, from 84 down.
+        let entry = |index: f32| {
+            Rect::from_min_size(egui::pos2(16.0, 84.0 + index * 44.0), vec2(192.0, 40.0))
+        };
+        harness.hover_at(entry(0.0).center());
+        harness.run_steps(20);
+        assert_eq!(lit_entries(&harness), [entry(0.0)]);
+        let search = texts(&harness)
+            .into_iter()
+            .find(|(text, ..)| text == "Search")
+            .map(|(_, at, colour)| (at.x, colour));
+        assert_eq!(search, Some((16.0 + 46.0, palette.ink)));
+        let away = texts(&harness)
+            .into_iter()
+            .find(|(text, ..)| text == "Clean")
+            .map(|(_, _, colour)| colour);
+        assert_eq!(away, Some(mix(palette.muted, palette.ink, 0.55)));
+        harness.hover_at(entry(1.0).center());
+        harness.run_steps(20);
+        assert!(lit_entries(&harness).is_empty());
+    }
+
+    #[test]
+    fn a_page_under_596_points_wide_keeps_a_14_point_margin() {
+        let left = |paint: fn(&mut App, &mut Ui)| {
+            let harness = draw(app(Page::Installed, 0), paint);
+            texts(&harness)
+                .into_iter()
+                .map(|(_, at, _)| at.x)
+                .fold(f32::MAX, f32::min)
+        };
+        fn page(width: f32) -> Rect {
+            Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 600.0))
+        }
+        let wide = left(|app, ui| content_ui(app, ui, page(596.0)));
+        let narrow = left(|app, ui| content_ui(app, ui, page(595.0)));
+        assert_eq!((narrow, wide), (14.0, 28.0));
+    }
+
+    fn moving(app: &mut App, ui: &mut Ui) {
+        set_reduce_motion(ui.ctx(), false);
+        header(app, ui);
+    }
+
+    #[test]
+    fn a_new_page_rises_10_points_from_a_third_opacity() {
+        fn title(harness: &Harness<'_, (bool, App)>) -> (f32, egui::Color32) {
+            harness
+                .output()
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text() == "Installed" => {
+                        Some((text.pos.y, text.fallback_color))
+                    }
+                    _ => None,
+                })
+                .unwrap_or_default()
+        }
+        let mut harness = draw(app(Page::Installed, 0), |app, ui| {
+            set_reduce_motion(ui.ctx(), false);
+            content_ui(
+                app,
+                ui,
+                Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0)),
+            );
+        });
+        let now = std::time::Instant::now();
+        harness.state_mut().1.page_changed = now - std::time::Duration::from_secs(1);
+        harness.step();
+        let settled = title(&harness);
+        // A change that hasn't begun yet: the page is where it starts.
+        harness.state_mut().1.page_changed = now + std::time::Duration::from_secs(60);
+        harness.step();
+        let entering = title(&harness);
+        assert_eq!(
+            (entering.0 - settled.0, entering.1),
+            (10.0, settled.1.gamma_multiply(0.35))
+        );
+    }
+
+    #[test]
+    fn the_clear_button_lights_when_hovered_and_its_divider_fades() {
+        let mut harness = draw(app(Page::Installed, 0), |_, ui| {
+            set_reduce_motion(ui.ctx(), false);
+            clear_filter_button(
+                ui,
+                Rect::from_min_size(egui::pos2(100.0, 100.0), vec2(200.0, 34.0)),
+            );
+        });
+        let accent = Palette::current(&harness.ctx).accent;
+        // The button is the chip's last 34 points; its divider is its left edge.
+        let marks = |harness: &Harness<'_, (bool, App)>| {
+            let (mut lit, mut divider) = (Vec::new(), Vec::new());
+            for clipped in &harness.output().shapes {
+                match &clipped.shape {
+                    egui::Shape::Rect(rect) if rect.fill == alpha(accent, 0.16) => {
+                        lit.push(rect.rect);
+                    }
+                    egui::Shape::LineSegment { points, stroke } if points[0].x == 266.0 => {
+                        divider.push((points[0].y, points[1].y, stroke.color));
+                    }
+                    _ => {}
+                }
+            }
+            (lit, divider)
+        };
+        harness.run_steps(30);
+        assert_eq!(
+            marks(&harness),
+            (vec![], vec![(109.0, 125.0, alpha(accent, 0.35))])
+        );
+        harness.hover_at(egui::pos2(283.0, 117.0));
+        harness.run_steps(30);
+        let lit = Rect::from_min_max(egui::pos2(271.0, 105.0), egui::pos2(295.0, 129.0));
+        assert_eq!(
+            marks(&harness),
+            (vec![lit], vec![(109.0, 125.0, egui::Color32::TRANSPARENT)])
+        );
+    }
+
+    #[test]
+    fn the_header_spins_while_a_list_with_rows_loads() {
+        let spins = |rows: usize, busy: bool, writing: bool, refreshing: bool| {
+            let mut app = app(Page::Installed, rows);
+            (app.busy, app.writing, app.refreshing) = (busy, writing, refreshing);
+            let harness = draw(app, moving);
+            // The one beside the title's line, not the one that may turn on
+            // a button at the right.
+            harness.output().shapes.iter().any(|clipped| {
+                matches!(&clipped.shape, egui::Shape::Path(path)
+                    if path.points.len() == 25 && path.points[0].x < 300.0)
+            })
+        };
+        assert!(spins(1, true, false, false));
+        assert!(spins(1, false, false, true));
+        assert!(!spins(1, true, true, false));
+        assert!(!spins(1, false, false, false));
+        assert!(!spins(0, true, false, true));
+    }
+
+    #[test]
+    fn duplicates_alone_are_a_filter_to_clear() {
+        let mut app = app(Page::Installed, 1);
+        app.duplicates_only = true;
+        let harness = draw(app, header);
+        assert!(harness.query_by_label("Duplicates").is_some());
+        assert!(harness.query_by_label("Clear filter").is_some());
+    }
+
+    #[test]
+    fn activity_shows_a_badge_while_work_waits_and_a_dot_for_an_unseen_failure() {
+        fn badge(harness: &Harness<'_, (bool, App)>) -> Option<egui::Pos2> {
+            harness
+                .output()
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text() == "1" => {
+                        Some(text.pos + text.galley.size() / 2.0)
+                    }
+                    _ => None,
+                })
+        }
+        let mut harness = draw(app(Page::Installed, 1), moving);
+        let palette = Palette::current(&harness.ctx);
+        let dots = |harness: &Harness<'_, (bool, App)>| {
+            let mut found = Vec::new();
+            for clipped in &harness.output().shapes {
+                if let egui::Shape::Circle(circle) = &clipped.shape {
+                    if [palette.surface, palette.warning].contains(&circle.fill) {
+                        found.push((circle.center, circle.radius, circle.fill));
+                    }
+                }
+            }
+            found
+        };
+        harness.run_steps(2);
+        assert_eq!(badge(&harness), None);
+        harness.state_mut().1.writing = true;
+        harness.run_steps(60);
+        let corner = harness.get_by_label("Working").rect().right_top();
+        let at = badge(&harness).unwrap_or(egui::Pos2::ZERO);
+        assert!((at - (corner + vec2(-4.0, 4.0))).length() < 0.5, "{at:?}");
+        harness.state_mut().1.writing = false;
+        harness.step();
+        assert!(badge(&harness).is_some(), "it shrinks away");
+        harness.run_steps(60);
+        assert_eq!(badge(&harness), None);
+        assert!(dots(&harness).is_empty());
+        harness.state_mut().1.failure_unseen = true;
+        harness.step();
+        // It grows in, then overshoots a little: a 6-point ring round a
+        // 4.5-point dot, at their share.
+        let growing = dots(&harness);
+        assert_eq!(growing.len(), 2);
+        let (ring, dot) = (growing[0].1, growing[1].1);
+        assert!(ring > 0.0 && ring < 6.0, "{ring}");
+        assert!((dot - ring * 0.75).abs() < 1e-4, "{dot}");
+        harness.run_steps(60);
+        let center = harness.get_by_label("Activity").rect().right_top() + vec2(-6.0, 6.0);
+        assert_eq!(
+            dots(&harness),
+            [
+                (center, 6.0, palette.surface),
+                (center, 4.5, palette.warning)
+            ]
+        );
+        // While work waits, its badge stands in for the dot.
+        harness.state_mut().1.writing = true;
+        harness.run_steps(60);
+        assert!(dots(&harness).is_empty());
+    }
+
+    #[test]
+    fn installed_offers_to_manage_two_or_more_appimages_at_once() {
+        fn manage(page: Page, adopt: [bool; 2], retained: bool) -> Option<bool> {
+            let mut app = app(page, 2);
+            for (row, adopt) in app.rows.iter_mut().zip(adopt) {
+                row.source = "appimage".into();
+                row.adopt_with = adopt.then(|| "appimage".into());
+            }
+            if retained {
+                app.retained = Some(Vec::new());
+            }
+            app.invalidate();
+            app.refresh_items();
+            let harness = draw(app, header);
+            harness
+                .query_by_label("Manage 2 AppImages")
+                .map(|button| !button.accesskit_node().is_disabled())
+        }
+        assert_eq!(manage(Page::Installed, [true, true], false), Some(true));
+        assert_eq!(manage(Page::Installed, [true, false], false), None);
+        assert_eq!(manage(Page::Updates, [true, true], false), None);
+        // While a finished change's list is kept, the button waits.
+        assert_eq!(manage(Page::Installed, [true, true], true), Some(false));
+    }
+
+    #[test]
+    fn an_opening_file_shows_a_row_to_cancel_it() {
+        let mut app = app(Page::Search, 0);
+        app.opening = true;
+        let harness = draw(app, |app, ui| {
+            content_ui(
+                app,
+                ui,
+                Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0)),
+            );
+        });
+        assert!(harness.query_by_label("Opening…").is_some());
+    }
+
+    #[test]
+    fn a_long_change_label_takes_at_most_42_percent_of_its_row() {
+        let label = "Installing ".repeat(40);
+        let mut app = app(Page::Installed, 0);
+        app.progress.label = label.clone();
+        let harness = draw(app, |app, ui| progress_card(app, ui, "test"));
+        let width = harness.get_by_label(&label).rect().width();
+        // The row is about 930 points wide inside its card.
+        assert!(width > 300.0 && width < 0.42 * 1000.0, "{width}");
+    }
+
+    #[test]
+    fn a_toast_rises_14_points_as_it_comes_in() {
+        let mut harness = draw(app(Page::Installed, 0), |app, ui| {
+            set_reduce_motion(ui.ctx(), false);
+            toasts(
+                app,
+                ui,
+                Rect::from_min_size(egui::Pos2::ZERO, vec2(1000.0, 600.0)),
+            );
+        });
+        harness.run_steps(5);
+        harness.state_mut().1.toast = Some(crate::app::Toast {
+            text: "Done".into(),
+            tone: model::Tone::Success,
+            action: None,
+            shown: std::time::Instant::now(),
+            lasts: std::time::Duration::from_secs(60),
+            from_notice: false,
+        });
+        let bottom = |harness: &Harness<'_, (bool, App)>| {
+            fn walk(shape: &egui::Shape, out: &mut Vec<f32>) {
+                match shape {
+                    egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+                    // Not its shadow, which blurs.
+                    egui::Shape::Rect(rect)
+                        if rect.rect.width() == 460.0 && rect.blur_width == 0.0 =>
+                    {
+                        out.push(rect.rect.bottom())
+                    }
+                    _ => {}
+                }
+            }
+            let mut out = Vec::new();
+            for clipped in &harness.output().shapes {
+                walk(&clipped.shape, &mut out);
+            }
+            out
+        };
+        harness.run_steps(2);
+        let [rising] = bottom(&harness)[..] else {
+            panic!("one toast: {:?}", bottom(&harness));
+        };
+        // From 14 points low, minus the first frame's share.
+        assert!(rising > 577.0 && rising < 590.0, "{rising}");
+        harness.run_steps(30);
+        assert_eq!(bottom(&harness), [576.0]);
+    }
+
+    #[test]
+    fn the_shell_takes_the_window_request_once() {
+        let mut app = app(Page::Installed, 0);
+        app.window_request = WindowRequest::Show;
+        assert_eq!(window_request(&mut app), WindowRequest::Show);
+        assert_eq!(app.window_request, WindowRequest::None);
     }
 }

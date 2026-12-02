@@ -3,21 +3,29 @@
 # flipping a comparison or emptying a function, and runs its crate's tests
 # for each change. A change no test notices is a missed mutant: code whose
 # behavior nothing checks.
-# Usage: scripts/mutants.sh diff BASE   mutants in the Rust lines changed since BASE
-#        scripts/mutants.sh shard K/N   the Kth of N equal parts of every mutant
+# Usage: scripts/mutants.sh diff BASE [K/N]  mutants in the Rust lines changed
+#                                           since BASE, or the Kth of N parts
+#        scripts/mutants.sh count BASE      how many mutants `diff BASE` has
+#        scripts/mutants.sh shard K/N       the Kth of N equal parts of every mutant
+# K counts from 0.
 # Exits 2 when a mutant was missed and 3 when one timed out (cargo-mutants).
 # Results land in build/mutants/mutants.out, or PKGDECK_MUTANTS_OUTPUT.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 source scripts/dev-env.sh
-usage='Usage: scripts/mutants.sh diff BASE | shard K/N'
-version=27.1.0
+usage='Usage: scripts/mutants.sh diff BASE [K/N] | count BASE | shard K/N'
+# Release 27.1.0 ignores exclude_re for mutants that delete a struct
+# literal's field. Upstream fixed it at this revision, not released yet.
+repository=https://github.com/sourcefrog/cargo-mutants
+revision=6c720ae82a1784b84cfa06066f7b0d59ed1798d0
 toolchain=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
-if [[ $(cargo mutants --version 2>/dev/null) != "cargo-mutants $version" ]]; then
+if ! cargo "+$toolchain" install --list 2>/dev/null | grep -qF "($repository?rev=$revision#"; then
     # Unlocked, so it builds with crossbeam-epoch 0.9.20 or later: its lock
     # file pins 0.9.18 (RUSTSEC-2026-0204).
-    cargo "+$toolchain" install cargo-mutants --version "$version"
+    cargo "+$toolchain" install --git "$repository" --rev "$revision" cargo-mutants
 fi
+# An exclusion pinned to a line and column must still name a mutant.
+scripts/check-mutant-exclusions.sh
 output=${PKGDECK_MUTANTS_OUTPUT:-build/mutants}
 mkdir -p "$output"
 args=(--workspace --no-shuffle --output "$output"
@@ -28,15 +36,24 @@ args=(--workspace --no-shuffle --output "$output"
 # cache serves every mutant. Elsewhere cargo-mutants works on a copy.
 if [[ -n ${CI:-} ]]; then args+=(--in-place); fi
 case "${1:-}" in
-    diff)
+    diff | count)
         base=${2:?$usage}
         diff="$output/changes.diff"
         git diff "$(git merge-base "$base" HEAD)" HEAD -- '*.rs' > "$diff"
+        if [[ $1 == count ]]; then
+            listed=
+            if [[ -s $diff ]]; then
+                listed=$(cargo mutants --workspace --list --in-diff "$diff")
+            fi
+            grep -c . <<<"$listed" || true
+            exit 0
+        fi
         if [[ ! -s $diff ]]; then
             echo 'No Rust changes to mutate.'
             exit 0
         fi
         args+=(--in-diff "$diff")
+        if [[ -n ${3:-} ]]; then args+=(--shard "$3"); fi
         ;;
     shard)
         args+=(--shard "${2:?$usage}")

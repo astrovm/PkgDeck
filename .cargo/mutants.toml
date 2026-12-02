@@ -3,3 +3,357 @@
 # drives the acceptance runs: only E2E reaches it, and mutation testing runs
 # fast tests only.
 exclude_globs = ["crates/*/examples/**", "crates/*/build.rs", "crates/pkgdeck-tools/**"]
+
+# A pattern that names a line and column is checked by
+# scripts/check-mutant-exclusions.sh. Pin one line per pattern.
+exclude_re = [
+    # memory.rs only passes allocator hints to glibc and macOS: how many
+    # arenas, when large buffers go straight back, and a trim. No PkgDeck
+    # result depends on them, and the allocator state is shared by every test
+    # thread, so how much memory the process holds is no stable measurement.
+    # went_idle in app.rs decides when release runs, and tests cover it.
+    '^crates/pkgdeck/src/memory\.rs:',
+    # refuse_root only reads the effective user and hands it to
+    # refuse_root_as, which tests cover for root and for others. Tests run as
+    # a normal user, where the answer is Ok(()) with or without the check.
+    '^crates/pkgdeck-core/src/host\.rs:\d+:\d+: replace refuse_root -> Result<\(\), ExecutionError> with Ok\(\(\)\)$',
+    # Only Host::current inside a Flatpak asks the host's session helper over
+    # D-Bus. Tests never run in a Flatpak, and flatpak_host_environment_from
+    # is tested with a fake portal.
+    '^crates/pkgdeck-core/src/host\.rs:\d+:\d+: replace flatpak_host_environment -> Option<BTreeMap<OsString, OsString>> with ',
+    # The cleanup compares the newest other copy with the installed one as
+    # (modified, path). managed_copies leaves the installed path out, so the
+    # two are never equal, and > and >= give the same answer for every input.
+    '^crates/pkgdeck-core/src/backends/appimage\.rs:\d+:\d+: replace > with >= in <impl Backend for AppImage>::cleanup$',
+    # linux::notify hands the notification to the desktop's notification
+    # service on its own thread and waits for a click. Tests record
+    # notifications in Platform::notify instead, which they cover.
+    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace linux::notify with \(\)$',
+    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace == with != in linux::notify$',
+    # linux::spawn registers the tray icon with the session bus's tray host.
+    # Test machines have none, so the icon is never there to see. Tests cover
+    # set_tray's visibility and the tray's menu items.
+    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace linux::spawn -> Option<Handle> with None$',
+    # Every system that builds the tests (Linux and macOS) has a tray, so
+    # tray_available is true there. Only other systems answer false.
+    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace Platform::tray_available -> bool with true$',
+    # desktop_blurs and kwin_blur_loaded ask the real KWin over the session
+    # bus whether its blur effect is on. backdrop::blurs_on, which decides
+    # from the answer, is tested with fake answers. The third desktop_blurs
+    # is built only on systems other than Linux and macOS, where no tests run.
+    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace (?:desktop_blurs -> bool with (?:true|false)|kwin_blur_loaded -> Option<bool> with Some\((?:true|false)\)|kwin_blur_loaded -> Option<bool> with None)$',
+    # Activity drawer, timing only:
+    # - the chevron points up past half of its turn; ">=" differs only at
+    #   exactly 0.5, between two frames;
+    # - an opened card shows its details once it starts to fade in; ">="
+    #   differs only on a frame where they are drawn fully transparent.
+    # Tests cover the scrim, the drawer's width, folding, the log and the
+    # reviewed scenes with an opened card.
+    '^crates/pkgdeck/src/ui/activity\.rs:\d+:\d+: replace > with >= in entry_card$',
+    # Windows 7's balance rules meet at a balance of 50, where both give
+    # 5, 45 and 50, so < and <= there are the same for every alpha.
+    # faint_glass_shows_more_desktop_the_fainter_it_is pins that point.
+    '^crates/pkgdeck/src/ui/aero\.rs:\d+:\d+: replace < with <= in balances$',
+    # NativeTransport passes these calls to the real system: PackageKit over
+    # D-Bus, the user's cache and the system's package index, and
+    # /usr/bin/flatpak on this machine. The functions they call are tested
+    # with fixtures; a test of these would read or change the test machine.
+    '^crates/pkgdeck-core/src/backends/native\.rs:\d+:\d+: replace <impl Transport for NativeTransport>::(?:packagekit_refresh -> Result<bool, ExecutionError> with Ok\(false\)|private_index -> Option<PathBuf> with None|prepare_private_index -> Result<Option<crate::private_index::Copy>, ExecutionError> with Ok\(None\)|system_flatpak_writable -> bool with false)$',
+    # This only binds the user's cache to dep11_cached and dep11_scan, which
+    # tests cover with a private cache. A test of it would write into the
+    # real user cache.
+    '^crates/pkgdeck-core/src/backends/icons\.rs:\d+:\d+: replace dep11_component_ids -> std::collections::BTreeMap<String, Vec<String>> with BTreeMap::new\(\)$',
+    # Restarting starts the installed copy again and quits this one. A test
+    # controller has no installed copy, so restart_app says no, and a real
+    # one would start PkgDeck on the test machine. The decision after it is
+    # App::restarted, which tests cover. Whether the new copy starts hidden
+    # goes to restart_app alone, so it can't be seen either.
+    '^crates/pkgdeck/src/app\.rs:\d+:\d+: (replace App::restart with \(\)|delete ! in App::restart)$',
+    # eframe 0.37.0 already defaults to run_and_return = true. Explicitly
+    # keep the window loop resumable after a close, including on updates.
+    '^crates/pkgdeck/src/main\.rs:\d+:9: delete field run_and_return from struct eframe::NativeOptions expression in options$',
+    # A hidden start on the Mac runs AppKit's event loop once, with a hidden
+    # window that closes itself, so the menu bar icon has an app. AppKit
+    # runs only on the main thread, and cargo runs tests off it.
+    '^crates/pkgdeck/src/main\.rs:\d+:\d+: replace start_macos_background(?: -> eframe::Result with Ok\(Default::default\(\)\)|::<impl eframe::App for Startup>::logic with \(\))$',
+    # These build meshes and colors for drawing only. Hit tests and widget
+    # layout use the original rectangles, not the rendered outlines.
+    '^crates/pkgdeck/src/ui/shade\.rs:.*(?: in |replace )(?:normals|pixel|fill|split|fan|gradient|lit|ellipse|tidy)(?:$| ->| with )',
+    # XP caption and title textures. The hit boxes come from luna::captions.
+    '^crates/pkgdeck/src/ui/luna\.rs:.*(?: in |replace )(?:recolor|title_stops|paint_frame|sample|image|paint_caption|symbol|luma)(?:$| ->| with )',
+    # Adwaita and Fluent draw into the frame and caption rectangles. The
+    # painter output cannot change those rectangles or their input handling.
+    '^crates/pkgdeck/src/ui/(?:adwaita|fluent)\.rs:.*(?: in |replace )(?:paint_frame|paint_caption)(?:$| with )',
+    # Aero draws glyphs, title glow and texture samples. Caption hit testing
+    # and wallpaper loading do not use the shapes or sampled texture coordinates.
+    '^crates/pkgdeck/src/ui/aero\.rs:.*(?: in |replace )(?:symbol|paint_caption|paint_title_glow|wallpaper_uv|face_of|mix)(?:$| ->| with )',
+    # Gel images, light and glyphs only affect the painted title bar. They do
+    # not define where the window or its caption controls handle input.
+    '^crates/pkgdeck/src/ui/gel\.rs:.*(?: in |replace )(?:shade|symbol|image|smoothstep|paint_light)(?:$| ->| with )',
+    # Liquid glyphs and lighting are drawn after caption placement. Neither
+    # caption hit testing nor frame layout reads their output.
+    '^crates/pkgdeck/src/ui/liquid\.rs:.*(?: in |replace )(?:symbol|paint_light|rim_hue|hue)(?:$| ->| with )',
+    # Frame symbols and title colors do not set caption or resize hit areas.
+    '^crates/pkgdeck/src/ui/frame\.rs:.*(?: in |replace )(?:plain_glyph|retro_glyph|chevron_glyph|paint_title|paint_caption|title_colors)(?:$| ->| with )',
+    # The themed scrollbar renderer consumes the geometry from Parts and
+    # Piece. Keep the geometry and the input handling in scope.
+    '^crates/pkgdeck/src/ui/scrollbar\.rs:.*(?: in |replace )(?:arrow|dither|paint_dither|grip|paint|retro|luna|glass|gel)(?:$| ->| with )',
+    # The skin draws into areas already placed by the caller. The band result
+    # selects text styling, not the sort targets. Panel radii and shadows only
+    # affect the outline. Keep the functions that place headings and groups.
+    '^crates/pkgdeck/src/ui/skin\.rs:.*(?: in |replace )(?:fade_all|shadow|panel_radius|paint_panel|edge|sidebar_color|paint_sidebar|retro_edge|paint_selection|glass_selection|etched|row_stripe|paint_row_hover|on_fill|paint_row_selection|paint_title_strip|paint_column_band|gloss|gel_band|gel_sheen|paint_column_cell|pill|luna_line|paint_group|breeze_face|breeze_line|breeze_highlight|adwaita_sidebar|panel_stroke|heading)(?:$| ->| with )',
+    # A group box's look: its fill, line, corners, shadow and title weight
+    # and size. Whether the title sits on the line stays in scope.
+    '^crates/pkgdeck/src/ui/skin\.rs:.*: delete field (?:fill|stroke|radius|shadow|bold|size) from struct Group expression in group$',
+    # Button, field and checkbox skins decorate existing rectangles. Border
+    # insets do not move the hit areas, text entry or clear target. The return
+    # values are ink colors, not the enabled or checked state.
+    '^crates/pkgdeck/src/ui/skin\.rs:.*(?: in |replace )(?:paint_button|paint_field|paint_check)(?:$| ->| with )',
+    # These icons are drawn inside a supplied rectangle, which remains
+    # unchanged. Their geometry and gradients affect only the pixels.
+    '^crates/pkgdeck/src/ui/theme\.rs:.*(?: in |replace )(?:paint_logo|icon_hue|paint_colour_icon|icon_tones|shaded_polygon|paint_colour_source_icon|ink_on_hue|icon_lines_wide|icon_fill|icon_fills)(?:$| ->| with )',
+    # All three fixed logo faces have the same winding. They can only contain
+    # a sample in the first half-plane test. The reversed test is redundant.
+    '^crates/pkgdeck/src/ui/theme\.rs:.*replace <= with > in logo_rgba$',
+    # Palette colours: the neutral title bar, Windows 7's glass, the solid
+    # hover and line, a slider's rail, how much of the accent tints panels,
+    # and the window title face.
+    '^crates/pkgdeck/src/ui/theme\.rs:.*(?: in |replace )(?:neutral_bar|glass_color|Palette::hover_solid|Palette::strong_line_solid|Palette::rail|title)(?:$| ->| with )',
+    '^crates/pkgdeck/src/ui/theme\.rs:417:78: replace \* with / in Palette::of$',
+    '^crates/pkgdeck/src/ui/theme\.rs:426:45: replace match guard dark with (?:false|true) in Palette::of$',
+    # The older styles' solid scroll bars: their width, margins, handle
+    # length and opacities.
+    '^crates/pkgdeck/src/ui/theme\.rs:.*: delete field \w+ from struct egui::style::ScrollStyle expression in apply$',
+    '^crates/pkgdeck/src/ui/theme\.rs:.*: delete match arm Family::(?:Gel|Luna \| Family::Glass) in scroll_bar$',
+    # Style previews are pictures in a fixed clickable card. The color wheel
+    # is an icon in a fixed swatch, not the picker that sets the accent.
+    '^crates/pkgdeck/src/ui/settings_page\.rs:.*(?: in |replace )(?:preview|paint_wheel)(?:$| ->| with )',
+    # The icon button's hover wash does not set its hit area or eligibility.
+    # The spinner arc is decoration in the reserved slot. The caller controls
+    # the spinner's visibility and whether to schedule another frame.
+    '^crates/pkgdeck/src/ui/widgets\.rs:.*(?: in |replace )(?:paint_icon_button|paint_spinner_arc)(?:$| with )',
+    # These expressions set only the button's fill or border color. They do
+    # not move the paint rectangle or change the hit area, state or input.
+    '^crates/pkgdeck/src/ui/widgets\.rs:377:63: replace [*+] with [*/+-] in .*::paint_face$',
+    '^crates/pkgdeck/src/ui/widgets\.rs:384:58: replace [*+] with [*/+-] in .*::paint_face$',
+    '^crates/pkgdeck/src/ui/widgets\.rs:391:(?:63|71): replace [*+] with [*/+-] in .*::paint_face$',
+    '^crates/pkgdeck/src/ui/widgets\.rs:392:(?:64|72): replace [*+] with [*/+-] in .*::paint_face$',
+    '^crates/pkgdeck/src/ui/widgets\.rs:398:(?:43|51|58|66): replace [*+] with [*/+-] in .*::paint_face$',
+    '^crates/pkgdeck/src/ui/widgets\.rs:404:(?:46|53|61): replace [*+] with [*/+-] in .*::paint_face$',
+    # These decisions pick only the opacity and ink for an already laid-out
+    # button. Button::show, not these colors, sets the enabled state and input.
+    '^crates/pkgdeck/src/ui/widgets\.rs:412:(?:41|44): .* in .*::paint_face$',
+    '^crates/pkgdeck/src/ui/widgets\.rs:417:43: .* in .*::paint_face$',
+    '^crates/pkgdeck/src/ui/widgets\.rs:441:33: .* in .*::paint_face$',
+    '^crates/pkgdeck/src/ui/widgets\.rs:444:(?:41|46): .* in .*::paint_face$',
+    # Blending the switch track does not place its thumb or move its input
+    # target. The switch state and hover size are set outside this expression.
+    '^crates/pkgdeck/src/ui/widgets\.rs:591:49: replace \* with [+/] in paint_switch$',
+    # A progress bar's fill only reaches exactly 0.0 when its spring
+    # overshoots through it on the way to a fraction above 0. Then >= draws a
+    # dot the bar's height for that frame instead of nothing: a look.
+    '^crates/pkgdeck/src/ui/widgets\.rs:830:22: replace > with >= in paint_bar$',
+    # A sweep segment clipped to exactly no width paints nothing, drawn or
+    # not.
+    '^crates/pkgdeck/src/ui/widgets\.rs:851:32: replace > with >= in paint_bar$',
+    # How strongly a loading placeholder breathes: its opacity. Only a look.
+    '^crates/pkgdeck/src/ui/widgets\.rs:864:\d+: replace [-+*/] with [-+*/%] in paint_skeleton$',
+    # A glide stops once it is closer and slower than a fraction of a pixel.
+    # "<=" differs only when it is exactly that close or slow, and then
+    # stops one frame sooner at the same place.
+    '^crates/pkgdeck/src/ui/widgets\.rs:105:(?:21|44): replace < with <= in glide$',
+    # The clear button's circle: how dark it gets on hover and as it fades
+    # in. Only a colour.
+    "^crates/pkgdeck/src/ui/widgets\\.rs:761:(?:50|58): replace \\* with [+/] in Field<'a>::show$",
+    # The steps knob lights up while hovered or dragged: a look.
+    '^crates/pkgdeck/src/ui/widgets\.rs:1039:28: replace \|\| with && in steps$',
+    # The easing and its reverse both compute 1 - x. Near 0.01, x is
+    # between 0.5 and 1, so the results are multiples of 2^-24. The
+    # floating-point value 0.01 is not one of those results.
+    '^crates/pkgdeck/src/ui/widgets\.rs:640:10: replace > with >= in paint_tick$',
+    # A row whose rise has ended draws in a child at no offset and full
+    # opacity, the same place and look as drawing it in the list itself.
+    '^crates/pkgdeck/src/ui/list\.rs:715:45: replace < with <= in rows$',
+    # The sidebar's names fade with the rail. They are drawn while more than
+    # 2% shows, and the fade never stops at exactly 2%, where they are
+    # invisible.
+    '^crates/pkgdeck/src/ui/mod\.rs:385:28: replace > with >= in sidebar_ui$',
+    # Styles on an app page: Launch is secondary beside another main action,
+    # the main button's look and an opened file's update icon. The buttons,
+    # their labels and what they do are pinned in page_tests.rs.
+    '^crates/pkgdeck/src/ui/page\.rs:362:48: replace \|\| with && in app_page$',
+    '^crates/pkgdeck/src/ui/page\.rs:362:60: replace \|\| with && in app_page$',
+    '^crates/pkgdeck/src/ui/page\.rs:395:45: replace == with != in app_page$',
+    '^crates/pkgdeck/src/ui/page\.rs:410:34: replace match guard launchable && !update_waits with false in app_page$',
+    # More styles on an app page: the Launch-side look of the main button,
+    # the scope switch's chosen label ink and weight (screen readers get the
+    # choice from its toggled state, pinned in page_tests.rs) and the review
+    # card's tint as it fades in.
+    '^crates/pkgdeck/src/ui/page\.rs:410:48: delete ! in app_page$',
+    '^crates/pkgdeck/src/ui/page\.rs:682:30: replace == with != in scope_switch$',
+    '^crates/pkgdeck/src/ui/page\.rs:691:22: replace == with != in scope_switch$',
+    '^crates/pkgdeck/src/ui/page\.rs:735:33: replace \* with (?:\+|/) in review_card$',
+    '^crates/pkgdeck/src/ui/page\.rs:736:52: replace \* with (?:\+|/) in review_card$',
+    # Screenshot thumbnail sizes and their hover outline's width.
+    '^crates/pkgdeck/src/ui/page\.rs:802:30: replace && with \|\| in body$',
+    '^crates/pkgdeck/src/ui/page\.rs:802:33: delete ! in body$',
+    '^crates/pkgdeck/src/ui/page\.rs:842:45: replace \+ with (?:-|\*) in body$',
+    # Scroll bar: the arrows' hover and press look. A press exactly on the
+    # thumb's edge goes to the thumb, which sits over the track, so the track
+    # never pages from there. A bar that goes away clears its held timers
+    # early, but egui drops a press on a widget that went away and `push`
+    # clears a timer on the first frame its button is up, so no frame acts
+    # on a stale one.
+    '^crates/pkgdeck/src/ui/scrollbar\.rs:402:9: replace Piece::of -> Self with Default::default\(\)$',
+    '^crates/pkgdeck/src/ui/scrollbar\.rs:501:23: replace < with <= in drive$',
+    '^crates/pkgdeck/src/ui/scrollbar\.rs:503:30: replace > with >= in drive$',
+    '^crates/pkgdeck/src/ui/scrollbar\.rs:433:5: replace release with \(\)$',
+    # egui keeps a scrolled area at least 64 points long, and bars are 15 to
+    # 17 points wide, so a bar's thumb always has room to travel.
+    '^crates/pkgdeck/src/ui/scrollbar\.rs:530:80: replace > with >= in drive$',
+    # The thumb's press look and a release-wait source row's height.
+    '^crates/pkgdeck/src/ui/scrollbar\.rs:544:40: replace \|\| with && in drive$',
+    '^crates/pkgdeck/src/ui/settings_page\.rs:1228:48: replace \+ with (?:-|\*) in new_releases$',
+    # A group box title's place and the room above its content, a typed
+    # number's width inside its field, and a package manager row's height.
+    '^crates/pkgdeck/src/ui/settings_page\.rs:(?:148:30|160:32|160:51): replace \+ with (?:-|\*) in section$',
+    '^crates/pkgdeck/src/ui/settings_page\.rs:1442:37: replace - with (?:\+|/) in number_field$',
+    '^crates/pkgdeck/src/ui/settings_page\.rs:1481:44: replace \+ with (?:-|\*) in sources$',
+    # Every style name fits the 114 points under its card, so a wider limit
+    # draws the same; a_long_style_name_shrinks_to_its_card_and_a_short_one_keeps_its_size
+    # pins the shrinking. The custom accent dot growing on hover, and the
+    # ring's size around it once picked, are looks.
+    '^crates/pkgdeck/src/ui/settings_page\.rs:470:69: replace \+ with \* in styles$',
+    '^crates/pkgdeck/src/ui/settings_page\.rs:551:37: replace \+ with - in custom_swatch$',
+    '^crates/pkgdeck/src/ui/settings_page\.rs:551:43: replace \* with (?:\+|/) in custom_swatch$',
+    '^crates/pkgdeck/src/ui/settings_page\.rs:557:47: replace / with (?:%|\*) in custom_swatch$',
+    '^crates/pkgdeck/src/ui/settings_page\.rs:557:53: replace - with (?:\+|/) in custom_swatch$',
+    # A preset accent dot's size, its growth on hover and its ring's size.
+    '^crates/pkgdeck/src/ui/settings_page\.rs:675:43: replace / with (?:%|\*) in swatches$',
+    '^crates/pkgdeck/src/ui/settings_page\.rs:675:49: replace - with (?:\+|/) in swatches$',
+    '^crates/pkgdeck/src/ui/settings_page\.rs:675:55: replace \+ with (?:\*|-) in swatches$',
+    '^crates/pkgdeck/src/ui/settings_page\.rs:675:61: replace \* with (?:\+|/) in swatches$',
+    '^crates/pkgdeck/src/ui/settings_page\.rs:679:24: replace / with (?:%|\*) in swatches$',
+    '^crates/pkgdeck/src/ui/settings_page\.rs:679:30: replace - with (?:\+|/) in swatches$',
+    # The chosen segment's look in Aqua (a strong gel) and Windows 98
+    # (pressed in).
+    '^crates/pkgdeck/src/ui/settings_page\.rs:(?:764:23|773:34): replace == with != in segmented_sized$',
+    # The room around each source's switch under Install from.
+    '^crates/pkgdeck/src/ui/settings_page\.rs:985:40: replace \+ with (?:\*|-) in install_from$',
+    # A choice's ring color on hover and its dot growing in.
+    '^crates/pkgdeck/src/ui/settings_page\.rs:(?:1769:61|1777:54): replace \* with / in radio$',
+    # These fixture functions already return the proposed replacement.
+    '^crates/pkgdeck-app/src/controller\.rs:.*replace (?:no_driver|synthetic_natives::no_catalog) -> .* with Default::default\(\)$',
+    # Fixture transport defaults already return these literal values. Keep
+    # the native overrides and every other replacement in scope.
+    '^crates/pkgdeck-core/src/backends/mod\.rs:.*replace Transport::packagekit_refresh -> Result<bool, ExecutionError> with Ok\(false\)$',
+    '^crates/pkgdeck-core/src/backends/mod\.rs:.*replace Transport::private_index -> Option<PathBuf> with None$',
+    '^crates/pkgdeck-core/src/backends/mod\.rs:.*replace Transport::prepare_private_index -> Result<Option<crate::private_index::Copy>, ExecutionError> with Ok\(None\)$',
+    # Completion has no Default implementation. These replacements do not
+    # compile on macOS. Linux reports them because the methods are absent.
+    '^crates/pkgdeck-core/src/backends/adopt\.rs:.*replace NativeAdopt::read -> Result<Completion, EngineError> with Ok\(Default::default\(\)\)$',
+    '^crates/pkgdeck-core/src/backends/mac_apps\.rs:.*replace NativeApps<R>::pkgutil -> Result<Completion, EngineError> with Ok\(Default::default\(\)\)$',
+    '^crates/pkgdeck-core/src/backends/mac_apps\.rs:.*replace <impl Commands for Host>::(?:read|brew) -> Result<Completion, ExecutionError> with Ok\(Default::default\(\)\)$',
+    '^crates/pkgdeck-core/src/host\.rs:.*replace Host::macos_administrator -> Result<Completion, ExecutionError> with Ok\(Default::default\(\)\)$',
+    # Availability has no Default implementation. The App Store backend
+    # cannot return this generated value on either platform.
+    '^crates/pkgdeck-core/src/backends/mas\.rs:.*replace <impl Backend for MacAppStore<T>>::detect -> Result<Availability, EngineError> with Ok\(Default::default\(\)\)$',
+    # The non-Linux system-image detection replacement also cannot compile.
+    # Availability has no Default value. Leave Linux detection in scope.
+    '^crates/pkgdeck-core/src/backends/system_image\.rs:396:9: replace <impl Backend for SystemImage<T>>::detect -> Result<Availability, EngineError> with Ok\(Default::default\(\)\)$',
+    # The same holds for the AUR's detection off Linux. Leave Linux detection
+    # in scope.
+    '^crates/pkgdeck-core/src/backends/aur\.rs:390:9: replace <impl Backend for Aur<T>>::detect -> Result<Availability, EngineError> with Ok\(Default::default\(\)\)$',
+    # An Image is a trait, so the generated Box of a default value has no
+    # type and does not compile off Linux, where only this open is built.
+    '^crates/pkgdeck-core/src/backends/appimage_contents\.rs:243:5: replace open -> Result<Box<dyn Image>, String> with Ok\(Box::new\(Default::default\(\)\)\)$',
+    # The Mac's own calls into AppKit and UserNotifications. What they change
+    # shows only in a bundled app with its menu bar icon, Dock icon and
+    # window on the main thread, and cargo runs tests off that thread as a
+    # plain binary. Tests cover how codes become events, the text handed
+    # over, that a plain binary is no bundle and has no menu bar icon, and
+    # that reduce_motion reads the accessibility setting. Only a bundle asks
+    # for notifications, so a test binary never needs permission either way.
+    # The Platform methods and the window's fill_window below only hand over
+    # to these calls, and do nothing on other systems.
+    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace native::(?:start|request_permission|refresh_permission|open_notification_settings|notify|set_badge|set_tray|activate|set_dock_visible|pump|watch_reopen|fill_window) with \(\)$',
+    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace (?:native::)?unify_title_bar -> bool with (?:true|false)$',
+    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace != with == in native::unify_title_bar$',
+    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace native::tray_titles -> Vec<String> with vec!\[\]$',
+    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace native::bundled -> bool with false$',
+    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace Platform::(?:refresh_permission|activate|set_dock_visible|request_permission|open_notification_settings|set_badge|watch_reopen) with \(\)$',
+    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace fill_window with \(\)$',
+    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: (?:delete ! in Platform::permission_needed|replace Platform::permission_needed -> bool with false)$',
+    # The test Macs keep Reduce motion off, and a test cannot turn on an
+    # accessibility setting. The test compares with the setting, which kills
+    # the other answer and the inverted comparison.
+    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace native::reduce_motion -> bool with false$',
+    # This is wording for an already protected worktree. The file checks
+    # choose whether it stays before this text is read.
+    '''^crates/pkgdeck-core/src/backends/projects\.rs:.*replace WorktreeProtection::kept_files -> &'static str with (?:""|"xyzzy")$''',
+    # Empty bundle entries already return the same error before any I/O.
+    '^crates/pkgdeck-core/src/flatpak_bundle\.rs:\d+:16: replace < with <= in read_from$',
+    # These exact Part 38 replacements cannot compile. Neither the generic
+    # serializer success type nor ExecutionError has a Default bound.
+    '^crates/pkgdeck-core/src/process\.rs:.*replace serialize_output -> Result<S::Ok, S::Error> with Ok\(Default::default\(\)\)$',
+    '^crates/pkgdeck-core/src/process\.rs:.*replace <impl From<io::Error> for ExecutionError>::from -> Self with Default::default\(\)$',
+    # A command report also has no Default value. Both exact generated
+    # successful returns fail to compile in the historical process run.
+    '^crates/pkgdeck-core/src/process\.rs:.*replace (?:run|run_observed) -> Result<Completion, ExecutionError> with Ok\(Default::default\(\)\)$',
+    # A stopped group gets its grace, then SIGKILL. Whether the loop also
+    # runs at the very nanosecond of the deadline only adds one 5 ms turn of
+    # waiting; the kill and the reap follow either way.
+    '^crates/pkgdeck-core/src/process\.rs:\d+:44: replace < with <= in stop_group$',
+    # A blank or comment line cannot start a section or supply a known
+    # field. The listing keeps the same repositories, URLs and enabled states.
+    '^crates/pkgdeck-core/src/repositories\.rs:477:49: replace && with \|\| in list_selected_with_paths$',
+    # The extra line is at most the next bracketed section header. It
+    # cannot supply a URL or change the preceding section's signing checks.
+    '^crates/pkgdeck-core/src/repository_input\.rs:230:39: replace - with / in validate$',
+    # Only installs and removals offer Undo, and they return Written. Batch
+    # results describe updates, refreshes or cleanup, which offer no Undo.
+    '^crates/pkgdeck-app/src/controller\.rs:3251:61: replace == with != in write_notice$',
+    # A private index copy and its open lock have no default. These exact
+    # replacements fail to compile because neither Copy nor File has Default.
+    '^crates/pkgdeck-core/src/private_index\.rs:.*replace Copy::unlocked -> Self with Default::default\(\)$',
+    '^crates/pkgdeck-core/src/private_index\.rs:.*replace prepare -> Result<Option<Copy>, ExecutionError> with Ok\(Some\(Default::default\(\)\)\)$',
+    '^crates/pkgdeck-core/src/private_index\.rs:.*replace (?:prepare_in -> Result<Copy, ExecutionError>|lock -> Result<fs::File, ExecutionError>) with Ok\(Default::default\(\)\)$',
+    # SystemTime has no Default implementation, so this cannot compile.
+    '^crates/pkgdeck-core/src/private_index\.rs:.*replace newest -> Option<SystemTime> with Some\(Default::default\(\)\)$',
+    # These substitutions do not compile. io::Error and the portal Bus have
+    # no Default implementation.
+    '^crates/pkgdeck-core/src/portal\.rs:.*replace (?:io_error|lost) -> io::Error with Default::default\(\)$',
+    '^crates/pkgdeck-core/src/portal\.rs:.*replace Bus::open -> zbus::Result<Arc<Self>> with Ok\(Arc::new\(Default::default\(\)\)\)$',
+    # The generated unqualified MutexGuard name is not in scope. A live
+    # guard comes from locking the mutex, not one of these constructors.
+    '^crates/pkgdeck-core/src/portal\.rs:.*replace Bus::state -> std::sync::MutexGuard<.*> with MutexGuard::(?:from\(Default::default\(\)\)|from_iter\(\[Default::default\(\)\]\)|new\((?:Default::default\(\))?\))$',
+    # The two hex digits set disjoint halves of the byte. OR and XOR agree.
+    '^crates/pkgdeck-app/src/controller\.rs:.*replace \| with \^ in local_input_path$',
+    '^crates/pkgdeck/src/backdrop\.rs:.*replace \| with \^ in file_path$',
+    # Authors and Downloads are distinct header names. They cannot start at
+    # the same column, so allowing equality does not change parsed offers.
+    '^crates/pkgdeck-core/src/backends/dotnet\.rs:.*replace > with >= in parse_search$',
+    # Only platforms other than Linux and macOS build this fallback. No test
+    # target builds it, so its replacement cannot run.
+    '^crates/pkgdeck-core/src/hold\.rs:106:5: replace on_battery -> bool with true$',
+    # These read the real process: its effective user and the Flatpak
+    # session portal. Tests run as a normal user outside Flatpak, so no test
+    # can tell them from the replacements. refuse_root_as and
+    # flatpak_host_environment_from hold the logic, and tests drive them with
+    # both answers and with a fake portal.
+    '^crates/pkgdeck-core/src/host\.rs:.*replace refuse_root -> Result<\(\), ExecutionError> with Ok\(\(\)\)$',
+    '^crates/pkgdeck-core/src/host\.rs:.*replace flatpak_host_environment -> Option<BTreeMap<OsString, OsString>> with ',
+    # The owner execute bit is known to be clear here. OR and XOR set it and
+    # preserve all other permission bits.
+    '^crates/pkgdeck-core/src/backends/appimage\.rs:.*replace \| with \^ in AppImage::run_command$',
+    # These talk to the real window through eframe's Frame: asking the
+    # desktop to blur, filling the window behind its content, running under
+    # the Mac's title bar, and doing it only when the answer changes. Tests
+    # have no window and can't make a Frame. Look::of and backdrop decide
+    # what to ask, and tests drive them.
+    '^crates/pkgdeck/src/ui/window\.rs:.*: replace (?:ask_blur with \(\)|unify_title_bar -> bool with (?:true|false)|fill_window -> bool with (?:true|false))$',
+    '^crates/pkgdeck/src/ui/window\.rs:.*: delete match arm RawWindowHandle::(?:Xlib|Xcb)\(handle\) in ask_blur$',
+    "^crates/pkgdeck/src/ui/window\\.rs:.*(?: in |replace )<impl eframe::App for Window<'_>>::ui(?:$| with \\(\\)$)",
+    # The window already clears to see-through black, all zeroes.
+    "^crates/pkgdeck/src/ui/window\\.rs:.*: replace <impl eframe::App for Window<'_>>::clear_color -> \\[f32; 4\\] with \\[0\\.0; 4\\]$",
+]

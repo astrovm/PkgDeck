@@ -71,6 +71,10 @@ fn first(checks: [(Hold, &dyn Fn() -> bool); 3]) -> Option<Hold> {
 
 #[cfg(target_os = "macos")]
 fn on_battery(host: &Host) -> bool {
+    #[cfg(test)]
+    if let Some(pmset) = battery_fixture() {
+        return pmset_battery(host, &pmset);
+    }
     pmset_battery(host, Path::new("/usr/bin/pmset"))
 }
 #[cfg(any(target_os = "macos", test))]
@@ -79,8 +83,23 @@ fn pmset_battery(host: &Host, pmset: &Path) -> bool {
 }
 #[cfg(target_os = "linux")]
 fn on_battery(_: &Host) -> bool {
+    #[cfg(test)]
+    if let Some(supplies) = battery_fixture() {
+        return discharging(&supplies);
+    }
     // The kernel's own view, which the Flatpak sandbox shares.
     discharging(Path::new("/sys/class/power_supply"))
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+thread_local! {
+    static BATTERY_FIXTURE: std::cell::RefCell<Option<std::path::PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+fn battery_fixture() -> Option<std::path::PathBuf> {
+    BATTERY_FIXTURE.with(|path| path.borrow().clone())
 }
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn on_battery(_: &Host) -> bool {
@@ -657,6 +676,66 @@ mod tests {
         let path = dir.join(name);
         crate::test_support::write_executable(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
         path
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn automatic_updates_use_only_the_enabled_power_and_network_checks() {
+        let root =
+            std::env::temp_dir().join(format!("pkgdeck-hold-options-{}", std::process::id()));
+        fs::create_dir_all(&root).expect("create the fixture tool directory");
+        let host = Host::new(
+            Runtime::Native,
+            BTreeMap::from([("PATH".into(), root.as_os_str().into())]),
+        );
+        tool(&root, "ps", "printf '1 0 /sbin/init\n9 1 cargo build\n'");
+        tool(&root, "busctl", "echo 'u 3'");
+        let mac_status = |battery: bool| {
+            let power = if battery { "Battery Power" } else { "AC Power" };
+            tool(
+                &root,
+                "pmset",
+                &format!("echo \"Now drawing from '{power}'\""),
+            )
+        };
+        let linux_status = |battery: bool| {
+            let supplies = root.join("power");
+            let supply = supplies.join("BAT0");
+            fs::create_dir_all(&supply).expect("create the fake kernel battery");
+            fs::write(supply.join("type"), "Battery\n").expect("report a system battery");
+            fs::write(
+                supply.join("status"),
+                if battery { "Discharging\n" } else { "Full\n" },
+            )
+            .expect("change between battery and mains");
+            supplies
+        };
+        let set_power = |battery| {
+            let input = if cfg!(target_os = "linux") {
+                linux_status(battery)
+            } else {
+                mac_status(battery)
+            };
+            BATTERY_FIXTURE.with(|slot| slot.replace(Some(input)));
+        };
+        let reason = |battery, metered| current(&host, Waits { battery, metered });
+        let after_battery = if cfg!(target_os = "linux") {
+            Hold::Metered
+        } else {
+            Hold::Build
+        };
+        set_power(true);
+        assert_eq!(reason(true, true), Some(Hold::Battery));
+        assert_eq!(reason(false, true), Some(after_battery));
+        assert_eq!(reason(false, false), Some(Hold::Build));
+        set_power(false);
+        assert_eq!(reason(true, true), Some(after_battery));
+        tool(&root, "busctl", "echo 'u 2'");
+        assert_eq!(reason(true, true), Some(Hold::Build));
+        tool(&root, "ps", "echo '1 0 /sbin/init'");
+        assert_eq!(reason(true, true), None);
+        BATTERY_FIXTURE.with(|slot| slot.take());
+        fs::remove_dir_all(root).expect("remove the power and tool fixtures");
     }
 
     #[test]

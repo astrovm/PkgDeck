@@ -2199,6 +2199,44 @@ mod tests {
         );
     }
     #[test]
+    fn installed_tools_keep_their_names_and_report_the_next_step_after_an_upgrade() {
+        let cancel = Cancellation::default();
+        for (tool, name, next_step) in [
+            (
+                StandaloneTool::Claude,
+                "Claude Code",
+                "Restart existing sessions to use it.",
+            ),
+            (
+                StandaloneTool::CuaDriver,
+                "Cua Driver",
+                "Restart any agent that lost its Cua Driver tools.",
+            ),
+        ] {
+            let mut backend = Standalone {
+                tool,
+                io: Box::new(Fixture::new()),
+            };
+            let rows = backend
+                .search(name, &cancel)
+                .expect("search by display name");
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].display_name, name);
+            let mut last = None;
+            backend
+                .execute(
+                    &Operation::Upgrade(rows[0].id.clone()),
+                    &cancel,
+                    &mut |event| last = Some(event),
+                )
+                .expect("upgrade the fake standalone tool");
+            assert_eq!(
+                last.expect("report a finished upgrade"),
+                Progress::Message(format!("{name} updated to 2.0.0. {next_step}")),
+            );
+        }
+    }
+    #[test]
     fn native_discovery_and_channels_use_only_upstream_owned_binaries() {
         let temp = Temp::new();
         let native = temp.native();
@@ -2473,6 +2511,7 @@ mod tests {
             .is_gt());
         assert!(version(StandaloneTool::Cursor, "2026.09").is_err());
         assert!(version(StandaloneTool::Cursor, "2026.09.26.1").is_err());
+        assert!(version(StandaloneTool::Cursor, "2026.+09.26").is_err());
         assert!(version(StandaloneTool::Cursor, "2026.09.26-bad!build").is_err());
         assert_eq!(
             version(StandaloneTool::Cursor, "2026.09.26").unwrap(),
@@ -2500,10 +2539,122 @@ mod tests {
             "https://github.com/owner/repo/releases/tag/v1/extra",
             "https://github.com/owner/repo/tree/main",
             "https://github.com/../repo/releases/latest",
+            "https://github.com/owner/../releases/latest",
+            "https://github.com/owner/repo/downloads/latest",
             "https://example.com/owner/repo/releases/tag/v1",
         ] {
             assert!(release_link(location).is_none(), "{location}");
         }
+    }
+    #[test]
+    fn standalone_metadata_accepts_one_mebibyte_and_distinguishes_a_missing_file() {
+        let temp = Temp::new();
+        let file = temp.0.join("metadata");
+        assert!(read_text(&file)
+            .expect("missing metadata is not an error")
+            .is_none());
+        symlink(&file, &file).expect("simulate a broken filesystem path");
+        assert!(read_text(&file).is_err());
+        fs::remove_file(&file).expect("replace the symlink with metadata");
+
+        let mut metadata = vec![b' '; 1_048_576];
+        metadata[1_048_575] = b'\n';
+        fs::write(&file, &metadata).expect("write metadata at its limit");
+        assert_eq!(
+            read_text(&file)
+                .expect("accept metadata at the limit")
+                .as_deref()
+                .map(str::as_bytes),
+            Some(metadata.as_slice()),
+        );
+        metadata.push(b' ');
+        fs::write(&file, &metadata).expect("write metadata past its limit");
+        assert!(matches!(
+            read_text(&file),
+            Err(EngineError::Execution(ExecutionError::Invalid(_)))
+        ));
+    }
+
+    #[test]
+    fn native_release_checks_enforce_the_body_and_redirect_limits() {
+        let temp = Temp::new();
+        let native = temp.native();
+        let cancel = Cancellation::default();
+        for (tool, target, start, limit) in [
+            (
+                StandaloneTool::Codex,
+                "https://releases.openai.com/codex/channels/latest",
+                r#"{"tag_name":"rust-v2.0.0"}"#,
+                1_048_576,
+            ),
+            (
+                StandaloneTool::OpenCode,
+                "https://github.com/anomalyco/opencode/releases/latest",
+                "https://github.com/anomalyco/opencode/releases/tag/v2.0.0",
+                65_536,
+            ),
+        ] {
+            temp.install(tool);
+            let installed = native
+                .locate(tool, &cancel)
+                .expect("check the fake local installation")
+                .expect("find the installed tool");
+            let mut reply = start.to_owned();
+            reply.push_str(&" ".repeat(limit - reply.len()));
+            temp.network(&reply);
+            assert_eq!(
+                native
+                    .latest(tool, &installed, &cancel)
+                    .expect("accept the complete release reply"),
+                Version::new(2, 0, 0)
+            );
+            assert_eq!(
+                fs::read_to_string(temp.0.join("request")).expect("record the release request"),
+                target,
+            );
+            reply.push(' ');
+            temp.network(&reply);
+            assert!(native.latest(tool, &installed, &cancel).is_err());
+        }
+    }
+
+    #[test]
+    fn native_launchers_must_identify_the_tool_and_stay_in_its_installation() {
+        let temp = Temp::new();
+        let native = temp.native();
+        let cancel = Cancellation::default();
+        for (tool, path, marker) in [
+            (StandaloneTool::Kiro, ".local/bin/kiro-cli", "kiro-cli"),
+            (
+                StandaloneTool::CuaDriver,
+                ".local/bin/cua-driver",
+                "cua-driver",
+            ),
+        ] {
+            temp.install(tool);
+            let answer = format!("{path}.version");
+            temp.write(&answer, "a different tool 2.0.0\n");
+            assert!(native
+                .locate(tool, &cancel)
+                .expect("check the launcher")
+                .is_none());
+            temp.write(&answer, format!("{marker} 2.0.0\n"));
+            let installation = native
+                .locate(tool, &cancel)
+                .expect("check a correctly identified launcher")
+                .expect("find the native installation");
+            assert_eq!(installation.version, Version::new(2, 0, 0));
+        }
+
+        let outside = Temp::new();
+        let foreign = outside.install(StandaloneTool::Kiro);
+        let own = temp.0.join(".local/bin/kiro-cli");
+        fs::remove_file(&own).expect("replace the original launcher");
+        symlink(foreign, &own).expect("simulate an installer link leaving its root");
+        assert!(native
+            .locate(StandaloneTool::Kiro, &cancel)
+            .expect("inspect the relocated launcher")
+            .is_none());
     }
     #[test]
     fn github_rate_limits_are_said_plainly() {
@@ -2600,6 +2751,13 @@ mod tests {
                 native.latest(tool, &installation, &cancel).unwrap(),
                 Version::new(2, 0, 0)
             );
+            if tool == StandaloneTool::Kiro {
+                assert_eq!(
+                    fs::read_to_string(temp.0.join("request"))
+                        .expect("record Kiro's release request"),
+                    "https://prod.download.cli.kiro.dev/stable/latest/manifest.json"
+                );
+            }
             assert!(!installation.launcher.with_extension("args").exists());
             if !matches!(tool, StandaloneTool::Grok | StandaloneTool::CuaDriver) {
                 temp.network("invalid");
@@ -2622,6 +2780,8 @@ mod tests {
             "not json",
             r#"{"installer":"npm"}"#,
             r#"{"installer":"internal","error":"offline"}"#,
+            r#"{"installer":"npm","updateAvailable":true,"latestVersion":"2.0.0"}"#,
+            r#"{"installer":"internal","error":"offline","updateAvailable":true,"latestVersion":"2.0.0"}"#,
             r#"{"installer":"internal"}"#,
             r#"{"installer":"internal","updateAvailable":true}"#,
         ] {
@@ -2682,6 +2842,50 @@ mod tests {
                 .to_string(),
             "2.0.0-nightly.20270101.5"
         );
+    }
+    #[test]
+    fn native_update_checks_allow_a_delayed_reply_past_the_default_read_timeout() {
+        let temp = Temp::new();
+        let native = temp.native();
+        let cancel = Cancellation::default();
+        std::thread::scope(|threads| {
+            let checks = [
+                (
+                    StandaloneTool::Grok,
+                    "fake-grok",
+                    r#"{"installer":"internal","updateAvailable":true,"latestVersion":"2.0.0"}"#,
+                ),
+                (
+                    StandaloneTool::CuaDriver,
+                    "fake-driver",
+                    r#"{"update_available":true,"latest_version":"2.0.0"}"#,
+                ),
+            ]
+            .map(|(tool, name, reply)| {
+                let launcher = temp.script(
+                    name,
+                    &format!("#!/bin/sh\n/bin/sleep 11\nprintf '%s' '{reply}'\n"),
+                );
+                let installed = Installation {
+                    updater: launcher.clone(),
+                    launcher,
+                    version: Version::new(1, 0, 0),
+                    channel: "configured channel".into(),
+                };
+                let native = &native;
+                let cancel = &cancel;
+                threads.spawn(move || native.latest(tool, &installed, cancel))
+            });
+            for check in checks {
+                assert_eq!(
+                    check
+                        .join()
+                        .expect("join the fake checker")
+                        .expect("retain the delayed native reply"),
+                    Version::new(2, 0, 0)
+                );
+            }
+        });
     }
     #[test]
     fn cua_is_found_only_where_its_installers_put_it() {
@@ -3806,6 +4010,29 @@ mod tests {
                 bin.join("grok").display(),
                 bin.join("agent").display(),
             )
+        );
+    }
+    #[test]
+    fn only_a_file_is_taken_for_a_launcher() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = Temp::new();
+        let root = temp.0.join("versions");
+        let script = temp.write("versions/1/cursor-agent", "#!/bin/sh\n");
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        temp.write("versions/1/index.js", "");
+        assert_eq!(
+            native_binary(StandaloneTool::Cursor, &script, &root).unwrap(),
+            Some(fs::canonicalize(&script).unwrap())
+        );
+        // An executable folder of the user's, with the bundle beside it, is
+        // still not a launcher.
+        let folder = root.join("2/cursor-agent");
+        fs::create_dir_all(&folder).unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+        temp.write("versions/2/index.js", "");
+        assert_eq!(
+            native_binary(StandaloneTool::Cursor, &folder, &root).unwrap(),
+            None
         );
     }
 }

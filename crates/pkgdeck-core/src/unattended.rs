@@ -469,13 +469,53 @@ pub mod macos {
     /// without asking once one of them needs no password.
     #[cfg(target_os = "macos")]
     pub fn approved() -> bool {
-        std::process::Command::new("/usr/bin/sudo")
+        let mut command = std::process::Command::new("/usr/bin/sudo");
+        command
             .args(["-n", "-l"])
             .env_clear()
             .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .output()
+            .stderr(std::process::Stdio::null());
+        approval_listing(&mut command)
             .is_ok_and(|output| output.status.success() && lists_entry(&output.stdout))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn approval_listing(command: &mut std::process::Command) -> io::Result<std::process::Output> {
+        #[cfg(test)]
+        if let Some(output) = LISTING_FIXTURE.with(|fixture| fixture.borrow_mut().take()) {
+            assert_eq!(command.get_program(), "/usr/bin/sudo");
+            assert_eq!(command.get_args().collect::<Vec<_>>(), ["-n", "-l"]);
+            return output;
+        }
+        command.output()
+    }
+
+    #[cfg(all(target_os = "macos", test))]
+    thread_local! {
+        static LISTING_FIXTURE: std::cell::RefCell<Option<io::Result<std::process::Output>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    #[cfg(all(target_os = "macos", test))]
+    #[test]
+    fn approval_requires_both_a_successful_listing_and_the_confirmed_rule() {
+        use std::os::unix::process::ExitStatusExt;
+        let trusted = b"(root) NOPASSWD: /usr/sbin/softwareupdate --download --all --no-scan\n";
+        let other = b"(ALL) ALL\n";
+        for (code, stdout, expected) in [
+            (0, trusted.as_slice(), true),
+            (0, other.as_slice(), false),
+            (1, trusted.as_slice(), false),
+        ] {
+            LISTING_FIXTURE.with(|fixture| {
+                *fixture.borrow_mut() = Some(Ok(std::process::Output {
+                    status: std::process::ExitStatus::from_raw(code << 8),
+                    stdout: stdout.to_vec(),
+                    stderr: Vec::new(),
+                }));
+            });
+            assert_eq!(approved(), expected);
+        }
     }
     /// `sudo -l` prints the entry's commands after `NOPASSWD:`.
     pub fn lists_entry(listing: &[u8]) -> bool {
@@ -859,6 +899,11 @@ mod tests {
             current_runner(&host),
             batch::runner_path(&host).and_then(|path| runner_key(Runtime::Native, &path))
         );
+        let host = Host::new(Runtime::Flatpak, Default::default());
+        batch::set_direct_runner(Some(flatpak.into()));
+        let key = current_runner(&host);
+        batch::set_direct_runner(None);
+        assert_eq!(key, Some(format!("{FLATPAK_PREFIX}*")));
     }
 
     #[test]
@@ -920,6 +965,8 @@ mod tests {
             polkit_result(Err(ExecutionError::Cancelled)),
             Err(ExecutionError::Cancelled)
         );
+        let other_error = ExecutionError::Io("reading the approval reply: end of file".into());
+        assert_eq!(polkit_result(Err(other_error.clone())), Err(other_error));
         assert!(matches!(
             polkit_result(Err(ExecutionError::Io(
                 "spawn /usr/bin/pkexec: No such file or directory (os error 2)".into()

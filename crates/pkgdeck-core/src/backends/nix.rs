@@ -65,13 +65,11 @@ fn store_version(path: &str) -> Option<String> {
     let start = parts
         .iter()
         .position(|part| part.starts_with(|c: char| c.is_ascii_digit()))?;
-    let mut end = parts.len();
-    while end > start + 1
-        && ["bin", "out", "dev", "lib", "man", "doc", "info"].contains(&parts[end - 1])
-    {
-        end -= 1;
-    }
-    Some(parts[start..end].join("-"))
+    let version = &parts[start..];
+    let end = version
+        .iter()
+        .rposition(|part| !["bin", "out", "dev", "lib", "man", "doc", "info"].contains(part))?;
+    Some(version[..=end].join("-"))
 }
 
 impl<T: Transport> Nix<T> {
@@ -340,7 +338,15 @@ mod tests {
                 "/nix/store/bjwcdygzs2gsbxqh9jyisisafqw7xlpd-iana-etc-20251215",
                 Some("20251215"),
             ),
+            ("/nix/store/hash-curl-0-dev-doc", Some("0")),
+            (
+                "/nix/store/hash-curl-1.0-dev-rc1-dev-doc",
+                Some("1.0-dev-rc1"),
+            ),
+            ("/nix/store/hash-curl--1.0-", Some("1.0-")),
             ("/nix/store/aaaa-no-version-here", None),
+            ("/nix/store/hash-only/", None),
+            ("", None),
         ] {
             assert_eq!(store_version(path).as_deref(), version, "{path}");
         }
@@ -351,6 +357,7 @@ mod tests {
         profile: Arc<Mutex<String>>,
         calls: Arc<Mutex<Vec<String>>>,
         old_nix: bool,
+        add_failure: Option<&'static str>,
         /// How every nix command fails, if it does.
         missing: Option<fn() -> ExecutionError>,
         /// The profile format version `profile list` reports.
@@ -401,6 +408,17 @@ mod tests {
                     ))
                 }),
                 _ if self.inert => Ok(done("")),
+                "profile add nixpkgs#hello" if self.add_failure.is_some() => {
+                    Err(ExecutionError::Failed(Completion {
+                        code: Some(1),
+                        stderr: self
+                            .add_failure
+                            .expect("configured failure")
+                            .as_bytes()
+                            .to_vec(),
+                        ..done("")
+                    }))
+                }
                 "profile add nixpkgs#hello" if self.old_nix => {
                     Err(ExecutionError::Failed(Completion {
                         code: Some(1),
@@ -507,6 +525,46 @@ mod tests {
                 old_nix
             );
         }
+    }
+
+    #[test]
+    fn a_failed_download_is_not_retried_with_the_old_install_command() {
+        let fake = Fake {
+            profile: Arc::new(Mutex::new(CURL.into())),
+            add_failure: Some("error: cannot download https://cache.nixos.org/nar"),
+            ..Fake::default()
+        };
+        let mut nix = backend(fake.clone());
+        let cancel = Cancellation::default();
+        let offer = nix
+            .search("hello", &cancel)
+            .expect("a search offer")
+            .remove(0);
+        assert!(matches!(
+            nix.execute(&Operation::Install(offer.id), &cancel, &mut ignore),
+            Err(EngineError::Execution(ExecutionError::Failed(_)))
+        ));
+        assert_eq!(fake.profile.lock().unwrap().as_str(), CURL);
+        assert_eq!(
+            fake.calls.lock().unwrap().last().map(String::as_str),
+            Some("profile add nixpkgs#hello")
+        );
+    }
+
+    #[test]
+    fn the_installed_row_keeps_a_flake_url_without_an_attribute() {
+        let fake = Fake {
+            profile: Arc::new(Mutex::new(
+                HELLO.replace(r#""attrPath":"legacyPackages.aarch64-linux.hello","#, ""),
+            )),
+            ..Fake::default()
+        };
+        let rows = backend(fake)
+            .installed(&Cancellation::default())
+            .expect("read the Nix profile");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].summary, "Nix profile · from flake:nixpkgs");
+        assert_eq!(rows[0].id.reference, None);
     }
 
     #[test]

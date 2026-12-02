@@ -45,21 +45,39 @@ pub(super) fn brew_update(
     let _turn = brew_update_turn();
     let deadline = std::time::Instant::now() + BREW_UPDATE_PATIENCE;
     loop {
-        match run() {
-            Err(EngineError::Execution(ExecutionError::Failed(result)))
-                if brew_update_locked(&result) && std::time::Instant::now() < deadline =>
-            {
-                let wake = std::time::Instant::now() + BREW_UPDATE_POLL;
-                while std::time::Instant::now() < wake {
-                    if cancel.requested() {
-                        return Err(EngineError::Cancelled);
-                    }
-                    std::thread::sleep(Duration::from_millis(10).min(BREW_UPDATE_POLL));
-                }
-            }
-            other => return other,
+        let outcome = run();
+        let Err(EngineError::Execution(ExecutionError::Failed(failure))) = &outcome else {
+            return outcome;
+        };
+        if !brew_update_locked(failure) {
+            return outcome;
         }
+        // Whether this error can be retried does not extend the retry window.
+        if std::time::Instant::now()
+            .checked_duration_since(deadline)
+            .is_some()
+        {
+            return outcome;
+        }
+        let wake = std::time::Instant::now() + BREW_UPDATE_POLL;
+        wait_before_retry(wake, cancel, std::time::Instant::now, std::thread::sleep)?;
     }
+}
+
+/// Wait for the next retry without sleeping on or beyond its wake time.
+fn wait_before_retry(
+    wake: std::time::Instant,
+    cancel: &Cancellation,
+    mut now: impl FnMut() -> std::time::Instant,
+    mut sleep: impl FnMut(Duration),
+) -> Result<(), EngineError> {
+    while now() < wake {
+        if cancel.requested() {
+            return Err(EngineError::Cancelled);
+        }
+        sleep(Duration::from_millis(10).min(BREW_UPDATE_POLL));
+    }
+    Ok(())
 }
 pub(super) fn brew_update_locked(result: &Completion) -> bool {
     String::from_utf8_lossy(&result.stderr)
@@ -1280,8 +1298,8 @@ mod tests {
     use super::*;
 
     /// Answers every `brew` command with what `answer` prints for it.
-    struct Brew(fn(&str) -> &'static [u8]);
-    impl Transport for Brew {
+    struct Brew<F: Fn(&str) -> &'static [u8] + Send>(F);
+    impl<F: Fn(&str) -> &'static [u8] + Send> Transport for Brew<F> {
         fn brew(
             &self,
             args: &[OsString],
@@ -1301,6 +1319,31 @@ mod tests {
     }
     const PREFIX: &str = "/home/linuxbrew/.linuxbrew";
 
+    struct InstalledCask {
+        home: PathBuf,
+        report: Vec<u8>,
+    }
+    impl Transport for InstalledCask {
+        fn brew(
+            &self,
+            _: &[OsString],
+            _: &Cancellation,
+            _: bool,
+        ) -> Result<Completion, ExecutionError> {
+            Ok(Completion {
+                code: Some(0),
+                signal: None,
+                stdout: self.report.clone(),
+                stderr: vec![],
+                truncated: false,
+                cancellation_deferred: false,
+            })
+        }
+        fn env(&self, name: &str) -> Option<OsString> {
+            (name == "HOME").then(|| self.home.clone().into_os_string())
+        }
+    }
+
     #[test]
     fn output_that_is_not_text_is_invalid() {
         let cancel = Cancellation::default();
@@ -1314,6 +1357,66 @@ mod tests {
             .cleanup(&Cancellation::default())
             .unwrap();
         assert!(items.is_empty());
+    }
+
+    #[test]
+    fn the_brew_retry_wait_does_not_sleep_at_the_wake_time() {
+        let before = std::time::Instant::now();
+        let wake = before + Duration::from_nanos(1);
+        let mut ticks = [before, wake, wake + Duration::from_nanos(1)].into_iter();
+        let mut sleeps = 0;
+        wait_before_retry(
+            wake,
+            &Cancellation::default(),
+            || ticks.next().expect("finish by the tick after wake"),
+            |duration| {
+                assert!(!duration.is_zero());
+                sleeps += 1;
+            },
+        )
+        .expect("wait for the next brew retry");
+        assert_eq!(sleeps, 1);
+    }
+
+    #[test]
+    fn the_autoremove_preview_counts_only_bare_formulae_in_the_cellar() {
+        let root =
+            std::env::temp_dir().join(format!("pkgdeck-brew-cellar-size-{}", std::process::id()));
+        let cellar = root.join("Cellar");
+        for (name, bytes) in [
+            ("orphan", 8192),
+            ("tap/home/other", 16384),
+            ("!status", 32768),
+        ] {
+            let dir = cellar.join(name);
+            std::fs::create_dir_all(&dir).expect("create the fixture keg");
+            std::fs::write(dir.join("data"), vec![1; bytes]).expect("write the fixture keg");
+        }
+        let commands = std::sync::Mutex::new(Vec::new());
+        let mut brew = Homebrew::new(Brew(|line| {
+            commands
+                .lock()
+                .expect("record fixture commands")
+                .push(line.to_owned());
+            match line {
+                "autoremove --dry-run" => b"orphan\ntap/home/other\n!status\n",
+                _ => b"",
+            }
+        }));
+        brew.prefix = Some(root.clone());
+        let cancel = Cancellation::default();
+        let items = brew.cleanup(&cancel).expect("read the cleanup preview");
+        let orphan = crate::disk::usage(&cellar.join("orphan"), &cancel);
+        std::fs::remove_dir_all(root).expect("remove the fixture cellar");
+
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id.key, "autoremove");
+        assert_eq!(
+            commands.lock().expect("read fixture commands").as_slice(),
+            ["autoremove --dry-run", "cleanup --dry-run"]
+        );
+        assert!(orphan > 1, "the orphan uses real space");
+        assert_eq!(items[0].bytes, Some(orphan));
     }
 
     #[test]
@@ -1340,32 +1443,87 @@ mod tests {
         let home = std::env::temp_dir().join(format!("pkgdeck-cask-home-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(home.join("Applications")).unwrap();
-        struct BrewHome(PathBuf);
-        impl Transport for BrewHome {
-            fn brew(
-                &self,
-                _: &[OsString],
-                _: &Cancellation,
-                _: bool,
-            ) -> Result<Completion, ExecutionError> {
-                Ok(Completion {
-                    code: Some(0),
-                    signal: None,
-                    stdout: br#"{"casks":[{"full_token":"firefox","name":["Firefox"],"desc":"Web browser","homepage":null,"version":"2.0","installed":"2.0","outdated":false}]}"#.to_vec(),
-                    stderr: vec![],
-                    truncated: false,
-                    cancellation_deferred: false,
-                })
-            }
-            fn env(&self, name: &str) -> Option<OsString> {
-                (name == "HOME").then(|| self.0.clone().into())
-            }
-        }
-        let mut casks = HomebrewCask::new(BrewHome(home.clone()));
+        let mut casks = HomebrewCask::new(InstalledCask {
+            home: home.clone(),
+            report: br#"{"casks":[{"full_token":"firefox","name":["Firefox"],"desc":"Web browser","homepage":null,"version":"2.0","installed":"2.0","outdated":false}]}"#.to_vec(),
+        });
         casks.prefix = Some(PREFIX.into());
         let rows = casks.installed(&Cancellation::default()).unwrap();
         assert_eq!(rows[0].icon, None);
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_installed_cask_publishes_the_icon_from_its_app_bundle() {
+        const FIXTURE: &str = "PKGDECK_TEST_BREW_ICON_HOME";
+        const PREFIX: &str = "pkgdeck-brew-icon-";
+        let Some(home) = std::env::var_os(FIXTURE).map(PathBuf::from) else {
+            let home = std::env::temp_dir().join(format!("{PREFIX}{}", std::process::id()));
+            std::fs::create_dir(&home).expect("create the temporary cask home");
+            let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+                .args(["--exact", "backends::homebrew::tests::the_installed_cask_publishes_the_icon_from_its_app_bundle"])
+                .env(FIXTURE, &home)
+                .env("XDG_CACHE_HOME", home.join("cache"))
+                .env_remove("PKGDECK_NO_CACHE")
+                .output()
+                .expect("test the cask icon in a private cache");
+            std::fs::remove_dir_all(home).expect("remove the private cask cache");
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            return;
+        };
+        let bundle = home
+            .file_name()
+            .expect("fixture home name")
+            .to_string_lossy();
+        assert!(bundle.starts_with(PREFIX));
+        assert_eq!(home.parent(), Some(std::env::temp_dir().as_path()));
+        assert_eq!(
+            std::env::var_os("XDG_CACHE_HOME"),
+            Some(home.join("cache").into_os_string())
+        );
+        let contents = home
+            .join("Applications")
+            .join(format!("{bundle}.app/Contents"));
+        std::fs::create_dir_all(contents.join("Resources")).expect("create a fixture app bundle");
+        std::fs::write(
+            contents.join("Info.plist"),
+            r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIconFile</key><string>Icon</string></dict></plist>"#,
+        ).expect("write the plist read by plutil");
+        use base64::Engine as _;
+        let png = base64::engine::general_purpose::STANDARD
+            .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMwrd75HwAEuwJpLzuvhgAAAABJRU5ErkJggg==")
+            .expect("decode a real one-pixel PNG");
+        let mut icns = b"icns".to_vec();
+        icns.extend_from_slice(&(16 + png.len() as u32).to_be_bytes());
+        icns.extend_from_slice(b"ic07");
+        icns.extend_from_slice(&(8 + png.len() as u32).to_be_bytes());
+        icns.extend_from_slice(&png);
+        std::fs::write(contents.join("Resources/Icon.icns"), icns).expect("write the fixture icon");
+
+        let report = serde_json::json!({"casks": [{
+            "full_token": "fixture-cask", "name": ["Fixture app"], "installed": "1.0",
+            "version": "1.0", "outdated": false, "artifacts": [{"app": [format!("{bundle}.app")]}]
+        }]});
+        let mut casks = HomebrewCask::new(InstalledCask {
+            home: home.clone(),
+            report: serde_json::to_vec(&report).expect("encode the installed cask"),
+        });
+        casks.prefix = Some(home.clone());
+        let rows = casks
+            .installed(&Cancellation::default())
+            .expect("list the installed cask");
+        assert_eq!(rows.len(), 1);
+        let icon = rows[0]
+            .icon
+            .as_ref()
+            .expect("publish an icon for the installed cask");
+        assert!(icon.starts_with(home.join("cache/pkgdeck/app-icons")));
+        assert_eq!(std::fs::read(icon).expect("read the published icon"), png);
     }
 
     #[test]
@@ -1385,6 +1543,32 @@ mod tests {
         };
         assert!(matches!(
             casks.operation_plan(&Operation::Install(id), &Cancellation::default()),
+            Err(EngineError::InvalidResponse { .. })
+        ));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn enabling_native_adoption_checks_cask_metadata_before_offering_the_install() {
+        let mut casks = HomebrewCask::new(Brew(|_| b"not json"));
+        casks.prefix = Some(PREFIX.into());
+        let operation = Operation::Install(PackageId {
+            backend: "homebrew-cask".into(),
+            name: "fixture-app".into(),
+            architecture: std::env::consts::ARCH.into(),
+            scope: Scope::Environment {
+                path: PREFIX.into(),
+            },
+            remote: None,
+            reference: None,
+        });
+        let cancel = Cancellation::default();
+        assert!(casks
+            .operation_plan(&operation, &cancel)
+            .expect("without adoption, use the normal install")
+            .is_none());
+        assert!(matches!(
+            casks.with_adoption().operation_plan(&operation, &cancel),
             Err(EngineError::InvalidResponse { .. })
         ));
     }

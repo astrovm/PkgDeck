@@ -123,16 +123,12 @@ pub(super) fn newer(theirs: &str, ours: &str) -> bool {
             .map(|part| part.parse().ok())
             .collect()
     };
-    if let (Some(mut theirs), Some(mut ours)) = (numbers(theirs), numbers(ours)) {
-        // electron-builder adds a build number inside the AppImage: 0.20.0.130
-        // is release 0.20.0, and its releases only name the 0.20.0.
-        if theirs.len() <= 3 && ours.len() > 3 {
-            ours.truncate(3);
-        }
+    if let (Some(theirs), Some(ours)) = (numbers(theirs), numbers(ours)) {
+        // Missing parts count as zero. An installed build suffix cannot
+        // make a shorter release tag with the same version newer.
         let length = theirs.len().max(ours.len());
-        theirs.resize(length, 0);
-        ours.resize(length, 0);
-        return theirs > ours;
+        let padded = |parts: Vec<u64>| parts.into_iter().chain(std::iter::repeat(0)).take(length);
+        return padded(theirs).cmp(padded(ours)).is_gt();
     }
     match (ordered(theirs), ordered(ours)) {
         (Some(theirs), Some(ours)) => theirs > ours,
@@ -256,6 +252,15 @@ mod tests {
             ("2.0", "2.0.0", false),
             ("2.0.0", "2.0", false),
             ("1.9.0", "2.0", false),
+            ("v0", "0.0.0.0", false),
+            ("1.2", "1.2.0.0", false),
+            ("1.2", "1.2.0.32", false),
+            ("1.2.0.1", "1.2", true),
+            (
+                "18446744073709551615.0.0",
+                "18446744073709551615.0.0.1",
+                false,
+            ),
             // Numbers, not text.
             ("0.10.0", "0.9.0", true),
             // A build number inside the file isn't a newer release.
@@ -271,9 +276,11 @@ mod tests {
             // Pre-releases come before their release.
             ("2.0.0", "2.0.0-beta.1", true),
             ("2.0.0-beta.1", "2.0.0", false),
+            ("v2.0.0-beta.1", "2.0.0-beta.1", false),
             // What doesn't read as a version counts when it differs.
             ("build-7", "2.0", true),
             ("build-7", "build-7", false),
+            ("-1", "-1", false),
         ] {
             assert_eq!(newer(theirs, ours), expected, "{theirs} over {ours}");
         }

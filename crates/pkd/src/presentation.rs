@@ -663,8 +663,7 @@ fn table(headers: &[&str], rows: &[Vec<(String, Style)>], width: usize, paint: P
             .iter()
             .take(columns)
             .zip(&widths)
-            .enumerate()
-            .map(|(i, ((text, style), w))| {
+            .map(|((text, style), w)| {
                 let padded = cell(text, *w);
                 let content = padded.trim_end();
                 let styled = if header {
@@ -672,14 +671,11 @@ fn table(headers: &[&str], rows: &[Vec<(String, Style)>], width: usize, paint: P
                 } else {
                     style(paint, content)
                 };
-                if i + 1 == columns {
-                    styled
-                } else {
-                    format!("{styled}{}", " ".repeat(w - content.width()))
-                }
+                format!("{styled}{}", " ".repeat(w - content.width()))
             })
             .collect::<Vec<_>>()
             .join(&" ".repeat(gap))
+            // Trim the last column's padding after joining all the cells.
             .trim_end()
             .to_string()
     };
@@ -1346,6 +1342,224 @@ pub fn human(data: &Value, width: usize, color: bool) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn terminal_tables_keep_their_columns_at_the_breakpoints() {
+        let headers = ["NAME", "SOURCE", "VERSION", "SUMMARY"];
+        let rows = [vec![
+            (
+                "長い名前のパッケージ長い名前のパッケージ".into(),
+                plain as Style,
+            ),
+            ("fixture source with a long label".into(), plain as Style),
+            (
+                "2.345.6789-preview.20261129+fixture-build".into(),
+                plain as Style,
+            ),
+            ("A summary that needs its own column".into(), plain as Style),
+        ]];
+        for (width, starts) in [
+            (59, [Some(0), Some(36), None, None]),
+            (60, [Some(0), Some(22), Some(37), None]),
+            (89, [Some(0), Some(32), Some(54), None]),
+            (90, [Some(0), Some(32), Some(54), Some(76)]),
+        ] {
+            let output = table(&headers, &rows, width, Paint(false));
+            let mut lines = output.lines();
+            let header = lines.next().expect("column headings");
+            assert_eq!(headers.map(|name| header.find(name)), starts, "{output}");
+            let rule = lines.next().expect("line under the heading");
+            assert_eq!(rule.width(), width, "{output}");
+            let package = lines.next().expect("package row");
+            assert!(package.width() <= width, "{output}");
+            assert_eq!(lines.next(), None);
+        }
+
+        let columns = ["NAME", "SOURCE"];
+        let short = table_with_notes(&columns, &rows, 48, Paint(false));
+        assert_eq!(short.lines().count(), 3, "{short}");
+        let notes = table_with_notes(&headers, &rows, 48, Paint(false));
+        assert!(
+            notes.contains("\n    2.345.6789-preview.20261129+fixture"),
+            "{notes}"
+        );
+        assert!(notes.lines().all(|line| line.width() <= 48), "{notes}");
+    }
+
+    #[test]
+    fn terminal_tables_stop_at_the_last_column_when_the_window_is_wider() {
+        let rows = [
+            vec![("X".into(), plain as Style), ("APT".into(), plain as Style)],
+            vec![
+                ("wide".into(), plain as Style),
+                (String::new(), plain as Style),
+            ],
+        ];
+        let expected = "Name  Source\n────────────\nX     APT\nwide";
+        for width in [40, 100] {
+            assert_eq!(
+                table(&["Name", "Source"], &rows, width, Paint(false)),
+                expected
+            );
+            let colored = table(&["Name", "Source"], &rows, width, Paint(true));
+            assert!(
+                !colored.lines().any(|line| line.ends_with(' ')),
+                "{colored:?}"
+            );
+        }
+        assert_eq!(table(&["Name"], &[], 24, Paint(false)), "Name\n────");
+    }
+
+    #[test]
+    fn package_details_keep_empty_optional_fields_out_of_the_report() {
+        let details = |description: Value, change: &str| {
+            json!({
+                "package": {
+                    "id": {"name": "tool", "backend": "apt"},
+                    "display_name": "tool",
+                    "update": change,
+                    "installed_version": "2",
+                    "candidate_version": "2"
+                },
+                "description": description,
+                "homepage": "",
+                "dependencies": []
+            })
+        };
+        let normal = human(&details(Value::Null, "current"), 80, false);
+        assert!(normal.starts_with("tool\n\n"), "{normal}");
+        assert_eq!(normal.lines().nth(2).map(str::trim), Some("Source  APT"));
+        assert!(!normal.contains("Unavailable"), "{normal}");
+        assert!(!normal.contains("Homepage"), "{normal}");
+        assert!(!normal.contains("Dependencies"), "{normal}");
+        assert!(!normal.contains("new build"), "{normal}");
+        assert_eq!(human(&details(json!("  "), "current"), 80, false), normal);
+        let missing = human(&details(Value::Null, "unknown"), 80, false);
+        assert!(
+            !missing
+                .lines()
+                .any(|line| line.trim_start().starts_with("Update  ")),
+            "{missing}"
+        );
+        let rebuilt = human(
+            &details(json!("Package description"), "available"),
+            80,
+            false,
+        );
+        assert!(
+            rebuilt.starts_with("tool\nPackage description\n\n"),
+            "{rebuilt}"
+        );
+        assert!(rebuilt.contains("new build"), "{rebuilt}");
+    }
+
+    #[test]
+    fn ambiguous_flatpak_choices_use_references_only_when_flags_cannot_pick_one() {
+        let id = |backend, arch, scope, reference| {
+            json!({"backend": backend, "name": "org.example.Editor", "architecture": arch,
+                "scope": scope, "reference": reference})
+        };
+        let user = json!({"user": {"uid": 1000}});
+        let matches = [
+            id(
+                "flatpak",
+                "x86_64",
+                user.clone(),
+                "app/org.example.Editor/x86_64/stable",
+            ),
+            id(
+                "flatpak",
+                "x86_64",
+                user.clone(),
+                "app/org.example.Editor/x86_64/beta",
+            ),
+            id("flatpak", "x86_64", user.clone(), ""),
+            id("flatpak", "aarch64", user.clone(), "not-needed-for-arm"),
+            id(
+                "flatpak",
+                "x86_64",
+                json!("system"),
+                "not-needed-for-system",
+            ),
+            id("snap", "x86_64", user, "not-needed-for-snap"),
+        ];
+        let output = human(&json!({"error": {"Ambiguous": matches}}), 100, false);
+        let choices: Vec<_> = output
+            .lines()
+            .filter(|line| line.starts_with("  --from"))
+            .collect();
+        assert_eq!(choices.len(), 6, "{output}");
+        for (suffix, choice) in [
+            "app/org.example.Editor/x86_64/stable, user",
+            "app/org.example.Editor/x86_64/beta, user",
+            "org.example.Editor, user",
+            "org.example.Editor, user",
+            "org.example.Editor, system",
+            "org.example.Editor, user",
+        ]
+        .into_iter()
+        .zip(&choices)
+        {
+            assert!(choice.ends_with(suffix), "{output}");
+        }
+        assert!(choices[0].starts_with("  --from flatpak --arch x86_64 --scope user"));
+        assert!(choices[3].starts_with("  --from flatpak --arch aarch64 --scope user"));
+        assert!(choices[4].starts_with("  --from flatpak --arch x86_64 --scope system"));
+        assert!(choices[5].starts_with("  --from snap  "));
+        assert!(
+            choices.iter().all(|line| !line.contains("not-needed-for-")),
+            "{output}"
+        );
+    }
+
+    #[test]
+    fn review_distinguishes_install_refresh_and_remove_lines() {
+        let id = PackageId {
+            backend: "apt".into(),
+            name: "tool".into(),
+            architecture: "all".into(),
+            scope: Scope::System,
+            remote: None,
+            reference: None,
+        };
+        let install = Operation::Install(id.clone());
+        let refresh = Operation::Refresh {
+            backend: "apt".into(),
+        };
+        let remove = Operation::Remove(id);
+        let single = plan(std::slice::from_ref(&install), &[], false);
+        assert_eq!(single.lines().next(), Some("1 change"));
+        let note = "This install also needs a library".to_owned();
+        let plan_operations = [refresh, install.clone(), remove];
+        let all = plan(&plan_operations, &[], false);
+        let lines: Vec<_> = all.lines().collect();
+        assert_eq!(lines.len(), 4, "{all}");
+        assert_eq!(lines[0], "3 changes");
+        for (line, prefix) in lines[1..]
+            .iter()
+            .zip(["  ↻ Refresh", "  + Install", "  - Remove"])
+        {
+            assert!(line.starts_with(prefix), "{all}");
+        }
+        let review = plan(&plan_operations, &[(install, note.clone())], false);
+        let lines: Vec<_> = review.lines().collect();
+        assert_eq!(lines.len(), 5, "{review}");
+        assert!(lines[2].starts_with("  + Install"), "{review}");
+        assert_eq!(lines[3].trim(), note, "{review}");
+    }
+
+    #[test]
+    fn batch_summary_never_says_failed_or_skipped_packages_were_applied() {
+        let change = |name, skipped| {
+            json!({"operation": {"install": {"name": name, "backend": "apt", "architecture": "all", "scope": "system"}},
+                "result": {"Err": "Unavailable"}, "skipped": skipped})
+        };
+        let report = json!({"operations": [change("one", false), change("two", true)]});
+        let text = operations_summary(&report, false);
+        assert_eq!(text, "1 of 2 changes failed, 1 skipped.");
+        let empty = human(&json!({"operations": []}), 80, false);
+        assert_eq!(empty, "Nothing to do. Everything is up to date.");
+    }
     #[test]
     fn portable_inventory_summary_shows_status_and_proposed_change() {
         let exported = human(
@@ -1808,6 +2022,11 @@ mod tests {
         }
         assert_eq!(error_message(&EngineError::Cancelled), "Cancelled.");
         assert_eq!(failure_text(&json!("plain")), "plain");
+        assert_eq!(error_text(&json!({})), "");
+        assert_eq!(
+            error_text(&json!({"Execution": "TimedOut", "source": "fixture"})),
+            "Execution: TimedOut; source: fixture"
+        );
     }
     #[test]
     fn release_wait_says_what_it_does() {
@@ -1874,6 +2093,42 @@ mod tests {
             false,
         );
         assert!(mixed.ends_with("\nAPT kept back 1 update."), "{mixed}");
+        let no_holdbacks = operations_summary(
+            &json!({"operations": [], "updates": [], "kept_back": [], "failures": []}),
+            false,
+        );
+        assert_eq!(no_holdbacks, "Everything is up to date.");
+    }
+
+    #[test]
+    fn refresh_puts_waiting_releases_on_their_own_line_without_a_blank_first_line() {
+        let waiting = json!([{"id": {"backend": "cargo", "name": "tool"}}]);
+        let only_waiting = operations_summary(
+            &json!({"operations": [], "updates": [], "waiting": &waiting, "failures": []}),
+            false,
+        );
+        assert_eq!(only_waiting.lines().count(), 1);
+        assert!(only_waiting.starts_with("1 new release is still waiting."));
+
+        let with_update = operations_summary(
+            &json!({
+                "operations": [],
+                "waiting": waiting,
+                "updates": [{
+                    "id": {"backend": "apt", "name": "editor"},
+                    "installed_version": "1.0",
+                    "candidate_version": "2.0"
+                }],
+                "kept_back": [{"id": {"backend": "apt", "name": "runtime"}}],
+                "failures": []
+            }),
+            false,
+        );
+        let lines: Vec<_> = with_update.lines().collect();
+        assert!(lines[0].starts_with("1 update available:"));
+        assert!(lines[1].contains("editor"));
+        assert!(lines[3].starts_with("1 new release is still waiting."));
+        assert_eq!(lines[4], "APT kept back 1 update.");
     }
 
     #[test]
@@ -2054,6 +2309,11 @@ mod tests {
         assert_eq!(wrap("one two three", 8), ["one two", "three"]);
         assert_eq!(wrap("abcdefghij xy", 5), ["abcd…", "xy"]);
         assert!(wrap("   ", 5).is_empty());
+        // The text presentation selector makes the watch one column wide.
+        // A word that already fits must not be clipped at its first codepoint.
+        let text_watch = "abcdefg⌚\u{fe0e}";
+        assert_eq!(text_watch.width(), 8);
+        assert_eq!(wrap(&format!("x {text_watch}"), 8), ["x", text_watch]);
         // A short form replaces the long one only when the long one can't fit.
         let both = with_short("flatpak (system)", "flatpak·sys");
         assert_eq!(cell(&both, 20).trim_end(), "flatpak (system)");
@@ -2103,6 +2363,9 @@ mod tests {
             output.find("apt").unwrap() < output.find("bun").unwrap(),
             "{output}"
         );
+        let status = human(&sources, 120, true);
+        assert!(status.contains("\x1b[32mavailable\x1b[0m"), "{status:?}");
+        assert!(!status.contains("\x1b[32munavailable\x1b[0m"), "{status:?}");
         let failure = json!({"backend": "flatpak", "error": {"InvalidResponse": {"backend": "flatpak", "reason": "bad"}}});
         assert_eq!(failure_text(&failure), "Flatpak: bad");
         let failure = json!({"backend": "dnf", "error": {"Unavailable": {"backend": "dnf", "reason": "missing"}}});
@@ -2241,6 +2504,15 @@ mod tests {
             text.starts_with("✓ Refresh APT\n✓ Install tool")
                 && text.ends_with("Done. 1 change applied.\n! macOS Updates: offline"),
             "{text}"
+        );
+        let only_install = human(
+            &json!({"operations": [install(json!({"Ok": {}}))]}),
+            80,
+            false,
+        );
+        assert!(
+            only_install.ends_with("\n\nDone. 1 change applied."),
+            "{only_install}"
         );
         // A skipped change's line has a dash and its reason, not a cross.
         let text = human(&json!({"operations": [skip()]}), 80, false);

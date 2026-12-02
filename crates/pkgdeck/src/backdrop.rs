@@ -304,7 +304,9 @@ mod tests {
         blur_known(false);
         assert!(!can_blur() && !ctx.has_requested_repaint());
         // The wallpaper too, once the window allows reading it.
+        crate::platform::WALLPAPER_LOAD.call_once(|| {});
         assert!(wallpaper_cache().is_none());
+        assert!(crate::platform::wallpaper(&ctx).is_none());
         allow_wallpaper(Some("/cache/wall".into()));
         assert_eq!(wallpaper_cache(), Some(Some("/cache/wall".into())));
         assert!(current_wallpaper().is_none());
@@ -314,6 +316,8 @@ mod tests {
         });
         assert!(ctx.has_requested_repaint());
         assert_eq!(current_wallpaper().unwrap().pixels, [[1, 2, 3, 255]]);
+        let shown = crate::platform::wallpaper(&ctx).expect("the loaded copy");
+        assert_eq!(shown.pixels, [[1, 2, 3, 255]]);
         // A newer window takes over.
         let next = eframe::egui::Context::default();
         watch(&next);
@@ -489,13 +493,20 @@ mod tests {
         // A folder where the copy should go: the rename into it fails.
         let file = dir.join("backdrop-blocked.png");
         std::fs::create_dir_all(file.join("inside")).unwrap();
+        // Only earlier copies go: other pictures and other backdrop files stay.
+        std::fs::write(dir.join("icon.png"), b"").unwrap();
+        std::fs::write(dir.join("backdrop-notes.txt"), b"").unwrap();
         let small = image::RgbaImage::new(4, 4);
         assert!(keep(&dir, &file, &small).is_err());
-        let names: Vec<String> = std::fs::read_dir(&dir)
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
-        assert_eq!(names, ["backdrop-blocked.png"]);
+        names.sort();
+        assert_eq!(
+            names,
+            ["backdrop-blocked.png", "backdrop-notes.txt", "icon.png"]
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

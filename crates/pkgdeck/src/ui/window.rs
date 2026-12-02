@@ -3,7 +3,9 @@
 
 use crate::{
     app::{App, WindowRequest},
-    media, theme, ui,
+    media,
+    settings::{Family, Style},
+    theme, ui,
 };
 use eframe::egui;
 use std::{path::Path, sync::Mutex, time::Instant};
@@ -64,7 +66,10 @@ impl<'a> Window<'a> {
         app.c().set_window_open(true);
         let smoke_test = app.launch.smoke_test.then_some(0);
         crate::platform::probe_blur(ctx);
-        crate::backdrop::allow_wallpaper(wallpaper_cache());
+        crate::backdrop::allow_wallpaper(wallpaper_cache(
+            rustix::process::geteuid().is_root(),
+            std::env::var_os,
+        ));
         let size = Size {
             width: app.settings.window_width,
             height: app.settings.window_height,
@@ -86,10 +91,7 @@ impl<'a> Window<'a> {
     /// One frame: run what's due, draw, and answer what the frame asked.
     pub fn frame(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        while let Some(input) = self.app.next_input() {
-            if !input.is_empty() {
-                self.app.open_input(&input);
-            }
+        if self.app.take_inputs() {
             self.app.window_request = WindowRequest::Show;
         }
         self.app.dragging = ctx.dragged_id().is_some();
@@ -117,11 +119,9 @@ impl<'a> Window<'a> {
         if let Some(frames) = &mut self.smoke_test {
             *frames += 1;
             if *frames == 3 {
-                let menu = self.app.platform.tray_titles();
-                if !menu.is_empty() {
-                    println!("PKGDECK_TRAY_MENU {}", menu.join("|"));
+                for line in ready_lines(&self.app.platform.tray_titles()) {
+                    println!("{line}");
                 }
-                println!("PKGDECK_GUI_READY");
                 self.app.force_quit = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
@@ -129,6 +129,17 @@ impl<'a> Window<'a> {
         }
         ctx.request_repaint_after(wait);
     }
+}
+
+/// What a smoke test prints once the window is up: the tray's `menu`,
+/// when it has one, and that the window is ready.
+fn ready_lines(menu: &[String]) -> Vec<String> {
+    let mut lines = Vec::new();
+    if !menu.is_empty() {
+        lines.push(format!("PKGDECK_TRAY_MENU {}", menu.join("|")));
+    }
+    lines.push("PKGDECK_GUI_READY".to_owned());
+    lines
 }
 
 /// Follows the window's size and whether it's maximized, so the next one
@@ -147,14 +158,17 @@ fn remember_size(viewport: &egui::ViewportInfo, zoom: f32, size: &mut Size) {
 }
 
 /// Where the wallpaper's blurred copy is kept: in PkgDeck's cache, unless
-/// running as root or told not to cache.
-fn wallpaper_cache() -> Option<std::path::PathBuf> {
+/// running as `root` or told not to cache. `env` reads the environment.
+fn wallpaper_cache(
+    root: bool,
+    env: impl Fn(&'static str) -> Option<std::ffi::OsString>,
+) -> Option<std::path::PathBuf> {
     let var = |key| {
-        std::env::var(key)
-            .ok()
-            .filter(|v: &String| v.starts_with('/'))
+        env(key)
+            .and_then(|v| v.into_string().ok())
+            .filter(|v| v.starts_with('/'))
     };
-    if rustix::process::geteuid().is_root() || std::env::var_os("PKGDECK_NO_CACHE").is_some() {
+    if root || env("PKGDECK_NO_CACHE").is_some() {
         return None;
     }
     let dir = var("XDG_CACHE_HOME")
@@ -182,6 +196,31 @@ fn ask_blur(frame: &eframe::Frame, blur: bool) {
             });
         if let Some(window) = window {
             crate::platform::blur_x11(window, blur);
+        }
+    }
+}
+
+/// What the window asks of the desktop.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Look {
+    /// The desktop blurs behind the window: glass, where it can.
+    blur: bool,
+    /// The system's frame, which Modern keeps, needs the window filled
+    /// behind it; the frames styles draw themselves need it see-through.
+    system: bool,
+    /// macOS 27 runs its own bar up under the system's lights.
+    unified: bool,
+}
+
+impl Look {
+    /// For the style chosen in Settings and the style on screen, on
+    /// `desktop`, where it `can_blur` or not.
+    fn of(chosen: Style, shown: Style, desktop: crate::ui::Desktop, can_blur: bool) -> Self {
+        let system = crate::ui::system_frame(shown, desktop);
+        Self {
+            blur: can_blur && chosen.family() == Family::Glass,
+            system,
+            unified: system && shown.family() == Family::Liquid,
         }
     }
 }
@@ -253,24 +292,24 @@ impl Drop for Window<'_> {
 
 impl eframe::App for Window<'_> {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        let blur = crate::backdrop::can_blur()
-            && self.app.settings.style.family() == crate::settings::Family::Glass;
+        let style = theme::skin().style;
+        let look = Look::of(
+            self.app.settings.style,
+            style,
+            crate::ui::desktop(),
+            crate::backdrop::can_blur(),
+        );
+        let blur = look.blur;
         if self.blurred != Some(blur) {
             self.blurred = Some(blur);
             ask_blur(frame, blur);
         }
         theme::set_see_through(blur);
-        // The system's frame, which Modern keeps, needs the window filled
-        // behind it; the frames styles draw themselves need it see-through.
-        let style = theme::skin().style;
-        let system = crate::ui::system_frame(style, crate::ui::desktop());
-        let fill = backdrop(system, blur, &theme::Palette::current(ui.ctx()));
+        let fill = backdrop(look.system, blur, &theme::Palette::current(ui.ctx()));
         if self.filled != Some(fill) && fill_window(frame, fill) {
             self.filled = Some(fill);
         }
-        // macOS 27 runs its own bar up under the system's lights.
-        let unified = system && style.family() == crate::settings::Family::Liquid;
-        if !unify_title_bar(frame, unified) {
+        if !unify_title_bar(frame, look.unified) {
             // The system's frame isn't back yet: try again next frame.
             ui.ctx().request_repaint();
         }
@@ -302,7 +341,263 @@ impl eframe::App for Window<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{app::Launch, ui::Desktop};
+    use egui::ViewportCommand;
     use theme::{Palette, Scheme};
+
+    /// Tests that open a window, or wake one, take turns: there is only
+    /// one open window to wake.
+    fn one_window() -> std::sync::MutexGuard<'static, ()> {
+        static TURN: Mutex<()> = Mutex::new(());
+        TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// A window drawn by the test harness, and whether it was set up.
+    type Drawn<'a> = egui_kittest::Harness<'a, (bool, Window<'a>)>;
+
+    /// A window around `app` as [`Window::new`] makes it, without asking
+    /// the desktop for anything, and not a smoke test.
+    fn window(app: &mut App) -> Window<'_> {
+        Window {
+            app,
+            smoke_test: None,
+            shown: false,
+            blurred: Some(false),
+            filled: None,
+            #[cfg(not(target_os = "macos"))]
+            icon: None,
+            size: Size {
+                width: 700.0,
+                height: 500.0,
+                maximized: true,
+            },
+        }
+    }
+
+    /// Draws `window` one frame a step. The frame drawn as it opens only
+    /// sets it up.
+    fn harness(window: Window<'_>) -> Drawn<'_> {
+        let harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(900.0, 600.0))
+            .build_ui_state(
+                |ui, (ready, window): &mut (bool, Window<'_>)| {
+                    if !*ready {
+                        crate::setup(ui.ctx(), Path::new("/"), None);
+                        *ready = true;
+                        return;
+                    }
+                    window.frame(ui);
+                },
+                (false, window),
+            );
+        // A widget that asks for another pass would draw a second frame in
+        // the same step.
+        harness
+            .ctx
+            .options_mut(|options| options.max_passes = std::num::NonZeroUsize::MIN);
+        harness
+    }
+
+    /// Whether the last frame sent `command` to the window.
+    fn sent(harness: &Drawn<'_>, command: &ViewportCommand) -> bool {
+        harness
+            .output()
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .is_some_and(|output| output.commands.contains(command))
+    }
+
+    #[test]
+    fn waking_repaints_the_open_window() {
+        let _turn = one_window();
+        // Without a window there is nothing to wake.
+        *CONTEXT
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        wake();
+        let ctx = egui::Context::default();
+        let woken = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = woken.clone();
+        ctx.set_request_repaint_callback(move |_| {
+            count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        });
+        *CONTEXT
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(ctx);
+        wake();
+        *CONTEXT
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        assert_eq!(woken.load(std::sync::atomic::Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn the_wallpaper_is_cached_in_pkgdeck_s_cache_unless_told_not_to() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |key: &'static str| {
+                pairs
+                    .iter()
+                    .find(|(name, _)| *name == key)
+                    .map(|(_, value)| std::ffi::OsString::from(value))
+            }
+        };
+        let cached = |path: &str| Some(std::path::PathBuf::from(path));
+        let home = env(&[("HOME", "/home/me")]);
+        assert_eq!(
+            wallpaper_cache(false, home),
+            cached("/home/me/.cache/pkgdeck")
+        );
+        let xdg = env(&[("HOME", "/home/me"), ("XDG_CACHE_HOME", "/cache")]);
+        assert_eq!(wallpaper_cache(false, xdg), cached("/cache/pkgdeck"));
+        // Only absolute folders count.
+        let relative = env(&[("HOME", "/home/me"), ("XDG_CACHE_HOME", "cache")]);
+        assert_eq!(
+            wallpaper_cache(false, relative),
+            cached("/home/me/.cache/pkgdeck")
+        );
+        assert_eq!(wallpaper_cache(false, env(&[("HOME", "me")])), None);
+        assert_eq!(wallpaper_cache(false, env(&[])), None);
+        // `root` keeps nothing, and neither does anyone who asks, even
+        // with an empty value.
+        assert_eq!(wallpaper_cache(true, home), None);
+        let off = env(&[("HOME", "/home/me"), ("PKGDECK_NO_CACHE", "")]);
+        assert_eq!(wallpaper_cache(false, off), None);
+    }
+
+    #[test]
+    fn only_glass_blurs_and_only_the_mac_s_own_frame_runs_under_its_bar() {
+        let look = |blur, system, unified| Look {
+            blur,
+            system,
+            unified,
+        };
+        // Glass blurs where the desktop can, whatever is on screen yet.
+        assert_eq!(
+            Look::of(Style::Glass, Style::Retro, Desktop::Kde, true),
+            look(true, false, false)
+        );
+        assert_eq!(
+            Look::of(Style::Glass, Style::Glass, Desktop::Kde, false),
+            look(false, false, false)
+        );
+        assert_eq!(
+            Look::of(Style::Modern, Style::Glass, Desktop::Kde, true),
+            look(false, false, false)
+        );
+        // Modern keeps the system's frame everywhere; macOS 27 only on the
+        // Mac, where it also runs under the bar.
+        for desktop in [Desktop::Other, Desktop::Mac] {
+            assert_eq!(
+                Look::of(Style::Modern, Style::Modern, desktop, true),
+                look(false, true, false)
+            );
+        }
+        assert_eq!(
+            Look::of(Style::Liquid, Style::Liquid, Desktop::Mac, true),
+            look(false, true, true)
+        );
+        assert_eq!(
+            Look::of(Style::Liquid, Style::Liquid, Desktop::Gnome, true),
+            look(false, false, false)
+        );
+    }
+
+    #[test]
+    fn a_smoke_test_says_it_is_ready_with_the_tray_s_menu() {
+        let menu = ["Open".to_owned(), "Quit".to_owned()];
+        assert_eq!(
+            ready_lines(&menu),
+            ["PKGDECK_TRAY_MENU Open|Quit", "PKGDECK_GUI_READY"]
+        );
+        assert_eq!(ready_lines(&[]), ["PKGDECK_GUI_READY"]);
+    }
+
+    #[test]
+    fn a_smoke_test_quits_on_its_third_frame_and_the_window_keeps_its_size() {
+        let _turn = one_window();
+        let mut app = crate::app::test_app(Launch::default());
+        app.window_visible = true;
+        let size;
+        {
+            let mut harness = harness(window(&mut app));
+            // The harness draws as it opens; the smoke test counts after.
+            harness.state_mut().1.smoke_test = Some(0);
+            for _ in 0..2 {
+                harness.step();
+                assert!(!harness.state().1.app.force_quit);
+                assert!(!sent(&harness, &ViewportCommand::Close));
+            }
+            harness.step();
+            assert!(harness.state().1.app.force_quit);
+            assert!(sent(&harness, &ViewportCommand::Close));
+            size = harness.state().1.size;
+        }
+        // The size it had is kept once the window closes.
+        assert!(!app.window_visible);
+        let settings = &app.settings;
+        let kept = Size {
+            width: settings.window_width,
+            height: settings.window_height,
+            maximized: settings.window_maximized,
+        };
+        assert_eq!(kept, size);
+        let before = crate::app::test_app(Launch::default()).settings;
+        assert_ne!(
+            (before.window_width, before.window_height),
+            (size.width, size.height)
+        );
+    }
+
+    // Showing the window brings the app to the front, which on the Mac
+    // needs the NSApplication that tests don't have.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_second_launch_shows_the_window_and_opens_only_a_real_input() {
+        let _turn = one_window();
+        let mut app = crate::app::test_app(Launch::default());
+        let path = std::env::temp_dir().join(format!("pkgdeck-window-{}", std::process::id()));
+        app.listener = crate::opening::claim(&path, "", false, || {})
+            .ok()
+            .flatten();
+        assert!(app.listener.is_some());
+        let mut harness = harness(window(&mut app));
+        let shown = |harness: &Drawn<'_>| sent(harness, &ViewportCommand::Focus);
+        harness.run_steps(3);
+        assert!(!shown(&harness), "nothing asked for the window");
+        /// Steps frame by frame until the listener hears the launch and
+        /// `done`, or gives up.
+        fn step_until(harness: &mut Drawn<'_>, done: &dyn Fn(&Drawn<'_>) -> bool) -> bool {
+            (0..500).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                harness.step();
+                done(harness)
+            })
+        }
+        assert!(crate::opening::forward(&path, ""));
+        assert!(step_until(&mut harness, &shown));
+        assert!(!harness.state().1.app.opening, "nothing to open");
+        harness.step();
+        assert!(!shown(&harness), "asked once");
+        assert!(crate::opening::forward(&path, "/nonexistent/pkgdeck/x.deb"));
+        assert!(step_until(&mut harness, &|harness| harness
+            .state()
+            .1
+            .app
+            .opening));
+        assert!(shown(&harness));
+    }
+
+    #[test]
+    fn the_window_clears_to_see_through() {
+        let _turn = one_window();
+        let mut app = crate::app::test_app(Launch::default());
+        let window = window(&mut app);
+        // Glass and the frames styles draw themselves show what's behind.
+        assert_eq!(
+            eframe::App::clear_color(&window, &egui::Visuals::dark()),
+            [0.0; 4]
+        );
+    }
 
     #[test]
     fn the_window_keeps_the_size_it_goes_back_to() {

@@ -71,6 +71,33 @@ pub enum WindowRequest {
     Quit,
 }
 
+/// Why [`App::wait_in_tray`] returned.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TrayExit {
+    /// A second launch or the tray asked for the window.
+    Show,
+    /// The person quit. The settings are saved.
+    Quit,
+}
+
+/// How long the tray stays idle after the window closed before starting
+/// fresh, so files being written in the background are finished.
+pub const SETTLE: Duration = Duration::from_secs(2);
+
+/// The Dock badge for `count` updates: none at zero.
+fn badge(count: u64) -> String {
+    if count > 0 {
+        count.to_string()
+    } else {
+        String::new()
+    }
+}
+
+/// True when a check or change has just finished: what it used can go back.
+fn went_idle(idle: bool, was_idle: bool) -> bool {
+    idle && !was_idle
+}
+
 pub struct App {
     pub ctl: UniquePtr<PackageController>,
     changed: Changed,
@@ -550,6 +577,19 @@ impl App {
         self.listener.as_ref()?.inputs.try_recv().ok()
     }
 
+    /// Opens what second launches sent; one that sent nothing only asks
+    /// for the window. True when any launch asked for the window.
+    pub fn take_inputs(&mut self) -> bool {
+        let mut asked = false;
+        while let Some(input) = self.next_input() {
+            if !input.is_empty() {
+                self.open_input(&input);
+            }
+            asked = true;
+        }
+        asked
+    }
+
     pub fn handle(&mut self, event: Event) {
         self.platform_event(event);
     }
@@ -674,32 +714,32 @@ impl App {
                 .map(|row| (row.key(), row.reason))
                 .collect();
         }
-        if has("busy") && was_busy && !self.busy {
-            self.opening = self.opening && self.confirmation.is_some();
-            // A finished read with nothing to show sends no rows, since they
-            // were already empty, so nothing replaced the ones kept on screen.
-            if self.retained.take().is_some()
-                && matches!(self.report.phase.as_str(), "complete" | "unsupported")
-            {
-                self.rows = self.parse_rows();
-            }
-            self.items_stale = true;
-            self.flash_changed_rows();
-            self.restore_selection();
-            self.done_rows.clear();
-            if !self.post_write_reload && !self.writing {
-                self.snapshot.clear();
-            }
-            if self.close_pending {
-                self.close_pending = false;
-                self.window_request = WindowRequest::Quit;
+        // Every change of `busy` and `writing` is in `changed`, so their
+        // last values tell what started or ended.
+        if self.busy != was_busy {
+            if self.busy {
+                self.read_started = Some(Instant::now());
+            } else {
+                self.opening = self.opening && self.confirmation.is_some();
+                // A finished read with nothing to show sends no rows, since they
+                // were already empty, so nothing replaced the ones kept on screen.
+                if self.retained.take().is_some()
+                    && matches!(self.report.phase.as_str(), "complete" | "unsupported")
+                {
+                    self.rows = self.parse_rows();
+                }
+                self.items_stale = true;
+                self.flash_changed_rows();
+                self.restore_selection();
+                self.done_rows.clear();
+                if self.close_pending {
+                    self.close_pending = false;
+                    self.window_request = WindowRequest::Quit;
+                }
             }
         }
-        if has("busy") && self.busy && !was_busy {
-            self.read_started = Some(Instant::now());
-        }
-        if has("writing") {
-            if self.writing && !was_writing {
+        if self.writing != was_writing {
+            if self.writing {
                 self.snapshot = self
                     .rows
                     .iter()
@@ -717,7 +757,7 @@ impl App {
                     .collect();
                 self.flashes.clear();
                 self.done_rows.clear();
-            } else if !self.writing && was_writing {
+            } else {
                 self.active_rows.clear();
                 // The rows the batch finished stay Done until the reload
                 // confirms them, which clears them when the job ends.
@@ -878,11 +918,7 @@ impl App {
             }
         }
         let count = self.background.available;
-        self.platform.set_badge(&if count > 0 {
-            count.to_string()
-        } else {
-            String::new()
-        });
+        self.platform.set_badge(&badge(count));
         if self.background.notify && self.can_notify() {
             // Updates an automatic run leaves for you, or all of them.
             let count = self.background.manual.unwrap_or(count);
@@ -1607,7 +1643,7 @@ impl App {
         let raw = item.raw;
         let identity = self.rows[raw].identity();
         let group = shown_flatpak_group(&self.rows, item);
-        if let Some(group) = group.clone().filter(|_| item.variants.len() > 1) {
+        if let Some(group) = group.clone().filter(|_| !item.variants.is_empty()) {
             self.scope_choices.insert(group, identity.clone());
         }
         self.selected_group = group;
@@ -1951,7 +1987,7 @@ impl App {
     /// The window was asked to close: hide to the tray, wait for a running
     /// job, or quit. True when it may close now.
     pub fn close_requested(&mut self) -> bool {
-        if !self.force_quit && self.settings.background_mode && self.platform.tray_available() {
+        if self.stays_in_tray() {
             self.window_request = WindowRequest::Hide;
             return true;
         }
@@ -1962,6 +1998,57 @@ impl App {
         }
         self.window_request = WindowRequest::Quit;
         true
+    }
+
+    /// Whether a closed window leaves PkgDeck running in the tray.
+    pub fn stays_in_tray(&self) -> bool {
+        !self.force_quit && self.settings.background_mode && self.platform.tray_available()
+    }
+
+    /// Runs the tray while the window is closed: keeps checking, opens what
+    /// a second launch hands over, and answers the tray menu, until
+    /// something asks for the window or the person quits. When `fresh_due`,
+    /// PkgDeck starts fresh with `start_fresh` once it was idle for
+    /// [`SETTLE`]. `start_fresh` returns only if that failed.
+    pub fn wait_in_tray(
+        &mut self,
+        mut fresh_due: bool,
+        mut start_fresh: impl FnMut(&mut App) -> std::io::Error,
+    ) -> TrayExit {
+        let mut idle_since: Option<Instant> = None;
+        let mut was_idle = true;
+        loop {
+            let now = Instant::now();
+            let wait = self.tick(now).min(Duration::from_millis(500));
+            let mut show = self.take_inputs();
+            match std::mem::take(&mut self.window_request) {
+                WindowRequest::Show => show = true,
+                WindowRequest::Quit => {
+                    self.save_settings();
+                    return TrayExit::Quit;
+                }
+                WindowRequest::None | WindowRequest::Hide => {}
+            }
+            self.sync_tray();
+            let idle = self.idle();
+            if went_idle(idle, was_idle) {
+                crate::memory::release();
+            }
+            was_idle = idle;
+            if show {
+                return TrayExit::Show;
+            }
+            idle_since = if idle { idle_since.or(Some(now)) } else { None };
+            if fresh_due && idle_since.is_some_and(|at| now - at >= SETTLE) {
+                self.save_settings();
+                let error = start_fresh(self);
+                eprintln!("pkgdeck: cannot start fresh in the tray: {error}");
+                fresh_due = false;
+            }
+            for event in self.platform.wait(wait) {
+                self.handle(event);
+            }
+        }
     }
 
     pub fn quit(&mut self) {
@@ -2004,13 +2091,26 @@ impl App {
         self.platform.set_icon(hue);
     }
 
-    /// Whether the "Waiting for …" line should show yet.
-    pub fn waiting_shown(&self) -> bool {
-        self.busy
+    /// The sources a read still waits for, as the "Waiting for …" line
+    /// names them: none until it has run for a moment, and none that
+    /// can't answer here.
+    pub fn waiting_for(&self) -> Vec<String> {
+        let shown = self.busy
             && !self.writing
             && self
                 .read_started
-                .is_some_and(|at| at.elapsed() >= Duration::from_millis(800))
+                .is_some_and(|at| at.elapsed() >= Duration::from_millis(800));
+        if !shown {
+            return Vec::new();
+        }
+        self.pending
+            .iter()
+            .filter(|id| {
+                let kind = model::catalog_entry(&self.catalog, id).availability_kind;
+                kind != "unavailable" && kind != "platform"
+            })
+            .map(|id| model::source_name(id).to_owned())
+            .collect()
     }
 
     /// Read failures for this page, as the list and banners show them.
@@ -2085,6 +2185,24 @@ fn csv(text: &str) -> HashSet<String> {
         .filter(|id| !id.is_empty())
         .map(str::to_owned)
         .collect()
+}
+
+/// An app around an empty synthetic controller, for tests of what it
+/// shows. Its menu bar icon stays off: macOS makes one only for a running
+/// NSApplication, which tests don't have.
+#[cfg(test)]
+pub fn test_app(launch: Launch) -> App {
+    let (store, mut settings) = Store::open(None, None);
+    settings.tray_icon = crate::settings::TrayIcon::Never;
+    App::with_controller(
+        pkgdeck_app::controller::ffi::create_synthetic_controller(|_, _, _, _| {
+            Ok(pkgdeck_core::engine::Engine::default())
+        }),
+        settings,
+        store,
+        Platform::start(|| {}),
+        launch,
+    )
 }
 
 #[cfg(test)]

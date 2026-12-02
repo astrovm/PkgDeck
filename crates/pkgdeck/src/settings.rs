@@ -691,7 +691,14 @@ fn legacy(directory: &Path, home: Option<&Path>) -> Option<Settings> {
     if let Some(values) = ini.map(|text| parse_ini(&text)).filter(|v| !v.is_empty()) {
         return Some(from_qt(&values));
     }
-    mac_preferences(home?)
+    #[cfg(target_os = "macos")]
+    return mac_preferences(home?);
+    // Elsewhere the Qt app kept its settings only in the ini file.
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = home;
+        None
+    }
 }
 
 /// The Qt app's preferences on macOS, through `plutil`.
@@ -705,10 +712,6 @@ fn mac_preferences(home: &Path) -> Option<Settings> {
         .ok()?;
     let values = parse_plist_json(&String::from_utf8_lossy(&output.stdout));
     (!values.is_empty()).then(|| from_qt(&values))
-}
-#[cfg(not(target_os = "macos"))]
-fn mac_preferences(_: &Path) -> Option<Settings> {
-    None
 }
 
 /// Reads and saves the settings in one directory.
@@ -880,6 +883,37 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("PkgDeck.conf"), "[Browser]\nautostart=true\n").unwrap();
         assert!(Store::open(Some(dir.clone()), None).1.autostart);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn top_level_keys_read_like_qt_reads_them() {
+        // Qt reads keys under [General] as if they had no section.
+        let values = parse_ini("[General]\nBrowser/autostart=true\n");
+        assert!(from_qt(&values).autostart);
+        // Keys before any section aren't Qt's.
+        assert!(parse_ini("Browser/autostart=true\n").is_empty());
+    }
+
+    /// Only macOS kept the Qt app's settings as preferences.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn mac_preferences_are_not_read_elsewhere() {
+        let dir = std::env::temp_dir().join(format!("pkgdeck-no-plist-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let preferences = dir.join("home/Library/Preferences");
+        std::fs::create_dir_all(&preferences).unwrap();
+        std::fs::write(
+            preferences.join("io.github.astrovm.PkgDeck.plist"),
+            r#"{"Browser.autostart": true}"#,
+        )
+        .unwrap();
+        let config = dir.join("config");
+        assert_eq!(legacy(&config, Some(&dir.join("home"))), None);
+        assert_eq!(
+            Store::open(Some(config), Some(&dir.join("home"))).1,
+            Settings::default()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

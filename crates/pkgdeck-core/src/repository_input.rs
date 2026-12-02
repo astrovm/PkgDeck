@@ -531,7 +531,7 @@ mod tests {
         let host = Host::new(Runtime::Native, env);
         let cancel = Cancellation::default();
         for (file, content, backend) in [
-            ("synthetic.repo", "[synthetic]\nname=Synthetic\nbaseurl=https://example.invalid/repo\ngpgcheck=1\ngpgkey=https://example.invalid/key\n", "dnf"),
+            ("synthetic.repo", "[synthetic]\nname=Synthetic\nbaseurl=https://example.invalid/repo\ngpgcheck=1\ngpgkey=https://example.invalid/key\n[gpgcheck:secondary]\nbaseurl=https://example.invalid/other\ngpgcheck=1\n", "dnf"),
             ("synthetic.sources", "Types: deb\nURIs: https://example.invalid/repo\nSuites: stable\nComponents: main\nSigned-By: /etc/apt/keyrings/synthetic.gpg\n", "apt"),
             ("synthetic.list", "deb [signed-by=/etc/apt/keyrings/synthetic.gpg] https://example.invalid/repo stable main\n", "apt"),
             ("synthetic.flatpakrepo", "[Flatpak Repo]\nName=synthetic\nUrl=https://example.invalid/repo\nGPGKey=c3ludGhldGlj\n", "flatpak"),
@@ -583,6 +583,66 @@ mod tests {
         .unwrap();
         assert!(apply_with_host(&imported, Authorization::Polkit, &cancel, &host).is_err());
         fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn repository_preview_accepts_exactly_one_mib_and_requires_a_successful_download() {
+        let base = std::env::temp_dir().join(format!(
+            "pkgdeck-repository-byte-limit-{}",
+            std::process::id()
+        ));
+        fs::create_dir(&base).expect("create the private repository folder");
+        let source = base.join("source.list");
+        let curl = base.join("curl");
+        let mut bytes =
+            b"deb [signed-by=/etc/apt/keyrings/k.gpg] https://example.invalid/repo stable main\n# "
+                .to_vec();
+        bytes.resize(1_048_576, b' ');
+        let host = Host::new(
+            Runtime::Native,
+            [(OsString::from("PATH"), base.as_os_str().to_owned())].into(),
+        );
+        let cancel = Cancellation::default();
+        let local = |path: &Path| {
+            inspect_with_host(path.to_str().expect("a text fixture path"), &cancel, &host)
+        };
+        let remote = || inspect_with_host("https://example.invalid/source.list", &cancel, &host);
+        let program = |exit| {
+            crate::test_support::write_executable(
+                &curl,
+                format!("#!/bin/sh\n/bin/cat \"${{0%/*}}/source.list\"\nexit {exit}\n"),
+            )
+        };
+
+        fs::write(&source, &bytes).expect("write a repository at the byte limit");
+        assert_eq!(
+            local(&source)
+                .expect("read the complete local repository")
+                .backend,
+            "apt"
+        );
+        program(0).expect("write a successful fake download");
+        assert_eq!(
+            remote()
+                .expect("read the complete remote repository")
+                .backend,
+            "apt"
+        );
+        program(22).expect("write a fake download that fails after printing its reply");
+        assert!(
+            remote().is_err(),
+            "a failed command cannot supply a repository"
+        );
+
+        bytes.push(b' ');
+        fs::write(&source, &bytes).expect("grow the repository by one byte");
+        assert!(local(&source).is_err());
+        program(0).expect("write a successful fake download with too much output");
+        assert!(
+            remote().is_err(),
+            "an incomplete prefix is not a trusted repository"
+        );
+        fs::remove_dir_all(base).expect("remove the private repository folder");
     }
 
     #[test]

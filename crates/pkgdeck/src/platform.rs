@@ -79,8 +79,23 @@ mod native {
             6 => Permission(false),
             _ => return,
         };
+        #[cfg(test)]
+        if CAPTURED_EVENTS
+            .with_borrow(|sink| sink.as_ref().map(|sink| sink.send(event)))
+            .is_some()
+        {
+            return;
+        }
         super::send(event);
     }
+
+    // A test can exercise this exact callback without starting AppKit or
+    // publishing to the sender owned by another test's application.
+    #[cfg(test)]
+    thread_local! {
+        static CAPTURED_EVENTS: std::cell::RefCell<Option<std::sync::mpsc::Sender<super::Event>>> = const { std::cell::RefCell::new(None) };
+    }
+
     fn text(value: &str) -> CString {
         CString::new(value.replace('\0', "")).unwrap_or_default()
     }
@@ -143,6 +158,75 @@ mod native {
             let text = std::ffi::CStr::from_ptr(raw).to_string_lossy().into_owned();
             free(raw.cast());
             text.lines().map(str::to_owned).collect()
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::super::{Event, Platform};
+
+        #[test]
+        fn each_code_from_appkit_becomes_its_event() {
+            use Event::*;
+            let codes = [
+                (1, Open),
+                (2, Check),
+                (3, Quit),
+                (4, NotificationClicked),
+                (5, Permission(true)),
+                (6, Permission(false)),
+            ];
+            use std::sync::mpsc::{channel, TryRecvError};
+            struct Capture;
+            impl Drop for Capture {
+                fn drop(&mut self) {
+                    super::CAPTURED_EVENTS.with_borrow_mut(|slot| *slot = None);
+                }
+            }
+            let (sender, received) = channel();
+            super::CAPTURED_EVENTS.with_borrow_mut(|slot| *slot = Some(sender));
+            let _capture = Capture;
+            for (code, expected) in codes {
+                super::event(code);
+                assert_eq!(received.try_recv(), Ok(expected), "AppKit code {code}");
+                assert_eq!(
+                    received.try_recv(),
+                    Err(TryRecvError::Empty),
+                    "extra event for {code}"
+                );
+            }
+            for unknown in [-1, 0, 7] {
+                super::event(unknown);
+                assert_eq!(
+                    received.try_recv(),
+                    Err(TryRecvError::Empty),
+                    "unknown AppKit code {unknown}"
+                );
+            }
+        }
+
+        #[test]
+        fn text_for_appkit_drops_nul_bytes() {
+            assert_eq!(super::text("a\0b").as_bytes(), b"ab");
+        }
+
+        #[test]
+        fn a_test_binary_is_no_app_bundle_and_has_no_menu_bar_icon() {
+            assert!(!super::bundled());
+            assert!(super::tray_titles().is_empty());
+            let platform = Platform::start(|| {});
+            assert!(!platform.notifications_available());
+            assert!(!platform.permission_needed());
+        }
+
+        #[test]
+        fn reduce_motion_is_the_accessibility_setting() {
+            let output = std::process::Command::new("/usr/bin/defaults")
+                .args(["read", "com.apple.universalaccess", "reduceMotion"])
+                .output()
+                .expect("defaults runs");
+            let set = String::from_utf8_lossy(&output.stdout).trim() == "1";
+            assert_eq!(super::reduce_motion(), set);
         }
     }
 }
@@ -471,6 +555,13 @@ fn blue() -> Color32 {
     theme::logo_tint(crate::settings::Accent::Blue, None)
 }
 
+/// Whether the tray can send the installed icon's name instead of pixels:
+/// only while it is drawn in the logo's own blue.
+#[cfg(target_os = "linux")]
+fn named_icon(hue: Color32) -> bool {
+    hue == blue()
+}
+
 impl Platform {
     /// Starts listening; `wake` brings the window back to read events.
     pub fn start(wake: impl Fn() + Send + 'static) -> Self {
@@ -651,7 +742,7 @@ impl Platform {
         #[cfg(target_os = "linux")]
         {
             if visible {
-                self.tray = linux::spawn(tray_icon(self.icon), self.icon == blue());
+                self.tray = linux::spawn(tray_icon(self.icon), named_icon(self.icon));
             } else if let Some(tray) = self.tray.take() {
                 tray.shutdown().wait();
             }
@@ -714,6 +805,11 @@ impl Platform {
         let _ = visible;
     }
 
+    /// The accent the tray icon is drawn in.
+    pub fn icon(&self) -> Color32 {
+        self.icon
+    }
+
     /// Draws the Linux tray icon in the accent. macOS keeps the bundle's
     /// Dock icon and the system's black or white menu bar template.
     pub fn set_icon(&mut self, hue: Color32) {
@@ -723,7 +819,7 @@ impl Platform {
         self.icon = hue;
         #[cfg(target_os = "linux")]
         if let Some(tray) = &self.tray {
-            let (icon, named) = (tray_icon(hue), hue == blue());
+            let (icon, named) = (tray_icon(hue), named_icon(hue));
             tray.update(move |tray| {
                 tray.icon = icon;
                 tray.named = named;
@@ -821,13 +917,18 @@ pub fn probe_blur(ctx: &eframe::egui::Context) {
             return;
         }
         std::thread::spawn(move || {
-            // PKGDECK_NO_BLUR turns it off, for desktops whose blur misbehaves.
-            backdrop::blur_known(
-                std::env::var_os("PKGDECK_NO_BLUR").is_none()
-                    && desktop_blurs(std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref()),
-            );
+            backdrop::blur_known(blur_wanted(std::env::var_os("PKGDECK_NO_BLUR"), || {
+                desktop_blurs(std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref())
+            }));
         });
     });
+}
+
+/// Whether to blur: never with PKGDECK_NO_BLUR set, for desktops whose
+/// blur misbehaves; otherwise when the desktop `blurs`, which is asked only
+/// then.
+fn blur_wanted(no_blur: Option<std::ffi::OsString>, blurs: impl FnOnce() -> bool) -> bool {
+    no_blur.is_none() && blurs()
 }
 
 #[cfg(target_os = "macos")]
@@ -917,6 +1018,10 @@ fn set_blur_region(connection: &impl x11rb::connection::Connection, window: u32,
     let _ = connection.flush();
 }
 
+/// Starts the one wallpaper load. Tests mark it done, so they never read
+/// the desktop's real wallpaper.
+pub(crate) static WALLPAPER_LOAD: std::sync::Once = std::sync::Once::new();
+
 /// The wallpaper's copy once loaded, if allowed. The first call starts
 /// loading it off the caller's thread, from the cache when an earlier run
 /// made it, and repaints `ctx` when it's ready.
@@ -924,10 +1029,9 @@ pub fn wallpaper(
     ctx: &eframe::egui::Context,
 ) -> Option<std::sync::Arc<crate::backdrop::Wallpaper>> {
     use crate::backdrop;
-    static LOAD: std::sync::Once = std::sync::Once::new();
     let cache = backdrop::wallpaper_cache()?;
     backdrop::watch(ctx);
-    LOAD.call_once(|| {
+    WALLPAPER_LOAD.call_once(|| {
         std::thread::spawn(move || {
             let home = std::env::var("HOME").ok().map(std::path::PathBuf::from);
             let Some(path) = home
@@ -968,6 +1072,58 @@ fn wallpaper_setting(home: &std::path::Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn plasma_names_the_wallpaper_first() {
+        let home = std::env::temp_dir().join(format!("pkgdeck-plasma-{}", std::process::id()));
+        let config = home.join(".config");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(
+            config.join("plasma-org.kde.plasma.desktop-appletsrc"),
+            "[Containments][3][Wallpaper][org.kde.image][General]\nImage=/w/only.png\n",
+        )
+        .unwrap();
+        assert_eq!(
+            super::wallpaper_setting(&home).as_deref(),
+            Some("/w/only.png")
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn blur_follows_the_desktop_unless_turned_off() {
+        assert!(super::blur_wanted(None, || true));
+        assert!(!super::blur_wanted(None, || false));
+        assert!(!super::blur_wanted(Some("1".into()), || {
+            panic!("the desktop isn't asked once blur is off")
+        }));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_tray_names_its_icon_only_in_the_logo_blue() {
+        use super::{named_icon, theme, tray_icon, Color32};
+        use crate::settings::Accent;
+        assert!(named_icon(theme::logo_tint(Accent::Blue, None)));
+        assert!(!named_icon(theme::logo_tint(Accent::Green, None)));
+        assert!(!named_icon(Color32::TRANSPARENT));
+        // The pixels go as ARGB at 64 by 64.
+        let hue = theme::logo_tint(Accent::Green, None);
+        let icons = tray_icon(hue);
+        assert_eq!(icons.len(), 1);
+        assert_eq!((icons[0].width, icons[0].height), (64, 64));
+        let rgba = theme::logo_rgba(hue, 64);
+        assert_eq!(icons[0].data.len(), rgba.len());
+        let at = rgba
+            .chunks(4)
+            .position(|pixel| pixel[3] != 0)
+            .expect("the logo has pixels")
+            * 4;
+        assert_eq!(
+            icons[0].data[at..at + 4],
+            [rgba[at + 3], rgba[at], rgba[at + 1], rgba[at + 2]]
+        );
+    }
+
     use super::*;
 
     #[test]
@@ -1000,6 +1156,129 @@ mod tests {
         assert!(platform.tray_available());
         platform.set_badge("");
         platform.refresh_permission();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_tray_publishes_its_identity_and_routes_desktop_actions() {
+        use ksni::{menu::MenuItem, Tray as _};
+
+        // Isolate the real desktop event queue from other window tests.
+        const CHILD: &str = "PKGDECK_TEST_TRAY_ACTIONS";
+        if std::env::var_os(CHILD).is_none() {
+            let check = std::process::Command::new(
+                std::env::current_exe().expect("find the tray test binary"),
+            )
+            .args([
+                "--exact",
+                "platform::tests::the_tray_publishes_its_identity_and_routes_desktop_actions",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .expect("run the tray fixture with its own event queue");
+            assert!(
+                check.status.success(),
+                "tray fixture failed:\n{}\n{}",
+                String::from_utf8_lossy(&check.stdout),
+                String::from_utf8_lossy(&check.stderr)
+            );
+            return;
+        }
+        let mut platform = Platform::start(|| {});
+        let mut tray = linux::Tray {
+            icon: vec![ksni::Icon {
+                width: 1,
+                height: 1,
+                data: vec![255, 10, 20, 30],
+            }],
+            named: true,
+        };
+        assert_eq!(tray.id(), "io.github.astrovm.PkgDeck");
+        assert_eq!(tray.title(), "PkgDeck");
+        assert_eq!(tray.tool_tip().title, "PkgDeck");
+        assert_eq!(tray.icon_name(), "io.github.astrovm.PkgDeck");
+        tray.named = false;
+        assert!(
+            tray.icon_name().is_empty(),
+            "an accented icon sends its own pixels"
+        );
+        let icons = tray.icon_pixmap();
+        assert_eq!(icons.len(), 1);
+        assert_eq!((icons[0].width, icons[0].height), (1, 1));
+        assert_eq!(icons[0].data, [255, 10, 20, 30]);
+
+        tray.activate(0, 0);
+        assert_eq!(platform.events(), [Event::Toggle]);
+        let items = tray.menu();
+        let actions = [
+            ("Open", Event::Open),
+            ("Check now", Event::Check),
+            ("Quit", Event::Quit),
+        ];
+        assert_eq!(items.len(), actions.len());
+        for (item, (label, event)) in items.into_iter().zip(actions) {
+            let MenuItem::Standard(item) = item else {
+                panic!("the tray needs a menu action for {label}");
+            };
+            assert_eq!(item.label, label);
+            assert!(item.enabled && item.visible);
+            (item.activate)(&mut tray);
+            assert_eq!(platform.events(), [event]);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_link_goes_to_xdg_open_without_the_bundled_libraries() {
+        // The child gets a fake xdg-open first on its PATH, which a test
+        // must not change for the other tests in this process.
+        const OPENED: &str = "PKGDECK_TEST_OPENED";
+        if let Some(opened) = std::env::var_os(OPENED) {
+            open_url("https://example.invalid/page");
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            let mut said = String::new();
+            while !said.ends_with('\n') && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+                said = std::fs::read_to_string(&opened).unwrap_or_default();
+            }
+            assert_eq!(said, "https://example.invalid/page /opt/keep\n");
+            return;
+        }
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("pkgdeck-open-url-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).expect("make the fake opener's folder");
+        let opener = dir.join("xdg-open");
+        std::fs::write(
+            &opener,
+            "#!/bin/sh\nprintf '%s %s\\n' \"$1\" \"${LD_LIBRARY_PATH-unset}\" > \"$PKGDECK_TEST_OPENED.new\"\n\
+             mv \"$PKGDECK_TEST_OPENED.new\" \"$PKGDECK_TEST_OPENED\"\n",
+        )
+        .expect("write the fake opener");
+        std::fs::set_permissions(&opener, std::fs::Permissions::from_mode(0o755))
+            .expect("make the fake opener executable");
+        let path = std::env::join_paths(std::iter::once(dir.clone()).chain(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        )))
+        .expect("join the PATH");
+        let check = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "platform::tests::a_link_goes_to_xdg_open_without_the_bundled_libraries",
+            ])
+            .env(OPENED, dir.join("opened"))
+            .env("PATH", path)
+            .env("APPDIR", "/tmp/.mount_PkgDeck")
+            .env("LD_LIBRARY_PATH", "/tmp/.mount_PkgDeck/usr/lib:/opt/keep")
+            .output()
+            .expect("run the link check in a child");
+        std::fs::remove_dir_all(&dir).expect("remove the fake opener");
+        let summary = String::from_utf8_lossy(&check.stdout);
+        assert!(
+            check.status.success() && summary.contains("1 passed; 0 failed"),
+            "{summary}\n{}",
+            String::from_utf8_lossy(&check.stderr)
+        );
     }
 
     #[test]
@@ -1389,6 +1668,128 @@ mod tests {
             let first = platform.reduce_motion();
             assert!(platform.motion.get().is_some());
             assert_eq!(platform.reduce_motion(), first);
+            // A read as old as the refresh time is read again.
+            let stale = Instant::now()
+                .checked_sub(MOTION_REFRESH)
+                .expect("time to go back");
+            platform.motion.set(Some((stale, !first)));
+            assert_eq!(platform.reduce_motion(), first);
         }
+    }
+
+    /// KWin blurs behind a window that has the blur region property; an
+    /// empty region means the whole window. Checked on a private X server.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn blur_sets_and_clears_the_kde_blur_region() {
+        use std::io::Read as _;
+        use x11rb::connection::Connection as _;
+        use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, CreateWindowAux, WindowClass};
+
+        // blur_x11 asks on its own connection to the display DISPLAY names,
+        // so it runs in a child that has the private display there.
+        const BLUR_WINDOW: &str = "PKGDECK_TEST_BLUR_WINDOW";
+        if let Some(window) = std::env::var_os(BLUR_WINDOW) {
+            let window: u32 = window.to_str().and_then(|id| id.parse().ok()).unwrap();
+            let (connection, _) = x11rb::connect(None).expect("the display DISPLAY names");
+            let atom = connection
+                .intern_atom(false, b"_KDE_NET_WM_BLUR_BEHIND_REGION")
+                .unwrap()
+                .reply()
+                .unwrap()
+                .atom;
+            let blurred = || {
+                let reply = connection
+                    .get_property(false, window, atom, AtomEnum::ANY, 0, 16)
+                    .unwrap()
+                    .reply()
+                    .unwrap();
+                reply.type_ == u32::from(AtomEnum::CARDINAL)
+            };
+            for blur in [true, false] {
+                blur_x11(window, blur);
+                let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                while blurred() != blur && std::time::Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                assert_eq!(blurred(), blur);
+            }
+            return;
+        }
+        struct Server(std::process::Child);
+        impl Drop for Server {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let mut server = Server(
+            std::process::Command::new("Xvfb")
+                .args(["-displayfd", "1", "-nolisten", "tcp"])
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .expect("Xvfb runs the X11 tests, as in CI"),
+        );
+        let mut number = String::new();
+        let mut out = server.0.stdout.take().expect("Xvfb's display number");
+        let mut byte = [0];
+        while out.read(&mut byte).expect("Xvfb says its display") == 1 && byte[0] != b'\n' {
+            number.push(char::from(byte[0]));
+        }
+        let display = format!(":{number}");
+        let (connection, screen) = x11rb::connect(Some(&display)).expect("the private display");
+        let root = connection.setup().roots[screen].root;
+        let window = connection.generate_id().unwrap();
+        connection
+            .create_window(
+                0,
+                window,
+                root,
+                0,
+                0,
+                10,
+                10,
+                0,
+                WindowClass::INPUT_OUTPUT,
+                0,
+                &CreateWindowAux::new(),
+            )
+            .unwrap();
+        let atom = connection
+            .intern_atom(false, b"_KDE_NET_WM_BLUR_BEHIND_REGION")
+            .unwrap()
+            .reply()
+            .unwrap()
+            .atom;
+        let region = || {
+            connection
+                .get_property(false, window, atom, AtomEnum::ANY, 0, 16)
+                .unwrap()
+                .reply()
+                .unwrap()
+        };
+        assert_eq!(region().type_, u32::from(AtomEnum::NONE));
+        set_blur_region(&connection, window, true);
+        let set = region();
+        assert_eq!(set.type_, u32::from(AtomEnum::CARDINAL));
+        assert_eq!((set.format, set.value_len), (32, 0));
+        set_blur_region(&connection, window, false);
+        assert_eq!(region().type_, u32::from(AtomEnum::NONE));
+        let check = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "platform::tests::blur_sets_and_clears_the_kde_blur_region",
+            ])
+            .env("DISPLAY", &display)
+            .env(BLUR_WINDOW, window.to_string())
+            .output()
+            .expect("ask for the blur from a child");
+        let summary = String::from_utf8_lossy(&check.stdout);
+        assert!(
+            check.status.success() && summary.contains("1 passed; 0 failed"),
+            "{summary}\n{}",
+            String::from_utf8_lossy(&check.stderr)
+        );
     }
 }

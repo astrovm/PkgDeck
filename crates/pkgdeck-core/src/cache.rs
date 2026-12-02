@@ -49,10 +49,18 @@ impl Watch {
 /// A digest of the metadata of `watches` plus `extra` (such as locale or
 /// helper version). `None` when a folder is too large to fingerprint.
 pub fn fingerprint(watches: &[Watch], extra: &[&str]) -> Option<String> {
+    fingerprint_with(watches, extra, |path| fs::read_link(path))
+}
+
+fn fingerprint_with(
+    watches: &[Watch],
+    extra: &[&str],
+    read_link: impl Fn(&Path) -> std::io::Result<PathBuf>,
+) -> Option<String> {
     let mut hash = Sha256::new();
     let mut budget = MAX_FINGERPRINT_ENTRIES;
     for watch in watches {
-        visit(&watch.path, watch.depth, &mut hash, &mut budget)?;
+        visit(&watch.path, watch.depth, &mut hash, &mut budget, &read_link)?;
     }
     for value in extra {
         hash.update(b"extra\0");
@@ -62,7 +70,13 @@ pub fn fingerprint(watches: &[Watch], extra: &[&str]) -> Option<String> {
     Some(hex::encode(hash.finalize()))
 }
 
-fn visit(path: &Path, depth: usize, hash: &mut Sha256, budget: &mut usize) -> Option<()> {
+fn visit(
+    path: &Path,
+    depth: usize,
+    hash: &mut Sha256,
+    budget: &mut usize,
+    read_link: &impl Fn(&Path) -> std::io::Result<PathBuf>,
+) -> Option<()> {
     *budget = budget.checked_sub(1)?;
     hash.update(path.as_os_str().as_encoded_bytes());
     match fs::symlink_metadata(path) {
@@ -91,7 +105,7 @@ fn visit(path: &Path, depth: usize, hash: &mut Sha256, budget: &mut usize) -> Op
             );
             if kind == "l" {
                 // A link removed since its metadata was read adds no target.
-                let target = fs::read_link(path).unwrap_or_default();
+                let target = read_link(path).unwrap_or_default();
                 hash.update(target.as_os_str().as_encoded_bytes());
             }
             if meta.is_dir() && depth > 0 {
@@ -105,7 +119,7 @@ fn visit(path: &Path, depth: usize, hash: &mut Sha256, budget: &mut usize) -> Op
                 }
                 names.sort();
                 for name in names {
-                    visit(&path.join(name), depth - 1, hash, budget)?;
+                    visit(&path.join(name), depth - 1, hash, budget, read_link)?;
                 }
             }
         }
@@ -537,14 +551,80 @@ mod tests {
         );
         let big = root.join("big");
         fs::create_dir_all(&big).unwrap();
-        for index in 0..=MAX_FINGERPRINT_ENTRIES {
+        for index in 0..8_191 {
             fs::write(big.join(index.to_string()), "").unwrap();
         }
-        assert!(fingerprint(&[Watch::tree(&big, 1)], &[]).is_none());
+        let budget = [Watch::tree(&big, 1)];
+        assert!(
+            fingerprint(&budget, &[]).is_some(),
+            "the folder and 8,191 entries fit"
+        );
+        fs::write(big.join("one-too-many"), "").expect("exceed the fingerprint budget");
+        assert!(fingerprint(&budget, &[]).is_none());
         // A missing path is still a stable input.
         let missing = [Watch::file(root.join("absent"))];
         assert_eq!(fingerprint(&missing, &[]), fingerprint(&missing, &[]));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_symlink_target_changes_the_fingerprint_even_with_unchanged_metadata() {
+        let root = scratch("fingerprint-target");
+        let watched = root.join("active");
+        std::os::unix::fs::symlink("before", &watched).expect("make the watched link");
+        let regular = root.join("ordinary");
+        fs::write(&regular, "data").expect("make a neighboring regular file");
+        let watches = [Watch::file(&watched), Watch::file(regular)];
+        let digest = |target: &str| {
+            fingerprint_with(&watches, &[], |path| {
+                assert_eq!(path, watched.as_path());
+                Ok(PathBuf::from(target))
+            })
+            .expect("fingerprint two inputs")
+        };
+        assert_eq!(Some(digest("before")), fingerprint(&watches, &[]));
+        assert_ne!(digest("before"), digest("after"));
+        fs::remove_dir_all(root).expect("remove the fixture");
+    }
+
+    #[test]
+    fn edits_to_a_grandchild_only_invalidate_watches_that_reach_it() {
+        let root = scratch("fingerprint-depth");
+        let child = root.join("child");
+        fs::create_dir(&child).expect("make the child directory");
+        let leaf = child.join("packages");
+        fs::write(&leaf, "old package").expect("write the original contents");
+        let shallow = [Watch::tree(&root, 1)];
+        let deep = [Watch::tree(&root, 2)];
+        let read = |watch: &[Watch]| fingerprint(watch, &[]).expect("fingerprint the fixture");
+        let (shallow_before, deep_before) = (read(&shallow), read(&deep));
+        fs::write(leaf, "new list with more packages").expect("change the existing file only");
+        assert_eq!(read(&shallow), shallow_before);
+        assert_ne!(read(&deep), deep_before);
+        fs::remove_dir_all(root).expect("remove the fixture");
+    }
+
+    #[test]
+    fn a_search_prunes_an_existing_cache_that_is_already_too_large() {
+        let root = scratch("search-prune");
+        let store = Store::new(&root);
+        for index in 0..70 {
+            let arg = index.to_string();
+            store
+                .write("apt", "search", &[&arg], "key", b"old")
+                .expect("fill the existing cache");
+            fs::File::open(store.file("apt", "search", &[&arg]))
+                .expect("open the old entry")
+                .set_times(fs::FileTimes::new().set_modified(std::time::SystemTime::UNIX_EPOCH))
+                .expect("age the old entry");
+        }
+        store.put("apt", "search", &["new"], "key", b"latest");
+        assert_eq!(store.entries("apt-search-").len(), 32);
+        assert_eq!(
+            store.get("apt", "search", &["new"], "key").as_deref(),
+            Some(&b"latest"[..])
+        );
+        fs::remove_dir_all(root).expect("remove the fixture");
     }
 
     #[test]
@@ -600,12 +680,19 @@ mod tests {
         let store = Store::new(root.join("store"));
         store.put("apt", "installed", &[], "key", b"value");
         let file = store.file("apt", "installed", &[]);
-        fs::OpenOptions::new()
+        let entry = fs::OpenOptions::new()
             .write(true)
             .open(&file)
-            .unwrap()
-            .set_len(MAX_ENTRY_BYTES + 1)
-            .unwrap();
+            .expect("open the private cache entry");
+        // The cache stores raw stdout. Fill the rest of the entry with a
+        // sparse extent so the size boundary needs no large write.
+        entry
+            .set_len(67_108_864)
+            .expect("an entry of exactly 64 MiB");
+        assert!(store
+            .get("apt", "installed", &[], "key")
+            .is_some_and(|value| value.starts_with(b"value")));
+        entry.set_len(67_108_865).expect("one byte past the limit");
         assert!(store.get("apt", "installed", &[], "key").is_none());
         // A folder where the entry belongs makes the final rename fail.
         fs::remove_file(&file).unwrap();
@@ -627,5 +714,48 @@ mod tests {
         );
         assert!(store.entries("apt-list-").is_empty());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn invalidating_a_source_removes_only_its_user_cache_entries() {
+        const FIXTURE: &str = "PKGDECK_TEST_CACHE_INVALIDATION";
+        if let Some(root) = std::env::var_os(FIXTURE).map(PathBuf::from) {
+            assert_eq!(root.parent(), Some(std::env::temp_dir().as_path()));
+            assert!(root.file_name().is_some_and(|name| name
+                .to_string_lossy()
+                .starts_with("pkgdeck-cache-invalidate-user-cache-")));
+            assert_eq!(
+                std::env::var_os("XDG_CACHE_HOME").as_deref(),
+                Some(root.as_os_str())
+            );
+            invalidate("apt");
+            return;
+        }
+        let root = scratch("invalidate-user-cache");
+        let store = Store::new(root.join("pkgdeck"));
+        for source in ["apt", "flatpak"] {
+            store.put(source, "installed", &[], "key", b"before the change");
+            assert!(store.get(source, "installed", &[], "key").is_some());
+        }
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args([
+                "--exact",
+                "cache::tests::invalidating_a_source_removes_only_its_user_cache_entries",
+            ])
+            .env(FIXTURE, &root)
+            .env("XDG_CACHE_HOME", &root)
+            .env_remove("PKGDECK_NO_CACHE")
+            .output()
+            .expect("invalidate the temporary user cache");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        let apt = store.get("apt", "installed", &[], "key");
+        let flatpak = store.get("flatpak", "installed", &[], "key");
+        fs::remove_dir_all(root).expect("remove the temporary user cache");
+        assert_eq!(apt.is_some(), rustix::process::geteuid().is_root());
+        assert_eq!(flatpak.as_deref(), Some(b"before the change".as_slice()));
     }
 }

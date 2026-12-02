@@ -226,6 +226,9 @@ fn setting_row(ui: &mut Ui, label: &str, hint: &str, size: Vec2, control: impl F
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
         control,
     );
+    // Each scope above moves on from its own bottom; a control centred
+    // beside taller text ends above the row, so go on from the row's.
+    ui.advance_cursor_after_rect(rect);
     // Clearly more than the gap between lines, so wrapped rows stay apart.
     ui.add_space(14.0);
 }
@@ -276,9 +279,7 @@ fn colours(app: &mut App, ui: &mut Ui) {
         }
         // As many dots in a line as fit, then the next line.
         let count = Accent::ALL.len() + 1;
-        let columns = (((ui.available_width() + SWATCH_GAP) / (SWATCH + SWATCH_GAP)).floor()
-            as usize)
-            .clamp(1, count);
+        let columns = fitting(ui.available_width(), SWATCH, SWATCH_GAP, count);
         let size = vec2(
             swatches_width(columns),
             count.div_ceil(columns) as f32 * SWATCH_ROW,
@@ -405,8 +406,7 @@ fn fitted(
 fn styles(app: &mut App, ui: &mut Ui) {
     let palette = Palette::current(ui.ctx());
     let width = ui.available_width();
-    let columns =
-        (((width + PREVIEW_GAP) / (PREVIEW.x + PREVIEW_GAP)).floor() as usize).clamp(1, 6);
+    let columns = fitting(width, PREVIEW.x, PREVIEW_GAP, 6);
     // Automatic first, showing the style it picks here, then each style.
     let cards: Vec<Option<Style>> = std::iter::once(None).chain(Style::ALL.map(Some)).collect();
     let rows = cards.len().div_ceil(columns);
@@ -598,6 +598,12 @@ const SWATCH: f32 = 26.0;
 const SWATCH_GAP: f32 = 8.0;
 
 const SWATCH_ROW: f32 = 34.0;
+
+/// How many things `size` wide, `gap` apart, fit in `width`: at least one,
+/// at most `most`.
+fn fitting(width: f32, size: f32, gap: f32, most: usize) -> usize {
+    (((width + gap) / (size + gap)).floor() as usize).clamp(1, most)
+}
 
 /// How wide `columns` dots are.
 fn swatches_width(columns: usize) -> f32 {
@@ -1650,9 +1656,7 @@ fn clean(app: &mut App, ui: &mut Ui) {
                 dialog = dialog.set_directory(home);
             }
             if let Some(folder) = dialog.pick_folder() {
-                if !projects.folders.contains(&folder) {
-                    projects.folders.push(folder);
-                }
+                projects.add_folder(folder);
             }
         }
         let error_id = Id::unique("project-settings-error");
@@ -1660,13 +1664,7 @@ fn clean(app: &mut App, ui: &mut Ui) {
             ui.label(egui::RichText::new(error).color(palette.danger));
         }
     });
-    if projects != before {
-        let error = projects.save(&Host::current()).err().map(|error| {
-            format!(
-                "Couldn't save: {}",
-                pkgdeck_core::process::without_os_code(&error.to_string())
-            )
-        });
+    if let Some(error) = save_changed(&Host::current(), &projects, &before) {
         ui.data_mut(|data| match error {
             Some(error) => {
                 data.insert_temp(Id::unique("project-settings-error"), error);
@@ -1675,6 +1673,23 @@ fn clean(app: &mut App, ui: &mut Ui) {
         });
     }
     ui.data_mut(|data| data.insert_temp(id, projects));
+}
+
+/// Saves `projects` when they differ from `before`. None when there is
+/// nothing to save, else why saving failed, if it did.
+fn save_changed(
+    host: &Host,
+    projects: &ProjectSettings,
+    before: &ProjectSettings,
+) -> Option<Option<String>> {
+    (projects != before).then(|| {
+        projects.save(host).err().map(|error| {
+            format!(
+                "Couldn't save: {}",
+                pkgdeck_core::process::without_os_code(&error.to_string())
+            )
+        })
+    })
 }
 
 /// What a finished worktree with uncommitted files needs before it goes:
@@ -1979,17 +1994,18 @@ mod tests {
     }
 
     /// The Old after control on its own, with the hours it holds.
-    fn old_after(hours: u32) -> egui_kittest::Harness<'static, (bool, u32)> {
+    /// The third value counts the frames it reported a change on.
+    fn old_after(hours: u32) -> egui_kittest::Harness<'static, (bool, u32, usize)> {
         egui_kittest::Harness::builder()
             .with_size(vec2(320.0, 120.0))
             .build_ui_state(
-                |ui, (ready, hours): &mut (bool, u32)| {
+                |ui, (ready, hours, changes): &mut (bool, u32, usize)| {
                     if !*ready {
                         crate::setup(ui.ctx(), Path::new("/"), None);
                         *ready = true;
                         return;
                     }
-                    duration(
+                    if duration(
                         ui,
                         Id::unique("old-after"),
                         hours,
@@ -1998,9 +2014,11 @@ mod tests {
                         PROJECT_RANGE,
                         true,
                         "Old after",
-                    );
+                    ) {
+                        *changes += 1;
+                    }
                 },
-                (false, hours),
+                (false, hours, 0),
             )
     }
 
@@ -2066,6 +2084,22 @@ mod tests {
     }
 
     #[test]
+    fn a_count_typed_in_weeks_is_that_many_weeks_and_one_change() {
+        use egui_kittest::kittest::Queryable;
+        let mut harness = old_after(168);
+        harness.run_steps(4);
+        // Drawn alone, it changes nothing.
+        assert_eq!(harness.state().2, 0);
+        harness.get_by_label("Old after, number").focus();
+        harness.run();
+        harness.key_press(egui::Key::Backspace);
+        harness.get_by_label("Old after, number").type_text("2");
+        harness.run_steps(2);
+        assert_eq!(harness.state().1, 336);
+        assert_eq!(harness.state().2, 1);
+    }
+
+    #[test]
     fn a_long_style_name_shrinks_to_its_card_and_a_short_one_keeps_its_size() {
         theme::painted(|ui| {
             let max = PREVIEW.x + PREVIEW_GAP;
@@ -2110,5 +2144,780 @@ mod tests {
             shown_folder(Path::new("/home/me/code"), None),
             "/home/me/code"
         );
+    }
+
+    fn app() -> App {
+        crate::app::test_app(crate::app::Launch::default())
+    }
+
+    fn sources(json: serde_json::Value) -> Vec<model::Source> {
+        serde_json::from_value(json).unwrap()
+    }
+
+    fn draw(app: App, show: fn(&mut App, &mut Ui)) -> egui_kittest::Harness<'static, (bool, App)> {
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(vec2(760.0, 900.0))
+            .build_ui_state(
+                move |ui, (ready, app): &mut (bool, App)| {
+                    if !*ready {
+                        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+                        crate::setup(ui.ctx(), &root, None);
+                        *ready = true;
+                        return;
+                    }
+                    show(app, ui);
+                },
+                (false, app),
+            );
+        harness.run_steps(4);
+        harness
+    }
+
+    #[test]
+    fn background_checks_off_also_stop_starting_at_login() {
+        let folder = std::env::temp_dir().join(format!("pkgdeck-autostart-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("pkgdeck.desktop");
+        std::fs::write(&file, "[Desktop Entry]\n").unwrap();
+        let mut on = app();
+        on.c().use_autostart_path(file.clone());
+        on.settings.background_mode = true;
+        on.settings.autostart = true;
+        assert!(set_background(&mut on, false));
+        assert!(!on.settings.background_mode);
+        assert!(!on.settings.autostart);
+        assert!(!file.exists());
+        // Turning them on leaves starting at login as it was.
+        on.settings.autostart = true;
+        assert!(set_background(&mut on, true));
+        assert!(on.settings.background_mode && on.settings.autostart);
+        std::fs::remove_dir_all(&folder).unwrap();
+        // Starting at login that can't be undone keeps the checks on.
+        let mut stuck = app();
+        stuck.settings.background_mode = true;
+        stuck.settings.autostart = true;
+        assert!(!set_background(&mut stuck, false));
+        assert!(stuck.settings.background_mode && stuck.settings.autostart);
+    }
+
+    #[test]
+    fn skip_the_password_stays_to_turn_off_once_automatic_updates_are() {
+        use egui_kittest::kittest::Queryable;
+        for (auto_update, approved, shown) in [
+            (true, false, true),
+            (false, true, true),
+            (false, false, false),
+        ] {
+            let mut app = app();
+            app.settings.auto_update = auto_update;
+            if approved {
+                app.settings.system_approval = "fixture".into();
+            }
+            let harness = draw(app, automatic_updates);
+            assert_eq!(
+                harness
+                    .query_by_role_and_label(egui::accesskit::Role::CheckBox, "Skip the password")
+                    .is_some(),
+                shown,
+                "{auto_update} {approved}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_found_turned_on_sources_that_update_and_can_wait_are_listed_by_name() {
+        let catalog = sources(serde_json::json!([
+            {"source":"snap", "available":true, "capabilities":["upgrade"]},
+            {"source":"flatpak", "available":true, "capabilities":["upgrade"]},
+            {"source":"apt", "available":true, "capabilities":["upgrade"]},
+            {"source":"npm", "available":true, "capabilities":["clean"]},
+            {"source":"pip", "available":true, "capabilities":["upgrade"]},
+            {"source":"brew", "available":false, "capabilities":["upgrade"]}
+        ]));
+        let enabled = ["snap", "flatpak", "apt", "npm", "brew"]
+            .map(String::from)
+            .into();
+        assert_eq!(waiting_sources(&catalog, &enabled), ["flatpak", "snap"]);
+    }
+
+    #[test]
+    fn each_source_that_can_wait_has_its_own_switch() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let mut waits = app();
+        waits.catalog = sources(serde_json::json!([
+            {"source":"flatpak", "available":true, "capabilities":["upgrade"]}
+        ]));
+        waits.release_wait.enabled = true;
+        let mut harness = draw(waits, new_releases);
+        assert!(harness.query_by_label("Wait for").is_some());
+        let toggled = |harness: &egui_kittest::Harness<'_, (bool, App)>| {
+            harness
+                .get_by_role_and_label(egui::accesskit::Role::CheckBox, "Flatpak")
+                .accesskit_node()
+                .toggled()
+        };
+        assert_eq!(toggled(&harness), Some(egui::accesskit::Toggled::True));
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::CheckBox, "Flatpak")
+            .click();
+        harness.run_steps(2);
+        assert_eq!(harness.state().1.release_wait.skipped, ["flatpak"]);
+        assert_eq!(toggled(&harness), Some(egui::accesskit::Toggled::False));
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::CheckBox, "Flatpak")
+            .click();
+        harness.run_steps(2);
+        assert!(harness.state().1.release_wait.skipped.is_empty());
+        // Nothing that can wait: no list to head.
+        let mut none = app();
+        none.catalog = sources(serde_json::json!([
+            {"source":"apt", "available":true, "capabilities":["upgrade"]}
+        ]));
+        none.release_wait.enabled = true;
+        assert!(draw(none, new_releases)
+            .query_by_label("Wait for")
+            .is_none());
+    }
+
+    #[test]
+    fn a_test_notification_needs_background_checks() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        for background in [false, true] {
+            let mut app = app();
+            app.settings.background_mode = background;
+            let available = app.platform.notifications_available();
+            let harness = draw(app, notifications);
+            let enabled = !harness
+                .get_by_label("Test notification")
+                .accesskit_node()
+                .is_disabled();
+            assert_eq!(enabled, background && available, "{background}");
+        }
+    }
+
+    #[test]
+    fn project_settings_are_saved_only_when_changed_and_say_why_not() {
+        use pkgdeck_core::host::Runtime;
+        use std::collections::BTreeMap;
+        let config = std::env::temp_dir().join(format!("pkgdeck-clean-{}", std::process::id()));
+        let host = Host::new(
+            Runtime::Native,
+            BTreeMap::from([("XDG_CONFIG_HOME".into(), config.clone().into_os_string())]),
+        );
+        let before = ProjectSettings::default();
+        assert_eq!(save_changed(&host, &before, &before), None);
+        assert!(!config.exists());
+        let mut changed = before.clone();
+        changed.hours += 24;
+        assert_eq!(save_changed(&host, &changed, &before), Some(None));
+        assert_eq!(ProjectSettings::load(&host), changed);
+        std::fs::remove_dir_all(&config).unwrap();
+        // Without a home there is nowhere to keep them.
+        let homeless = Host::new(Runtime::Native, BTreeMap::new());
+        assert_eq!(
+            save_changed(&homeless, &changed, &before),
+            Some(Some("Couldn't save: no home folder".into()))
+        );
+    }
+
+    #[test]
+    fn a_choice_wraps_its_words_inside_its_row() {
+        use egui_kittest::kittest::Queryable;
+        let label = "A choice named with enough words to need a second line";
+        let hint = "And a line under it that is long enough to wrap more than once here";
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(vec2(220.0, 240.0))
+            .build_ui_state(
+                move |ui, ready: &mut bool| {
+                    if !*ready {
+                        crate::setup(ui.ctx(), Path::new("/"), None);
+                        *ready = true;
+                        return;
+                    }
+                    radio(ui, false, label, hint, egui::Color32::GRAY);
+                },
+                false,
+            );
+        harness.run_steps(2);
+        let row = harness.get_by_label(label).rect();
+        let texts: Vec<_> = crate::ui::painted::shapes(&harness)
+            .into_iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Text(text) => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts.len(), 2);
+        for text in texts {
+            assert!(text.galley.rows.len() > 1, "{}", text.galley.text());
+            let right = text.visual_bounding_rect().right();
+            assert!(right <= row.right() + 0.5, "{right} {row:?}");
+        }
+    }
+
+    /// A setting row in a window `width` wide, with a long title, a hint,
+    /// a 40 by 24 control and a label after it. The state keeps where the
+    /// row started.
+    fn row_in(width: f32) -> egui_kittest::Harness<'static, (bool, egui::Rect)> {
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(vec2(width, 400.0))
+            .build_ui_state(
+                |ui, (ready, start): &mut (bool, egui::Rect)| {
+                    if !*ready {
+                        crate::setup(ui.ctx(), Path::new("/"), None);
+                        *ready = true;
+                        return;
+                    }
+                    *start = ui.available_rect_before_wrap();
+                    setting_row(ui, &"ab ".repeat(60), "A hint", vec2(40.0, 24.0), |ui| {
+                        let (_, go) = ui.allocate_exact_size(ui.available_size(), Sense::click());
+                        go.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::Role::Button, true, "Go")
+                        });
+                    });
+                    ui.label("After");
+                },
+                (false, egui::Rect::NOTHING),
+            );
+        harness.run_steps(2);
+        harness
+    }
+
+    #[test]
+    fn a_setting_row_puts_its_control_beside_the_text_with_room_else_under() {
+        use egui_kittest::kittest::Queryable;
+        let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+        let title = "ab ".repeat(60);
+        // Wide: the control on the right, centred on the text, which wraps
+        // in what's left beside it.
+        let wide = row_in(480.0);
+        let start = wide.state().1;
+        let (text, hint, go, after) = (
+            wide.get_by_label(&title).rect(),
+            wide.get_by_label("A hint").rect(),
+            wide.get_by_label("Go").rect(),
+            wide.get_by_label("After").rect(),
+        );
+        assert!(start.width() - 60.0 >= 200.0, "{start:?}");
+        assert!(text.height() > 30.0, "{text:?}");
+        assert!(near(text.top(), start.top()) && near(text.left(), start.left()));
+        assert!(
+            text.right() <= start.right() - 60.0 + 0.5,
+            "{text:?} {start:?}"
+        );
+        assert!(near(hint.top() - text.bottom(), 2.0), "{hint:?} {text:?}");
+        assert_eq!(go.size(), vec2(40.0, 24.0));
+        assert!(near(go.right(), start.right()), "{go:?} {start:?}");
+        assert!(
+            near(go.center().y, (text.top() + hint.bottom()) / 2.0),
+            "{go:?}"
+        );
+        // The next item starts under the text, not under the control.
+        let below = after.top() - hint.bottom();
+        assert!(below > 14.0, "{after:?} {hint:?}");
+        // Narrow: under the text, which takes the whole width.
+        let narrow = row_in(240.0);
+        let start = narrow.state().1;
+        let (text, hint, go, after) = (
+            narrow.get_by_label(&title).rect(),
+            narrow.get_by_label("A hint").rect(),
+            narrow.get_by_label("Go").rect(),
+            narrow.get_by_label("After").rect(),
+        );
+        assert!(start.width() - 60.0 < 200.0, "{start:?}");
+        assert!(
+            text.right() > start.right() - 60.0 + 0.5,
+            "{text:?} {start:?}"
+        );
+        assert!(text.right() <= start.right() + 0.5, "{text:?} {start:?}");
+        assert!(near(text.top(), start.top()));
+        assert!(near(hint.top() - text.bottom(), 2.0));
+        assert_eq!(go.size(), vec2(40.0, 24.0));
+        assert!(
+            near(go.left(), start.left()) && near(go.top(), hint.bottom() + 8.0),
+            "{go:?}"
+        );
+        assert!(near(after.top() - go.bottom(), below), "{after:?} {go:?}");
+    }
+
+    #[test]
+    fn shortcuts_take_two_columns_from_620_points() {
+        use egui_kittest::kittest::Queryable;
+        let first = SHORTCUTS[0].0;
+        let second = SHORTCUTS[SHORTCUTS.len().div_ceil(2)].0;
+        for (width, columns) in [(760.0, 2), (560.0, 1)] {
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(vec2(width, 900.0))
+                .build_ui_state(
+                    |ui, ready: &mut bool| {
+                        if !*ready {
+                            crate::setup(ui.ctx(), Path::new("/"), None);
+                            *ready = true;
+                            return;
+                        }
+                        shortcuts(ui);
+                    },
+                    false,
+                );
+            harness.run_steps(2);
+            let (a, b) = (
+                harness.get_by_label(first).rect(),
+                harness.get_by_label(second).rect(),
+            );
+            assert_eq!(if a.top() == b.top() { 2 } else { 1 }, columns, "{width}");
+        }
+    }
+
+    #[test]
+    fn as_many_fit_in_a_line_as_have_room() {
+        // Six 26 point dots 8 apart are 196 points wide.
+        assert_eq!(fitting(196.0, 26.0, 8.0, 10), 6);
+        assert_eq!(fitting(195.9, 26.0, 8.0, 10), 5);
+        assert_eq!(fitting(1000.0, 26.0, 8.0, 10), 10);
+        assert_eq!(fitting(10.0, 26.0, 8.0, 10), 1);
+    }
+
+    #[test]
+    fn accent_dots_fill_lines_of_the_given_count_and_take_their_room() {
+        use egui_kittest::kittest::Queryable;
+        type State = (bool, egui::Pos2, Vec2);
+        let near = |a: egui::Pos2, b: egui::Pos2| (a - b).length() < 0.01;
+        // Ten accents and the custom one: three lines of four, or two of ten.
+        for (columns, custom, lines) in [(4, vec2(68.0, 68.0), 3.0), (10, vec2(0.0, 34.0), 2.0)] {
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(vec2(600.0, 400.0))
+                .build_ui_state(
+                    move |ui, (ready, origin, gap): &mut State| {
+                        if !*ready {
+                            crate::setup(ui.ctx(), Path::new("/"), None);
+                            *ready = true;
+                            return;
+                        }
+                        *origin = ui.cursor().min;
+                        *gap = ui.spacing().item_spacing;
+                        let mut settings = crate::settings::Settings::default();
+                        ui.horizontal_top(|ui| {
+                            swatches(ui, &mut settings, columns);
+                            ui.label("beside");
+                        });
+                        ui.label("below");
+                    },
+                    (false, egui::Pos2::ZERO, Vec2::ZERO),
+                );
+            harness.run_steps(2);
+            let (_, origin, gap) = *harness.state();
+            // A dot is 26 points, 8 apart, in a line 34 high.
+            let dot = |label: &str| harness.get_by_label(label).rect();
+            for (label, at) in [
+                (Accent::ALL[0].name(), vec2(0.0, 0.0)),
+                (Accent::ALL[1].name(), vec2(34.0, 0.0)),
+                (
+                    Accent::ALL[4].name(),
+                    if columns == 4 {
+                        vec2(0.0, 34.0)
+                    } else {
+                        vec2(136.0, 0.0)
+                    },
+                ),
+                ("Custom accent", custom),
+            ] {
+                let rect = dot(label);
+                assert!(
+                    near(rect.min, origin + at + vec2(0.0, 4.0)),
+                    "{columns} {label} {rect:?}"
+                );
+                assert_eq!(rect.size(), Vec2::splat(26.0), "{label}");
+            }
+            let width = columns as f32 * 34.0 - 8.0;
+            let beside = harness.get_by_label("beside").rect();
+            let below = harness.get_by_label("below").rect();
+            assert!(
+                (beside.left() - (origin.x + width + gap.x)).abs() < 0.01,
+                "{columns} {beside:?}"
+            );
+            assert!(
+                (below.top() - (origin.y + lines * 34.0 + gap.y)).abs() < 0.01,
+                "{columns} {below:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn each_accent_dot_has_its_colour_and_only_the_chosen_one_is_ringed() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let chosen = Accent::ALL[2];
+        let mut app = app();
+        app.settings.accent = chosen;
+        let harness = draw(app, colours);
+        let dark = Palette::current(&harness.ctx).dark;
+        let shade = |accent| {
+            Palette::of(
+                theme::Scheme {
+                    accent,
+                    ..Default::default()
+                },
+                dark,
+            )
+            .accent
+        };
+        let circles: Vec<_> = crate::ui::painted::shapes(&harness)
+            .into_iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Circle(circle) => Some(circle),
+                _ => None,
+            })
+            .collect();
+        for accent in Accent::ALL {
+            let node = harness.get_by_label(accent.name());
+            let toggled = if accent == chosen {
+                egui::accesskit::Toggled::True
+            } else {
+                egui::accesskit::Toggled::False
+            };
+            assert_eq!(node.accesskit_node().toggled(), Some(toggled), "{accent:?}");
+            let center = node.rect().center();
+            let here: Vec<_> = circles
+                .iter()
+                .filter(|circle| (circle.center - center).length() < 0.01)
+                .collect();
+            assert!(
+                here.iter().any(|circle| circle.fill == shade(accent)),
+                "{accent:?} {here:?}"
+            );
+            let rings: Vec<_> = here
+                .iter()
+                .filter(|circle| circle.stroke.width > 0.0)
+                .collect();
+            if accent == chosen {
+                assert!(
+                    rings.len() == 1 && rings[0].stroke.color == shade(accent),
+                    "{rings:?}"
+                );
+            } else {
+                assert!(rings.is_empty(), "{accent:?} {rings:?}");
+            }
+        }
+    }
+
+    /// Draws `show` in a 600 point window and returns the harness.
+    fn draw_ui(show: impl FnMut(&mut Ui) + 'static) -> egui_kittest::Harness<'static, bool> {
+        let mut show = show;
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(vec2(600.0, 300.0))
+            .build_ui_state(
+                move |ui, ready: &mut bool| {
+                    if !*ready {
+                        crate::setup(ui.ctx(), Path::new("/"), None);
+                        *ready = true;
+                        return;
+                    }
+                    show(ui);
+                },
+                false,
+            );
+        harness.run_steps(2);
+        harness
+    }
+
+    #[test]
+    fn choices_share_their_room_up_to_84_points_each() {
+        use egui_kittest::kittest::Queryable;
+        for (room, each) in [(150.0, 50.0), (600.0, 84.0)] {
+            let harness = draw_ui(move |ui| {
+                ui.allocate_ui(vec2(room, 40.0), |ui| {
+                    segmented(ui, Id::unique("choices"), &["One", "Two", "Three"], 0);
+                });
+            });
+            let (one, two) = (
+                harness.get_by_label("One").rect(),
+                harness.get_by_label("Two").rect(),
+            );
+            assert!((one.width() - each).abs() < 0.01, "{room} {one:?}");
+            assert!((two.left() - one.right()).abs() < 0.01, "{room} {two:?}");
+        }
+    }
+
+    #[test]
+    fn choices_sized_to_their_labels_fit_and_the_chosen_one_is_marked() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let long = "Every single time anything changes";
+        let mut full = 0.0;
+        for room in [10_000.0, 220.0] {
+            let harness = draw_ui(move |ui| {
+                let labels = ["Off", long];
+                let widths = label_widths(ui, &labels, room);
+                segmented_sized(ui, Id::unique("choices"), &labels, 1, &widths);
+            });
+            let palette = Palette::current(&harness.ctx);
+            let shapes = crate::ui::painted::shapes(&harness);
+            let text = |label: &str| {
+                shapes
+                    .iter()
+                    .find_map(|shape| match shape {
+                        egui::Shape::Text(text) if text.galley.text() == label => {
+                            Some(text.clone())
+                        }
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            let (off, chosen) = (harness.get_by_label("Off"), harness.get_by_label(long));
+            assert_eq!(
+                off.accesskit_node().toggled(),
+                Some(egui::accesskit::Toggled::False)
+            );
+            assert_eq!(
+                chosen.accesskit_node().toggled(),
+                Some(egui::accesskit::Toggled::True)
+            );
+            let (off, chosen) = (off.rect(), chosen.rect());
+            let (off_text, long_text) = (text("Off"), text(long));
+            let place = |text: &egui::epaint::TextShape| {
+                egui::Rect::from_min_size(text.pos, text.galley.size())
+            };
+            for (cell, text) in [(off, &off_text), (chosen, &long_text)] {
+                assert!(
+                    (place(text).center() - cell.center()).length() < 0.01,
+                    "{room} {cell:?}"
+                );
+            }
+            let format =
+                |text: &egui::epaint::TextShape| text.galley.job.sections[0].format.clone();
+            assert_eq!(format(&off_text).color, palette.muted);
+            assert_eq!(format(&off_text).font_id, theme::font(13.5));
+            assert_ne!(format(&long_text).color, palette.muted);
+            assert_eq!(format(&long_text).font_id.family, theme::bold(13.5).family);
+            // The chosen one has the knob, just inside it.
+            let knob = chosen.shrink(3.0);
+            assert!(
+                shapes
+                    .iter()
+                    .any(|shape| matches!(shape, egui::Shape::Rect(rect)
+                    if (rect.rect.min - knob.min).length() < 0.01
+                        && (rect.rect.max - knob.max).length() < 0.01)),
+                "{room} {knob:?}"
+            );
+            if room > 1000.0 {
+                // Room for all: the short one is 84 points, the long one
+                // its words with 16 points each side.
+                assert!((off.width() - 84.0).abs() < 0.01, "{off:?}");
+                assert_eq!(format(&long_text).font_id, theme::bold(13.5));
+                assert!(
+                    (chosen.width() - place(&long_text).width() - 32.0).abs() < 0.01,
+                    "{chosen:?}"
+                );
+                full = chosen.width();
+            } else {
+                // Too little room: both shrink alike to fill it, and the
+                // long words shrink to stay 5 points inside each side.
+                assert!(
+                    (off.width() + chosen.width() - room).abs() < 0.01,
+                    "{off:?} {chosen:?}"
+                );
+                assert!(
+                    (off.width() / chosen.width() - 84.0 / full).abs() < 0.001,
+                    "{off:?} {chosen:?}"
+                );
+                assert!(
+                    place(&long_text).width() <= chosen.width() - 10.0 + 0.01,
+                    "{chosen:?}"
+                );
+                assert!(format(&long_text).font_id.size < 13.5);
+            }
+        }
+    }
+
+    #[test]
+    fn the_password_switch_shows_whether_it_is_skipped_and_why_it_failed() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        for (approval, error) in [("", ""), ("pkgdeck-approval", "Couldn't skip the password")] {
+            let mut app = app();
+            app.settings.system_approval = approval.into();
+            app.c().set_approval_error(error.into());
+            let harness = draw(app, |app, ui| password_row(app, ui, true));
+            let toggled = harness
+                .get_by_role_and_label(egui::accesskit::Role::CheckBox, "Skip the password")
+                .accesskit_node()
+                .toggled();
+            let on = if approval.is_empty() {
+                egui::accesskit::Toggled::False
+            } else {
+                egui::accesskit::Toggled::True
+            };
+            assert_eq!(toggled, Some(on), "{approval}");
+            // A label shows the error, and nothing shows without one.
+            let labels = harness
+                .root()
+                .children_recursive()
+                .filter(|node| node.accesskit_node().role() == egui::accesskit::Role::Label)
+                .count();
+            assert_eq!(labels, if error.is_empty() { 2 } else { 3 }, "{error}");
+            if !error.is_empty() {
+                assert!(harness.query_by_label(error).is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn start_at_login_needs_background_checks_and_stays_off_when_it_fails() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let switch = |harness: &egui_kittest::Harness<'_, (bool, App)>| {
+            harness
+                .get_by_role_and_label(egui::accesskit::Role::CheckBox, "Start at login")
+                .accesskit_node()
+                .is_disabled()
+        };
+        let mut off = app();
+        off.settings.background_mode = false;
+        let harness = draw(off, login_row);
+        assert!(switch(&harness));
+        assert!(harness.query_by_label(NEEDS_BACKGROUND).is_some());
+        let folder = std::env::temp_dir().join(format!("pkgdeck-login-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        // A file where its folder should be: writing the entry fails.
+        let blocked = folder.join("blocked");
+        std::fs::write(&blocked, "").unwrap();
+        for (path, works) in [
+            (blocked.join("pkgdeck.desktop"), false),
+            (folder.join("pkgdeck.desktop"), true),
+        ] {
+            let mut on = app();
+            on.settings.background_mode = true;
+            on.settings.autostart = false;
+            on.c().use_autostart_path(path.clone());
+            let mut harness = draw(on, login_row);
+            assert!(!switch(&harness));
+            assert!(harness.query_by_label(NEEDS_BACKGROUND).is_none());
+            harness
+                .get_by_role_and_label(egui::accesskit::Role::CheckBox, "Start at login")
+                .click();
+            harness.run_steps(2);
+            assert_eq!(harness.state().1.settings.autostart, works, "{path:?}");
+            assert_eq!(path.exists(), works, "{path:?}");
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn the_tray_hint_asks_for_background_checks_first() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        for background in [false, true] {
+            let mut app = app();
+            app.settings.background_mode = background;
+            app.settings.tray_icon = crate::settings::TrayIcon::Never;
+            let harness = draw(app, tray_row);
+            assert_eq!(
+                harness.query_by_label(NEEDS_BACKGROUND).is_some(),
+                !background
+            );
+            let never = harness.root().children_recursive().any(|node| {
+                node.accesskit_node()
+                    .value()
+                    .is_some_and(|label| label.starts_with("Open PkgDeck from your apps"))
+            });
+            assert_eq!(never, background);
+        }
+    }
+
+    #[test]
+    fn automatic_updates_list_found_turned_on_sources_that_update_by_name() {
+        let catalog = sources(serde_json::json!([
+            {"source":"snap", "available":true, "capabilities":["upgrade"]},
+            {"source":"flatpak", "available":true, "capabilities":["upgrade"]},
+            {"source":"npm", "available":true, "capabilities":["clean"]},
+            {"source":"brew", "available":false, "capabilities":["upgrade"]},
+            {"source":"pip", "available":true, "capabilities":["upgrade"]}
+        ]));
+        let enabled = ["snap", "flatpak", "npm", "brew"].map(String::from).into();
+        assert_eq!(automatic_sources(&catalog, &enabled), ["flatpak", "snap"]);
+    }
+
+    #[test]
+    fn each_source_installs_automatically_by_its_switch_and_system_ones_need_the_password_skipped()
+    {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        type Harness = egui_kittest::Harness<'static, (bool, App)>;
+        let catalog = || {
+            sources(serde_json::json!([
+                {"source":"apt", "available":true, "capabilities":["upgrade"]},
+                {"source":"npm", "available":true, "capabilities":["upgrade"]}
+            ]))
+        };
+        let (apt, npm) = (model::source_name("apt"), model::source_name("npm"));
+        let switch = |harness: &Harness, name: &str| {
+            let node = harness.get_by_role_and_label(egui::accesskit::Role::CheckBox, name);
+            let node = node.accesskit_node();
+            (
+                !node.is_disabled(),
+                node.toggled() == Some(egui::accesskit::Toggled::True),
+            )
+        };
+        for approved in [false, true] {
+            let mut each = app();
+            each.catalog = catalog();
+            each.settings.auto_update = true;
+            if approved {
+                each.settings.system_approval = "fixture".into();
+            }
+            let harness = draw(each, install_from);
+            assert!(harness.query_by_label("Install from").is_some());
+            // A system manager can't until the password is skipped, and
+            // shows off meanwhile.
+            assert_eq!(switch(&harness, apt), (approved, approved), "{approved}");
+            assert_eq!(switch(&harness, npm), (true, true), "{approved}");
+            assert_eq!(
+                harness.query_by_label("Needs Skip the password").is_some(),
+                !approved
+            );
+        }
+        // Turning one off leaves it for updating by hand.
+        let mut by_hand = app();
+        by_hand.catalog = catalog();
+        by_hand.settings.auto_update = true;
+        let mut harness = draw(by_hand, install_from);
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::CheckBox, npm)
+            .click();
+        harness.run_steps(2);
+        assert_eq!(harness.state().1.settings.manual_sources, ["npm"]);
+        assert_eq!(switch(&harness, npm), (true, false));
+        // Nothing to install from: no list.
+        let mut none = app();
+        none.catalog = sources(serde_json::json!([
+            {"source":"npm", "available":true, "capabilities":["clean"]}
+        ]));
+        assert!(draw(none, install_from)
+            .query_by_label("Install from")
+            .is_none());
+    }
+
+    #[test]
+    fn roundness_names_square_and_the_default() {
+        use egui_kittest::kittest::Queryable;
+        for (roundness, hint) in [(0.0, "Square"), (1.0, "Default"), (0.5, "50%")] {
+            let mut app = app();
+            app.settings.style = crate::settings::Style::Modern;
+            app.settings.roundness = roundness;
+            let harness = draw(app, layout);
+            assert!(harness.query_by_label(hint).is_some(), "{hint}");
+        }
+    }
+
+    #[test]
+    fn the_custom_accent_is_chosen_only_when_it_is_the_accent() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        for (accent, chosen) in [(Accent::Custom, true), (Accent::ALL[0], false)] {
+            let mut app = app();
+            app.settings.accent = accent;
+            app.settings.custom_accent = "#ff8800".into();
+            let harness = draw(app, colours);
+            let node = harness.get_by_label("Custom accent");
+            let toggled = if chosen {
+                egui::accesskit::Toggled::True
+            } else {
+                egui::accesskit::Toggled::False
+            };
+            assert_eq!(node.accesskit_node().toggled(), Some(toggled), "{accent:?}");
+        }
     }
 }

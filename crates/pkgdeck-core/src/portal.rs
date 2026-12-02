@@ -14,7 +14,9 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::ExitStatus;
 use std::sync::{Arc, Condvar, Mutex, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use crate::process::TEST_COMMAND_LIMIT;
 
 use futures_lite::StreamExt;
 use zbus::message::Type;
@@ -91,6 +93,15 @@ impl HostProgram {
     /// `retry`, a dropped bus connection is made again and the start tried
     /// again: fine for reads, but a write might have started already.
     pub(crate) fn start(&self, stdio: [OwnedFd; 3], retry: bool) -> io::Result<HostChild> {
+        self.start_with_wait(stdio, retry, std::thread::sleep)
+    }
+
+    fn start_with_wait(
+        &self,
+        stdio: [OwnedFd; 3],
+        retry: bool,
+        mut wait: impl FnMut(Duration),
+    ) -> io::Result<HostChild> {
         let mut attempt = 0;
         loop {
             let bus = self.portal.bus()?;
@@ -107,7 +118,7 @@ impl HostProgram {
                     if let zbus::Error::InputOutput(_) = error {
                         bus.lose();
                     }
-                    std::thread::sleep(Duration::from_millis(50 << attempt));
+                    wait(Duration::from_millis(50 << attempt));
                 }
                 Err(error) => return Err(io_error(error)),
             }
@@ -155,12 +166,22 @@ fn connect<F>(open: impl Fn() -> F) -> zbus::Result<Connection>
 where
     F: std::future::Future<Output = zbus::Result<Connection>>,
 {
+    connect_with_wait(open, std::thread::sleep)
+}
+
+fn connect_with_wait<F>(
+    open: impl Fn() -> F,
+    mut wait: impl FnMut(Duration),
+) -> zbus::Result<Connection>
+where
+    F: std::future::Future<Output = zbus::Result<Connection>>,
+{
     let mut attempt = 0;
     loop {
         match zbus::block_on(open()) {
             Err(error) if attempt < 5 && transient(&error) => {
                 attempt += 1;
-                std::thread::sleep(Duration::from_millis(20 << attempt));
+                wait(Duration::from_millis(20 << attempt));
             }
             result => return result,
         }
@@ -266,22 +287,26 @@ impl Bus {
             changed: Condvar::new(),
         });
         let weak = Arc::downgrade(&bus);
-        #[cfg(test)]
-        if FAIL_LISTENER.with(|flag| flag.replace(false)) {
-            return Err(zbus::Error::InputOutput(Arc::new(io::Error::other(
-                "the host-command listener did not start",
-            ))));
-        }
         Self::start_listener(ends, weak)?;
         Ok(bus)
     }
 
-    #[rustfmt::skip]
-    fn start_listener(ends: MessageStream, bus: Weak<Self>) -> zbus::Result<std::thread::JoinHandle<()>> {
-        std::thread::Builder::new().name("pkgdeck-host-commands".into()).spawn(move || Self::listen(ends, bus)).map_err(|error| zbus::Error::InputOutput(Arc::new(error)))
+    fn start_listener(
+        mut ends: MessageStream,
+        bus: Weak<Self>,
+    ) -> zbus::Result<std::thread::JoinHandle<()>> {
+        spawn_listener(move || {
+            Self::listen(&mut ends, &bus);
+            // When the listener returns, no more exit signals can reach
+            // waiters. Release them even if it received none at all.
+            if let Some(bus) = bus.upgrade() {
+                bus.lose();
+            }
+        })
+        .map_err(|error| zbus::Error::InputOutput(Arc::new(error)))
     }
 
-    fn listen(mut ends: MessageStream, bus: Weak<Self>) {
+    fn listen(ends: &mut MessageStream, bus: &Weak<Self>) {
         while let Some(message) = zbus::block_on(ends.next()) {
             let (Ok(message), Some(bus)) = (message, bus.upgrade()) else {
                 break;
@@ -289,9 +314,6 @@ impl Bus {
             if let Ok((pid, status)) = message.body().deserialize::<(u32, u32)>() {
                 bus.ended(pid, status as i32);
             }
-        }
-        if let Some(bus) = bus.upgrade() {
-            bus.lose();
         }
     }
 
@@ -315,6 +337,26 @@ impl Bus {
         }
         drop(state);
         self.changed.notify_all();
+    }
+
+    fn wait_for_exit<'a>(
+        &self,
+        state: std::sync::MutexGuard<'a, State>,
+        pid: u32,
+        deadline: Option<Instant>,
+    ) -> std::sync::MutexGuard<'a, State> {
+        match deadline {
+            None => recover(self.changed.wait(state)),
+            Some(deadline) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                let (state, timeout) = recover(self.changed.wait_timeout(state, remaining));
+                assert!(
+                    !timeout.timed_out() || state.lost || state.ended.contains_key(&pid),
+                    "test host command never reported an exit or a disconnect"
+                );
+                state
+            }
+        }
     }
 
     fn start(
@@ -378,6 +420,16 @@ impl Drop for Bus {
     }
 }
 
+fn spawn_listener(run: impl FnOnce() + Send + 'static) -> io::Result<std::thread::JoinHandle<()>> {
+    #[cfg(test)]
+    if FAIL_LISTENER.with(|flag| flag.replace(false)) {
+        return Err(io::Error::other("the host-command listener did not start"));
+    }
+    std::thread::Builder::new()
+        .name("pkgdeck-host-commands".into())
+        .spawn(run)
+}
+
 /// A command running on the host.
 pub(crate) struct HostChild {
     pid: u32,
@@ -392,7 +444,7 @@ impl HostChild {
             match state.ended.remove(&self.pid) {
                 Some(status) => self.status = Some(ExitStatus::from_raw(status)),
                 None if state.lost => return Err(lost()),
-                None => {}
+                None => (),
             }
         }
         Ok(self.status)
@@ -403,6 +455,7 @@ impl HostChild {
             return Ok(status);
         }
         let mut state = self.bus.state();
+        let deadline = cfg!(test).then(|| Instant::now() + TEST_COMMAND_LIMIT);
         loop {
             if let Some(status) = state.ended.remove(&self.pid) {
                 let status = ExitStatus::from_raw(status);
@@ -412,7 +465,7 @@ impl HostChild {
             if state.lost {
                 return Err(lost());
             }
-            state = recover(self.bus.changed.wait(state));
+            state = self.bus.wait_for_exit(state, self.pid, deadline);
         }
     }
 
@@ -456,6 +509,20 @@ pub(crate) fn fake(bridge: &Path) -> Portal {
     Portal(Route::Fixed(Some(Bus::open(peer.client).unwrap())))
 }
 
+#[cfg(test)]
+type SignalCalls = Arc<Mutex<Vec<(u32, u32, bool)>>>;
+
+/// A private portal that records signal requests, even when they fail.
+#[cfg(test)]
+pub(crate) fn fake_recording_signals(bridge: &Path) -> (Portal, SignalCalls) {
+    let peer = fake::Peer::new(bridge, Vec::new());
+    let calls = Arc::clone(&peer.signals);
+    (
+        Portal(Route::Fixed(Some(Bus::open(peer.client).unwrap()))),
+        calls,
+    )
+}
+
 /// A fake host bridge in `dir` that runs the program here, dropping the
 /// `flatpak-spawn` options the fake portal adds.
 #[cfg(test)]
@@ -484,6 +551,7 @@ mod fake {
         HashMap<String, String>,
         u32,
     );
+    type Children = Arc<Mutex<HashSet<u32>>>;
 
     /// A connection to a fake portal.
     pub(super) struct Peer {
@@ -493,6 +561,9 @@ mod fake {
         pub(super) server_end: UnixStream,
         /// The portal's end. Held, it stays open after the portal stops.
         pub(super) server: Connection,
+        /// Signals and cleanup must only reach the fixture's own children.
+        pub(super) children: Children,
+        pub(super) signals: SignalCalls,
     }
 
     impl Peer {
@@ -513,12 +584,18 @@ mod fake {
             let calls = MessageStream::from(&server);
             let bridge = bridge.to_owned();
             let held = server.clone();
-            std::thread::spawn(move || serve(&server, calls, &bridge, refusals));
+            let children = Children::default();
+            let owned = Arc::clone(&children);
+            let signals = SignalCalls::default();
+            let observed = Arc::clone(&signals);
+            std::thread::spawn(move || serve(&server, calls, &bridge, refusals, &owned, &observed));
             Self {
                 client,
                 client_end,
                 server_end,
                 server: held,
+                children,
+                signals,
             }
         }
     }
@@ -528,9 +605,17 @@ mod fake {
         mut calls: MessageStream,
         bridge: &Path,
         refusals: Vec<&'static str>,
+        children: &Children,
+        signals: &SignalCalls,
     ) {
         let mut refusals = refusals.into_iter();
-        while let Some(message) = zbus::block_on(calls.next()) {
+        let mut reported_missing_bridge = false;
+        // Set once the client retries a gone bridge: the private bus ends.
+        let mut retried_gone_bridge = false;
+        while let Some(message) = (!retried_gone_bridge)
+            .then(|| zbus::block_on(calls.next()))
+            .flatten()
+        {
             let Ok(message) = message else { break };
             let header = message.header();
             // Only HostCommand and HostCommandSignal get called.
@@ -540,20 +625,33 @@ mod fake {
                     Some(name) => {
                         zbus::block_on(connection.reply_error(&header, name, &"turned down"))
                     }
-                    None => match start(connection, bridge, call) {
+                    None => match start(connection, bridge, call, children) {
                         Ok(pid) => zbus::block_on(connection.reply(&header, &pid)),
-                        Err(error) => zbus::block_on(connection.reply_error(
-                            &header,
-                            "org.freedesktop.DBus.Error.Failed",
-                            &format!("Failed to start command: {error}"),
-                        )),
+                        Err(error) => {
+                            // Give the client the real spawn error, and end
+                            // the private bus if it retries a gone bridge.
+                            let gone = error.kind() == io::ErrorKind::NotFound && !bridge.exists();
+                            retried_gone_bridge =
+                                gone && std::mem::replace(&mut reported_missing_bridge, true);
+                            zbus::block_on(connection.reply_error(
+                                &header,
+                                "org.freedesktop.DBus.Error.Failed",
+                                &format!("Failed to start command: {error}"),
+                            ))
+                        }
                     },
                 }
             } else {
-                let (pid, signal, _): (u32, u32, bool) = message.body().deserialize().unwrap();
-                let pid = rustix::process::Pid::from_raw(pid as i32).unwrap();
-                let signal = rustix::process::Signal::from_named_raw(signal as i32).unwrap();
-                match rustix::process::kill_process_group(pid, signal) {
+                let (pid, signal, group): (u32, u32, bool) = message.body().deserialize().unwrap();
+                recover(signals.lock()).push((pid, signal, group));
+                let result = i32::try_from(signal)
+                    .ok()
+                    .and_then(rustix::process::Signal::from_named_raw)
+                    .ok_or_else(|| {
+                        io::Error::new(io::ErrorKind::InvalidInput, "invalid fixture signal")
+                    })
+                    .and_then(|signal| signal_child(children, pid, signal));
+                match result {
                     Ok(()) => zbus::block_on(connection.reply(&header, &())),
                     Err(error) => zbus::block_on(connection.reply_error(
                         &header,
@@ -564,7 +662,31 @@ mod fake {
             };
         }
     }
-    fn start(connection: &Connection, bridge: &Path, call: HostCommand) -> io::Result<u32> {
+    pub(super) fn signal_child(
+        children: &Children,
+        id: u32,
+        signal: rustix::process::Signal,
+    ) -> io::Result<()> {
+        let owned = recover(children.lock());
+        let pid = i32::try_from(id)
+            .ok()
+            .and_then(rustix::process::Pid::from_raw)
+            .filter(|_| owned.contains(&id))
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "PID does not belong to the fixture",
+                )
+            })?;
+        rustix::process::kill_process_group(pid, signal)?;
+        Ok(())
+    }
+    fn start(
+        connection: &Connection,
+        bridge: &Path,
+        call: HostCommand,
+        children: &Children,
+    ) -> io::Result<u32> {
         let (directory, argv, mut fds, env, flags) = call;
         let text = |mut bytes: Vec<u8>| {
             assert_eq!(bytes.pop(), Some(0), "byte strings end in NUL");
@@ -598,9 +720,21 @@ mod fake {
         // real host: the caller only sees the end of output when it exits.
         drop(command);
         let pid = child.id();
+        recover(children.lock()).insert(pid);
+        let children = Arc::clone(children);
         let connection = connection.clone();
         std::thread::spawn(move || {
-            let status = child.wait().unwrap();
+            let status = loop {
+                // Stop accepting signals before the OS can reuse the PID.
+                {
+                    let mut owned = recover(children.lock());
+                    if let Some(status) = child.try_wait().expect("reap the fake command") {
+                        owned.remove(&pid);
+                        break status;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            };
             let _ = zbus::block_on(connection.emit_signal(
                 None::<&str>,
                 PATH,
@@ -654,11 +788,16 @@ mod tests {
     }
 
     fn method_error(name: &str) -> zbus::Error {
-        let message = zbus::Message::method_call("/", "Call").build(&()).unwrap();
+        method_error_reply(name).into()
+    }
+
+    fn method_error_reply(name: &str) -> zbus::Message {
+        let message = zbus::Message::method_call("/", "Call")
+            .build(&())
+            .expect("fixture call message");
         zbus::Message::error(&message.header(), name)
             .build(&())
-            .unwrap()
-            .into()
+            .expect("fixture error reply")
     }
 
     fn broken() -> zbus::Error {
@@ -739,7 +878,11 @@ mod tests {
         let busy = "org.freedesktop.DBus.Error.LimitsExceeded";
 
         let again = portal(fake::Peer::new(&bridge, vec![busy, busy]));
-        let mut child = program(&again, "exit 3").start(null(), true).unwrap();
+        let mut waits = Vec::new();
+        let mut child = program(&again, "exit 3")
+            .start_with_wait(null(), true, |delay| waits.push(delay.as_millis()))
+            .expect("the third attempt starts the fixture child");
+        assert_eq!(waits, [100, 200]);
         assert_eq!(child.wait().unwrap().code(), Some(3));
 
         let once = portal(fake::Peer::new(&bridge, vec![busy]));
@@ -762,6 +905,40 @@ mod tests {
         assert_eq!(error.to_string(), "turned down");
         assert!(program(&final_answer, "exit 0").start(null(), true).is_ok());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_observed_read_can_retry_a_busy_start_but_a_write_cannot() {
+        use crate::{process, spawn::Launch};
+
+        let dir = dir();
+        let bridge = fake_bridge(&dir);
+        let busy = "org.freedesktop.DBus.Error.LimitsExceeded";
+        let cancel = process::Cancellation::default();
+        let limits = process::Limits::default();
+        let call = |route, write| {
+            process::run(
+                Launch::host(program(route, "printf 'the fake command ran\n'; exit 3")),
+                limits,
+                &cancel,
+                write,
+            )
+        };
+
+        let read = portal(fake::Peer::new(&bridge, vec![busy]));
+        let result = call(&read, false).expect("a read can try the host again");
+        assert_eq!(result.code, Some(3));
+        assert_eq!(result.stdout, b"the fake command ran\n");
+
+        let write = portal(fake::Peer::new(&bridge, vec![busy]));
+        let result = call(&write, true).expect_err("a write must never retry an ambiguous start");
+        assert!(
+            matches!(result, process::ExecutionError::Io(message) if message.contains("turned down"))
+        );
+        let next = call(&write, true).expect("a new write can use the same connection");
+        assert_eq!(next.code, Some(3));
+        assert_eq!(next.stdout, b"the fake command ran\n");
+        std::fs::remove_dir_all(dir).expect("remove the private fake portal");
     }
 
     #[test]
@@ -789,21 +966,87 @@ mod tests {
         let bridge = fake_bridge(&dir);
         let peer = fake::Peer::new(&bridge, Vec::new());
         let end = peer.server_end.try_clone().unwrap();
+        let children = Arc::clone(&peer.children);
         let portal = portal(peer);
         let mut child = program(&portal, "sleep 30").start(null(), false).unwrap();
-        end.shutdown(Shutdown::Both).unwrap();
-        let error = child.wait().err().unwrap();
+        let pid = *recover(children.lock())
+            .iter()
+            .next()
+            .expect("the fixture started a host command");
+        assert_eq!(child.try_wait().expect("the command started"), None);
+        end.shutdown(Shutdown::Both)
+            .expect("disconnect the started command");
+        // A broken listener must fail this test without stranding the fake
+        // host command or waiting forever for a signal no one will send.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let observed = std::iter::repeat_with(|| {
+            std::thread::sleep(Duration::from_millis(5));
+            child.try_wait()
+        })
+        .find(|result| !matches!(result, Ok(None)) || Instant::now() >= deadline)
+        .expect("polling goes on until it finds an answer");
+        fake::signal_child(&children, pid, rustix::process::Signal::KILL)
+            .expect("stop the fake command");
+        assert_eq!(child.pid, pid, "the portal returns the command it started");
+        let error = observed.expect_err("a lost connection must reach the caller");
+        assert_eq!(error.kind(), io::ErrorKind::ConnectionAborted);
+        let error = child.wait().expect_err("waiting reports the same loss");
         assert_eq!(error.kind(), io::ErrorKind::ConnectionAborted);
         assert_eq!(
             child.try_wait().err().unwrap().kind(),
             io::ErrorKind::ConnectionAborted
         );
         assert!(child.ended());
-        let pid = rustix::process::Pid::from_raw(child.pid as i32).unwrap();
-        rustix::process::kill_process_group(pid, rustix::process::Signal::KILL).unwrap();
         drop(child);
         assert!(portal.program(vec!["/bin/true".into()], None).is_none());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn dropping_the_bus_closes_the_connection_held_by_the_listener() {
+        let peer = fake::Peer::new(Path::new("/bin/false"), Vec::new());
+        let observer = peer.client.clone();
+        let bus = Bus::open(peer.client).expect("open the fake portal");
+        assert!(!observer.is_closed());
+        drop(bus);
+        assert!(
+            observer.is_closed(),
+            "the fake connection is closed on drop"
+        );
+    }
+
+    #[test]
+    fn a_reused_pid_observes_only_the_new_commands_exit() {
+        let peer = fake::Peer::new(Path::new("/bin/false"), Vec::new());
+        let bus = Bus::open(peer.client).expect("open the fake portal");
+        // The fake portal reports both uses of one command ID. No OS
+        // processes are started or signalled with either fixture ID.
+        for (pid, already_ended) in [(101, false), (102, true)] {
+            let child_with_pid = || HostChild {
+                pid,
+                bus: Arc::clone(&bus),
+                status: None,
+            };
+            let first = child_with_pid();
+            if already_ended {
+                bus.ended(pid, 2 << 8);
+            }
+            assert_eq!(first.ended(), already_ended);
+            drop(first);
+            if !already_ended {
+                bus.ended(pid, 2 << 8);
+            }
+            let mut second = child_with_pid();
+            assert!(!second.ended());
+            assert_eq!(second.try_wait().expect("poll the new command"), None);
+            bus.ended(pid, 3 << 8);
+            assert!(second.ended());
+            let status = second
+                .try_wait()
+                .expect("poll the new exit")
+                .expect("collect only the new exit");
+            assert_eq!(status.code(), Some(3));
+        }
     }
 
     #[test]
@@ -819,10 +1062,71 @@ mod tests {
         // Ended but not collected: the host has nothing left to signal.
         let gone = program(&portal, "exit 0").start(null(), false).unwrap();
         // Each line runs however fast it ends, so coverage never flakes.
-        (0..)
-            .map(|_| std::thread::sleep(Duration::from_millis(10)))
-            .find(|()| gone.ended());
+        assert!(
+            (0..1000).any(|_| {
+                std::thread::sleep(Duration::from_millis(10));
+                gone.ended()
+            }),
+            "the portal did not report the exited command"
+        );
         assert!(gone.signal(rustix::process::Signal::TERM).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_waiting_child_wakes_when_its_status_arrives() {
+        let dir = dir();
+        let bridge = fake_bridge(&dir);
+        let portal = fake(&bridge);
+        let bus = bus_of(&portal);
+        for (pid, deadline) in [(1, None), (2, Some(Instant::now() + TEST_COMMAND_LIMIT))] {
+            let bus = Arc::clone(&bus);
+            let (status, received) = std::sync::mpsc::channel();
+            let waiter = std::thread::spawn(move || {
+                let mut state = bus.state();
+                let notify = Arc::clone(&bus);
+                // The notifier cannot take the state lock until the wait
+                // releases it, so even a fast reply exercises the wait.
+                let notifier = std::thread::spawn(move || notify.ended(pid, 3 << 8));
+                while !state.ended.contains_key(&pid) {
+                    state = bus.wait_for_exit(state, pid, deadline);
+                }
+                let code = state
+                    .ended
+                    .remove(&pid)
+                    .and_then(|raw| ExitStatus::from_raw(raw).code());
+                notifier.join().expect("the portal reported the exit");
+                status.send(code).expect("return the collected status");
+            });
+            assert_eq!(
+                received
+                    .recv_timeout(TEST_COMMAND_LIMIT)
+                    .expect("the portal wakes the child"),
+                Some(3)
+            );
+            waiter.join().expect("the waiter exits");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_fake_portal_refuses_invalid_signals_and_unknown_children() {
+        let dir = dir();
+        let bridge = fake_bridge(&dir);
+        let portal = fake(&bridge);
+        let bus = bus_of(&portal);
+        let error = bus.signal(0, 0).expect_err("invalid signal");
+        assert!(
+            error.to_string().contains("invalid fixture signal"),
+            "{error}"
+        );
+        let error = bus
+            .signal(0, rustix::process::Signal::TERM.as_raw())
+            .expect_err("unknown child");
+        assert!(
+            error.to_string().contains("does not belong to the fixture"),
+            "{error}"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -859,23 +1163,34 @@ mod tests {
         assert_eq!(error.to_string(), UNAVAILABLE);
         assert_eq!(tries.get(), 6);
 
+        let refused = Cell::new(false);
         let error = share(&Mutex::new(None), &info, || {
-            std::future::ready(Err(zbus::Error::Unsupported))
+            let retried = refused.replace(true);
+            let client = retried.then(|| fake::Peer::new(&bridge, Vec::new()).client);
+            std::future::ready(client.ok_or(zbus::Error::Unsupported))
         })
         .err()
-        .unwrap();
+        .expect("a permanent rejection is not retried");
         assert_eq!(error.kind(), io::ErrorKind::NotConnected);
         assert!(error.to_string().starts_with(UNAVAILABLE), "{error}");
 
         let tries = Cell::new(0);
-        let error = connect(|| {
-            tries.set(tries.get() + 1);
-            std::future::ready(Err(broken()))
-        })
-        .err()
-        .unwrap();
+        let mut waits = Vec::new();
+        let error = connect_with_wait(
+            || {
+                tries.set(tries.get() + 1);
+                // A mutant that ignores the cap must stop at the fake's
+                // seventh answer so the test reports the unexpected success.
+                let client =
+                    (tries.get() == 7).then(|| fake::Peer::new(&bridge, Vec::new()).client);
+                std::future::ready(client.ok_or_else(broken))
+            },
+            |delay| waits.push(delay.as_millis()),
+        )
+        .expect_err("the six failed attempts exhaust the connection retries");
         assert!(transient(&error));
         assert_eq!(tries.get(), 6);
+        assert_eq!(waits, [40, 80, 160, 320, 640]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -905,6 +1220,37 @@ mod tests {
             "org.freedesktop.DBus.Error.Failed"
         )));
         assert!(!transient(&zbus::Error::Unsupported));
+    }
+
+    #[test]
+    fn connecting_retries_a_temporary_method_error_but_not_a_rejection() {
+        let method = |name: &str| {
+            // Preserve the raw method reply. Conversion to a zbus Error
+            // normalizes standard names into the FDO variant instead.
+            zbus::Error::MethodError(
+                name.to_owned().try_into().expect("valid owned error name"),
+                None,
+                method_error_reply(name),
+            )
+        };
+        let replies = std::cell::RefCell::new(
+            [
+                method("org.freedesktop.DBus.Error.NoReply"),
+                method("org.freedesktop.DBus.Error.Failed"),
+            ]
+            .into_iter(),
+        );
+        let tries = std::cell::Cell::new(0);
+        let result = connect(|| {
+            tries.set(tries.get() + 1);
+            std::future::ready(Err(replies
+                .borrow_mut()
+                .next()
+                .expect("rejections are not retried")))
+        });
+        assert_eq!(tries.get(), 2);
+        assert!(matches!(result, Err(zbus::Error::MethodError(name, _, _))
+            if name.as_str() == "org.freedesktop.DBus.Error.Failed"));
     }
 
     #[test]
