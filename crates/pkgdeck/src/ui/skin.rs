@@ -2536,3 +2536,7 @@ mod tests {
         assert_eq!(faded(a, 0.0).a(), 0);
     }
 }
+
+#[cfg(test)]
+#[path = "slider_paint_tests.rs"]
+mod slider_paint_tests;
