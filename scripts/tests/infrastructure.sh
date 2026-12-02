@@ -284,18 +284,24 @@ mkdir -p "$checker"/{scripts,.cargo,bin}
 cp scripts/check-mutant-exclusions.sh "$checker/scripts/"
 cat >"$checker/.cargo/mutants.toml" <<'TOML'
 exclude_re = [
-    '^crates/test\.rs:42:1: replace exact$',
-    "^crates/test\\.rs:43:2: replace Field<'a>::show$",
+    '^crates/test\.rs:42:1: replace f#x$', # literal string
+    "^crates/test\\.rs:43:2: replace Field<'a>::show$", # basic string
 ]
 TOML
-printf '#!/bin/sh\ncat "$MUTANT_INVENTORY"\n' >"$checker/bin/cargo"
-chmod +x "$checker/bin/cargo"
+cat >"$checker/bin/cargo-mutants" <<'CARGO'
+#!/bin/sh
+cat "$MUTANT_INVENTORY"
+CARGO
+chmod +x "$checker/bin/cargo-mutants"
 inventory="$checker/names"
-echo "crates/test.rs:42:1: replace exact" >"$inventory"
+echo "crates/test.rs:42:1: replace f#x" >"$inventory"
 expect_code 1 env PATH="$checker/bin:$PATH" MUTANT_INVENTORY="$inventory" "$checker/scripts/check-mutant-exclusions.sh"
 grep -Fq "Field<'a>::show" "$work/output"
 echo "crates/test.rs:43:2: replace Field<'a>::show" >>"$inventory"
 expect_code 0 env PATH="$checker/bin:$PATH" MUTANT_INVENTORY="$inventory" "$checker/scripts/check-mutant-exclusions.sh"
+echo "crates/test.rs:43:2: replace Field<'a>::show" >"$inventory"
+expect_code 1 env PATH="$checker/bin:$PATH" MUTANT_INVENTORY="$inventory" "$checker/scripts/check-mutant-exclusions.sh"
+grep -Fq 'replace f#x' "$work/output"
 # Mutation results keep one comment on the pull request, gone once every
 # mutant is caught, through a synthetic GitHub API.
 cat >"$work/bin/gh" <<'GH'
