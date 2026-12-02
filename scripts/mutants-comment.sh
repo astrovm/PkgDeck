@@ -1,21 +1,29 @@
 #!/usr/bin/env bash
 # Keep one comment on the pull request listing the mutants no test caught
 # (what scripts/mutants.sh found), and delete it once every one is caught.
-# Usage: scripts/mutants-comment.sh RESULTS
+# Usage: scripts/mutants-comment.sh RESULTS [SHARD_COUNT]
 # Needs GH_TOKEN, GITHUB_REPOSITORY, PR and RUN; FORK=true only summarizes.
 # MUTANTS_COMMENT_LIMIT overrides the comment's size in bytes (for tests).
 set -euo pipefail
 # Bytes, not characters: GitHub limits a comment to 65,536 characters, and a
 # step summary to 1 MiB.
 export LC_ALL=C
-results=${1:?Usage: scripts/mutants-comment.sh RESULTS}
+results=${1:?Usage: scripts/mutants-comment.sh RESULTS [SHARD_COUNT]}
 marker='<!-- mutants -->'
 limit=${MUTANTS_COMMENT_LIMIT:-60000}
 summary_limit=1000000
-lived=$(cat "$results/missed.txt" "$results/timeout.txt" 2>/dev/null | sort -u || true)
-# No results (nothing to mutate) counts as every mutant caught.
-caught=$(grep -c . "$results/caught.txt" 2>/dev/null || true)
-caught=${caught:-0}
+parts=("$results")
+if [[ $# == 2 ]]; then
+    [[ $2 =~ ^[1-9][0-9]*$ ]] || { echo "Invalid shard count: $2" >&2; exit 1; }
+    parts=()
+    for ((i = 0; i < $2; i++)); do
+        parts+=("$results/mutants-changed-code-$i")
+    done
+fi
+# Read all expected shards before touching GitHub. A missing list is a
+# broken report. A completed shard with no findings has empty lists.
+lived=$(cat "${parts[@]/%//missed.txt}" "${parts[@]/%//timeout.txt}" | sort -u)
+caught=$(cat "${parts[@]/%//caught.txt}" | awk 'NF { ++count } END { print count + 0 }')
 count=$(grep -c . <<<"$lived" || true)
 total=$((caught + count))
 # The comment for a list of changes. A list over `budget` bytes is cut after

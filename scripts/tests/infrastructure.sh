@@ -278,6 +278,24 @@ CARGO
     env -u CI PATH="$work/limit-bin:$PATH" RUNNER_ENV="$work/runner-env" "$limit_repo/scripts/mutants.sh" shard 0/64
     grep -q 'prlimit --as=8589934592$' "$work/runner-env"
 fi
+# TOML literal and basic strings can both pin an exclusion to a line.
+checker="$work/exclusion-fixture"
+mkdir -p "$checker"/{scripts,.cargo,bin}
+cp scripts/check-mutant-exclusions.sh "$checker/scripts/"
+cat >"$checker/.cargo/mutants.toml" <<'TOML'
+exclude_re = [
+    '^crates/test\.rs:42:1: replace exact$',
+    "^crates/test\\.rs:43:2: replace Field<'a>::show$",
+]
+TOML
+printf '#!/bin/sh\ncat "$MUTANT_INVENTORY"\n' >"$checker/bin/cargo"
+chmod +x "$checker/bin/cargo"
+inventory="$checker/names"
+echo "crates/test.rs:42:1: replace exact" >"$inventory"
+expect_code 1 env PATH="$checker/bin:$PATH" MUTANT_INVENTORY="$inventory" "$checker/scripts/check-mutant-exclusions.sh"
+grep -Fq "Field<'a>::show" "$work/output"
+echo "crates/test.rs:43:2: replace Field<'a>::show" >>"$inventory"
+expect_code 0 env PATH="$checker/bin:$PATH" MUTANT_INVENTORY="$inventory" "$checker/scripts/check-mutant-exclusions.sh"
 # Mutation results keep one comment on the pull request, gone once every
 # mutant is caught, through a synthetic GitHub API.
 cat >"$work/bin/gh" <<'GH'
@@ -290,6 +308,7 @@ GH
 chmod +x "$work/bin/gh"
 results="$work/mutants"
 mkdir -p "$results"
+: >"$results/timeout.txt"
 printf 'a.rs:1:1: replace f with g\n' >"$results/missed.txt"
 printf 'a.rs:2:1: one\na.rs:3:1: two\n' >"$results/caught.txt"
 comment() {
@@ -306,7 +325,7 @@ comment 99
 grep -q '^api -X PATCH repos/o/r/issues/comments/99 -f body=' "$work/calls"
 comment '' true
 [[ ! -s $work/calls ]]
-rm "$results/missed.txt"
+: >"$results/missed.txt"
 comment 99
 grep -q '^api -X DELETE repos/o/r/issues/comments/99$' "$work/calls"
 # A list too long for one comment is cut after a whole row, with the code fence
@@ -333,11 +352,28 @@ comment '' true 2>"$work/comment-stderr"
 (( $(grep -c '^```$' "$work/summary") == 2 ))
 grep -q '^Showing [0-9]* of 30000\. The rest is in the \[full report\](https://run)\.$' "$work/summary"
 grep -q '^Each one is a change to the code .*\[Full report\](https://run)$' "$work/summary"
-rm "$results/missed.txt"
-# Nothing to mutate leaves no results at all, which is the same as all caught.
-rm -r "$results"
-comment 99
+# Only a complete set of empty results can clear the previous findings.
+shards="$work/shards"
+printf 99 >"$work/old"
+mkdir -p "$shards/mutants-changed-code-0"
+touch "$shards/mutants-changed-code-0/"{missed,timeout,caught}.txt
+shard_comment() {
+    : >"$work/calls"
+    env PATH="$work/bin:$PATH" GH_CALLS="$work/calls" GH_OLD="$work/old" GITHUB_REPOSITORY=o/r PR=7 RUN=https://run \
+        scripts/mutants-comment.sh "$shards" 2
+}
+if shard_comment 2>"$work/error"; then exit 1; fi
+[[ ! -s $work/calls ]]
+mkdir "$shards/mutants-changed-code-1"
+touch "$shards/mutants-changed-code-1/"{missed,timeout}.txt
+if shard_comment 2>"$work/error"; then exit 1; fi
+[[ ! -s $work/calls ]]
+touch "$shards/mutants-changed-code-1/caught.txt"
+shard_comment
 grep -q '^api -X DELETE repos/o/r/issues/comments/99$' "$work/calls"
+echo 'b.rs:1:2: timeout' >"$shards/mutants-changed-code-1/timeout.txt"
+shard_comment
+grep -q 'b.rs:1:2: timeout' "$work/calls"
 # The coverage build folder goes when another rustc built it, and stays when
 # this rustc built it or nothing says which one did.
 mkdir -p "$work/rustc-bin"
