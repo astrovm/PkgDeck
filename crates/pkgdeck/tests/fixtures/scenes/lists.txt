@@ -2444,7 +2444,7 @@ path 7 closed false fill #00000000 stroke 1.3/#9fb4d3ff points 128.2,148.8 141.8
 rect 154.0,135.0..706.0,173.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000000
 text "Filter installed packages" at 154.0,145.5 size 152.3,17.0 ink #8f929699 fallback #eef3faff
 clip 153.0,144.5..307.3,163.5
-text "" at 154.0,145.5 size 0.0,17.0 ink #eef3faff
+text "" at 154.0,146.0 size 0.0,17.0 ink #eef3faff
 clip 0.0,0.0..760.0,700.0
 rect 114.0,187.0..714.0,664.0 radius CornerRadius { nw: 5, ne: 5, sw: 5, se: 5 } fill #00000050 blur 10.0
 rect 114.0,185.0..714.0,662.0 radius CornerRadius { nw: 5, ne: 5, sw: 5, se: 5 } fill #17191cff stroke 1.0/#434445ff Inside

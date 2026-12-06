@@ -3097,7 +3097,7 @@ path 7 closed false fill #00000000 stroke 1.3/#5f5f5fff points 133.2,151.8 146.8
 rect 159.0,138.0..489.0,176.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000000
 text "Filter installed packages" at 159.0,148.5 size 152.3,17.0 ink #10101099 fallback #1b1b1bff
 clip 158.0,147.5..312.3,166.5
-text "" at 159.0,148.5 size 0.0,17.0 ink #1b1b1bff
+text "" at 159.0,149.0 size 0.0,17.0 ink #1b1b1bff
 clip 0.0,0.0..520.0,760.0
 rect 119.0,188.0..497.0,737.0 radius CornerRadius { nw: 7, ne: 7, sw: 7, se: 7 } fill #f3f3f3ff
 rect 119.0,188.0..497.0,737.0 radius CornerRadius { nw: 7, ne: 7, sw: 7, se: 7 } fill #fbfbfbff stroke 1.0/#03030321 Inside
@@ -4031,7 +4031,7 @@ path 7 closed false fill #00000000 stroke 1.3/#5a6270ff points 114.2,148.8 127.8
 rect 140.0,135.0..480.0,173.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000000
 text "Filter installed packages" at 140.0,145.5 size 152.3,17.0 ink #00000099 fallback #000000ff
 clip 139.0,144.5..293.3,163.5
-text "" at 140.0,145.5 size 0.0,17.0 ink #000000ff
+text "" at 140.0,146.0 size 0.0,17.0 ink #000000ff
 clip 0.0,0.0..520.0,760.0
 rect 100.0,185.0..488.0,728.0 radius CornerRadius { nw: 5, ne: 5, sw: 5, se: 5 } fill #ffffffff
 rect 100.0,185.0..488.0,728.0 radius CornerRadius { nw: 5, ne: 5, sw: 5, se: 5 } fill #ffffffff stroke 1.0/#c0c1cdff Inside

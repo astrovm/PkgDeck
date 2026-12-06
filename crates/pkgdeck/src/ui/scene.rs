@@ -59,6 +59,7 @@ fn shape(clip_rect: Rect, shape: &egui::Shape, clip: &mut String, out: &mut Vec<
     let current = r(clip_rect);
     let line = match shape {
         egui::Shape::Noop | egui::Shape::Callback(_) => return,
+        egui::Shape::Clear(rect) => format!("clear {}", r(*rect)),
         egui::Shape::Vec(shapes) => {
             for inner in shapes {
                 self::shape(clip_rect, inner, clip, out);

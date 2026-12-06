@@ -806,12 +806,16 @@ text "120 kB" at 457.0,343.5 size 39.2,15.0 ink #a3a3a3ff fallback #ecececff
 text "3.4" at 407.8,343.5 size 23.0,15.0 ink #7aa7ffff fallback #ecececff
 text "→" at 374.8,343.5 size 8.0,15.0 ink #a3a3a3ff fallback #ecececff
 text "3.3" at 356.8,343.5 size 23.0,15.0 ink #a3a3a3ff fallback #ecececff
+clip 0.0,295.0..323.8,555.0
 text "htop" at 71.0,342.0 size 30.8,18.0 ink #ecececff
+clip 0.0,295.0..520.0,555.0
 text "12 MB" at 457.0,380.5 size 35.2,15.0 ink #a3a3a3ff fallback #ecececff
 text "47" at 411.8,380.5 size 15.0,15.0 ink #7aa7ffff fallback #ecececff
 text "→" at 386.8,380.5 size 8.0,15.0 ink #a3a3a3ff fallback #ecececff
 text "46" at 368.8,380.5 size 15.0,15.0 ink #a3a3a3ff fallback #ecececff
+clip 0.0,295.0..343.8,555.0
 text "Maps" at 71.0,379.0 size 37.8,18.0 ink #ecececff
+clip 0.0,295.0..520.0,555.0
 rect 49.0,408.0..98.9,423.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000000
 text "User" at 71.0,408.0 size 27.9,15.0 ink #a3a3a3ff fallback #ecececff
 circle 57.0,445.0 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
@@ -826,7 +830,9 @@ path 4 closed false fill #00000000 stroke 1.1/#a3a3a3ff points 51.7,453.7 51.7,4
 text "Install" at 75.0,443.0 size 37.6,16.0 ink #ecececff
 text "· 1" at 122.6,443.5 size 12.2,15.0 ink #a3a3a3ff fallback #ecececff
 text "1.2" at 457.0,482.5 size 23.0,15.0 ink #a3a3a3ff fallback #ecececff
+clip 0.0,295.0..424.0,555.0
 text "libfoo" at 71.0,481.0 size 38.2,18.0 ink #ecececff
+clip 0.0,295.0..520.0,555.0
 rect 49.0,510.0..157.7,524.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000000
 text "A dependency" at 71.0,510.0 size 86.7,14.0 ink #a3a3a3ff fallback #ecececff
 text "apt-get upgrade" at 49.0,542.0 size 100.1,16.0 ink #a3a3a3ff fallback #ecececff
@@ -1163,12 +1169,16 @@ text "120 kB" at 853.0,363.5 size 39.2,15.0 ink #a3a3a3ff fallback #ecececff
 text "3.4" at 803.8,363.5 size 23.0,15.0 ink #7aa7ffff fallback #ecececff
 text "→" at 770.8,363.5 size 8.0,15.0 ink #a3a3a3ff fallback #ecececff
 text "3.3" at 752.8,363.5 size 23.0,15.0 ink #a3a3a3ff fallback #ecececff
+clip 0.0,315.0..719.8,575.0
 text "htop" at 355.0,362.0 size 30.8,18.0 ink #ecececff
+clip 0.0,315.0..1200.0,575.0
 text "12 MB" at 853.0,400.5 size 35.2,15.0 ink #a3a3a3ff fallback #ecececff
 text "47" at 807.8,400.5 size 15.0,15.0 ink #7aa7ffff fallback #ecececff
 text "→" at 782.8,400.5 size 8.0,15.0 ink #a3a3a3ff fallback #ecececff
 text "46" at 764.8,400.5 size 15.0,15.0 ink #a3a3a3ff fallback #ecececff
+clip 0.0,315.0..739.8,575.0
 text "Maps" at 355.0,399.0 size 37.8,18.0 ink #ecececff
+clip 0.0,315.0..1200.0,575.0
 rect 333.0,428.0..382.9,443.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000000
 text "User" at 355.0,428.0 size 27.9,15.0 ink #a3a3a3ff fallback #ecececff
 circle 341.0,465.0 radius 0.6 fill #a3a3a3ff stroke 0.0/#00000000
@@ -1183,7 +1193,9 @@ path 4 closed false fill #00000000 stroke 1.1/#a3a3a3ff points 335.7,473.7 335.7
 text "Install" at 359.0,463.0 size 37.6,16.0 ink #ecececff
 text "· 1" at 406.6,463.5 size 12.2,15.0 ink #a3a3a3ff fallback #ecececff
 text "1.2" at 853.0,502.5 size 23.0,15.0 ink #a3a3a3ff fallback #ecececff
+clip 0.0,315.0..820.0,575.0
 text "libfoo" at 355.0,501.0 size 38.2,18.0 ink #ecececff
+clip 0.0,315.0..1200.0,575.0
 rect 333.0,530.0..441.7,544.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000000
 text "A dependency" at 355.0,530.0 size 86.7,14.0 ink #a3a3a3ff fallback #ecececff
 text "apt-get upgrade" at 333.0,562.0 size 100.1,16.0 ink #a3a3a3ff fallback #ecececff

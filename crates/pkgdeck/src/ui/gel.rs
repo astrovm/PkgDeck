@@ -263,19 +263,20 @@ mod tests {
     fn images_are_smooth_round_and_dim_when_pressed() {
         let lit = image(&TIGER[0], [28, 28], 1.0);
         let pressed = image(&TIGER[0], [28, 28], 0.72);
-        assert_eq!(lit.size, [28, 28]);
+        assert_eq!(lit.resolution(), [28, 28]);
+        let lit = lit.pixels();
+        let pressed = pressed.pixels();
+        let middle = 14 * 28 + 14;
         // The corners are clear, the middle solid, the edge part covered.
-        assert_eq!(lit.pixels[0].a(), 0);
-        assert_eq!(lit.pixels[14 * 28 + 14].a(), 255);
-        assert!(lit.pixels.iter().any(|p| (1..255).contains(&p.a())));
+        assert_eq!(lit[0].a(), 0);
+        assert_eq!(lit[middle].a(), 255);
+        assert!(lit.iter().any(|p| (1..255).contains(&p.a())));
         // Premultiplied colour never passes its own cover.
         assert!(lit
-            .pixels
             .iter()
             .all(|p| p.r() <= p.a() && p.g() <= p.a() && p.b() <= p.a()));
-        let middle = 14 * 28 + 14;
-        assert!(pressed.pixels[middle].r() < lit.pixels[middle].r());
-        assert_eq!(pressed.pixels[middle].a(), 255);
+        assert!(pressed[middle].r() < lit[middle].r());
+        assert_eq!(pressed[middle].a(), 255);
     }
 
     #[test]

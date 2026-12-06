@@ -15,10 +15,14 @@ summary_limit=1000000
 parts=("$results")
 if [[ $# == 2 ]]; then
     [[ $2 =~ ^[1-9][0-9]*$ ]] || { echo "Invalid shard count: $2" >&2; exit 1; }
-    parts=()
-    for ((i = 0; i < $2; i++)); do
-        parts+=("$results/mutants-changed-code-$i")
-    done
+    # download-artifact extracts one match directly into the destination.
+    # With multiple matches, each shard has a directory named after its artifact.
+    if [[ $2 != 1 ]]; then
+        parts=()
+        for ((i = 0; i < $2; i++)); do
+            parts+=("$results/mutants-changed-code-$i")
+        done
+    fi
 fi
 # Read all expected shards before touching GitHub. A missing list is a
 # broken report. A completed shard with no findings has empty lists.

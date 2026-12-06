@@ -558,8 +558,12 @@ mod tests {
         });
         let texture =
             wallpaper_texture(&ctx, |_| Some(wallpaper)).expect("the wallpaper's texture");
-        let size = ctx.tex_manager().read().meta(texture).map(|meta| meta.size);
-        assert_eq!(size, Some([2, 1]));
+        let resolution = ctx
+            .tex_manager()
+            .read()
+            .meta(texture)
+            .map(|meta| meta.resolution);
+        assert_eq!(resolution, Some([2, 1]));
         // Later frames draw the same texture without reading it again.
         assert_eq!(
             wallpaper_texture(&ctx, |_| panic!("the wallpaper was read again")),
