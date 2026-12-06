@@ -509,9 +509,8 @@ mod tests {
         let rest = image(false, Light::Rest, None, false, [19, 19], 1.0);
         let hover = image(false, Light::Hover, None, false, [19, 19], 1.0);
         let down = image(false, Light::Down, None, false, [19, 19], 1.0);
-        let middle = 9 * 19 + 9;
-        let lum = |c: Color32| luma(c);
-        assert!(lum(hover.pixels[middle]) > lum(rest.pixels[middle]));
-        assert!(lum(down.pixels[middle]) < lum(rest.pixels[middle]));
+        let middle = (9, 9);
+        assert!(luma(hover[middle]) > luma(rest[middle]));
+        assert!(luma(down[middle]) < luma(rest[middle]));
     }
 }

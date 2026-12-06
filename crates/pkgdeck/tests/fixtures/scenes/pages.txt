@@ -2228,8 +2228,8 @@ path 2 closed false fill #00000000 stroke 1.3/#7aa7ffff points 113.2,130.2 117.8
 path 33 closed false fill #00000000 stroke 1.3/#7aa7ffff points 114.8,126.5 114.6,127.5 114.4,128.5 113.9,129.4 113.2,130.2 112.4,130.9 111.5,131.4 110.5,131.6 109.5,131.8 108.5,131.6 107.5,131.4 106.6,130.9 105.8,130.2 105.1,129.4 104.6,128.5 104.4,127.5 104.2,126.5 104.4,125.5 104.6,124.5 105.1,123.6 105.8,122.8 106.6,122.1 107.5,121.6 108.5,121.4 109.5,121.2 110.5,121.4 111.5,121.6 112.4,122.1 113.2,122.8 113.9,123.6 114.4,124.5 114.6,125.5 114.8,126.5
 rect 130.0,105.0..462.0,151.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000000
 clip 129.0,117.3..140.0,138.7
-text "a" at 130.0,118.5 size 9.0,19.0 ink #ecececff
-line 139.0,117.0 139.0,139.4 stroke 2.0/#c0deffff
+text "a" at 130.0,119.0 size 9.0,19.0 ink #ecececff
+line 139.0,117.5 139.0,139.9 stroke 2.0/#c0deffff
 clip 0.0,0.0..520.0,760.0
 circle 476.0,128.0 radius 11.0 fill #11111112 stroke 0.0/#00000000
 circle 472.2,124.2 radius 0.5 fill #a3a3a3ff stroke 0.0/#00000000
@@ -2345,7 +2345,7 @@ node Button "Activity" at 416.0,42.5..452.0,78.5
 node Button "Refresh" at 370.0,42.5..406.0,78.5
 node Button "Install from file…" at 324.0,42.5..360.0,78.5
 node TextInput "" at 130.0,105.0..462.0,151.0 value "a" focused
-node TextRun "" at 130.0,118.5..139.0,137.5 value "a"
+node TextRun "" at 130.0,119.0..139.0,138.0 value "a"
 node Unknown "Clear" at 463.0,115.0..489.0,141.0
 node Button "Not installed. Firefox, Flatpak, System, Firefox summary" at 96.0,205.0..492.0,279.0 toggled False
 node Button "Install Firefox from Flatpak, System" at 455.0,226.0..487.0,258.0
@@ -2466,8 +2466,8 @@ path 2 closed false fill #00000000 stroke 1.3/#7aa7ffff points 127.2,130.2 131.8
 path 33 closed false fill #00000000 stroke 1.3/#7aa7ffff points 128.8,126.5 128.6,127.5 128.4,128.5 127.9,129.4 127.2,130.2 126.4,130.9 125.5,131.4 124.5,131.6 123.5,131.8 122.5,131.6 121.5,131.4 120.6,130.9 119.8,130.2 119.1,129.4 118.6,128.5 118.4,127.5 118.2,126.5 118.4,125.5 118.6,124.5 119.1,123.6 119.8,122.8 120.6,122.1 121.5,121.6 122.5,121.4 123.5,121.2 124.5,121.4 125.5,121.6 126.4,122.1 127.2,122.8 127.9,123.6 128.4,124.5 128.6,125.5 128.8,126.5
 rect 144.0,105.0..688.0,151.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000000
 clip 143.0,117.3..154.0,138.7
-text "a" at 144.0,118.5 size 9.0,19.0 ink #ecececff
-line 153.0,117.0 153.0,139.4 stroke 2.0/#c0deffff
+text "a" at 144.0,119.0 size 9.0,19.0 ink #ecececff
+line 153.0,117.5 153.0,139.9 stroke 2.0/#c0deffff
 clip 0.0,0.0..760.0,700.0
 circle 702.0,128.0 radius 11.0 fill #11111112 stroke 0.0/#00000000
 circle 698.2,124.2 radius 0.5 fill #a3a3a3ff stroke 0.0/#00000000
@@ -2632,7 +2632,7 @@ node Button "Activity" at 642.0,42.5..678.0,78.5
 node Button "Refresh" at 596.0,42.5..632.0,78.5
 node Button "Install from file…" at 550.0,42.5..586.0,78.5
 node TextInput "" at 144.0,105.0..688.0,151.0 value "a" focused
-node TextRun "" at 144.0,118.5..153.0,137.5 value "a"
+node TextRun "" at 144.0,119.0..153.0,138.0 value "a"
 node Unknown "Clear" at 689.0,115.0..715.0,141.0
 node Unknown "Resize Name column" at 469.2,163.0..479.2,195.0
 node Button "Not installed. Firefox, Flatpak, System, Firefox summary" at 110.0,237.0..718.0,293.0 toggled False
@@ -2765,8 +2765,8 @@ path 2 closed false fill #00000000 stroke 1.3/#7aa7ffff points 283.2,130.2 287.8
 path 33 closed false fill #00000000 stroke 1.3/#7aa7ffff points 284.8,126.5 284.6,127.5 284.4,128.5 283.9,129.4 283.2,130.2 282.4,130.9 281.5,131.4 280.5,131.6 279.5,131.8 278.5,131.6 277.5,131.4 276.6,130.9 275.8,130.2 275.1,129.4 274.6,128.5 274.4,127.5 274.2,126.5 274.4,125.5 274.6,124.5 275.1,123.6 275.8,122.8 276.6,122.1 277.5,121.6 278.5,121.4 279.5,121.2 280.5,121.4 281.5,121.6 282.4,122.1 283.2,122.8 283.9,123.6 284.4,124.5 284.6,125.5 284.8,126.5
 rect 300.0,105.0..1128.0,151.0 radius CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 } fill #00000000
 clip 299.0,117.3..310.0,138.7
-text "a" at 300.0,118.5 size 9.0,19.0 ink #ecececff
-line 309.0,117.0 309.0,139.4 stroke 2.0/#c0deffff
+text "a" at 300.0,119.0 size 9.0,19.0 ink #ecececff
+line 309.0,117.5 309.0,139.9 stroke 2.0/#c0deffff
 clip 0.0,0.0..1200.0,800.0
 circle 1142.0,128.0 radius 11.0 fill #11111112 stroke 0.0/#00000000
 circle 1138.2,124.2 radius 0.5 fill #a3a3a3ff stroke 0.0/#00000000
@@ -2938,7 +2938,7 @@ node Button "Activity" at 923.4,42.5..1027.0,78.5
 node Button "Refresh" at 808.3,42.5..913.4,78.5
 node Button "Install from file…" at 634.7,42.5..798.3,78.5
 node TextInput "" at 300.0,105.0..1128.0,151.0 value "a" focused
-node TextRun "" at 300.0,118.5..309.0,137.5 value "a"
+node TextRun "" at 300.0,119.0..309.0,138.0 value "a"
 node Unknown "Clear" at 1129.0,115.0..1155.0,141.0
 node Unknown "Resize Name column" at 591.6,163.0..601.6,195.0
 node Unknown "Resize Version column" at 752.8,163.0..762.8,195.0

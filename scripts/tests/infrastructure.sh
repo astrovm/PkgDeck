@@ -331,6 +331,10 @@ comment 99
 grep -q '^api -X PATCH repos/o/r/issues/comments/99 -f body=' "$work/calls"
 comment '' true
 [[ ! -s $work/calls ]]
+# download-artifact extracts a single matched shard into the root.
+env PATH="$work/bin:$PATH" GH_CALLS="$work/calls" GH_OLD=/dev/null GITHUB_REPOSITORY=o/r PR=7 RUN=https://run \
+    GITHUB_STEP_SUMMARY="$work/summary" scripts/mutants-comment.sh "$results" 1
+grep -q '2 of 3 changes caught by a test' "$work/calls"
 : >"$results/missed.txt"
 comment 99
 grep -q '^api -X DELETE repos/o/r/issues/comments/99$' "$work/calls"
