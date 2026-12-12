@@ -2272,10 +2272,8 @@ impl Host {
         if let Some(result) = crate::batch::run_in_scope(executable, args, cancel) {
             return result;
         }
-        // macOS has no polkit; its system prompt is the administrator
-        // password dialog.
         #[cfg(target_os = "macos")]
-        if self.runtime == Runtime::Native && matches!(authorization, Authorization::Polkit) {
+        if asks_macos_administrator(self.runtime, authorization) {
             return self.macos_administrator(executable, args, cancel);
         }
         let (program, mut prefixed) = authorization.prefix(executable);
@@ -2310,6 +2308,14 @@ impl Host {
         let command = host.command(osascript, &["-e".into(), script.into()])?;
         administrator_result(process::run(command, Limits::default(), cancel, true)?)
     }
+}
+
+/// macOS has no polkit; its system prompt is the administrator password
+/// dialog. Only a polkit request from PkgDeck running as a plain Mac app
+/// goes to it.
+#[cfg(any(target_os = "macos", test))]
+fn asks_macos_administrator(runtime: Runtime, authorization: Authorization) -> bool {
+    runtime == Runtime::Native && matches!(authorization, Authorization::Polkit)
 }
 
 /// AppleScript error -128 is the password dialog's Cancel button.
@@ -2421,6 +2427,23 @@ mod brew_cache_tests {
 #[cfg(test)]
 mod administrator_tests {
     use super::*;
+
+    /// The rule itself, which every system builds for its tests.
+    #[test]
+    fn only_a_native_polkit_request_asks_the_macos_administrator() {
+        for (runtime, authorization, asks) in [
+            (Runtime::Native, Authorization::Polkit, true),
+            (Runtime::Native, Authorization::SudoNonInteractive, false),
+            (Runtime::AppImage, Authorization::Polkit, false),
+            (Runtime::Snap, Authorization::SudoNonInteractive, false),
+        ] {
+            assert_eq!(
+                asks_macos_administrator(runtime, authorization),
+                asks,
+                "{runtime:?} {authorization:?}"
+            );
+        }
+    }
 
     #[cfg(target_os = "macos")]
     #[test]
@@ -3726,6 +3749,15 @@ mod boundary_tests {
             );
         }
         assert_eq!(list(&bundled, &outside).unwrap().stdout, b"ran\n");
+        // The bundle is a folder of the environment: its python is bundled.
+        let around = host(
+            Runtime::Native,
+            &[("PATH", &root), ("APPDIR", &outside.join("bin"))],
+        );
+        assert!(matches!(
+            list(&around, &outside),
+            Err(ExecutionError::Disabled(reason)) if reason == "pip virtual environment not found"
+        ));
         // Without a bundle, the same link is an ordinary environment.
         let plain = host(Runtime::Native, &[("PATH", &root)]);
         assert_eq!(list(&plain, &alias).unwrap().stdout, b"ran\n");

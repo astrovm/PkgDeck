@@ -244,7 +244,8 @@ impl From<io::Error> for ExecutionError {
 // Tests grow the stdout pipe they already own. This user namespace refuses
 // to grow a pipe that belongs to another process. rustix exposes the call
 // only on Linux.
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
+#[cfg(target_os = "linux")]
 thread_local! {
     static GROW_STDOUT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
@@ -370,7 +371,8 @@ pub(crate) fn run_observed(
         }
     };
     let supervise = (|| {
-        #[cfg(all(test, target_os = "linux"))]
+        #[cfg(test)]
+        #[cfg(target_os = "linux")]
         if let Some(size) = GROW_STDOUT.with(|cell| cell.get()) {
             rustix::pipe::fcntl_setpipe_size(&stdout, size).map_err(io::Error::from)?;
         }
@@ -384,7 +386,8 @@ pub(crate) fn run_observed(
         loop {
             drain_output(&mut stdout, &mut stderr, &mut result, limits.output_bytes)?;
             report(&result.stdout, false);
-            #[cfg(all(test, target_os = "linux"))]
+            #[cfg(test)]
+            #[cfg(target_os = "linux")]
             let status = child.checked_try_wait()?;
             #[cfg(not(all(test, target_os = "linux")))]
             let status = child.try_wait()?;

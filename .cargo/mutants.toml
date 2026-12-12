@@ -249,8 +249,9 @@ exclude_re = [
     '^crates/pkgdeck-core/src/backends/mod\.rs:.*replace Transport::packagekit_refresh -> Result<bool, ExecutionError> with Ok\(false\)$',
     '^crates/pkgdeck-core/src/backends/mod\.rs:.*replace Transport::private_index -> Option<PathBuf> with None$',
     '^crates/pkgdeck-core/src/backends/mod\.rs:.*replace Transport::prepare_private_index -> Result<Option<crate::private_index::Copy>, ExecutionError> with Ok\(None\)$',
-    # Completion has no Default implementation. These replacements do not
-    # compile on macOS. Linux reports them because the methods are absent.
+    # Completion has no Default implementation, so these replacements do
+    # not compile where the method is built. Linux does not build the
+    # macOS-only ones and reports them as missed instead.
     '^crates/pkgdeck-core/src/backends/adopt\.rs:.*replace NativeAdopt::read -> Result<Completion, EngineError> with Ok\(Default::default\(\)\)$',
     '^crates/pkgdeck-core/src/backends/mac_apps\.rs:.*replace NativeApps<R>::pkgutil -> Result<Completion, EngineError> with Ok\(Default::default\(\)\)$',
     '^crates/pkgdeck-core/src/backends/mac_apps\.rs:.*replace <impl Commands for Host>::(?:read|brew) -> Result<Completion, ExecutionError> with Ok\(Default::default\(\)\)$',
@@ -335,34 +336,25 @@ exclude_re = [
     '^crates/pkgdeck-core/src/backends/dotnet\.rs:.*replace > with >= in parse_search$',
     # Only platforms other than Linux and macOS build this fallback. No test
     # target builds it, so its replacement cannot run.
-    '^crates/pkgdeck-core/src/hold\.rs:107:5: replace on_battery -> bool with true$',
+    '^crates/pkgdeck-core/src/hold\.rs:108:5: replace on_battery -> bool with true$',
     # cargo-mutants does not read cfg(target_os): it also changes code that
     # only macOS builds. The mutation jobs run on Linux, where that code is
     # not compiled, so no Linux test can fail and each change comes back as
-    # missed. The tests named here run in Test / macOS and fail for these
-    # changes (checked on a Mac). The logic around each one is built and
-    # tested on Linux too: the parsers, the file checks and the fixtures.
+    # missed. These are calls into the Mac itself with no logic of their
+    # own. The tests named here run in Test / macOS and fail for each of
+    # these changes (replayed on a Mac). The logic around them is built and
+    # tested on every system.
     #
-    # NativeAdopt starts plutil, codesign, lipo and `cp -c` (an APFS clone),
-    # which only macOS has. native_tools_read_plists_signatures_and_architectures
-    # and native_backups_clone_restore_and_clean_up cover them there.
-    '^crates/pkgdeck-core/src/backends/adopt\.rs:\d+:\d+: replace NativeAdopt::clone_tree -> Result<\(\), EngineError> with Ok\(\(\)\)$',
-    '^crates/pkgdeck-core/src/backends/adopt\.rs:\d+:\d+: replace <impl AdoptIo for NativeAdopt>::(?:plist -> Result<Value, EngineError> with Ok\(Default::default\(\)\)|team -> Result<Option<String>, EngineError> with Ok\((?:None|Some\((?:String::new\(\)|"xyzzy"\.into\(\))\))\)|architectures -> Result<Vec<String>, EngineError> with Ok\(vec!\[(?:|String::new\(\)|"xyzzy"\.into\(\))\]\)|backup -> Result<PathBuf, EngineError> with Ok\(Default::default\(\)\))$',
     # The Mac's on_battery asks pmset, and off Linux no connection counts
     # as metered. automatic_updates_use_only_the_enabled_power_and_network_checks
-    # covers both on macOS.
+    # covers both on macOS. pmset_battery and drawing_from_battery, which
+    # read pmset's answer, are tested everywhere.
     '^crates/pkgdeck-core/src/hold\.rs:74:5: replace on_battery -> bool with (?:true|false)$',
-    '^crates/pkgdeck-core/src/hold\.rs:122:5: replace metered -> bool with true$',
-    # Off Linux an AppImage is refused before it is read.
-    # an_appimage_is_refused_off_linux_before_it_is_read covers it on macOS.
-    '^crates/pkgdeck-core/src/artifact\.rs:369:13: replace == with != in inspect_with_host$',
-    # Only macOS sends a native polkit request to its administrator dialog.
-    # only_native_polkit_routes_to_the_macos_administrator_dialog covers it.
-    '^crates/pkgdeck-core/src/host\.rs:2278:(?:25: replace == with !=|44: replace && with \|\|) in Host::privileged$',
-    # The Mac's approval runs osascript's administrator dialog.
-    # a_cancelled_job_never_shows_the_password_dialog covers it there.
-    # approval_result, which reads what the dialog reported, and approved
-    # are tested on every system.
+    '^crates/pkgdeck-core/src/hold\.rs:123:5: replace metered -> bool with true$',
+    # The Mac's approval asks `id` for the user and runs osascript's
+    # administrator dialog. a_cancelled_job_never_shows_the_password_dialog
+    # covers it there. The script, its quoting, approval_result, which reads
+    # what the dialog reported, and approved are tested on every system.
     '^crates/pkgdeck-core/src/unattended\.rs:\d+:\d+: replace macos::set_approval -> Result<String, ExecutionError> with Ok\((?:String::new\(\)|"xyzzy"\.into\(\))\)$',
     # Only a release build compiles this self_runner, and tests build debug,
     # where the self_runner above it is compiled and tested instead.

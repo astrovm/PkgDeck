@@ -959,8 +959,8 @@ pub(super) mod tests {
     }
 
     /// A failed clone leaves no backup folder behind, and a backup that is
-    /// gone can't be put back.
-    #[cfg(target_os = "macos")]
+    /// gone can't be put back. Every system has a cp that fails for a file
+    /// that is not there, so this needs no Mac.
     #[test]
     fn native_backups_that_fail_leave_nothing_behind() {
         use crate::host::Runtime;
@@ -1033,12 +1033,25 @@ pub(super) mod tests {
         assert!(archs.iter().any(|arch| arch == "x86_64"), "{archs:?}");
         assert!(archs.iter().all(|arch| !arch.contains(char::is_whitespace)));
         assert!(io.architectures(&text, &cancel).is_err());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A cancelled adoption reads nothing: each tool is stopped before it
+    /// starts and the cancel is what comes back. No tool runs, so this
+    /// holds on systems without plutil, codesign and lipo too.
+    #[test]
+    fn a_cancelled_adoption_starts_no_native_tool() {
+        use crate::host::Runtime;
+        let io = NativeAdopt(Host::new(Runtime::Native, Default::default()));
         let cancelled = Cancellation::default();
         cancelled.cancel();
-        assert!(io.plist(&plist, &cancelled).is_err());
-        assert!(io.team(Path::new("/bin/ls"), &cancelled).is_err());
-        assert!(io.architectures(Path::new("/bin/ls"), &cancelled).is_err());
-        fs::remove_dir_all(&root).unwrap();
+        let file = Path::new("/bin/ls");
+        assert_eq!(io.plist(file, &cancelled), Err(EngineError::Cancelled));
+        assert_eq!(io.team(file, &cancelled), Err(EngineError::Cancelled));
+        assert_eq!(
+            io.architectures(file, &cancelled),
+            Err(EngineError::Cancelled)
+        );
     }
 
     #[test]

@@ -25,11 +25,20 @@ bare=$(grep -rnE 'cargo install( |$)' scripts containers .github \
 unguarded=$(grep -rnE "trap [^-].* ERR" scripts | grep -v BASH_SUBSHELL || true)
 [[ -z $unguarded ]] || { printf 'Guard ERR traps with (( BASH_SUBSHELL )):\n%s\n' "$unguarded"; exit 1; }
 # cargo-mutants leaves test code alone only under a plain #[cfg(test)]. It
-# does not read cfg(all(test, ...)), so a test-only function, impl or module
-# under one is mutated like app code and comes back as missed or timed out.
-mixed=$(grep -rnE -A2 --include='*.rs' '#\[cfg\(all\((test,|.*, test\)\))' crates \
-    | grep -E '^[^:]+-[0-9]+-[[:space:]]*(pub(\([^)]*\))? )?(unsafe |const )*(fn|mod|impl)[ <]' || true)
-[[ -z $mixed ]] || { printf 'Put #[cfg(test)] on its own line above the other condition:\n%s\n' "$mixed"; exit 1; }
+# does not read cfg(all(test, ...)), so test-only code under one is mutated
+# like app code and comes back as missed or timed out. The pattern finds
+# `test` as one of the conditions of all(...), wherever it stands.
+mixed_cfg='cfg\(all\((([^()]|\([^()]*\))*, *)?test *[,)]'
+for line in '#[cfg(all(test, target_os = "linux"))]' '#[cfg(all(unix, test))]' \
+    '#[cfg(all(unix, test, debug_assertions))]' '#[cfg(all(any(a, b), test))]' '#![cfg(all(test, unix))]'; do
+    grep -qE "$mixed_cfg" <<<"$line" || { echo "The cfg(all(test)) check misses: $line"; exit 1; }
+done
+for line in '#[cfg(test)]' '#[cfg(any(test, target_os = "macos"))]' '#[cfg(all(not(test), unix))]' \
+    '#[cfg(not(all(test, target_os = "linux")))]' '#[cfg(all(feature = "test", unix))]' '#[cfg(all(test_support, unix))]'; do
+    ! grep -qE "$mixed_cfg" <<<"$line" || { echo "The cfg(all(test)) check stops: $line"; exit 1; }
+done
+mixed=$(grep -rnE --include='*.rs' "$mixed_cfg" crates || true)
+[[ -z $mixed ]] || { printf 'Write #[cfg(test)] on its own line and the other condition on the next:\n%s\n' "$mixed"; exit 1; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 expect_code() {
@@ -277,13 +286,17 @@ if [[ $1 == +* && $2 == install && $3 == --list ]]; then
     echo "cargo-mutants v27.1.0 (https://github.com/sourcefrog/cargo-mutants?rev=6c720ae82a1784b84cfa06066f7b0d59ed1798d0#6c720ae8):"
     exit 0
 fi
+if [[ " $* " == *' --list '* ]]; then
+    cat "$RUNNER_LIST"
+    exit 0
+fi
 env | grep '_RUNNER=' >"$RUNNER_ENV"
 printf '%s\n' "$@" >"$RUNNER_ARGS"
 CARGO
 chmod +x "$work/limit-bin/cargo"
 mutants() {
     env -u CI PATH="$work/limit-bin:$PATH" RUNNER_ENV="$work/runner-env" RUNNER_ARGS="$work/runner-args" \
-        "$limit_repo/scripts/mutants.sh" "$@"
+        RUNNER_LIST="$work/runner-list" "$limit_repo/scripts/mutants.sh" "$@"
 }
 # A test that allocates forever must abort, not take the runner down with it.
 if command -v prlimit >/dev/null; then
@@ -294,7 +307,9 @@ fi
 # and a pattern that matches that whole name alone.
 first='crates/a/src/b.rs:12:5: replace <impl T for S>::f -> Result<(), E> with Ok(())'
 second='crates/a/src/c.rs:3:9: replace || with && in g'
-printf '%s\n\n%s\n' "$first" "$second" >"$work/replay-list"
+# The list's last line has no line end, as a pasted list often has not.
+printf '%s\n\n%s' "$first" "$second" >"$work/replay-list"
+printf '%s\n' "$second" 'crates/a/src/d.rs:1:1: replace h with ()' "$first" >"$work/runner-list"
 mutants replay "$work/replay-list"
 [[ $(grep -Fxc -- --file "$work/runner-args") == 2 && $(grep -Fxc -- --re "$work/runner-args") == 2 ]]
 grep -Fxq 'crates/a/src/b.rs' "$work/runner-args"
@@ -311,9 +326,18 @@ for name in "$first" "$second"; do
     done < <(grep -A1 -Fx -- --re "$work/runner-args" | grep '^\^')
     [[ $matched == 1 ]] || { echo "$matched replay patterns match: $name"; exit 1; }
 done
+# A name that is no mutant now stops the replay, which would skip it and
+# report the others as if they were the whole list. Its line moved, or an
+# exclusion covers it.
+rm "$work/runner-args"
+printf '%s\n' "$first" >"$work/runner-list"
+expect_code 2 mutants replay "$work/replay-list"
+grep -Fxq "$second" "$work/output"
+! grep -Fxq "$first" "$work/output"
+[[ ! -e $work/runner-args ]]
 : >"$work/replay-list"
-expect_code 2 env -u CI PATH="$work/limit-bin:$PATH" RUNNER_ENV="$work/runner-env" RUNNER_ARGS="$work/runner-args" \
-    "$limit_repo/scripts/mutants.sh" replay "$work/replay-list"
+expect_code 2 mutants replay "$work/replay-list"
+[[ ! -e $work/runner-args ]]
 # TOML literal and basic strings can both pin an exclusion to a line.
 checker="$work/exclusion-fixture"
 mkdir -p "$checker"/{scripts,.cargo,bin}

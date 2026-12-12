@@ -239,6 +239,16 @@ mod tests {
     }
 
     #[test]
+    fn a_trash_with_no_free_name_fails_a_test_instead_of_hanging_it() {
+        check_test_attempts(1000).unwrap();
+        let error = check_test_attempts(1001).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "a test's Trash never offered a free name"
+        );
+    }
+
+    #[test]
     fn moving_to_the_trash_finishes_and_keeps_the_right_record() {
         use crate::process::{self, Cancellation, Limits};
         use std::process::Command;

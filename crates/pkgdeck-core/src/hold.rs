@@ -91,7 +91,8 @@ fn on_battery(_: &Host) -> bool {
     discharging(Path::new("/sys/class/power_supply"))
 }
 
-#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+#[cfg(test)]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 thread_local! {
     static BATTERY_FIXTURE: std::cell::RefCell<Option<std::path::PathBuf>> =
         const { std::cell::RefCell::new(None) };
