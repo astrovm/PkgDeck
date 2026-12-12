@@ -20,7 +20,10 @@ on:
       - scripts/mutants-post.test.sh
       - .github/workflows/mutants.yml
   schedule:
-    - cron: '0 5 * * 6'
+    # Not on the hour: GitHub starts scheduled runs late when many are due,
+    # and the start of an hour is the busiest. The 05:00 run started 6 to 15
+    # hours late each week.
+    - cron: '23 4 * * 6'
   workflow_dispatch:
     inputs:
       quarter:
