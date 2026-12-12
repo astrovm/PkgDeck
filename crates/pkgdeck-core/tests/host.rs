@@ -91,6 +91,14 @@ fn formats_detect_native_and_bridged_runtimes() {
         Runtime::detect_for(&env(&[("APPIMAGE", "/tmp/example")]), false, Some(inside)),
         Runtime::Native
     );
+    // A variable that is set but empty names no package.
+    for name in ["APPDIR", "SNAP", "FLATPAK_ID"] {
+        assert_eq!(
+            Runtime::detect_for(&env(&[(name, "")]), false, Some(inside)),
+            Runtime::Native,
+            "{name}"
+        );
+    }
     assert_eq!(Runtime::detect(&env(&[]), true), Runtime::Flatpak);
     assert_eq!(
         Runtime::detect(&env(&[("FLATPAK_ID", "fixture")]), false),
