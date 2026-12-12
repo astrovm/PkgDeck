@@ -1821,11 +1821,17 @@ impl Host {
                 "pip virtual environment not found".to_string(),
             ));
         }
-        let canonical_venv =
-            fs::canonicalize(self.filesystem_path(venv)).unwrap_or_else(|_| venv.to_owned());
-        if self.excluded.iter().any(|root| {
-            canonical_venv.starts_with(root) || venv.starts_with(root) || python.starts_with(root)
-        }) {
+        // Where the python really is. The excluded roots are real paths too,
+        // so a bundle is found under any name, also when it holds no more
+        // than the environment's bin folder.
+        let real_python = fs::canonicalize(self.filesystem_path(venv))
+            .unwrap_or_else(|_| venv.to_owned())
+            .join("bin/python");
+        if self
+            .excluded
+            .iter()
+            .any(|root| real_python.starts_with(root) || venv.starts_with(root))
+        {
             return Err(ExecutionError::Disabled(
                 "pip virtual environment not found".to_string(),
             ));
@@ -3749,7 +3755,16 @@ mod boundary_tests {
             );
         }
         assert_eq!(list(&bundled, &outside).unwrap().stdout, b"ran\n");
-        // The bundle is a folder of the environment: its python is bundled.
+        // A link in the bundle is refused by its name, wherever it leads.
+        let link = fs::canonicalize(&bundle).unwrap().join("link");
+        symlink(&outside, &link).unwrap();
+        assert!(matches!(
+            list(&bundled, &link),
+            Err(ExecutionError::Disabled(reason)) if reason == "pip virtual environment not found"
+        ));
+        // The bundle is a folder of the environment: its python is bundled,
+        // also when the environment's name is not its real path (on macOS
+        // the temporary folder is a link).
         let around = host(
             Runtime::Native,
             &[("PATH", &root), ("APPDIR", &outside.join("bin"))],
