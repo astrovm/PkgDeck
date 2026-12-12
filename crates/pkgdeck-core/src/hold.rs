@@ -97,7 +97,8 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+#[cfg(test)]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn battery_fixture() -> Option<std::path::PathBuf> {
     BATTERY_FIXTURE.with(|path| path.borrow().clone())
 }

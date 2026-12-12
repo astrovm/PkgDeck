@@ -256,6 +256,18 @@ pub(crate) fn set_nonblocking(pipe: &impl AsFd, on: bool) -> io::Result<()> {
     Ok(rustix::fs::fcntl_setfl(pipe, flags)?)
 }
 
+/// Fails a test whose pipe still waits for bytes, instead of hanging it on
+/// a command that prints nothing until it is stopped.
+#[cfg(test)]
+pub(crate) fn check_nonblocking(pipe: &impl AsFd) -> io::Result<()> {
+    if !rustix::fs::fcntl_getfl(pipe)?.contains(rustix::fs::OFlags::NONBLOCK) {
+        return Err(io::Error::other(
+            "a test command's pipe still waits for bytes",
+        ));
+    }
+    Ok(())
+}
+
 fn drain(
     pipe: &mut impl Read,
     output: &mut Vec<u8>,
@@ -364,6 +376,11 @@ pub(crate) fn run_observed(
         }
         set_nonblocking(&stdout, true)?;
         set_nonblocking(&stderr, true)?;
+        #[cfg(test)]
+        {
+            check_nonblocking(&stdout)?;
+            check_nonblocking(&stderr)?;
+        }
         loop {
             drain_output(&mut stdout, &mut stderr, &mut result, limits.output_bytes)?;
             report(&result.stdout, false);
@@ -549,6 +566,72 @@ mod tests {
         );
     }
     #[test]
+    fn only_a_signal_a_program_raises_itself_is_a_crash() {
+        use rustix::process::Signal;
+        for signal in [
+            Signal::ILL,
+            Signal::TRAP,
+            Signal::ABORT,
+            Signal::BUS,
+            Signal::FPE,
+            Signal::SEGV,
+            Signal::SYS,
+        ] {
+            assert!(
+                failed(None, Some(signal.as_raw()), "").crashed(),
+                "{signal:?}"
+            );
+        }
+        // A stop from outside: the user, a shutdown or the OOM killer.
+        for signal in [
+            Signal::KILL,
+            Signal::TERM,
+            Signal::INT,
+            Signal::HUP,
+            Signal::PIPE,
+        ] {
+            assert!(
+                !failed(None, Some(signal.as_raw()), "").crashed(),
+                "{signal:?}"
+            );
+        }
+        assert!(!failed(Some(1), None, "").crashed());
+        assert!(!failed(None, None, "").crashed());
+    }
+    #[test]
+    fn a_stream_with_room_keeps_draining_after_the_other_was_cut() {
+        /// One byte a read, without end: far below the limit for many ticks.
+        struct Trickle;
+        impl Read for Trickle {
+            fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+                buffer[0] = b'o';
+                Ok(1)
+            }
+        }
+        let limit = 32 * 4096;
+        let mut stdout = Trickle;
+        let mut stderr = io::repeat(b'e').take(limit as u64 + 1);
+        let mut completion = failed(Some(0), None, "");
+        // Standard error is exactly full: one more tick tells if it was cut.
+        assert!(drain_output(&mut stdout, &mut stderr, &mut completion, limit).unwrap());
+        assert!(!completion.truncated);
+        // It was cut and has ended. Standard output still has room.
+        assert!(drain_output(&mut stdout, &mut stderr, &mut completion, limit).unwrap());
+        assert!(completion.truncated);
+        assert_eq!(completion.stdout, vec![b'o'; 64]);
+        assert_eq!(completion.stderr, vec![b'e'; limit]);
+    }
+    #[test]
+    fn a_full_stream_known_to_be_cut_asks_for_no_more() {
+        // This standard output never ends.
+        let mut stdout = io::repeat(b'o');
+        let mut stderr = io::empty();
+        let mut completion = failed(Some(0), None, "");
+        assert!(!drain_output(&mut stdout, &mut stderr, &mut completion, 100).unwrap());
+        assert_eq!(completion.stdout, vec![b'o'; 100]);
+        assert!(completion.truncated);
+    }
+    #[test]
     fn a_long_output_is_read_a_bounded_amount_at_a_time() {
         let mut pipe = io::repeat(7).take(200_000);
         let (mut output, mut truncated) = (vec![], false);
@@ -715,6 +798,10 @@ mod tests {
         rustix::io::write(&writer, b"x").expect("write to the private pipe");
         assert_eq!(rustix::io::read(&reader, &mut byte), Ok(1));
         assert_eq!(byte, *b"x");
+        // The check that fails a test command fast reads the same flag.
+        assert!(check_nonblocking(&reader).is_err());
+        set_nonblocking(&reader, true).expect("enable nonblocking reads again");
+        check_nonblocking(&reader).expect("the pipe no longer waits");
     }
 
     #[test]

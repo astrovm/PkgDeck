@@ -1025,11 +1025,36 @@ mod repository_file_tests {
         assert_eq!(report.repositories.len(), 1);
         assert_eq!(report.repositories[0].name, "valid");
         assert_eq!(report.errors.len(), 1);
+        // The problem names the file, so its line can say which one.
+        assert_eq!(report.errors[0].backend, "dnf");
+        assert_eq!(report.errors[0].file, Some(dnf.join("broken.repo")));
+        assert!(report.errors[0]
+            .to_string()
+            .starts_with(&format!("{}: ", dnf.join("broken.repo").display())));
         std::fs::remove_dir_all(&dnf).unwrap();
         std::fs::write(&dnf, b"not a directory").unwrap();
         let report = list_selected(&transport, &root, &cancel, &["dnf".into()], None);
         assert!(report.repositories.is_empty());
         assert_eq!(report.errors.len(), 1);
+        // A folder that can't be listed is no single file.
+        assert_eq!(report.errors[0].file, None);
+        assert!(report.errors[0].to_string().starts_with("dnf: "));
+        // APT names its unreadable list the same way.
+        let lists = root.join("etc/apt/sources.list.d");
+        std::fs::create_dir_all(&lists).unwrap();
+        std::fs::write(lists.join("broken.list"), [0xff, 0xfe]).unwrap();
+        let private = NativeTransport {
+            host: Host::new(
+                crate::host::Runtime::Native,
+                [(OsString::from("PATH"), root.as_os_str().to_owned())].into(),
+            ),
+            authorization: Authorization::Polkit,
+        };
+        let report = list_selected(&private, &root, &cancel, &["apt".into()], None);
+        assert!(report.repositories.is_empty());
+        assert_eq!(report.errors.len(), 1);
+        assert_eq!(report.errors[0].backend, "apt");
+        assert_eq!(report.errors[0].file, Some(lists.join("broken.list")));
         std::fs::remove_dir_all(root).unwrap();
     }
 }

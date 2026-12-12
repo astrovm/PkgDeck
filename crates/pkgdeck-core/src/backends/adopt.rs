@@ -20,7 +20,7 @@ use std::{
     cmp::Ordering,
     path::{Path, PathBuf},
 };
-#[cfg(target_os = "macos")]
+#[cfg(any(test, target_os = "macos"))]
 use {
     super::bytes,
     crate::host::Host,
@@ -388,11 +388,13 @@ fn team_identifier(text: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The real system: plutil, codesign, lipo and APFS clones.
-#[cfg(target_os = "macos")]
+/// The real system: plutil, codesign, lipo and APFS clones. Only macOS uses
+/// it. Tests build it everywhere, so its file checks, its backups folder
+/// and its output limit are tested on Linux too.
+#[cfg(any(test, target_os = "macos"))]
 pub(super) struct NativeAdopt(pub Host);
 
-#[cfg(target_os = "macos")]
+#[cfg(any(test, target_os = "macos"))]
 impl NativeAdopt {
     /// Run a read-only system tool on one file.
     fn read(
@@ -445,7 +447,7 @@ impl NativeAdopt {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(test, target_os = "macos"))]
 impl AdoptIo for NativeAdopt {
     fn occupied(&self, path: &Path) -> bool {
         fs::symlink_metadata(path).is_ok()
@@ -858,6 +860,61 @@ pub(super) mod tests {
         assert!(adopt(&io, Ok(()), false, false).is_err());
     }
 
+    /// Where backups go, putting one back and removing it. These are plain
+    /// file moves, the same on every system.
+    #[test]
+    fn native_backups_live_under_home_and_only_they_are_discarded() {
+        use crate::host::Runtime;
+        let root = std::env::temp_dir().join(format!("pkgdeck-adopt-home-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let native = |home: Option<&Path>| {
+            NativeAdopt(Host::new(
+                Runtime::Native,
+                home.into_iter()
+                    .map(|home| (OsString::from("HOME"), home.as_os_str().to_owned()))
+                    .collect(),
+            ))
+        };
+        let io = native(Some(&root.join("home")));
+        let cancel = Cancellation::default();
+        let backups = root.join("home/Library/Application Support/PkgDeck/Adoption backups");
+        assert_eq!(io.backups().unwrap(), backups);
+        // Without an absolute HOME there is nowhere to keep a backup.
+        for homeless in [native(None), native(Some(Path::new("relative/home")))] {
+            assert!(homeless
+                .backups()
+                .unwrap_err()
+                .to_string()
+                .contains("HOME is not set"));
+        }
+        // A backup as `backup` leaves it: the app in a folder named by the time.
+        let backup = backups.join("1700000000000/Fixture.app");
+        fs::create_dir_all(backup.join("Contents")).unwrap();
+        fs::write(backup.join("Contents/fixture"), "binary").unwrap();
+        let app = root.join("Apps/Fixture.app");
+        // Something else in the app's place is never overwritten.
+        fs::create_dir_all(&app).unwrap();
+        assert!(io
+            .restore(&backup, &app, &cancel)
+            .unwrap_err()
+            .to_string()
+            .contains("something else is now at"));
+        assert!(backup.join("Contents/fixture").exists());
+        assert_eq!(fs::read_dir(&app).unwrap().count(), 0);
+        fs::remove_dir(&app).unwrap();
+        io.restore(&backup, &app, &cancel).unwrap();
+        assert_eq!(fs::read(app.join("Contents/fixture")).unwrap(), b"binary");
+        assert!(!backup.exists());
+        // Discarding only ever removes a folder under the backups root.
+        io.discard(&app.join("Contents/fixture"));
+        native(None).discard(&backup);
+        assert!(app.join("Contents/fixture").exists());
+        assert_eq!(fs::read_dir(&backups).unwrap().count(), 1);
+        io.discard(&backup);
+        assert_eq!(fs::read_dir(&backups).unwrap().count(), 0);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
     /// The real clone, restore and cleanup, on throwaway folders.
     #[cfg(target_os = "macos")]
     #[test]
@@ -984,7 +1041,6 @@ pub(super) mod tests {
         fs::remove_dir_all(&root).unwrap();
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn native_tool_output_is_complete_up_to_one_mib() {
         use crate::host::Runtime;
@@ -1022,7 +1078,6 @@ pub(super) mod tests {
     /// The checks that read the file system directly, on throwaway files:
     /// a symlink never counts as the app folder, and only a link to the
     /// cask's own command counts as Homebrew's.
-    #[cfg(target_os = "macos")]
     #[test]
     fn file_system_checks_tell_links_from_real_files() {
         use crate::host::Runtime;

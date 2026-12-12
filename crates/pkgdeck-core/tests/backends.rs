@@ -744,6 +744,57 @@ fn apt_groups_exact_targets_in_one_native_write_and_rejects_mixed_actions() {
     ));
     assert_eq!(fixture.grouped_apt_writes.lock().unwrap().len(), 1);
 }
+
+#[test]
+fn an_apt_group_of_upgrades_checks_each_one_before_the_write() {
+    let mut fixture = Fixture::new();
+    *fixture.installed.lock().unwrap() = Some("1.0".into());
+    *fixture.candidate.lock().unwrap() = "2.0".into();
+    fixture.apt_simulation = Some(
+        concat!(
+            "1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n",
+            "Inst synthetic-fixture [1.0] (2.0 Synthetic [all])\n",
+        )
+        .into(),
+    );
+    let first = fixture.package().package.id;
+    let mut second = first.clone();
+    second.name = "second-fixture".into();
+    let upgrades = [Operation::Upgrade(first), Operation::Upgrade(second)];
+    let cancel = Cancellation::default();
+    // APT holds the first package back: nothing is written.
+    let mut held = fixture.clone();
+    held.apt_held = true;
+    let mut progress = Vec::new();
+    assert_eq!(
+        Apt::new(held.clone())
+            .execute_group(&upgrades, &cancel, &mut |step| progress.push(step))
+            .unwrap(),
+        Err(EngineError::Refused {
+            backend: "apt".into(),
+            refusal: Refusal::Explained("APT kept back synthetic-fixture.".into()),
+        })
+    );
+    assert!(progress.is_empty());
+    assert!(held.grouped_apt_writes.lock().unwrap().is_empty());
+    assert_eq!(*held.apt_system_queries.lock().unwrap(), 1);
+    // An upgrade APT still plans goes out as one write.
+    let outcomes = Apt::new(fixture.clone())
+        .execute_group(&upgrades, &cancel, &mut |step| progress.push(step))
+        .unwrap()
+        .unwrap();
+    assert_eq!(outcomes.len(), 2);
+    assert_eq!(progress.len(), 1);
+    let writes = fixture.grouped_apt_writes.lock().unwrap();
+    assert!(matches!(
+        writes.as_slice(),
+        [group] if matches!(
+            group.as_slice(),
+            [AptAction::Upgrade(first), AptAction::Upgrade(second)]
+                if first == "synthetic-fixture:all" && second == "second-fixture:all"
+        )
+    ));
+}
 #[test]
 fn homebrew_lifecycle() {
     lifecycle(Homebrew::new(Fixture::new()));

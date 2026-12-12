@@ -59,6 +59,8 @@ impl Trash {
         let mut attempt = 0u32;
         loop {
             attempt += 1;
+            #[cfg(test)]
+            check_test_attempts(attempt)?;
             let mut chosen = name.to_owned();
             if attempt > 1 {
                 chosen.push(format!(".{attempt}"));
@@ -93,6 +95,16 @@ impl Trash {
             }
         }
     }
+}
+
+/// Fails a test whose Trash never offers a free name, instead of hanging
+/// it. No test leaves this many files of one name in a Trash.
+#[cfg(test)]
+fn check_test_attempts(attempt: u32) -> io::Result<()> {
+    if attempt > 1000 {
+        return Err(io::Error::other("a test's Trash never offered a free name"));
+    }
+    Ok(())
 }
 
 /// The path as the spec stores it: URL-escaped, slashes kept.
