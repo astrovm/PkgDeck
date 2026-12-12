@@ -78,7 +78,7 @@ case "${1:-}" in
         [[ -s $named ]] || { echo "No mutants named in $list." >&2; exit 2; }
         # cargo-mutants skips a name that is no mutant without a word, and
         # the run would look as if every listed mutant was caught.
-        absent=$(comm -23 <(LC_ALL=C sort -u "$named") <(cargo mutants --workspace --list "${select[@]}" | LC_ALL=C sort -u))
+        absent=$(LC_ALL=C comm -23 <(LC_ALL=C sort -u "$named") <(cargo mutants --workspace --list "${select[@]}" | LC_ALL=C sort -u))
         if [[ -n $absent ]]; then
             printf 'Not a mutant now (its line moved, or .cargo/mutants.toml excludes it):\n%s\n' "$absent" >&2
             exit 2

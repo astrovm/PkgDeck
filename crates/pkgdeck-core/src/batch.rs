@@ -4159,7 +4159,8 @@ done"#,
         // Nothing to read until the byte arrives: each wait lasts its 20 ms,
         // so the waits are about as many as the time allows. Counting them
         // holds on a slow machine too, where a late byte only adds waits and
-        // time alike. Three more allow for waits a signal cut short.
+        // time alike. The last wait ends with the byte, and two more allow
+        // for waits a signal cut short.
         let start = Instant::now();
         let late = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(100));
@@ -4168,15 +4169,14 @@ done"#,
         });
         let mut waits = 0u128;
         let mut byte = [0];
-        loop {
-            match reader.read(&mut byte) {
-                Ok(_) => break,
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
-                Err(error) => panic!("read the private pipe: {error}"),
-            }
+        while reader
+            .read(&mut byte)
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::WouldBlock)
+        {
             wait_readable(&reader).expect("wait on the open pipe");
             waits += 1;
         }
+        assert_eq!(byte, *b"x", "the byte arrives after the waits");
         let allowed = start.elapsed().as_millis() / 20 + 3;
         assert!(
             waits <= allowed,

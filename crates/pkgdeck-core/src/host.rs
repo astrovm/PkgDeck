@@ -935,6 +935,9 @@ impl Host {
             .filter_map(|name| source.get(&OsString::from(name)))
             .map(PathBuf::from)
             .map(|path| fs::canonicalize(&path).unwrap_or(path))
+            // An empty variable names no folder. Every path starts with
+            // the empty path, so it would exclude them all.
+            .filter(|path| path.is_absolute())
             .collect::<Vec<_>>();
         let mut env = BTreeMap::new();
         // No LD_*, PYTHONPATH, NODE_OPTIONS, APT_CONFIG, shell startup files,
@@ -1823,15 +1826,14 @@ impl Host {
         }
         // Where the python really is. The excluded roots are real paths too,
         // so a bundle is found under any name, also when it holds no more
-        // than the environment's bin folder.
+        // than the environment's bin folder. The names count as well: a
+        // root that was not there to resolve stays as it was named.
         let real_python = fs::canonicalize(self.filesystem_path(venv))
             .unwrap_or_else(|_| venv.to_owned())
             .join("bin/python");
-        if self
-            .excluded
-            .iter()
-            .any(|root| real_python.starts_with(root) || venv.starts_with(root))
-        {
+        if self.excluded.iter().any(|root| {
+            real_python.starts_with(root) || venv.starts_with(root) || python.starts_with(root)
+        }) {
             return Err(ExecutionError::Disabled(
                 "pip virtual environment not found".to_string(),
             ));
@@ -3773,6 +3775,25 @@ mod boundary_tests {
             list(&around, &outside),
             Err(ExecutionError::Disabled(reason)) if reason == "pip virtual environment not found"
         ));
+        // A bundle folder that was not there when the host was read keeps
+        // the name it was given, and the python is refused by its name.
+        let later = root.join("later");
+        let named = host(
+            Runtime::Native,
+            &[("PATH", &root), ("APPDIR", &later.join("venv/bin"))],
+        );
+        symlink(&root, &later).unwrap();
+        assert!(matches!(
+            list(&named, &later.join("venv")),
+            Err(ExecutionError::Disabled(reason)) if reason == "pip virtual environment not found"
+        ));
+        // An empty variable names no bundle, so nothing is excluded.
+        let unset = host(
+            Runtime::Native,
+            &[("PATH", &root), ("APPDIR", Path::new(""))],
+        );
+        assert_eq!(unset.var("PATH"), Some(root.clone().into_os_string()));
+        assert_eq!(list(&unset, &outside).unwrap().stdout, b"ran\n");
         // Without a bundle, the same link is an ordinary environment.
         let plain = host(Runtime::Native, &[("PATH", &root)]);
         assert_eq!(list(&plain, &alias).unwrap().stdout, b"ran\n");

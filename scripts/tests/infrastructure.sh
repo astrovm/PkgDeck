@@ -24,23 +24,55 @@ bare=$(grep -rnE 'cargo install( |$)' scripts containers .github \
 # runs it for every expected failure inside $(...) || true.
 unguarded=$(grep -rnE "trap [^-].* ERR" scripts | grep -v BASH_SUBSHELL || true)
 [[ -z $unguarded ]] || { printf 'Guard ERR traps with (( BASH_SUBSHELL )):\n%s\n' "$unguarded"; exit 1; }
-# cargo-mutants leaves test code alone only under a plain #[cfg(test)]. It
-# does not read cfg(all(test, ...)), so test-only code under one is mutated
-# like app code and comes back as missed or timed out. The pattern finds
-# `test` as one of the conditions of all(...), wherever it stands.
-mixed_cfg='cfg\(all\((([^()]|\([^()]*\))*, *)?test *[,)]'
-for line in '#[cfg(all(test, target_os = "linux"))]' '#[cfg(all(unix, test))]' \
-    '#[cfg(all(unix, test, debug_assertions))]' '#[cfg(all(any(a, b), test))]' '#![cfg(all(test, unix))]'; do
-    grep -qE "$mixed_cfg" <<<"$line" || { echo "The cfg(all(test)) check misses: $line"; exit 1; }
-done
-for line in '#[cfg(test)]' '#[cfg(any(test, target_os = "macos"))]' '#[cfg(all(not(test), unix))]' \
-    '#[cfg(not(all(test, target_os = "linux")))]' '#[cfg(all(feature = "test", unix))]' '#[cfg(all(test_support, unix))]'; do
-    ! grep -qE "$mixed_cfg" <<<"$line" || { echo "The cfg(all(test)) check stops: $line"; exit 1; }
-done
-mixed=$(grep -rnE --include='*.rs' "$mixed_cfg" crates || true)
-[[ -z $mixed ]] || { printf 'Write #[cfg(test)] on its own line and the other condition on the next:\n%s\n' "$mixed"; exit 1; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+# cargo-mutants leaves test code alone only under a plain #[cfg(test)]. It
+# does not read cfg(all(test, ...)), so test-only code under one is mutated
+# like app code and comes back as missed or timed out. The check finds
+# `test` as one of the conditions of all(...), wherever it stands, also in
+# an attribute that rustfmt wrapped over several lines. A comment may name
+# the form.
+mixed_cfg() {
+    local nested='\(([^()]|\([^()]*\))*\)'
+    {
+        grep -rnE --include='*.rs' "cfg\(all\((([^()]|$nested)*, *)?test *[,)]" "$@" \
+            | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true
+        grep -rnE -A8 --include='*.rs' 'cfg\(all\($' "$@" | grep -E '^[^:]+-[0-9]+-[[:space:]]*test,?$' || true
+    }
+}
+cfg_fixture="$work/cfg"
+mkdir -p "$cfg_fixture/stopped" "$cfg_fixture/allowed"
+cat >"$cfg_fixture/stopped/forms.rs" <<'RUST'
+#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(unix, test))]
+#[cfg(all(unix, test, debug_assertions))]
+#[cfg(all(any(a, b), test))]
+#[cfg(all(not(any(target_os = "linux", target_os = "macos")), test))]
+#![cfg(all(test, unix))]
+#[cfg(all(
+    target_os = "linux",
+    test,
+))]
+RUST
+cat >"$cfg_fixture/allowed/forms.rs" <<'RUST'
+#[cfg(test)]
+#[cfg(any(test, target_os = "macos"))]
+#[cfg(all(not(test), unix))]
+#[cfg(not(all(test, target_os = "linux")))]
+#[cfg(all(feature = "test", unix))]
+#[cfg(all(test_support, unix))]
+// Not #[cfg(all(test, unix))]: cargo-mutants would mutate it.
+#[cfg(all(
+    target_os = "linux",
+    not(test),
+))]
+RUST
+stopped=$(mixed_cfg "$cfg_fixture/stopped" | wc -l)
+(( stopped == 7 )) || { echo "The cfg(all(test)) check finds $stopped of 7 forms"; exit 1; }
+allowed=$(mixed_cfg "$cfg_fixture/allowed")
+[[ -z $allowed ]] || { printf 'The cfg(all(test)) check stops a form that is fine:\n%s\n' "$allowed"; exit 1; }
+mixed=$(mixed_cfg crates)
+[[ -z $mixed ]] || { printf 'Write #[cfg(test)] on its own line and the other condition on the next:\n%s\n' "$mixed"; exit 1; }
 expect_code() {
     local expected=$1
     shift
@@ -333,7 +365,10 @@ rm "$work/runner-args"
 printf '%s\n' "$first" >"$work/runner-list"
 expect_code 2 mutants replay "$work/replay-list"
 grep -Fxq "$second" "$work/output"
-! grep -Fxq "$first" "$work/output"
+if grep -Fxq "$first" "$work/output"; then
+    echo "The replay names a mutant that is in the tree as absent: $first"
+    exit 1
+fi
 [[ ! -e $work/runner-args ]]
 : >"$work/replay-list"
 expect_code 2 mutants replay "$work/replay-list"
