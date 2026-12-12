@@ -1,18 +1,19 @@
 //! Compare GPUI controls and paint commands at each breakpoint. The
 //! test platform uses deterministic metrics, independent of host fonts.
 //! Linux only, because the set of actions and settings varies by OS.
-use super::scene::{capture, check, Fixture};
+use super::scene::{app_with, capture, Fixture};
 use crate::{
-    app::{App, Launch, Toast, ToastAction},
+    app::{App, Toast, ToastAction},
     model::{Page, Tone},
-    platform::Platform,
-    settings::{Appearance, Store, Style},
+    settings::{Appearance, Style},
     ui::SettingsTab,
 };
-use pkgdeck_app::controller::ffi::create_synthetic_controller;
+use gpui::{point, px, Bounds, Modifiers, Pixels, Point};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
+    fmt::Write as _,
+    path::PathBuf,
     time::{Duration, Instant},
 };
 
@@ -159,30 +160,6 @@ fn rows(page: Page) -> Value {
             failure(),
         ]),
     }
-}
-
-pub(super) fn app_with(page: Page, style: Style, appearance: Appearance, rows: Value) -> App {
-    let (store, settings) = Store::open(None, None);
-    let mut platform = Platform::start(|| {});
-    platform.record_notifications();
-    platform.record_links();
-    let mut app = App::with_controller(
-        create_synthetic_controller(|_, _, _, _| Ok(pkgdeck_core::engine::Engine::default())),
-        settings,
-        store,
-        platform,
-        Launch::default(),
-    );
-    app.settings.reduce_motion = true;
-    app.settings.automatic_style = false;
-    app.settings.style = style;
-    app.settings.appearance = appearance;
-    app.page = page;
-    app.c().set_rows(rows.to_string().into());
-    app.react();
-    app.page = page;
-    app.invalidate();
-    with_catalog(app)
 }
 
 fn app(page: Page, style: Style, appearance: Appearance) -> App {
@@ -366,28 +343,6 @@ fn toasts_and_the_drawer_draw_the_reviewed_scene() {
         scenes.insert(format!("drawer {width}"), scene(app, size));
     }
     check("toasts", &scenes);
-}
-
-/// The sources a typical Linux desktop has, one of them missing.
-fn catalog() -> Vec<crate::model::Source> {
-    serde_json::from_value(json!([
-        {"source": "apt", "name": "APT", "summary": "Debian packages", "available": true,
-         "capabilities": ["search", "install", "remove", "update", "repositories"]},
-        {"source": "flatpak", "name": "Flatpak", "summary": "Sandboxed apps", "available": true,
-         "capabilities": ["search", "install", "remove", "update", "repositories"]},
-        {"source": "snap", "name": "Snap", "summary": "Snap packages", "available": false,
-         "availability_kind": "not_running", "check_failed": true,
-         "capabilities": ["search", "install"]},
-        {"source": "appimage", "name": "AppImage", "summary": "Portable apps", "available": true,
-         "capabilities": ["install", "remove", "update"]},
-    ]))
-    .expect("a catalog")
-}
-
-fn with_catalog(mut app: App) -> App {
-    app.catalog = catalog();
-    app.enabled = ["apt", "flatpak", "appimage"].map(str::to_owned).into();
-    app
 }
 
 #[test]
@@ -663,4 +618,94 @@ fn long_lists_and_pointer_feedback_draw_the_reviewed_scene() {
         scenes.insert(format!("hover button {width}"), capture(&mut pointed));
     }
     check("lists", &scenes);
+}
+
+impl Fixture {
+    pub fn hover_at(&mut self, point: Point<Pixels>) {
+        self.cx
+            .simulate_mouse_move(point, None, Modifiers::default());
+        self.draw();
+    }
+
+    pub fn hover_button(&mut self, row: Bounds<Pixels>) {
+        self.hover_at(point(row.right() - px(26.), row.center().y));
+    }
+}
+/// Coordinates within this many points of the reviewed copy still match.
+/// Float results can differ in the last bits between CPUs; a layout change
+/// moves something by at least a pixel.
+const TOLERANCE: f64 = 0.26;
+
+fn tokens(line: &str) -> Vec<&str> {
+    line.split([' ', ',', '/'])
+        .flat_map(|token| token.split(".."))
+        .filter(|token| !token.is_empty())
+        .collect()
+}
+
+fn same(actual: &str, expected: &str) -> bool {
+    let (a, b) = (tokens(actual), tokens(expected));
+    a.len() == b.len()
+        && a.iter().zip(&b).all(|(a, b)| {
+            a == b
+                || matches!((a.parse::<f64>(), b.parse::<f64>()),
+                    (Ok(a), Ok(b)) if (a - b).abs() < TOLERANCE)
+        })
+}
+
+/// Compares the scenes with the reviewed copy named `name`.
+pub fn check(name: &str, scenes: &BTreeMap<String, Vec<String>>) {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/scenes")
+        .join(format!("{name}.txt"));
+    let mut text = String::new();
+    for (scene, lines) in scenes {
+        let _ = writeln!(text, "== {scene}");
+        for line in lines {
+            let _ = writeln!(text, "{line}");
+        }
+    }
+    if std::env::var_os("PKGDECK_UPDATE_LAYOUT").is_some() {
+        std::fs::create_dir_all(path.parent().expect("the fixture has a folder"))
+            .expect("the fixture folder can be made");
+        std::fs::write(&path, text).expect("the fixture can be written");
+        return;
+    }
+    let reviewed = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    let mut expected: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let mut current = None;
+    for line in reviewed.lines() {
+        if let Some(scene) = line.strip_prefix("== ") {
+            current = Some(scene);
+            expected.entry(scene).or_default();
+        } else if let Some(scene) = current {
+            expected.entry(scene).or_default().push(line);
+        }
+    }
+    assert_eq!(
+        scenes.keys().map(String::as_str).collect::<Vec<_>>(),
+        expected.keys().copied().collect::<Vec<_>>(),
+        "{name}: the scenes differ"
+    );
+    for (scene, lines) in scenes {
+        let reviewed = &expected[scene.as_str()];
+        for (index, (actual, wanted)) in lines.iter().zip(reviewed).enumerate() {
+            assert!(
+                same(actual, wanted),
+                "{name}/{scene} line {index}:\n  drawn:    {actual}\n  reviewed: {wanted}"
+            );
+        }
+        assert_eq!(
+            lines.len(),
+            reviewed.len(),
+            "{name}/{scene}: drawn {} lines, reviewed {}; first extra: {:?}",
+            lines.len(),
+            reviewed.len(),
+            lines.get(reviewed.len()).or(None).map_or_else(
+                || reviewed.get(lines.len()).copied().unwrap_or_default(),
+                String::as_str
+            ),
+        );
+    }
 }

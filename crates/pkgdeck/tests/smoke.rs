@@ -61,7 +61,7 @@ fn the_window_opens_on_a_real_display() {
         );
         thread::sleep(Duration::from_millis(10));
     };
-    let output = launch(&dir, Some(&display));
+    let output = launch(&dir, Some(&display), None);
     drop(server);
     let _ = fs::remove_dir_all(&dir);
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -71,28 +71,41 @@ fn the_window_opens_on_a_real_display() {
 }
 
 #[test]
-fn a_missing_display_is_an_error_instead_of_an_invisible_window() {
+fn a_missing_or_unreachable_display_reports_an_error_without_panicking() {
     let dir = std::env::temp_dir().join(format!("pkgdeck-no-display-{}", std::process::id()));
     fs::create_dir_all(&dir).expect("private runtime folder");
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).expect("secure runtime folder");
-    let output = launch(&dir, None);
+    for (x11, wayland) in [
+        (None, None),
+        (Some("invalid"), None),
+        (None, Some("pkgdeck-no-such-compositor")),
+    ] {
+        let output = launch(&dir, x11, wayland);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{x11:?} {wayland:?}: {stdout}{stderr}"
+        );
+        assert!(
+            stderr.contains("pkgdeck: ") && stderr.contains("display"),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("panicked"), "{stderr}");
+        assert!(!stdout.contains("PKGDECK_GUI_READY"));
+    }
     let _ = fs::remove_dir_all(&dir);
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(1), "{stdout}{stderr}");
-    assert!(
-        stderr.contains("pkgdeck: ") && stderr.contains("display"),
-        "{stderr}"
-    );
-    assert!(!stdout.contains("PKGDECK_GUI_READY"));
 }
 
-fn launch(dir: &Path, display: Option<&str>) -> Output {
+fn launch(dir: &Path, x11: Option<&str>, wayland: Option<&str>) -> Output {
     let mut cmd = Command::new("timeout");
-    if let Some(display) = display {
-        cmd.env("DISPLAY", display);
-    } else {
-        cmd.env_remove("DISPLAY");
+    for (name, value) in [("DISPLAY", x11), ("WAYLAND_DISPLAY", wayland)] {
+        if let Some(value) = value {
+            cmd.env(name, value);
+        } else {
+            cmd.env_remove(name);
+        }
     }
     cmd.args([
         "--kill-after=5s",
@@ -100,7 +113,6 @@ fn launch(dir: &Path, display: Option<&str>) -> Output {
         env!("CARGO_BIN_EXE_pkgdeck"),
         "--smoke-test",
     ])
-    .env_remove("WAYLAND_DISPLAY")
     .env_remove("WAYLAND_SOCKET")
     .env_remove("GPUI_HEADLESS")
     .env("XDG_RUNTIME_DIR", dir)

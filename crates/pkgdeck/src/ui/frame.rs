@@ -378,6 +378,7 @@ pub fn wrap(
     window: &mut Window,
     native_linux: bool,
     backdrop: Option<AnyElement>,
+    title_splitter: Option<gpui::Stateful<Div>>,
 ) -> Div {
     let style = skin.scheme.style;
     let family = style.family();
@@ -500,6 +501,21 @@ pub fn wrap(
         outer
             .child(content.child(body))
             .child(title_bar(bar, skin, state, controls, native_linux));
+    // A seamless header extends the divider through the drag region.
+    // The native window's outer resize handles still take precedence.
+    if let Some(splitter) = title_splitter {
+        outer = outer.child(
+            splitter
+                .absolute()
+                .occlude()
+                .left(
+                    bar.left() + px(sidebar_width)
+                        - super::widgets::unit(4.).to_pixels(window.rem_size()),
+                )
+                .top(bar.top())
+                .h(inner.top() - bar.top()),
+        );
+    }
     if system_controls {
         return outer;
     }
@@ -984,7 +1000,15 @@ mod tests {
                 .iter()
                 .map(|name| theme::icon(name, 18., p.ink, skin.scheme.style));
             body = body.child(div().flex().flex_wrap().children(icons));
-            wrap(body.into_any_element(), skin, 170., window, false, None)
+            wrap(
+                body.into_any_element(),
+                skin,
+                170.,
+                window,
+                false,
+                None,
+                None,
+            )
         }
     }
 
@@ -1087,7 +1111,7 @@ mod tests {
     impl gpui::Render for LinuxWindow {
         fn render(&mut self, w: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
             let body = div().size_full().bg(rgb(0x123456)).into_any_element();
-            wrap(body, sample(self.0, false).0, 0., w, true, None)
+            wrap(body, sample(self.0, false).0, 0., w, true, None, None)
         }
     }
 

@@ -100,8 +100,8 @@ You need:
 - on Linux, Fontconfig, FreeType, XCB, xkbcommon, X11, Wayland and the
   graphics libraries in `.github/actions/setup-desktop/action.yml`. Mesa
   provides a software Vulkan driver for tests on Xvfb.
-- on macOS, Xcode with the Metal toolchain. Check it with
-  `xcrun metal --version`.
+- on macOS, Xcode. Release packages compile the Metal shaders at build
+  time. Check the separate shader compiler with `xcrun metal --version`.
 
 `setup-dev.sh` tells you which commands are missing. It never installs system
 packages or changes permissions.
@@ -111,6 +111,15 @@ To build and run the app:
 ```sh
 source scripts/dev-env.sh
 cargo run --locked -p pkgdeck
+```
+
+If Xcode lacks the Metal compiler, you can still run the app and its
+tests on macOS. These commands ask GPUI to compile the shaders when the
+app starts.
+
+```sh
+cargo run --locked -p pkgdeck --features gpui_platform/runtime_shaders
+cargo test --locked -p pkgdeck --features gpui_platform/runtime_shaders
 ```
 
 `dev-env.sh` only puts LLD on `PATH` when Ubuntu installs it in a versioned

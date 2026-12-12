@@ -15,7 +15,7 @@ mod liquid;
 mod list;
 mod luna;
 mod page;
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod scene;
 #[cfg(all(test, target_os = "linux"))]
 mod scene_tests;
@@ -25,7 +25,7 @@ mod shade;
 mod skin;
 mod text;
 pub mod theme;
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod widget_tests;
 pub mod widgets;
 pub mod window;
@@ -330,6 +330,19 @@ impl Window {
         drag: Drag,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
+        self.resize_handle(id, drag, cx)
+            .role(Role::Splitter)
+            .aria_label(id)
+    }
+
+    // The title bar extends the same divider's hit area. Keep one
+    // accessible splitter for the whole divider.
+    fn resize_handle(
+        &self,
+        id: &'static str,
+        drag: Drag,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
         let accent = self.skin.palette.accent;
         div()
             .h_full()
@@ -363,8 +376,6 @@ impl Window {
             )
             .id(id)
             .debug_selector(|| id.to_owned())
-            .role(Role::Splitter)
-            .aria_label(id)
     }
 
     fn mouse_move(&mut self, event: &MouseMoveEvent, _: &mut NativeWindow, cx: &mut Context<Self>) {
@@ -396,12 +407,13 @@ impl Window {
     }
 
     fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut NativeWindow, cx: &mut Context<Self>) {
-        if let Some(drag) = self.drag.take() {
-            self.app.dragging = false;
-            if let Drag::Scroll(thumb) = drag {
-                thumb.end();
-            } else {
-                self.app.save_settings();
+        // A shortcut can remove a pressed slider from the tree. The window
+        // still receives the release and wakes the controller to save it.
+        if std::mem::take(&mut self.app.dragging) {
+            match self.drag.take() {
+                Some(Drag::Scroll(thumb)) => thumb.end(),
+                Some(_) => self.app.save_settings(),
+                None => {}
             }
             self.changed(cx);
         }
@@ -713,6 +725,13 @@ impl Render for Window {
             stored.max(SIDEBAR_FLOOR)
         };
         self.focus_requests(window, cx);
+        // Follow focus changes once, so deliberate wheel and Page Down
+        // scrolling remain independent of the last keyboard selection.
+        let focus = window.focused(cx).map(|handle| handle.downgrade());
+        if focus != self.last_focus {
+            self.last_focus = focus;
+            window.dispatch_action(Box::<RevealFocus>::default(), cx);
+        }
         let mut body = row()
             .relative()
             .size_full()
@@ -751,20 +770,29 @@ impl Render for Window {
         if let Some(toasts) = self.toasts(cx) {
             body = body.child(toasts);
         }
-        if let Some(dialog) = self.modal {
+        // Keep the page's identity across dialog transitions. GPUI stores
+        // the invoking button's focus handle under this element path.
+        let page = body.id("page");
+        let body = if let Some(dialog) = self.modal {
             // A hit-test veil alone still allows screen readers to focus or
             // activate a covered button. Hide the entire page subtree.
-            let page = body
-                .id("covered-page")
+            let page = page
                 .role(Role::Group)
                 .a11y_synthetic_children(|tree| tree.parent_node().set_hidden());
-            body = div()
+            div()
                 .relative()
                 .size_full()
                 .overflow_hidden()
                 .child(page)
-                .child(self.overlay(dialog, window, cx));
-        }
+                .child(self.overlay(dialog, window, cx))
+                .into_any_element()
+        } else {
+            page.into_any_element()
+        };
+        let title_splitter = (self.width >= RAIL_BELOW
+            && self.modal.is_none()
+            && frame::seamless_title_bar(self.skin.scheme.style))
+        .then(|| self.resize_handle("Resize sidebar in title bar", Drag::Sidebar, cx));
         self.inputs
             .retain(|key, _| self.fields_in_use.contains(key));
         self.smoke_frame(window);
@@ -819,12 +847,13 @@ impl Render for Window {
                 }
             }))
             .child(frame::wrap(
-                body.into_any_element(),
+                body,
                 self.skin,
                 self.sidebar_width * self.scale,
                 window,
                 native_linux,
                 backdrop,
+                title_splitter,
             ))
     }
 }

@@ -1,8 +1,7 @@
 //! Interactions that depend on GPUI focus, clipping and list state.
 use super::{
     dialogs::Dialog,
-    scene::{capture, Fixture},
-    scene_tests::app_with,
+    scene::{app_with, capture, Fixture},
     widgets::Field,
 };
 use crate::{
@@ -44,7 +43,7 @@ fn virtual_rows_follow_the_keyboard_across_the_whole_catalog() {
     let frame = capture(&mut f);
     assert!(frame.iter().any(|line| line.contains("tool-0000")));
     assert!(!frame.iter().any(|line| line.contains("tool-4999")));
-    f.cx.simulate_keystrokes("ctrl-l");
+    f.keys("ctrl-l");
     for (key, index) in [
         ("end", 4999),
         ("down", 4999),
@@ -53,7 +52,7 @@ fn virtual_rows_follow_the_keyboard_across_the_whole_catalog() {
         ("up", 0),
         ("pagedown", 10),
     ] {
-        f.cx.simulate_keystrokes(key);
+        f.keys(key);
         f.draw();
         f.root
             .update(&mut f.cx, |view, window, _| {
@@ -72,7 +71,7 @@ fn virtual_rows_follow_the_keyboard_across_the_whole_catalog() {
             })
             .expect("list selection");
     }
-    f.cx.simulate_keystrokes("space");
+    f.keys("space");
     f.root
         .read_with(&f.cx, |view, _| assert!(view.app.page_open))
         .expect("open row");
@@ -81,7 +80,7 @@ fn virtual_rows_follow_the_keyboard_across_the_whole_catalog() {
 #[test]
 fn a_filtered_list_restarts_at_the_matching_row_and_clear_keeps_focus() {
     let mut f = Fixture::new(installed(300), [750., 550.]);
-    f.cx.simulate_keystrokes("ctrl-l end ctrl-f");
+    f.keys("ctrl-l end ctrl-f");
     f.cx.simulate_input("tool-0234");
     f.draw();
     f.root
@@ -118,7 +117,7 @@ fn a_filtered_list_restarts_at_the_matching_row_and_clear_keeps_focus() {
 #[test]
 fn tab_and_shift_tab_stay_in_the_dialog_and_escape_returns_to_the_field() {
     let mut f = Fixture::new(installed(8), [900., 670.]);
-    f.cx.simulate_keystrokes("ctrl-f");
+    f.keys("ctrl-f");
     f.root
         .update(&mut f.cx, |view, _, cx| {
             view.app.ui.open_dialog = true;
@@ -127,12 +126,12 @@ fn tab_and_shift_tab_stay_in_the_dialog_and_escape_returns_to_the_field() {
         .expect("open");
     f.draw();
     f.cx.simulate_input("http://example.invalid/tool");
-    f.cx.simulate_keystrokes("enter ctrl-5");
+    f.keys("enter ctrl-5");
     f.draw();
     let disabled = f.cx.debug_bounds("Preview link").expect("preview");
     f.cx.simulate_click(disabled.center(), Modifiers::default());
     for keys in ["tab", "tab", "tab", "shift-tab", "shift-tab", "shift-tab"] {
-        f.cx.simulate_keystrokes(keys);
+        f.keys(keys);
         f.draw();
         f.root
             .update(&mut f.cx, |view, window, cx| {
@@ -144,7 +143,7 @@ fn tab_and_shift_tab_stay_in_the_dialog_and_escape_returns_to_the_field() {
             })
             .expect("modal focus");
     }
-    f.cx.simulate_keystrokes("escape");
+    f.keys("escape");
     f.draw();
     f.root
         .update(&mut f.cx, |view, window, cx| {
@@ -268,12 +267,12 @@ fn indeterminate_progress_moves_until_reduced_or_measured() {
 #[test]
 fn keyboard_navigation_survives_a_list_leaving_the_window() {
     let mut f = Fixture::new(installed(8), [480., 760.]);
-    f.cx.simulate_keystrokes("ctrl-l home space");
+    f.keys("ctrl-l home space");
     f.draw();
     f.root
         .read_with(&f.cx, |view, _| assert!(view.app.page_open))
         .expect("open package");
-    f.cx.simulate_keystrokes("escape");
+    f.keys("escape");
     f.draw();
     f.root
         .update(&mut f.cx, |view, window, _| {
@@ -281,14 +280,14 @@ fn keyboard_navigation_survives_a_list_leaving_the_window() {
             assert!(view.list_focus.is_focused(window));
         })
         .expect("back to list");
-    f.cx.simulate_keystrokes("ctrl-5");
+    f.keys("ctrl-5");
     f.draw();
-    f.cx.simulate_keystrokes("ctrl-2");
+    f.keys("ctrl-2");
     f.draw();
     f.root
         .read_with(&f.cx, |view, _| assert_eq!(view.app.page, Page::Installed))
         .expect("leave settings");
-    f.cx.simulate_keystrokes("ctrl-f tab");
+    f.keys("ctrl-f tab");
     f.draw();
     f.root
         .update(&mut f.cx, |view, window, _| {
@@ -366,19 +365,19 @@ fn both_cancel_buttons_have_their_own_focus_while_opening_a_link() {
         ),
         ("ctrl-f tab", "Cancel opening the file or link"),
     ] {
-        f.cx.simulate_keystrokes(keys);
+        f.keys(keys);
         f.draw();
         let focused = focused_control(&mut f, keys, tip);
         assert!(cancel(&focused) && focused.contains(tip), "{focused}");
     }
-    f.cx.simulate_keystrokes("space");
+    f.keys("space");
     release(&mut f, "space");
     f.root
         .read_with(&f.cx, |view, _| assert!(!view.app.opening))
         .expect("opening canceled");
     // The focused inline button has disappeared. The next shortcut still
     // needs to reach the window.
-    f.cx.simulate_keystrokes("ctrl-5");
+    f.keys("ctrl-5");
     f.root
         .read_with(&f.cx, |view, _| assert_eq!(view.app.page, Page::Settings))
         .expect("settings after cancellation");
@@ -399,7 +398,7 @@ fn reverse_tab_wraps_to_the_last_enabled_control_and_enter_respects_focus() {
         ("shift-tab", "Paste an HTTPS link"),
         ("shift-tab", "Close"),
     ] {
-        f.cx.simulate_keystrokes(key);
+        f.keys(key);
         f.draw();
         let got = focused_control(&mut f, key, expected);
         assert!(
@@ -409,7 +408,7 @@ fn reverse_tab_wraps_to_the_last_enabled_control_and_enter_respects_focus() {
     }
     // GPUI clicks a focused button on release. simulate_keystrokes sends
     // the press only, which must not submit the link behind Close.
-    f.cx.simulate_keystrokes("enter");
+    f.keys("enter");
     f.root
         .read_with(&f.cx, |view, _| {
             assert!(view.app.ui.open_dialog && !view.app.opening)
@@ -436,7 +435,7 @@ fn a_modal_rejects_a_late_focus_request_for_a_package() {
             view.list_focus.focus(window, cx);
         })
         .expect("external focus request");
-    f.cx.simulate_keystrokes("down space");
+    f.keys("down space");
     f.draw();
     f.root
         .update(&mut f.cx, |view, window, cx| {
@@ -444,7 +443,7 @@ fn a_modal_rejects_a_late_focus_request_for_a_package() {
             assert!(view.app.selected.is_none() && !view.app.page_open);
         })
         .expect("no package action");
-    f.cx.simulate_keystrokes("escape");
+    f.keys("escape");
     f.draw();
     f.root
         .read_with(&f.cx, |view, _| assert!(view.modal.is_none()))
@@ -472,7 +471,7 @@ fn confirmation_details_scroll_by_keyboard_and_copy_exact_text() {
     assert!(f.cx.debug_bounds("Hide details").is_some());
     assert!(focused_control(&mut f, "click", "Hide details").contains("Hide details"));
     for (key, first, last) in [("pagedown", 1, 15), ("end", 85, 100), ("home", 0, 0)] {
-        f.cx.simulate_keystrokes(key);
+        f.keys(key);
         f.draw();
         f.root
             .read_with(&f.cx, |view, _| {
@@ -486,11 +485,11 @@ fn confirmation_details_scroll_by_keyboard_and_copy_exact_text() {
         ("home", "/cache/package-0"),
         ("end", "Output from the dry run"),
     ] {
-        f.cx.simulate_keystrokes(key);
+        f.keys(key);
         f.draw();
         let row = f.cx.debug_bounds(text).expect("selectable command output");
         f.cx.simulate_click(row.center(), Modifiers::default());
-        f.cx.simulate_keystrokes("ctrl-a ctrl-c");
+        f.keys("ctrl-a ctrl-c");
         f.cx.update(|_, cx| {
             assert_eq!(
                 cx.read_from_clipboard()
@@ -500,4 +499,253 @@ fn confirmation_details_scroll_by_keyboard_and_copy_exact_text() {
             )
         });
     }
+}
+
+#[test]
+fn closing_activity_keeps_the_invoking_button_ready() {
+    let mut f = Fixture::new(
+        app_with(Page::Search, Style::Modern, Appearance::Light, json!([])),
+        [890., 630.],
+    );
+    f.keys("shift-tab shift-tab");
+    f.draw();
+    for _ in 0..2 {
+        let got = focused_control(&mut f, "before opening", "Activity");
+        assert!(got.contains(r#""label":"Activity""#), "{got}");
+        f.keys("space");
+        release(&mut f, "space");
+        f.root
+            .read_with(&f.cx, |view, _| {
+                assert_eq!(view.modal, Some(Dialog::Activity))
+            })
+            .expect("activity opened by keyboard");
+        f.keys("escape");
+        f.draw();
+    }
+}
+
+#[test]
+fn older_activity_is_reachable_from_the_keyboard() {
+    let mut app = installed(1);
+    for id in 1..=50 {
+        app.activity.push(
+            serde_json::from_value(json!({
+                "id":id, "frontend":"gui", "started_at":1700000000, "finished_at":1700000030,
+                "state":"finished", "labels":[format!("Updating package {id}")],
+                "operations":[{"action":"upgrade","target":{"source":"apt","name":"htop"}}],
+                "outcomes":["finished"],"reasons":[null],"log":[],"output":""
+            }))
+            .expect("completed activity"),
+        );
+    }
+    let mut f = Fixture::new(app, [670., 440.]);
+    f.keys("ctrl-j");
+    f.draw();
+    let top = |f: &Fixture| {
+        f.root
+            .read_with(&f.cx, |view, _| view.activity_list.logical_scroll_top())
+            .expect("activity position")
+    };
+    let start = top(&f);
+    assert_eq!(start.item_ix, 0);
+    f.keys("pagedown");
+    f.draw();
+    let page = top(&f);
+    assert!(page.item_ix > 0);
+    f.keys("end");
+    f.draw();
+    let end = top(&f);
+    assert!(end.item_ix > page.item_ix);
+    assert!(
+        capture(&mut f)
+            .iter()
+            .any(|s| s.contains(r#"Updating package 1""#)),
+        "oldest row"
+    );
+    f.keys("pageup");
+    f.draw();
+    assert!(top(&f).item_ix < end.item_ix);
+    f.keys("home");
+    f.draw();
+    assert_eq!(top(&f), start);
+    f.keys("down");
+    f.draw();
+    assert_ne!(top(&f), start);
+    f.keys("up");
+    f.draw();
+    assert_eq!(top(&f), start);
+}
+
+#[test]
+fn a_slider_released_after_page_navigation_finishes_the_change() {
+    let mut app = installed(1);
+    app.page = Page::Settings;
+    app.ui.settings_tab = super::SettingsTab::Updates;
+    app.release_wait.enabled = true;
+    let before = app.release_wait.hours;
+    let mut f = Fixture::new(app, [1120., 1700.]);
+    let bounds =
+        f.cx.debug_bounds("Wait-slider")
+            .expect("release policy slider");
+    let at = gpui::point(bounds.right() - px(2.), bounds.center().y);
+    f.cx.simulate_mouse_move(at, None, Modifiers::default());
+    f.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    f.draw();
+    f.root
+        .read_with(&f.cx, |view, _| {
+            assert!(view.app.dragging);
+            assert_ne!(view.app.release_wait.hours, before);
+        })
+        .expect("a pending change");
+    f.keys("ctrl-1");
+    f.draw();
+    assert!(f.cx.debug_bounds("Wait-slider").is_none());
+    f.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    f.draw();
+    f.root
+        .read_with(&f.cx, |view, _| {
+            assert_eq!(view.app.page, Page::Search);
+            assert!(!view.app.dragging);
+            assert_ne!(view.app.release_wait.hours, before);
+        })
+        .expect("the release policy can be applied");
+}
+
+#[test]
+fn all_six_search_actions_fit_with_the_largest_text_and_a_rail() {
+    let mut app = app_with(
+        Page::Search,
+        Style::Adwaita,
+        Appearance::Dark,
+        json!([
+            {"kind":"package", "source":"apt", "name":"git", "architecture":"all", "scope":"system", "candidate":"2.40"}
+        ]),
+    );
+    app.settings.text_size = TextSize::Larger;
+    app.query = "git".into();
+    app.result_query = "git".into();
+    app.page_sources.insert(
+        Page::Search,
+        ["apt".to_owned(), "flatpak".to_owned()].into(),
+    );
+    app.report.failures = serde_json::from_value(
+        json!([{"source":"flatpak", "kind":"unavailable","detail":"Remote offline"}]),
+    )
+    .expect("failed remote");
+    app.report.successful_sources = vec!["apt".into()];
+    app.invalidate();
+    let mut f = Fixture::new(app, [360., 400.]);
+    f.root
+        .read_with(&f.cx, |view, _| {
+            assert!(!view.app.items.is_empty());
+            assert_eq!(view.app.read_failures().len(), 1);
+        })
+        .expect("successful and failed results");
+    for name in [
+        "Install from file…",
+        "Couldn't check Flatpak",
+        "Refresh",
+        "Activity",
+        "2 sources",
+        "Clear filter",
+    ] {
+        let b =
+            f.cx.debug_bounds(name)
+                .unwrap_or_else(|| panic!("missing {name}"));
+        assert!(
+            b.left() >= px(0.)
+                && b.top() >= px(0.)
+                && b.right() <= px(360.)
+                && b.bottom() <= px(400.),
+            "{name}: {b:?}"
+        );
+    }
+}
+
+#[test]
+fn seamless_dividers_resize_the_sidebar_in_the_title_bar() {
+    for style in [Style::Fluent, Style::Adwaita, Style::Liquid] {
+        let mut app = installed(1);
+        app.settings.style = style;
+        let mut f = Fixture::new(app, [1120., 700.]);
+        let divider =
+            f.cx.debug_bounds("Resize sidebar")
+                .expect("sidebar divider");
+        let at = gpui::point(divider.center().x, px(20.));
+        let to = gpui::point(px(284.), px(21.));
+        f.cx.simulate_mouse_move(at, None, Modifiers::default());
+        f.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        f.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
+        f.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+        f.draw();
+        f.root
+            .read_with(&f.cx, |view, _| {
+                assert_eq!(view.app.settings.sidebar_width, 284., "{style:?}");
+                assert!(!view.app.dragging);
+            })
+            .expect("resize from title");
+    }
+}
+
+#[test]
+fn tab_reveals_repository_actions_and_can_return_to_the_top() {
+    let mut app = installed(1);
+    app.ui.repos_open = true;
+    let repos = (0..12).map(|i| json!({
+        "backend": "flatpak", "name":format!("repo-{i}"), "title":format!("Repository {i}"),
+        "url":"https://example.org/repo", "scope":"user", "enabled":true,"source_name":"Flatpak"
+    })).collect::<Vec<_>>();
+    app.repositories = serde_json::from_value(json!({
+        "repositories":repos, "features":{"flatpak_user":true}
+    }))
+    .expect("several repositories");
+    let mut f = Fixture::new(app, [660., 510.]);
+    let offset = |f: &Fixture| {
+        f.root
+            .read_with(&f.cx, |view, _| view.modal_scroll.offset().y)
+            .expect("scroll position")
+    };
+    assert_eq!(offset(&f), px(0.));
+    for _ in 0..18 {
+        f.keys("tab");
+        f.draw();
+    }
+    assert!(
+        offset(&f) < px(-160.),
+        "the later controls should be visible, offset {:?}",
+        offset(&f)
+    );
+    for _ in 0..17 {
+        f.keys("shift-tab");
+        f.draw();
+    }
+    assert_eq!(offset(&f), px(0.));
+    assert!(focused_control(&mut f, "shift-tab", "Close").contains("Close"));
+}
+
+#[test]
+fn tab_reveals_settings_below_the_fold_without_locking_manual_scroll() {
+    let mut app = installed(1);
+    app.page = Page::Settings;
+    app.ui.settings_tab = super::SettingsTab::Appearance;
+    let mut f = Fixture::new(app, [560., 424.]);
+    let scroll = f
+        .root
+        .read_with(&f.cx, |view, _| view.settings_scroll[0].clone())
+        .expect("appearance");
+    assert!(scroll.max_offset().y > px(0.));
+    for _ in 0..35 {
+        f.keys("tab");
+        f.draw();
+        if scroll.offset().y < px(-40.) {
+            break;
+        }
+    }
+    assert!(
+        scroll.offset().y < px(-40.),
+        "keyboard focus should reveal the controls"
+    );
+    scroll.set_offset(gpui::point(px(0.), px(0.)));
+    f.draw();
+    assert_eq!(scroll.offset().y, px(0.), "do not undo a manual scroll");
 }

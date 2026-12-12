@@ -101,18 +101,21 @@ fn options(app: &App, cx: &gpui::App) -> WindowOptions {
     }
 }
 
-fn remember_size(settings: &mut crate::settings::Settings, bounds: WindowBounds) {
-    match bounds {
-        WindowBounds::Fullscreen(_) => return,
-        WindowBounds::Maximized(_) => settings.window_maximized = true,
-        WindowBounds::Windowed(bounds) => {
-            if bounds.size.width < px(MIN_SIZE[0]) || bounds.size.height < px(MIN_SIZE[1]) {
-                return;
-            }
-            settings.window_maximized = false;
-            settings.window_width = f32::from(bounds.size.width).round();
-            settings.window_height = f32::from(bounds.size.height).round();
-        }
+fn remember_size(
+    settings: &mut crate::settings::Settings,
+    content: gpui::Size<gpui::Pixels>,
+    maximized: bool,
+    fullscreen: bool,
+) {
+    if fullscreen {
+        return;
+    }
+    if maximized {
+        settings.window_maximized = true;
+    } else if content.width >= px(MIN_SIZE[0]) && content.height >= px(MIN_SIZE[1]) {
+        settings.window_maximized = false;
+        settings.window_width = f32::from(content.width).round();
+        settings.window_height = f32::from(content.height).round();
     }
 }
 
@@ -122,6 +125,7 @@ pub struct Window {
     pub app: App,
     pub(super) skin: Skin,
     pub(super) focus: FocusHandle,
+    pub(super) last_focus: Option<gpui::WeakFocusHandle>,
     pub(super) focus_watch: Option<gpui::Subscription>,
     pub(super) list_focus: FocusHandle,
     pub(super) modal_focus: FocusHandle,
@@ -164,6 +168,7 @@ impl Window {
             app,
             skin,
             focus: cx.focus_handle(),
+            last_focus: None,
             focus_watch: None,
             list_focus: cx.focus_handle().tab_stop(true),
             modal_focus: cx.focus_handle(),
@@ -228,10 +233,15 @@ impl Window {
     }
 
     fn remember_window(&mut self, window: &NativeWindow) {
-        // X11 reports ordinary window bounds during fullscreen.
-        if !window.is_fullscreen() {
-            remember_size(&mut self.app.settings, window.window_bounds());
-        }
+        // WindowBounds on macOS includes the title bar and reports a zoomed
+        // window as Windowed. X11 can report Windowed during fullscreen.
+        // GPUI creates the next window from its content size on both.
+        remember_size(
+            &mut self.app.settings,
+            window.viewport_size(),
+            window.is_maximized(),
+            window.is_fullscreen(),
+        );
     }
 
     fn detach(&mut self, window: &mut NativeWindow) {
@@ -243,6 +253,7 @@ impl Window {
         self.appearance = None;
         self.modal = None;
         self.previous_focus = None;
+        self.last_focus = None;
         self.focus_watch = None;
         self.media = None;
         self.wallpaper = None;
@@ -415,23 +426,32 @@ pub fn run(
         return;
     }
     let hidden = hidden && cfg!(target_os = "macos");
+    // On Linux an initial display connection failure panics inside GPUI.
+    // Its mode-switch API instead reports the error to the application.
+    // An inherited Wayland socket is the exception: only the initial
+    // connection can consume that already-open file descriptor.
+    #[cfg(target_os = "linux")]
+    let display = std::env::var_os("WAYLAND_SOCKET").is_none().then(|| {
+        gpui::WindowingRequest::Windowed(gpui::GraphicalEnvironment {
+            // GPUI consumes the launcher's token when creating the platform.
+            activation_token: std::env::var("XDG_ACTIVATION_TOKEN")
+                .ok()
+                .filter(|token| !token.is_empty()),
+            ..gpui::GraphicalEnvironment::detect()
+        })
+    });
+    #[cfg(not(target_os = "linux"))]
+    let display: Option<gpui::WindowingRequest> = None;
     let application = gpui_platform::application().with_quit_mode(QuitMode::Explicit);
     // GPUI must create its own NSApplication subclass first. Starting with
     // the accessory policy also avoids flashing a Dock icon at login.
-    let application = if hidden {
+    let application = if hidden || display.is_some() {
         application.with_windowing(gpui::WindowingRequest::Headless)
     } else {
         application
     };
     application.on_reopen(|_| crate::platform::send(crate::platform::Event::Open));
     application.run(move |cx| {
-        // With no display GPUI can still open offscreen windows for tests.
-        // A desktop launch must never report one of those as visible.
-        #[cfg(target_os = "linux")]
-        if cx.graphical_environment().is_none() {
-            eprintln!("pkgdeck: cannot open a window without a Wayland or X11 display");
-            std::process::exit(1);
-        }
         if hidden && app.launch.smoke_test {
             // Exercise the same menu bar -> window transition as a second launch.
             if cx.graphical_environment().is_none() {
@@ -447,6 +467,19 @@ pub fn run(
         })
         .detach();
         cx.spawn(async move |cx| {
+            if let Some(request) = display {
+                if let Err(error) = cx.update(|cx| cx.request_windowing(request)).await {
+                    eprintln!("pkgdeck: cannot connect to the display: {error:#}");
+                    std::process::exit(1);
+                }
+            }
+            // A malformed inherited environment can still leave GPUI in
+            // its offscreen mode. Never claim that window is visible.
+            #[cfg(target_os = "linux")]
+            if cx.update(|cx| cx.graphical_environment().is_none()) {
+                eprintln!("pkgdeck: cannot open a window without a Wayland or X11 display");
+                std::process::exit(1);
+            }
             let mut handle: Option<WindowHandle<Window>> = None;
             let mut tray = Tray::new(false);
             let mut first = true;

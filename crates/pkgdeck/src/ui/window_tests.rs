@@ -43,22 +43,25 @@ fn a_saved_size_needs_two_valid_sides_and_respects_each_minimum() {
 #[test]
 fn maximizing_and_fullscreen_preserve_the_restore_size() {
     let mut settings = Settings::default();
-    let bounds = |w, h| Bounds::new(gpui::point(px(10.), px(20.)), size(px(w), px(h)));
-    remember_size(&mut settings, WindowBounds::Windowed(bounds(800.6, 600.4)));
+    let content = |w, h| size(px(w), px(h));
+    // The native frame can be taller than this viewport on macOS.
+    remember_size(&mut settings, content(800.6, 600.4), false, false);
     assert_eq!(window_size(&settings), [801., 600.]);
-    let screen = bounds(1920., 1080.);
-    remember_size(&mut settings, WindowBounds::Maximized(screen));
-    for transient in [
-        WindowBounds::Fullscreen(screen),
-        WindowBounds::Windowed(bounds(359., 700.)),
-        WindowBounds::Windowed(bounds(900., 399.)),
+    let screen = content(1920., 1080.);
+    remember_size(&mut settings, screen, true, false);
+    assert!(settings.window_maximized);
+    assert_eq!(window_size(&settings), [801., 600.]);
+    for (viewport, fullscreen) in [
+        (screen, true),
+        (content(359., 700.), false),
+        (content(900., 399.), false),
     ] {
-        remember_size(&mut settings, transient);
+        remember_size(&mut settings, viewport, false, fullscreen);
         assert!(settings.window_maximized);
         assert_eq!(window_size(&settings), [801., 600.]);
     }
-    remember_size(&mut settings, WindowBounds::Windowed(bounds(360., 400.)));
-    remember_size(&mut settings, WindowBounds::Fullscreen(screen));
+    remember_size(&mut settings, content(360., 400.), false, false);
+    remember_size(&mut settings, screen, true, true);
     assert!(!settings.window_maximized);
     assert_eq!(window_size(&settings), [360., 400.]);
 }

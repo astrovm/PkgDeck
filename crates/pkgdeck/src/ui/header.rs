@@ -137,7 +137,7 @@ impl Window {
             } else {
                 Button::new("Refresh")
                     .icon("refresh")
-                    .tooltip(keys("Refresh this page (Ctrl+R)"))
+                    .tooltip(format!("Refresh this page ({})", keys("Ctrl+R")))
                     .enabled(!app.busy && app.confirmation.is_none())
             };
             controls = controls.child(refresh.icon_only(compact).compact(tight).show(
@@ -159,7 +159,7 @@ impl Window {
             .icon_only(compact)
             .compact(tight)
             .selected(app.writing)
-            .tooltip(keys("Activity (Ctrl+J)"))
+            .tooltip(format!("Activity ({})", keys("Ctrl+J")))
             .show(self, cx, App::toggle_activity)
             .relative();
         if count > 0 {
@@ -220,7 +220,7 @@ impl Window {
                 .gap(unit(6.))
                 .flex_shrink_0()
                 .child(heading.flex_none())
-                .child(controls)
+                .child(controls.flex_wrap().w_full())
         } else {
             row()
                 .gap(unit(8.))

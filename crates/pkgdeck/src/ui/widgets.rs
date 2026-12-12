@@ -212,8 +212,7 @@ impl Button {
                     .a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
             })
             .when(self.enabled, |d| {
-                d.focusable()
-                    .tab_stop(true)
+                d.keyboard_control()
                     .cursor_pointer()
                     .hover(|d| {
                         if self.primary {
@@ -354,8 +353,7 @@ impl Window {
                     .a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
             })
             .when(enabled, |d| {
-                d.focusable()
-                    .tab_stop(true)
+                d.keyboard_control()
                     .cursor_pointer()
                     .hover(|d| d.bg(p.hover))
                     .focus_visible(|d| d.border_2().border_color(p.accent))
@@ -478,6 +476,7 @@ impl Window {
         let activate = focus.clone();
         self.skin
             .field(focus.is_focused(window))
+            .focus_target()
             .flex()
             .flex_row()
             .items_center()
@@ -583,3 +582,65 @@ impl Window {
             .child(super::text::selectable(id, text, self.skin, window, cx))
     }
 }
+
+/// Report the focused control's rectangle on the way up the dispatch tree.
+/// Nested scroll areas can each reveal their part of it, innermost first.
+#[derive(Clone, Debug, Default, PartialEq, gpui::Action)]
+#[action(namespace = pkgdeck, no_json)]
+pub(super) struct RevealFocus {
+    target: std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>,
+}
+
+pub(super) trait FocusScrolling: ParentElement + InteractiveElement {
+    fn focus_target(self) -> Self {
+        let bounds = std::rc::Rc::new(std::cell::Cell::new(None));
+        let measured = bounds.clone();
+        self.child(
+            gpui::canvas(move |area, _, _| measured.set(Some(area)), |_, _, _, _| {})
+                .absolute()
+                .inset_0()
+                .size_full(),
+        )
+        .on_action(move |action: &RevealFocus, _, cx| {
+            action.target.set(bounds.get());
+            cx.propagate();
+        })
+    }
+
+    fn keyboard_control(self) -> Self
+    where
+        Self: StatefulInteractiveElement,
+    {
+        self.focusable().tab_stop(true).focus_target()
+    }
+
+    fn follow_focus(self, scroll: &gpui::ScrollHandle) -> Self
+    where
+        Self: StatefulInteractiveElement,
+    {
+        let scroll = scroll.clone();
+        self.track_scroll(&scroll)
+            .on_action(move |action: &RevealFocus, window, cx| {
+                if let Some(mut target) = action.target.get() {
+                    let area = scroll.bounds();
+                    let mut offset = scroll.offset();
+                    // Leave room for the focus outline and the surrounding row.
+                    let padding = window
+                        .rem_size()
+                        .min(((area.size.height - target.size.height) / 2.).max(gpui::px(0.)));
+                    let change = (area.top() + padding - target.top()).max(gpui::px(0.))
+                        + (area.bottom() - padding - target.bottom()).min(gpui::px(0.));
+                    if change != gpui::px(0.) {
+                        let next = (offset.y + change).clamp(-scroll.max_offset().y, gpui::px(0.));
+                        target.origin.y += next - offset.y;
+                        offset.y = next;
+                        scroll.set_offset(offset);
+                        action.target.set(Some(target));
+                        window.refresh();
+                    }
+                }
+                cx.propagate();
+            })
+    }
+}
+impl<T: ParentElement + InteractiveElement> FocusScrolling for T {}

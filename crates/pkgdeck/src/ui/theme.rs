@@ -639,7 +639,7 @@ pub(super) fn icon_at(name: &str, size: f32, color: Hsla, style: Style, turn: f3
         }
         let mut path = shade::stroke((width * scale).max(1.));
         for stroke in icons::strokes(&name) {
-            for (i, xy) in stroke.chunks_exact(2).enumerate() {
+            for (i, xy) in stroke.as_chunks::<2>().0.iter().enumerate() {
                 let point = at(xy[0], xy[1]);
                 if i == 0 {
                     path.move_to(point);

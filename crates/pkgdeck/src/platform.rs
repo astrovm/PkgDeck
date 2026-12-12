@@ -1004,7 +1004,9 @@ fn set_window_icon(connection: &impl x11rb::connection::Connection, window: u32,
     let mut data = vec![64, 64];
     data.extend(
         theme::logo_rgba(hue, 64)
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|rgba| u32::from_be_bytes([rgba[3], rgba[0], rgba[1], rgba[2]])),
     );
     let _ = connection.change_property32(
@@ -1725,7 +1727,9 @@ mod tests {
                 let rgba = crate::theme::logo_rgba(hue, 64);
                 let mut expected = vec![64, 64];
                 expected.extend(
-                    rgba.chunks_exact(4)
+                    rgba.as_chunks::<4>()
+                        .0
+                        .iter()
                         .map(|pixel| u32::from_be_bytes([pixel[3], pixel[0], pixel[1], pixel[2]])),
                 );
                 set_x11_appearance(window, blur, hue);

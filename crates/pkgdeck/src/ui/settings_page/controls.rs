@@ -134,8 +134,7 @@ impl Window {
             .when(!enabled, disabled)
             .when(enabled, |d| {
                 d.cursor_pointer()
-                    .focusable()
-                    .tab_stop(true)
+                    .keyboard_control()
                     .hover(|d| d.border_color(p.ink))
                     .focus_visible(|d| d.border_2().border_color(p.ink))
                     .on_click(cx.listener(move |view, _, _, cx| {
@@ -326,8 +325,7 @@ impl Segments {
                 })
                 .when(enabled, |d| {
                     d.cursor_pointer()
-                        .focusable()
-                        .tab_stop(true)
+                        .keyboard_control()
                         .hover(|d| d.bg(p.hover))
                         .focus_visible(|d| d.border_2().border_color(p.accent))
                         .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
@@ -470,32 +468,18 @@ impl Slider {
             slider_position((x - b.origin.x).into(), b.size.width.into(), last)
         };
         let down = pointer.clone();
-        let released = move |view: &mut Window,
-                             _: &gpui::MouseUpEvent,
-                             _: &mut NativeWindow,
-                             cx: &mut Context<Window>| {
-            if view.app.ui.settings.dragging == Some(name) {
-                view.app.ui.settings.dragging = None;
-                view.app.dragging = false;
-                view.changed(cx);
-            }
-        };
         let mut slider = base
-            .focusable()
-            .tab_stop(true)
+            .keyboard_control()
             .cursor_pointer()
             .hover(|d| d.bg(p.hover))
             .focus_visible(|d| d.border_2().border_color(p.accent))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |view, event: &gpui::MouseDownEvent, _, cx| {
-                    view.app.ui.settings.dragging = Some(name);
                     view.app.dragging = true;
                     change(view, down(event.position.x), cx);
                 }),
             )
-            .on_mouse_up(MouseButton::Left, cx.listener(released))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(released))
             .on_drag(DragSlider(name), |_, _, _, cx| cx.new(|_| gpui::Empty))
             .on_drag_move(
                 cx.listener(move |view, event: &DragMoveEvent<DragSlider>, _, cx| {

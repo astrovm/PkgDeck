@@ -182,31 +182,35 @@ impl Window {
             dialog.dismiss(app);
             return true;
         }
+        if !command && !alt {
+            let scroll = match dialog {
+                Dialog::Activity if !app.activity.is_empty() => Some((&self.activity_list, 66.)),
+                Dialog::Confirm
+                    if app.confirmation.as_ref().is_some_and(|data| {
+                        data.has_details() && data.short() != app.ui.confirm_details_flipped
+                    }) =>
+                {
+                    Some((&self.confirmation_list, 38.))
+                }
+                _ => None,
+            };
+            if let Some((list, row_height)) = scroll {
+                let page = list.viewport_bounds().size.height * 0.9;
+                let line = px(row_height * self.scale);
+                match key {
+                    "home" => list.scroll_to(gpui::ListOffset::default()),
+                    "end" => list.scroll_to_end(),
+                    "pageup" => list.scroll_by(-page),
+                    "pagedown" => list.scroll_by(page),
+                    "up" => list.scroll_by(-line),
+                    "down" => list.scroll_by(line),
+                    _ => return false,
+                }
+                return true;
+            }
+        }
         match dialog {
             Dialog::Confirm => {
-                if !command
-                    && !alt
-                    && app.confirmation.as_ref().is_some_and(|data| {
-                        data.has_details() && data.short() != app.ui.confirm_details_flipped
-                    })
-                {
-                    let list = &self.confirmation_list;
-                    let page = list.viewport_bounds().size.height * 0.9;
-                    let line = px(38. * self.scale);
-                    match key {
-                        "home" => list.scroll_to(gpui::ListOffset {
-                            item_ix: 0,
-                            offset_in_item: px(0.),
-                        }),
-                        "end" => list.scroll_to_end(),
-                        "pageup" => list.scroll_by(-page),
-                        "pagedown" => list.scroll_by(page),
-                        "up" => list.scroll_by(-line),
-                        "down" => list.scroll_by(line),
-                        _ => return false,
-                    }
-                    return true;
-                }
                 if alt && key == "c" {
                     app.confirm(false);
                     return true;
@@ -385,7 +389,7 @@ impl Window {
                     .id("modal-scroll")
                     .min_h_0()
                     .overflow_y_scroll()
-                    .track_scroll(&self.modal_scroll)
+                    .follow_focus(&self.modal_scroll)
                     .child(body),
             )
             .when_some(footer, |d, buttons| d.child(buttons.flex_shrink_0()));
@@ -1064,9 +1068,11 @@ impl Window {
                 }
             }
         }
+        let scroll = window.use_keyed_state("picker-scroll", cx, |_, _| gpui::ScrollHandle::new());
         body = body.child(
             div()
                 .id("picker-choices")
+                .follow_focus(scroll.read(cx))
                 .overflow_y_scroll()
                 .max_h(unit((self.height * 0.6).min(440.)))
                 .child(sources),
@@ -1137,8 +1143,7 @@ impl Window {
             .child(label(name.to_owned()).truncate())
             .when(enabled, |d| {
                 d.cursor_pointer()
-                    .focusable()
-                    .tab_stop(true)
+                    .keyboard_control()
                     .hover(|d| d.bg(p.hover))
                     .focus_visible(|d| d.border_1().border_color(p.accent))
                     .on_click(cx.listener(move |view, _, _, cx| {

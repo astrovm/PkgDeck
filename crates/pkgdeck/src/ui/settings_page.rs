@@ -110,7 +110,6 @@ pub(super) struct State {
     project_error: Option<String>,
     units: [Option<usize>; 3],
     picker: Option<Hsla>,
-    dragging: Option<&'static str>,
 }
 
 impl Window {
@@ -151,7 +150,7 @@ impl Window {
             }))
             .size_full()
             .overflow_y_scroll()
-            .track_scroll(&scroll)
+            .follow_focus(&scroll)
             .pr(unit(if self.skin.scheme.style.family().flat() {
                 10.
             } else {
