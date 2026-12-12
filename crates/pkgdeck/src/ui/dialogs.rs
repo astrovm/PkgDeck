@@ -175,6 +175,7 @@ impl Window {
         key: &str,
         command: bool,
         alt: bool,
+        link_focused: bool,
     ) -> bool {
         let app = &mut self.app;
         if key == "escape" || (dialog == Dialog::Activity && command && key == "j") {
@@ -183,6 +184,29 @@ impl Window {
         }
         match dialog {
             Dialog::Confirm => {
+                if !command
+                    && !alt
+                    && app.confirmation.as_ref().is_some_and(|data| {
+                        data.has_details() && data.short() != app.ui.confirm_details_flipped
+                    })
+                {
+                    let list = &self.confirmation_list;
+                    let page = list.viewport_bounds().size.height * 0.9;
+                    let line = px(38. * self.scale);
+                    match key {
+                        "home" => list.scroll_to(gpui::ListOffset {
+                            item_ix: 0,
+                            offset_in_item: px(0.),
+                        }),
+                        "end" => list.scroll_to_end(),
+                        "pageup" => list.scroll_by(-page),
+                        "pagedown" => list.scroll_by(page),
+                        "up" => list.scroll_by(-line),
+                        "down" => list.scroll_by(line),
+                        _ => return false,
+                    }
+                    return true;
+                }
                 if alt && key == "c" {
                     app.confirm(false);
                     return true;
@@ -198,7 +222,9 @@ impl Window {
                     return true;
                 }
             }
-            Dialog::Link if key == "enter" && link_valid(app.ui.open_link.trim()) => {
+            Dialog::Link
+                if link_focused && key == "enter" && link_valid(app.ui.open_link.trim()) =>
+            {
                 preview(app);
                 return true;
             }
@@ -259,14 +285,19 @@ impl Window {
                         }),
                     ),
             );
+        // A non-tabbable marker gives reverse Tab an anchor after the last
+        // control. The group itself is before the first control.
+        let end = div().absolute().track_focus(&self.modal_end);
         if dialog == Dialog::Activity {
-            return layer.child(
-                self.activity_drawer(window, cx)
-                    .rounded_br(radius)
-                    .relative()
-                    .left(unit(remaining * 440.))
-                    .occlude(),
-            );
+            return layer
+                .child(
+                    self.activity_drawer(window, cx)
+                        .rounded_br(radius)
+                        .relative()
+                        .left(unit(remaining * 440.))
+                        .occlude(),
+                )
+                .child(end);
         }
         let (name, width) = match dialog {
             Dialog::Confirm => ("Confirm changes".to_owned(), 600.),
@@ -297,6 +328,7 @@ impl Window {
             .id(format!("dialog-{dialog:?}"))
             .occlude()
             .role(Role::Dialog)
+            .a11y_synthetic_children(|tree| tree.parent_node().set_modal())
             .aria_label(name.clone())
             .relative()
             .top(unit(remaining * 12.))
@@ -365,6 +397,7 @@ impl Window {
                     .pr(unit(self.margin()))
             })
             .child(card)
+            .child(end)
     }
 
     fn scope(
@@ -443,6 +476,7 @@ impl Window {
                     } else {
                         "Show details"
                     })
+                    .id("confirmation-details-toggle")
                     .icon(if details { "up" } else { "down" })
                     .compact(true)
                     .plain(true)
@@ -464,10 +498,10 @@ impl Window {
                 }
                 let rows = list(
                     state.clone(),
-                    cx.processor(move |view, index, _, _| {
+                    cx.processor(move |view, index, window, cx| {
                         lines
                             .get(index)
-                            .and_then(|line| view.confirmation_line(line))
+                            .and_then(|line| view.confirmation_line(line, window, cx))
                             .map(|d| d.id(("line", index)))
                             .map_or_else(|| div().into_any_element(), IntoElement::into_any_element)
                     }),
@@ -496,7 +530,12 @@ impl Window {
         (body, Some(buttons))
     }
 
-    fn confirmation_line(&self, line: &Line) -> Option<Div> {
+    fn confirmation_line(
+        &self,
+        line: &Line,
+        window: &mut NativeWindow,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         let data = self.app.confirmation.as_ref()?;
         let p = self.skin.palette;
         let mut outer = column().w_full().px(unit(10.)).py(unit(4.)).gap(unit(3.));
@@ -513,8 +552,16 @@ impl Window {
             }
             Line::Text => {
                 outer = outer.child(
-                    self.muted(data.details.trim().to_owned())
-                        .font_family("monospace"),
+                    super::text::selectable(
+                        "confirm-details",
+                        data.details.trim().to_owned(),
+                        self.skin,
+                        window,
+                        cx,
+                    )
+                    .text_color(p.muted)
+                    .text_size(unit(13.))
+                    .font_family("monospace"),
                 )
             }
             Line::Item(index) => {
@@ -555,8 +602,16 @@ impl Window {
                 }
                 if !item.preview.trim().is_empty() {
                     outer = outer.child(
-                        self.muted(item.preview.trim().to_owned())
-                            .font_family("monospace"),
+                        super::text::selectable(
+                            format!("confirm-preview-{index}"),
+                            item.preview.trim().to_owned(),
+                            self.skin,
+                            window,
+                            cx,
+                        )
+                        .text_color(p.muted)
+                        .text_size(unit(13.))
+                        .font_family("monospace"),
                     );
                 }
             }

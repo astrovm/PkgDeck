@@ -707,7 +707,7 @@ jobs:
           # minutes. A failed tap-new still leaves the tap, so remove it to retry.
           # As the install docs say: Homebrew 6+ only loads trusted third-party taps.
           for attempt in 1 2 3 4 5; do
-            if brew tap-new --no-git astrovm/pkgdeck && brew trust astrovm/pkgdeck; then break; fi
+            if HOMEBREW_DEVELOPER=1 brew tap-new --no-git astrovm/pkgdeck && brew trust astrovm/pkgdeck; then break; fi
             ((attempt < 5)) || exit 1
             rm -rf "$(brew --repository astrovm/pkgdeck)"
             sleep 30

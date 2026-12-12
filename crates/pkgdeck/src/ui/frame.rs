@@ -1,16 +1,15 @@
-//! The window's own frame in the older styles: the title bar, its buttons
-//! and the border, drawn the way each desktop drew its windows. Modern
-//! keeps the system's frame, and so does a style on the desktop it copies.
+//! Title bars, caption buttons and borders. On Linux the window manager
+//! decides who draws the frame, even after the app requests a style.
 
 use super::shade::{self, art, frame, rect, Rect};
 use super::skin::{gray, ink_on, lerp, retro_edge, rgb, Skin};
 use super::theme::{self, Palette};
 use crate::settings::{Family, Style};
 use gpui::{
-    canvas, div, fill, point, px, size, AnyElement, BoxShadow, Corners, CursorStyle, Div,
-    FontWeight, HitboxBehavior, Hsla, InteractiveElement, MouseButton, MouseDownEvent,
+    canvas, div, fill, point, px, size, AnyElement, BoxShadow, Corners, CursorStyle, Decorations,
+    Div, FontWeight, HitboxBehavior, Hsla, InteractiveElement, MouseButton, MouseDownEvent,
     MouseUpEvent, ParentElement, Pixels, ResizeEdge, Role, StatefulInteractiveElement, Styled,
-    Window, WindowControlArea,
+    Tiling, Window, WindowControlArea, WindowControls,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -23,6 +22,14 @@ pub enum Caption {
 }
 
 impl Caption {
+    fn supported(self, controls: WindowControls) -> bool {
+        match self {
+            Self::Minimize => controls.minimize,
+            Self::Maximize => controls.maximize,
+            Self::Close => true,
+        }
+    }
+
     pub fn label(self, maximized: bool) -> &'static str {
         match self {
             Self::Minimize => "Minimize window",
@@ -116,10 +123,9 @@ impl Desktop {
     }
 }
 
-/// Whether the system draws the window's frame for `style` on `desktop`:
-/// Modern always keeps it, and a style keeps the real thing on the
-/// desktop it copies, window menu and settings included. GNOME draws no
-/// frames for apps, so GNOME 51 draws its own there too.
+/// Whether to ask the system to draw the frame for `style` on `desktop`:
+/// Modern always asks. Breeze and Liquid ask on the desktops they copy.
+/// GNOME draws no frames for apps, so GNOME 51 draws its own there too.
 pub fn system_frame(style: Style, desktop: Desktop) -> bool {
     match style.family() {
         Family::Modern => true,
@@ -153,8 +159,11 @@ pub fn drawn(style: Style, desktop: Desktop) -> Option<Metrics> {
 
 /// The frame `style` draws, or None when it keeps the system's.
 pub fn metrics(style: Style) -> Option<Metrics> {
+    (style.family() != Family::Modern).then(|| client_metrics(style))
+}
+
+fn client_metrics(style: Style) -> Metrics {
     let (side, top, title, below) = match style.family() {
-        Family::Modern => return None,
         // Windows 98: a raised edge all round, the title bar inside it.
         Family::Retro => (4.0, 4.0, 18.0, 2.0),
         // XP: a blue border, the title bar up to the top.
@@ -164,8 +173,8 @@ pub fn metrics(style: Style) -> Option<Metrics> {
         Family::Glass => (10.0, 0.0, 30.0, 2.0),
         // Aqua: a hairline and the grey title bar.
         Family::Gel => (1.0, 1.0, 22.0, 0.0),
-        // Windows 11: a one pixel edge and a 32 pixel title bar of Mica.
-        Family::Fluent => (1.0, 1.0, 32.0, 0.0),
+        // Modern borrows the flat Windows 11 controls when it needs a bar.
+        Family::Modern | Family::Fluent => (1.0, 1.0, 32.0, 0.0),
         // macOS 27: no edge but a hairline, the lights in a short bar the
         // sidebar runs up behind.
         Family::Liquid => (0.0, 0.0, 52.0, 0.0),
@@ -174,18 +183,44 @@ pub fn metrics(style: Style) -> Option<Metrics> {
         // GNOME: a hairline and a 47 pixel header bar.
         Family::Adwaita => (1.0, 0.0, 47.0, 0.0),
     };
-    Some(Metrics {
+    Metrics {
         side,
         top,
         title,
         below,
-    })
+    }
+}
+
+/// Only native Linux windows negotiate decorations. GPUI's test and
+/// headless windows report Server even when previewing a custom frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Frame {
+    metrics: Metrics,
+    system_controls: bool,
+    tiling: Tiling,
+}
+
+fn effective(style: Style, desktop: Desktop, linux: Option<Decorations>) -> Option<Frame> {
+    match linux {
+        Some(Decorations::Server) => None,
+        Some(Decorations::Client { tiling }) => Some(Frame {
+            metrics: client_metrics(style),
+            system_controls: false,
+            tiling,
+        }),
+        None => Some(Frame {
+            metrics: drawn(style, desktop)?,
+            system_controls: system_frame(style, desktop),
+            tiling: Tiling::default(),
+        }),
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct WindowState {
     pub active: bool,
     pub maximized: bool,
+    tiling: Tiling,
 }
 
 /// How a caption button is being touched: itself, or the group it's in,
@@ -197,24 +232,30 @@ pub struct Press {
     pub group: bool,
 }
 
+pub(super) fn native_linux(window: &Window) -> bool {
+    cfg!(target_os = "linux") && raw_window_handle::HasWindowHandle::window_handle(window).is_ok()
+}
+
 pub(super) fn content_radius(skin: Skin, window: &Window) -> Pixels {
-    if drawn(skin.scheme.style, desktop()).is_none() {
+    let linux = native_linux(window).then(|| window.window_decorations());
+    let Some(frame) = effective(skin.scheme.style, desktop(), linux) else {
         return px(0.);
-    }
-    corners(skin, WindowState::of(window)).bottom_left
+    };
+    corners(skin, WindowState::of(window, frame.tiling)).bottom_left
 }
 
 impl WindowState {
-    fn of(window: &Window) -> Self {
+    fn of(window: &Window, tiling: Tiling) -> Self {
         Self {
             active: window.is_window_active(),
             maximized: window.is_maximized() || window.is_fullscreen(),
+            tiling,
         }
     }
 }
 
 pub(super) fn corners(skin: Skin, state: WindowState) -> Corners<Pixels> {
-    if state.maximized {
+    if state.maximized || state.tiling.is_tiled() {
         return Corners::default();
     }
     let family = skin.scheme.style.family();
@@ -275,7 +316,6 @@ fn captions(family: Family, bar: Rect) -> Vec<(Caption, Rect)> {
             .collect()
     };
     match family {
-        Family::Modern => Vec::new(),
         Family::Retro => vec![
             (Minimize, rect(right - 52., top + 2., 16., 14.)),
             (Maximize, rect(right - 36., top + 2., 16., 14.)),
@@ -306,7 +346,7 @@ fn captions(family: Family, bar: Rect) -> Vec<(Caption, Rect)> {
             18.,
             23.,
         ),
-        Family::Fluent => spaced(right_buttons, right - 138., top, 46., 32., 46.),
+        Family::Modern | Family::Fluent => spaced(right_buttons, right - 138., top, 46., 32., 46.),
         Family::Breeze => spaced(right_buttons, right - 74., middle - 11., 22., 22., 24.),
         Family::Adwaita => vec![(Close, rect(right - 35., middle - 12., 24., 24.))],
     }
@@ -331,9 +371,15 @@ fn retro_title(palette: Palette, active: bool) -> (Hsla, Hsla) {
 
 /// The app owns the contents. Only the glass frame leaves the enclosing
 /// desktop visible behind it. The sidebar continues into unified headers.
-pub fn wrap(body: AnyElement, skin: Skin, sidebar_width: f32, window: &mut Window) -> Div {
+pub fn wrap(
+    body: AnyElement,
+    skin: Skin,
+    sidebar_width: f32,
+    window: &mut Window,
+    native_linux: bool,
+    backdrop: Option<AnyElement>,
+) -> Div {
     let style = skin.scheme.style;
-    let desktop = desktop();
     let family = style.family();
     let p = skin.palette;
     let mut outer = div()
@@ -342,17 +388,35 @@ pub fn wrap(body: AnyElement, skin: Skin, sidebar_width: f32, window: &mut Windo
         .overflow_hidden()
         .font_family(theme::font_family(skin.scheme))
         .text_color(p.ink);
-    let Some(metrics) = drawn(style, desktop) else {
+    let linux = native_linux.then(|| window.window_decorations());
+    if native_linux {
+        // The resize strips are inside the visible border. GPUI subtracts
+        // only invisible margins (such as shadows) from window geometry.
+        window.set_client_inset(px(0.));
+    }
+    let Some(Frame {
+        metrics,
+        system_controls,
+        tiling,
+    }) = effective(style, desktop(), linux)
+    else {
         window.set_client_corner_radii(Corners::default());
         return outer.bg(p.canvas).child(body);
     };
-    let system = system_frame(style, desktop);
-    let state = WindowState::of(window);
+    let state = WindowState::of(window, tiling);
     let full = Rect::new(point(px(0.), px(0.)), window.viewport_size());
     let (bar, inner) = layout(metrics, full, state.maximized);
     let radius = corners(skin, state);
     window.set_client_corner_radii(radius);
 
+    if family == Family::Glass {
+        outer = outer.children(super::aero::backdrop(
+            backdrop,
+            crate::backdrop::can_blur(),
+            p.dark,
+            radius,
+        ));
+    }
     outer = outer.child(art(move |bounds, w| {
         let (bar, inner) = layout(metrics, bounds, state.maximized);
         match family {
@@ -424,10 +488,19 @@ pub fn wrap(body: AnyElement, skin: Skin, sidebar_width: f32, window: &mut Windo
     } else {
         content.bg(p.canvas)
     };
-    outer = outer
-        .child(content.child(body))
-        .child(title_bar(bar, skin, state));
-    if system {
+    let mut controls = if native_linux {
+        window.window_controls()
+    } else {
+        WindowControls::default()
+    };
+    controls.minimize &= window.is_minimizable();
+    // In fullscreen the restore action exits fullscreen instead of zooming.
+    controls.maximize = window.is_fullscreen() || (controls.maximize && window.is_resizable());
+    outer =
+        outer
+            .child(content.child(body))
+            .child(title_bar(bar, skin, state, controls, native_linux));
+    if system_controls {
         return outer;
     }
     if !state.maximized {
@@ -440,13 +513,15 @@ pub fn wrap(body: AnyElement, skin: Skin, sidebar_width: f32, window: &mut Windo
                 Hsla::black().opacity(0.16)
             }),
             Family::Fluent if state.active => Some(p.strong_line),
-            Family::Fluent | Family::Liquid => Some(p.line),
+            Family::Modern | Family::Fluent | Family::Liquid => Some(p.line),
             _ => None,
         };
         if let Some(edge) = edge {
             outer = outer.child(art(move |b, w| frame(w, b, radius, 1., edge)));
         }
-        for (edge, area) in handles(full, metrics.side.max(5.)) {
+    }
+    if !state.maximized && window.is_resizable() {
+        for (edge, area) in handles(full, metrics.side.max(5.), tiling) {
             outer = outer.child(placed(area).occlude().cursor(cursor(edge)).on_mouse_down(
                 MouseButton::Left,
                 move |_, window, cx| {
@@ -458,7 +533,8 @@ pub fn wrap(body: AnyElement, skin: Skin, sidebar_width: f32, window: &mut Windo
     }
     // Caption hitboxes come last, so their outer pixels win over the
     // resize strip even on the edge-to-edge Windows 11 buttons.
-    let buttons = captions(family, bar);
+    let mut buttons = captions(family, bar);
+    buttons.retain(|(caption, _)| caption.supported(controls));
     let group = buttons
         .iter()
         .map(|(_, b)| *b)
@@ -508,29 +584,97 @@ fn zoom(w: &mut Window, cx: &mut gpui::App) {
     }
 }
 
-fn title_bar(bar: Rect, skin: Skin, state: WindowState) -> Div {
+/// Hold a press across repaints until release or the native grab.
+fn press_state<T: Default + 'static>(w: &mut Window, id: &'static str) -> Rc<Cell<T>> {
+    w.with_global_id(id.into(), |id, w| {
+        w.with_element_state(id, |previous: Option<Rc<Cell<T>>>, _| {
+            let held = previous.unwrap_or_default();
+            (held.clone(), held)
+        })
+    })
+}
+
+/// The compositor takes the pointer grab when a move starts. Wait for
+/// motion so a first click can still be followed by a double click.
+fn linux_drag(can_zoom: bool, start_move: impl Fn(&Window) + 'static) -> impl gpui::IntoElement {
+    canvas(
+        |b, w, _| w.insert_hitbox(b, HitboxBehavior::Normal),
+        move |_, hitbox, w, _| {
+            let start = press_state::<Option<gpui::Point<Pixels>>>(w, "title-drag");
+            let down = start.clone();
+            w.on_mouse_event(move |event: &MouseDownEvent, phase, w, cx| {
+                if phase.capture() {
+                    down.set(None);
+                } else if event.button == MouseButton::Left && hitbox.is_hovered(w) {
+                    cx.stop_propagation();
+                    if event.click_count == 2 && can_zoom {
+                        zoom(w, cx);
+                    } else if !w.is_fullscreen() {
+                        down.set(Some(event.position));
+                    }
+                }
+            });
+            let up = start.clone();
+            w.on_mouse_event(move |_: &MouseUpEvent, phase, _, _| {
+                if phase.capture() {
+                    up.set(None);
+                }
+            });
+            w.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, w, cx| {
+                if phase.capture()
+                    && event.dragging()
+                    && start
+                        .get()
+                        .is_some_and(|p| (event.position - p).magnitude() > 2.)
+                {
+                    start.set(None);
+                    cx.stop_propagation();
+                    start_move(w);
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
+    .size_full()
+}
+
+fn title_bar(
+    bar: Rect,
+    skin: Skin,
+    state: WindowState,
+    controls: WindowControls,
+    native_linux: bool,
+) -> Div {
     let p = skin.palette;
     let family = skin.scheme.style.family();
     let mut title = placed(bar)
         .flex()
         .items_center()
         .whitespace_nowrap()
-        .window_control_area(WindowControlArea::Drag)
-        .on_mouse_down(MouseButton::Left, |event, w, cx| {
+        .window_control_area(WindowControlArea::Drag);
+    if native_linux {
+        title = title.child(linux_drag(controls.maximize, Window::start_window_move));
+    } else {
+        title = title.on_mouse_down(MouseButton::Left, |event, w, cx| {
             cx.stop_propagation();
             if event.click_count == 2 {
                 zoom(w, cx);
             } else {
                 w.start_window_move();
             }
-        })
-        .on_mouse_down(MouseButton::Right, |event, w, cx| {
+        });
+    }
+    if controls.window_menu {
+        title = title.on_mouse_down(MouseButton::Right, |event, w, cx| {
             cx.stop_propagation();
             w.show_window_menu(event.position);
         });
+    }
     let ink = if state.active { p.ink } else { p.muted };
     let (font_size, color, bold, centered, icon) = match family {
-        Family::Modern | Family::Liquid => return title,
+        Family::Liquid => return title,
+        Family::Modern => (13., ink, false, true, false),
         Family::Retro => (
             12.,
             if state.active {
@@ -649,12 +793,7 @@ fn caption_art(
         |b, w, _| w.insert_hitbox(b, HitboxBehavior::Normal),
         move |b, hitbox, w, _| {
             let hovered = hitbox.is_hovered(w);
-            let held = w.with_global_id("caption-press".into(), |id, w| {
-                w.with_element_state(id, |previous: Option<Rc<Cell<bool>>>, _| {
-                    let held = previous.unwrap_or_default();
-                    (held.clone(), held)
-                })
-            });
+            let held = press_state::<bool>(w, "caption-press");
             let press = Press {
                 hovered,
                 pressed: hovered && held.get(),
@@ -674,10 +813,11 @@ fn caption_art(
             });
             let p = skin.palette;
             match skin.scheme.style.family() {
-                Family::Modern => {}
                 Family::Adwaita => super::adwaita::paint(w, b, press, p, state.active),
                 Family::Breeze => super::breeze::paint(w, b, caption, press, state, p),
-                Family::Fluent => super::fluent::paint(w, b, caption, press, state, skin),
+                Family::Modern | Family::Fluent => {
+                    super::fluent::paint(w, b, caption, press, state, skin)
+                }
                 Family::Gel => super::gel::paint(w, b, caption, press, state),
                 Family::Liquid => super::liquid::paint(w, b, caption, press, state, p.dark),
                 Family::Glass => super::aero::paint(w, b, caption, press, state),
@@ -762,27 +902,48 @@ pub(super) fn windows_glyph(
 
 /// The L-shaped corners extend along both edges without taking a
 /// square out of the app. Caption hitboxes are above all these strips.
-fn handles(full: Rect, reach: f32) -> Vec<(ResizeEdge, Rect)> {
+fn handles(full: Rect, reach: f32, tiled: Tiling) -> Vec<(ResizeEdge, Rect)> {
     use ResizeEdge::*;
     let (x, y) = (f32::from(full.left()), f32::from(full.top()));
     let (width, height) = (f32::from(full.size.width), f32::from(full.size.height));
     let r = reach.min(width / 6.).min(height / 6.);
     let c = r * 3.;
     let (end, bottom) = (x + width, y + height);
-    vec![
-        (Top, rect(x + c, y, width - 2. * c, r)),
-        (Bottom, rect(x + c, bottom - r, width - 2. * c, r)),
-        (Left, rect(x, y + c, r, height - 2. * c)),
-        (Right, rect(end - r, y + c, r, height - 2. * c)),
-        (TopLeft, rect(x, y, c, r)),
-        (TopLeft, rect(x, y + r, r, c - r)),
-        (TopRight, rect(end - c, y, c, r)),
-        (TopRight, rect(end - r, y + r, r, c - r)),
-        (BottomLeft, rect(x, bottom - r, c, r)),
-        (BottomLeft, rect(x, bottom - c, r, c - r)),
-        (BottomRight, rect(end - c, bottom - r, c, r)),
-        (BottomRight, rect(end - r, bottom - c, r, c - r)),
-    ]
+    // A free edge continues to the end where it meets a tiled edge.
+    let left = if tiled.left { 0. } else { c };
+    let right = if tiled.right { 0. } else { c };
+    let top = if tiled.top { 0. } else { c };
+    let base = if tiled.bottom { 0. } else { c };
+    let mut areas = Vec::with_capacity(12);
+    for (edge, row, fixed, first, last) in [
+        (Top, y, tiled.top, TopLeft, TopRight),
+        (Bottom, bottom - r, tiled.bottom, BottomLeft, BottomRight),
+    ] {
+        if !fixed {
+            areas.push((edge, rect(x + left, row, width - left - right, r)));
+            if !tiled.left {
+                areas.push((first, rect(x, row, c, r)));
+            }
+            if !tiled.right {
+                areas.push((last, rect(end - c, row, c, r)));
+            }
+        }
+    }
+    for (edge, column, fixed, first, last) in [
+        (Left, x, tiled.left, TopLeft, BottomLeft),
+        (Right, end - r, tiled.right, TopRight, BottomRight),
+    ] {
+        if !fixed {
+            areas.push((edge, rect(column, y + top, r, height - top - base)));
+            if !tiled.top {
+                areas.push((first, rect(column, y + r, r, c - r)));
+            }
+            if !tiled.bottom {
+                areas.push((last, rect(column, bottom - c, r, c - r)));
+            }
+        }
+    }
+    areas
 }
 
 fn cursor(edge: ResizeEdge) -> CursorStyle {
@@ -823,7 +984,7 @@ mod tests {
                 .iter()
                 .map(|name| theme::icon(name, 18., p.ink, skin.scheme.style));
             body = body.child(div().flex().flex_wrap().children(icons));
-            wrap(body.into_any_element(), skin, 170., window)
+            wrap(body.into_any_element(), skin, 170., window, false, None)
         }
     }
 
@@ -836,6 +997,183 @@ mod tests {
             scheme,
             palette: Palette::of(scheme, dark),
         })
+    }
+
+    #[test]
+    fn linux_negotiation_overrides_requests_but_preserves_client_styles() {
+        let tiling = Tiling {
+            left: true,
+            ..Default::default()
+        };
+        for desktop in [Desktop::Gnome, Desktop::Kde, Desktop::Other] {
+            for style in Style::ALL {
+                assert_eq!(effective(style, desktop, Some(Decorations::Server)), None);
+                let frame = effective(style, desktop, Some(Decorations::Client { tiling }))
+                    .expect("client title bar");
+                assert!(!frame.system_controls);
+                assert_eq!(frame.tiling, tiling);
+                if let Some(expected) = metrics(style) {
+                    assert_eq!(frame.metrics, expected);
+                }
+                assert_eq!(
+                    effective(style, desktop, None).map(|f| f.metrics),
+                    drawn(style, desktop)
+                );
+            }
+        }
+        let mac = effective(Style::Liquid, Desktop::Mac, None).expect("unified header");
+        assert!(mac.system_controls);
+        assert_eq!(Some(mac.metrics), metrics(Style::Liquid));
+    }
+
+    #[test]
+    fn only_supported_window_actions_get_buttons() {
+        for minimize in [true, false] {
+            for maximize in [true, false] {
+                let controls = WindowControls {
+                    minimize,
+                    maximize,
+                    ..Default::default()
+                };
+                assert!(Caption::Close.supported(controls));
+                assert_eq!(Caption::Minimize.supported(controls), minimize);
+                assert_eq!(Caption::Maximize.supported(controls), maximize);
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn only_a_title_drag_starts_a_native_move_and_only_once(cx: &mut TestAppContext) {
+        struct Title(Rc<Cell<usize>>);
+        impl gpui::Render for Title {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let grabs = self.0.clone();
+                div().size_full().child(
+                    placed(rect(0., 0., 120., 32.))
+                        .child(linux_drag(false, move |_| grabs.set(grabs.get() + 1))),
+                )
+            }
+        }
+        let grabs = Rc::new(Cell::new(0));
+        let (_, cx) = cx.add_window_view(|_, _| Title(grabs.clone()));
+        let at = |x| point(px(x), px(16.));
+        let left = MouseButton::Left;
+        let keys = Modifiers::default();
+        cx.simulate_mouse_down(at(160.), left, keys);
+        cx.simulate_mouse_move(at(50.), left, keys);
+        cx.simulate_mouse_up(at(50.), left, keys);
+        cx.simulate_mouse_down(at(50.), left, keys);
+        cx.simulate_mouse_move(at(52.), left, keys);
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        assert_eq!(grabs.get(), 0);
+        cx.simulate_mouse_move(at(53.), left, keys);
+        cx.simulate_mouse_move(at(60.), left, keys);
+        assert_eq!(grabs.get(), 1);
+        cx.simulate_mouse_up(at(60.), left, keys);
+        cx.update(|w, _| {
+            w.toggle_fullscreen();
+            w.refresh();
+        });
+        cx.run_until_parked();
+        cx.simulate_mouse_down(at(50.), left, keys);
+        cx.simulate_mouse_move(at(60.), left, keys);
+        cx.simulate_mouse_up(at(60.), left, keys);
+        assert_eq!(grabs.get(), 1);
+    }
+
+    struct LinuxWindow(Style);
+
+    impl gpui::Render for LinuxWindow {
+        fn render(&mut self, w: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let body = div().size_full().bg(rgb(0x123456)).into_any_element();
+            wrap(body, sample(self.0, false).0, 0., w, true, None)
+        }
+    }
+
+    #[gpui::test]
+    fn native_frame_tracks_decoration_changes_and_keeps_buttons_above_resize(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(theme::init);
+        let (view, cx) = cx.add_window_view(|_, _| LinuxWindow(Style::Modern));
+        cx.simulate_accessibility_activation();
+        let (handle, width) = cx.update(|w, _| (w.window_handle(), w.viewport_size().width));
+        let client = Decorations::Client {
+            tiling: Tiling::default(),
+        };
+        cx.simulate_window_decorations_change(handle, client);
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        cx.update(|w, _| {
+            let tree = w.debug_a11y_tree_json().expect("accessibility tree");
+            for label in ["Minimize window", "Maximize window", "Close window"] {
+                assert!(tree.contains(label), "{label}");
+            }
+            assert_eq!(w.client_inset(), Some(px(0.)));
+            let body = w
+                .painted_quads()
+                .into_iter()
+                .find(|q| q.background.as_solid() == Some(rgb(0x123456)))
+                .expect("content below Modern's title");
+            assert_eq!(body.bounds.top(), px(33.).scale(w.scale_factor()));
+        });
+        let zooms = Rc::new(Cell::new(0));
+        let calls = zooms.clone();
+        cx.update(|_, app| {
+            app.on_action(move |_: &super::super::MaximizeWindow, _| calls.set(calls.get() + 1));
+        });
+        cx.simulate_click(point(width - px(70.), px(3.)), Modifiers::default());
+        assert_eq!(zooms.get(), 1);
+        let position = point(width * 0.5, px(16.));
+        // The test platform panics on start_window_move, so the first
+        // click also verifies that movement waits for an actual drag.
+        cx.simulate_click(position, Modifiers::default());
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position,
+            click_count: 2,
+            modifiers: Modifiers::default(),
+            first_mouse: false,
+        });
+        assert_eq!(zooms.get(), 2);
+        cx.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+
+        cx.update(|w, _| {
+            w.toggle_fullscreen();
+            w.refresh();
+        });
+        cx.run_until_parked();
+        cx.simulate_click(point(width - px(69.), px(3.)), Modifiers::default());
+        assert!(!cx.update(|w, _| w.is_fullscreen()));
+        assert_eq!(zooms.get(), 2);
+
+        view.write(cx, LinuxWindow(Style::Glass));
+        cx.run_until_parked();
+        cx.update(|w, _| {
+            assert!(w
+                .debug_a11y_tree_json()
+                .expect("client frame")
+                .contains("Close window"));
+        });
+        cx.simulate_window_decorations_change(handle, Decorations::Server);
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        cx.update(|w, _| {
+            assert!(!w
+                .debug_a11y_tree_json()
+                .expect("server frame")
+                .contains("Close window"));
+            let body = w
+                .painted_quads()
+                .into_iter()
+                .find(|q| q.background.as_solid() == Some(rgb(0x123456)))
+                .expect("unframed content");
+            assert_eq!(
+                body.bounds,
+                Rect::new(Default::default(), w.viewport_size()).scale(w.scale_factor())
+            );
+        });
     }
 
     #[gpui::test]
@@ -1043,7 +1381,7 @@ mod tests {
     #[test]
     fn handles_cover_only_the_outer_strips_and_all_eight_directions() {
         use ResizeEdge::*;
-        let areas = handles(rect(0., 0., 800., 600.), 5.);
+        let areas = handles(rect(0., 0., 800., 600.), 5., Tiling::default());
         let edge = |x, y| {
             areas
                 .iter()
@@ -1069,6 +1407,52 @@ mod tests {
     }
 
     #[test]
+    fn tiled_edges_have_no_resize_grab_and_free_edges_reach_the_corner() {
+        use ResizeEdge::*;
+        let full = rect(0., 0., 800., 600.);
+        for mask in 0..16 {
+            let tiled = Tiling {
+                top: mask & 1 != 0,
+                bottom: mask & 2 != 0,
+                left: mask & 4 != 0,
+                right: mask & 8 != 0,
+            };
+            let areas = handles(full, 5., tiled);
+            for (x, y, horizontal, vertical, corner) in [
+                (1., 1., (Top, tiled.top), (Left, tiled.left), TopLeft),
+                (799., 1., (Top, tiled.top), (Right, tiled.right), TopRight),
+                (
+                    1.,
+                    599.,
+                    (Bottom, tiled.bottom),
+                    (Left, tiled.left),
+                    BottomLeft,
+                ),
+                (
+                    799.,
+                    599.,
+                    (Bottom, tiled.bottom),
+                    (Right, tiled.right),
+                    BottomRight,
+                ),
+            ] {
+                let expected = match (horizontal.1, vertical.1) {
+                    (false, false) => Some(corner),
+                    (true, false) => Some(vertical.0),
+                    (false, true) => Some(horizontal.0),
+                    (true, true) => None,
+                };
+                let mut hits = areas
+                    .iter()
+                    .filter(|(_, b)| b.contains(&point(px(x), px(y))))
+                    .map(|(edge, _)| *edge);
+                assert_eq!(hits.next(), expected, "{tiled:?} {corner:?}");
+                assert_eq!(hits.next(), None);
+            }
+        }
+    }
+
+    #[test]
     fn maximized_windows_are_square_and_tiger_only_rounds_the_top() {
         for style in Style::ALL {
             let scheme = theme::Scheme {
@@ -1082,8 +1466,15 @@ mod tests {
             let state = WindowState {
                 active: true,
                 maximized: true,
+                tiling: Tiling::default(),
             };
             assert_eq!(corners(skin, state), Corners::default());
+            let tiled = WindowState {
+                maximized: false,
+                tiling: Tiling::tiled(),
+                ..state
+            };
+            assert_eq!(corners(skin, tiled), Corners::default());
             let normal = corners(
                 skin,
                 WindowState {

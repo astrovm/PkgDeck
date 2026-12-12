@@ -15,6 +15,12 @@ cleanup() {
     rm -rf "$work"
 }
 trap cleanup EXIT
+# Keep AppKit on the main thread. The binary exercises every title bar
+# transition in a private NSWindow without showing it or opening the app.
+repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+xcrun clang -fno-objc-arc -framework AppKit -framework UserNotifications \
+    "$repo/crates/pkgdeck/native/macos.m" "$repo/scripts/tests/macos-frame.m" -o "$work/frame"
+"$work/frame"
 # A stalled IconServices would hang AppKit, not PkgDeck: wait for the daemon
 # first. CI wakes it when the job starts, so it has had the whole build.
 probe=0
@@ -55,8 +61,11 @@ crash_report() {
 # Shutdown has crashed intermittently, so one clean run is not enough.
 runs=15
 for ((run=1; run<=runs; run++)); do
+    args=(--smoke-test)
+    # Start in the menu bar once, then show a window through the tray loop.
+    if [[ $run == 1 ]]; then args+=(--background); fi
     env XDG_CONFIG_HOME="$work" XDG_DATA_HOME="$work" \
-        "$binary" --smoke-test >"$logs/cocoa-$run.log" 2>&1 &
+        "$binary" "${args[@]}" >"$logs/cocoa-$run.log" 2>&1 &
     pid=$!
     status=
     # The first launch of a freshly installed app waits on macOS services
@@ -88,6 +97,11 @@ for ((run=1; run<=runs; run++)); do
         crash_report "$run"
         echo "Installed Cocoa startup exited with status $status (run $run of $runs)" >&2
         exit "$status"
+    fi
+    if [[ $run == 1 ]] && ! grep -qF PKGDECK_BACKGROUND_READY "$logs/cocoa-$run.log"; then
+        cat "$logs/cocoa-$run.log"
+        echo "PkgDeck did not start in the menu bar before opening its window" >&2
+        exit 1
     fi
     grep -q PKGDECK_GUI_READY "$logs/cocoa-$run.log" || {
         cat "$logs/cocoa-$run.log"

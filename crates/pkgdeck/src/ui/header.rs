@@ -5,7 +5,7 @@ use crate::{
     app::{App, ToastAction},
     model::{self, Page, Tone},
 };
-use gpui::{div, prelude::*, relative, Div, FontWeight, Role};
+use gpui::{div, prelude::*, Div, FontWeight, Role};
 use std::time::Instant;
 
 impl Window {
@@ -127,8 +127,13 @@ impl Window {
             let reading = app.busy && (!app.writing || app.checking_updates);
             let refresh = if reading {
                 Button::new("Cancel")
+                    .id("cancel-check")
                     .icon("cancel")
-                    .tooltip("Cancel this check")
+                    .tooltip(if app.opening {
+                        "Cancel reading package data"
+                    } else {
+                        "Cancel this check"
+                    })
             } else {
                 Button::new("Refresh")
                     .icon("refresh")
@@ -149,6 +154,7 @@ impl Window {
         }
         let count = app.queued_count() + usize::from(app.writing);
         let mut activity = Button::new(if app.writing { "Working" } else { "Activity" })
+            .id("open-activity")
             .icon("activity")
             .icon_only(compact)
             .compact(tight)
@@ -258,28 +264,7 @@ impl Window {
                             .show(self, cx, App::cancel),
                     ),
             )
-            .child(
-                div()
-                    .id("progress")
-                    .role(Role::ProgressIndicator)
-                    .aria_label(progress.label.clone())
-                    .when_some(fraction, |d, n| {
-                        d.aria_min_numeric_value(0.)
-                            .aria_max_numeric_value(1.)
-                            .aria_numeric_value(n.into())
-                    })
-                    .h(unit(5.))
-                    .rounded_full()
-                    .bg(p.line)
-                    .overflow_hidden()
-                    .child(
-                        div()
-                            .h_full()
-                            .rounded_full()
-                            .w(relative(fraction.unwrap_or(0.34).clamp(0., 1.)))
-                            .bg(p.accent),
-                    ),
-            )
+            .child(self.progress_bar("progress", progress.label.clone(), fraction))
     }
 
     pub(super) fn notice_banner(
@@ -354,9 +339,11 @@ impl Window {
                     } else {
                         "Show details"
                     })
+                    .id("notice-details-toggle")
                     .compact(true)
                     .plain(true)
-                    .show(self, cx, |app| app.ui.notice_output = !app.ui.notice_output),
+                    .show(self, cx, |app| app.ui.notice_output = !app.ui.notice_output)
+                    .aria_expanded(expanded),
                 ),
             );
             if expanded {
@@ -399,6 +386,7 @@ impl Window {
         }
         let mut buttons = row().justify_end().flex_shrink_0().gap(unit(8.));
         let toggle = Button::new(if missing { "Select all" } else { "Select none" })
+            .id("toggle-all")
             .icon(if missing { "installed" } else { "cancel" })
             .icon_only(width < 420.);
         let toggle = if clean && missing {

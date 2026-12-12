@@ -318,16 +318,16 @@ clip 166.0,521.0..171.9,529.0
 quad 166.0,520.0..974.0,530.0 #ececec1e 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #ececec00
 clip 968.1,521.0..974.0,529.0
 quad 166.0,520.0..974.0,530.0 #ececec1e 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #ececec00
-clip 171.8,521.0..427.2,529.0
-quad 166.0,520.0..433.0,530.0 #79a7ffff 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #79a7ff00
-clip 166.0,520.0..433.0,521.0
-quad 166.0,520.0..433.0,530.0 #79a7ffff 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #79a7ff00
-clip 166.0,529.0..433.0,530.0
-quad 166.0,520.0..433.0,530.0 #79a7ffff 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #79a7ff00
-clip 166.0,521.0..171.8,529.0
-quad 166.0,520.0..433.0,530.0 #79a7ffff 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #79a7ff00
-clip 427.2,521.0..433.0,529.0
-quad 166.0,520.0..433.0,530.0 #79a7ffff 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #79a7ff00
+clip 454.8,521.0..685.2,529.0
+quad 449.0,520.0..691.0,530.0 #79a7ffff 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #79a7ff00
+clip 449.0,520.0..691.0,521.0
+quad 449.0,520.0..691.0,530.0 #79a7ffff 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #79a7ff00
+clip 449.0,529.0..691.0,530.0
+quad 449.0,520.0..691.0,530.0 #79a7ffff 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #79a7ff00
+clip 449.0,521.0..454.8,529.0
+quad 449.0,520.0..691.0,530.0 #79a7ffff 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #79a7ff00
+clip 685.2,521.0..691.0,529.0
+quad 449.0,520.0..691.0,530.0 #79a7ffff 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #79a7ff00
 clip 138.0,408.0..1000.0,411.3
 quad 138.0,408.0..1000.0,550.0 #79a7ff00 24.0,24.0,24.0,24.0 2.0,2.0,2.0,4.0 #79a7ffff
 clip 138.0,546.7..1000.0,550.0
@@ -383,6 +383,7 @@ node {"role":"Button","on_action":["Click"],"label":"Update available. Visual St
 node {"role":"List","on_action":["Focus"],"label":"Packages"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Select none"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Update all","description":"Ctrl+Shift+U"}
+node {"role":"Group"}
 node {"role":"Label","value":"Activity"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Close (Esc)","description":"Close (Esc)"}
 node {"role":"Label","value":"Installing Maps"}
@@ -396,7 +397,7 @@ node {"role":"Label","value":"Updating htop"}
 node {"role":"Label","value":"<local time>"}
 node {"role":"Label","value":"In progress"}
 node {"role":"Button","label":"Updating htop","expanded":false}
-node {"role":"ProgressIndicator"}
+node {"role":"ProgressIndicator","label":"Updating htop"}
 node {"role":"Dialog","label":"Activity"}
 node {"role":"Window"}
 == drawer wide
@@ -556,6 +557,9 @@ clip 544.0,183.8..548.8,210.2
 quad 544.0,179.0..580.0,215.0 #79a7ff00 8.0,8.0,8.0,8.0 2.0,2.0,2.0,2.0 #79a7ffff
 clip 575.2,183.8..580.0,210.2
 quad 544.0,179.0..580.0,215.0 #79a7ff00 8.0,8.0,8.0,8.0 2.0,2.0,2.0,2.0 #79a7ffff
+clip 506.0,164.0..2342.0,1462.0
+quad 1232.0,181.0..1234.0,213.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
+quad 1551.0,181.0..1553.0,213.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
 clip 506.0,230.0..2342.0,232.0
 quad 506.0,164.0..2342.0,232.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec1e
 clip 547.3,276.3..576.7,305.7
@@ -741,16 +745,16 @@ clip 1510.0,521.0..1515.9,529.0
 quad 1510.0,520.0..2334.0,530.0 #ececec1e 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #ececec00
 clip 2328.1,521.0..2334.0,529.0
 quad 1510.0,520.0..2334.0,530.0 #ececec1e 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #ececec00
-clip 1515.8,521.0..1776.2,529.0
-quad 1510.0,520.0..1782.0,530.0 #79a7ffff 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #79a7ff00
-clip 1510.0,520.0..1782.0,521.0
-quad 1510.0,520.0..1782.0,530.0 #79a7ffff 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #79a7ff00
-clip 1510.0,529.0..1782.0,530.0
-quad 1510.0,520.0..1782.0,530.0 #79a7ffff 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #79a7ff00
-clip 1510.0,521.0..1515.8,529.0
-quad 1510.0,520.0..1782.0,530.0 #79a7ffff 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #79a7ff00
-clip 1776.2,521.0..1782.0,529.0
-quad 1510.0,520.0..1782.0,530.0 #79a7ffff 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #79a7ff00
+clip 1803.8,521.0..2040.2,529.0
+quad 1798.0,520.0..2046.0,530.0 #79a7ffff 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #79a7ff00
+clip 1798.0,520.0..2046.0,521.0
+quad 1798.0,520.0..2046.0,530.0 #79a7ffff 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #79a7ff00
+clip 1798.0,529.0..2046.0,530.0
+quad 1798.0,520.0..2046.0,530.0 #79a7ffff 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #79a7ff00
+clip 1798.0,521.0..1803.8,529.0
+quad 1798.0,520.0..2046.0,530.0 #79a7ffff 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #79a7ff00
+clip 2040.2,521.0..2046.0,529.0
+quad 1798.0,520.0..2046.0,530.0 #79a7ffff 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #79a7ff00
 clip 1482.0,408.0..2360.0,411.3
 quad 1482.0,408.0..2360.0,550.0 #79a7ff00 24.0,24.0,24.0,24.0 2.0,2.0,2.0,4.0 #79a7ffff
 clip 1482.0,546.7..2360.0,550.0
@@ -779,14 +783,14 @@ node {"role":"Button","on_action":["Click","Focus"],"label":"Refresh","descripti
 node {"role":"Button","on_action":["Click","Focus"],"label":"Activity","description":"Activity (Ctrl+J)"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"All sources"}
 node {"role":"CheckBox","on_action":["Click","Focus"],"label":"Select all tasks","description":"Select none","toggled":"True"}
-node {"role":"Label","value":"NAME"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"NAME"}
+node {"role":"Label","value":"Name"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Name"}
 node {"role":"Splitter","label":"Resize name"}
-node {"role":"Label","value":"VERSION"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"VERSION"}
+node {"role":"Label","value":"Version"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Version"}
 node {"role":"Splitter","label":"Resize version"}
-node {"role":"Label","value":"SUMMARY"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"SUMMARY"}
+node {"role":"Label","value":"Summary"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Summary"}
 node {"role":"CheckBox","on_action":["Click","Focus"],"label":"Select htop","toggled":"True"}
 node {"role":"Label","value":"htop"}
 node {"role":"Label","value":"APT, System"}
@@ -827,6 +831,7 @@ node {"role":"Button","on_action":["Click"],"label":"Update available. Visual St
 node {"role":"List","on_action":["Focus"],"label":"Packages"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Select none"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Update all","description":"Ctrl+Shift+U"}
+node {"role":"Group"}
 node {"role":"Label","value":"Activity"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Close (Esc)","description":"Close (Esc)"}
 node {"role":"Label","value":"Installing Maps"}
@@ -840,7 +845,7 @@ node {"role":"Label","value":"Updating htop"}
 node {"role":"Label","value":"<local time>"}
 node {"role":"Label","value":"In progress"}
 node {"role":"Button","label":"Updating htop","expanded":false}
-node {"role":"ProgressIndicator"}
+node {"role":"ProgressIndicator","label":"Updating htop"}
 node {"role":"Dialog","label":"Activity"}
 node {"role":"Window"}
 == notice compact
@@ -1061,7 +1066,7 @@ node {"role":"Label","value":"Couldn't remove GIMP"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Retry"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Dismiss","description":"Dismiss"}
 node {"role":"Label","value":"The package is in use by another program."}
-node {"role":"Button","on_action":["Click","Focus"],"label":"Show details"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Show details","expanded":false}
 node {"role":"Alert"}
 node {"role":"Label","value":"GIMP"}
 node {"role":"Label","value":"APT, System"}
@@ -1236,6 +1241,8 @@ clip 2331.0,506.2..2344.0,1555.8
 quad 504.0,502.0..2344.0,1560.0 #1d1d1dff 24.0,24.0,24.0,24.0 0.0,0.0,0.0,0.0 #1d1d1d00
 clip 506.0,504.0..2342.0,1558.0
 quad 506.0,504.0..2342.0,572.0 #1d1d1dff 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #1d1d1d00
+quad 1191.0,521.0..1193.0,553.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
+quad 1523.0,521.0..1525.0,553.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
 clip 506.0,570.0..2342.0,572.0
 quad 506.0,504.0..2342.0,572.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec1e
 clip 536.3,601.3..595.7,660.7
@@ -1318,16 +1325,16 @@ node {"role":"Label","value":"Couldn't remove GIMP"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Retry"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Dismiss","description":"Dismiss"}
 node {"role":"Label","value":"The package is in use by another program."}
-node {"role":"Button","on_action":["Click","Focus"],"label":"Show details"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Show details","expanded":false}
 node {"role":"Alert"}
-node {"role":"Label","value":"NAME"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"NAME"}
+node {"role":"Label","value":"Name"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Name"}
 node {"role":"Splitter","label":"Resize name"}
-node {"role":"Label","value":"VERSION"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"VERSION"}
+node {"role":"Label","value":"Version"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Version"}
 node {"role":"Splitter","label":"Resize version"}
-node {"role":"Label","value":"SUMMARY"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"SUMMARY"}
+node {"role":"Label","value":"Summary"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Summary"}
 node {"role":"Label","value":"GIMP"}
 node {"role":"Label","value":"APT, System"}
 node {"role":"Label","value":"2.10"}
@@ -1695,16 +1702,16 @@ clip 166.0,775.0..171.9,783.0
 quad 166.0,774.0..974.0,784.0 #ececec1e 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #ececec00
 clip 968.1,775.0..974.0,783.0
 quad 166.0,774.0..974.0,784.0 #ececec1e 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #ececec00
-clip 171.8,775.0..427.2,783.0
-quad 166.0,774.0..433.0,784.0 #79a7ffff 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #79a7ff00
-clip 166.0,774.0..433.0,775.0
-quad 166.0,774.0..433.0,784.0 #79a7ffff 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #79a7ff00
-clip 166.0,783.0..433.0,784.0
-quad 166.0,774.0..433.0,784.0 #79a7ffff 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #79a7ff00
-clip 166.0,775.0..171.8,783.0
-quad 166.0,774.0..433.0,784.0 #79a7ffff 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #79a7ff00
-clip 427.2,775.0..433.0,783.0
-quad 166.0,774.0..433.0,784.0 #79a7ffff 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #79a7ff00
+clip 454.8,775.0..685.2,783.0
+quad 449.0,774.0..691.0,784.0 #79a7ffff 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #79a7ff00
+clip 449.0,774.0..691.0,775.0
+quad 449.0,774.0..691.0,784.0 #79a7ffff 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #79a7ff00
+clip 449.0,783.0..691.0,784.0
+quad 449.0,774.0..691.0,784.0 #79a7ffff 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #79a7ff00
+clip 449.0,775.0..454.8,783.0
+quad 449.0,774.0..691.0,784.0 #79a7ffff 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #79a7ff00
+clip 685.2,775.0..691.0,783.0
+quad 449.0,774.0..691.0,784.0 #79a7ffff 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #79a7ff00
 clip 138.0,662.0..1000.0,665.3
 quad 138.0,662.0..1000.0,804.0 #79a7ff00 24.0,24.0,24.0,24.0 2.0,2.0,2.0,4.0 #79a7ffff
 clip 138.0,800.7..1000.0,804.0
@@ -1760,6 +1767,7 @@ node {"role":"Button","on_action":["Click"],"label":"Update available. Visual St
 node {"role":"List","on_action":["Focus"],"label":"Packages"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Select none"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Update all","description":"Ctrl+Shift+U"}
+node {"role":"Group"}
 node {"role":"Label","value":"Activity"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Close (Esc)","description":"Close (Esc)"}
 node {"role":"Label","value":"Installing Maps, Weather, Clocks, Contacts, Calendar, Characters, Fonts, Logs, Disks, Boxes and Photos"}
@@ -1777,7 +1785,7 @@ node {"role":"Label","value":"Updating htop"}
 node {"role":"Label","value":"<local time>"}
 node {"role":"Label","value":"In progress"}
 node {"role":"Button","label":"Updating htop","expanded":false}
-node {"role":"ProgressIndicator"}
+node {"role":"ProgressIndicator","label":"Updating htop"}
 node {"role":"Dialog","label":"Activity"}
 node {"role":"Window"}
 == opened wide
@@ -1937,6 +1945,9 @@ clip 544.0,183.8..548.8,210.2
 quad 544.0,179.0..580.0,215.0 #79a7ff00 8.0,8.0,8.0,8.0 2.0,2.0,2.0,2.0 #79a7ffff
 clip 575.2,183.8..580.0,210.2
 quad 544.0,179.0..580.0,215.0 #79a7ff00 8.0,8.0,8.0,8.0 2.0,2.0,2.0,2.0 #79a7ffff
+clip 506.0,164.0..2342.0,1462.0
+quad 1232.0,181.0..1234.0,213.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
+quad 1551.0,181.0..1553.0,213.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
 clip 506.0,230.0..2342.0,232.0
 quad 506.0,164.0..2342.0,232.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec1e
 clip 547.3,276.3..576.7,305.7
@@ -2142,16 +2153,16 @@ clip 1510.0,775.0..1515.9,783.0
 quad 1510.0,774.0..2334.0,784.0 #ececec1e 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #ececec00
 clip 2328.1,775.0..2334.0,783.0
 quad 1510.0,774.0..2334.0,784.0 #ececec1e 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #ececec00
-clip 1515.8,775.0..1776.2,783.0
-quad 1510.0,774.0..1782.0,784.0 #79a7ffff 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #79a7ff00
-clip 1510.0,774.0..1782.0,775.0
-quad 1510.0,774.0..1782.0,784.0 #79a7ffff 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #79a7ff00
-clip 1510.0,783.0..1782.0,784.0
-quad 1510.0,774.0..1782.0,784.0 #79a7ffff 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #79a7ff00
-clip 1510.0,775.0..1515.8,783.0
-quad 1510.0,774.0..1782.0,784.0 #79a7ffff 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #79a7ff00
-clip 1776.2,775.0..1782.0,783.0
-quad 1510.0,774.0..1782.0,784.0 #79a7ffff 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #79a7ff00
+clip 1803.8,775.0..2040.2,783.0
+quad 1798.0,774.0..2046.0,784.0 #79a7ffff 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #79a7ff00
+clip 1798.0,774.0..2046.0,775.0
+quad 1798.0,774.0..2046.0,784.0 #79a7ffff 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #79a7ff00
+clip 1798.0,783.0..2046.0,784.0
+quad 1798.0,774.0..2046.0,784.0 #79a7ffff 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #79a7ff00
+clip 1798.0,775.0..1803.8,783.0
+quad 1798.0,774.0..2046.0,784.0 #79a7ffff 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #79a7ff00
+clip 2040.2,775.0..2046.0,783.0
+quad 1798.0,774.0..2046.0,784.0 #79a7ffff 5.0,5.0,5.0,5.0 0.0,0.0,0.0,0.0 #79a7ff00
 clip 1482.0,662.0..2360.0,665.3
 quad 1482.0,662.0..2360.0,804.0 #79a7ff00 24.0,24.0,24.0,24.0 2.0,2.0,2.0,4.0 #79a7ffff
 clip 1482.0,800.7..2360.0,804.0
@@ -2180,14 +2191,14 @@ node {"role":"Button","on_action":["Click","Focus"],"label":"Refresh","descripti
 node {"role":"Button","on_action":["Click","Focus"],"label":"Activity","description":"Activity (Ctrl+J)"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"All sources"}
 node {"role":"CheckBox","on_action":["Click","Focus"],"label":"Select all tasks","description":"Select none","toggled":"True"}
-node {"role":"Label","value":"NAME"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"NAME"}
+node {"role":"Label","value":"Name"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Name"}
 node {"role":"Splitter","label":"Resize name"}
-node {"role":"Label","value":"VERSION"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"VERSION"}
+node {"role":"Label","value":"Version"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Version"}
 node {"role":"Splitter","label":"Resize version"}
-node {"role":"Label","value":"SUMMARY"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"SUMMARY"}
+node {"role":"Label","value":"Summary"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Summary"}
 node {"role":"CheckBox","on_action":["Click","Focus"],"label":"Select htop","toggled":"True"}
 node {"role":"Label","value":"htop"}
 node {"role":"Label","value":"APT, System"}
@@ -2228,6 +2239,7 @@ node {"role":"Button","on_action":["Click"],"label":"Update available. Visual St
 node {"role":"List","on_action":["Focus"],"label":"Packages"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Select none"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Update all","description":"Ctrl+Shift+U"}
+node {"role":"Group"}
 node {"role":"Label","value":"Activity"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Close (Esc)","description":"Close (Esc)"}
 node {"role":"Label","value":"Installing Maps, Weather, Clocks, Contacts, Calendar, Characters, Fonts, Logs, Disks, Boxes and Photos"}
@@ -2245,7 +2257,7 @@ node {"role":"Label","value":"Updating htop"}
 node {"role":"Label","value":"<local time>"}
 node {"role":"Label","value":"In progress"}
 node {"role":"Button","label":"Updating htop","expanded":false}
-node {"role":"ProgressIndicator"}
+node {"role":"ProgressIndicator","label":"Updating htop"}
 node {"role":"Dialog","label":"Activity"}
 node {"role":"Window"}
 == progress compact
@@ -2816,6 +2828,9 @@ clip 544.0,325.8..548.8,352.2
 quad 544.0,321.0..580.0,357.0 #79a7ff00 8.0,8.0,8.0,8.0 2.0,2.0,2.0,2.0 #79a7ffff
 clip 575.2,325.8..580.0,352.2
 quad 544.0,321.0..580.0,357.0 #79a7ff00 8.0,8.0,8.0,8.0 2.0,2.0,2.0,2.0 #79a7ffff
+clip 506.0,306.0..2342.0,1462.0
+quad 1232.0,323.0..1234.0,355.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
+quad 1551.0,323.0..1553.0,355.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
 clip 506.0,372.0..2342.0,374.0
 quad 506.0,306.0..2342.0,374.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec1e
 clip 547.3,418.3..576.7,447.7
@@ -2964,14 +2979,14 @@ node {"role":"Label","value":"25%"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Cancel"}
 node {"role":"ProgressIndicator","label":"Updating htop","numeric_value":0.25,"min_numeric_value":0.0,"max_numeric_value":1.0}
 node {"role":"CheckBox","on_action":["Click","Focus"],"label":"Select all tasks","description":"Select none","toggled":"True"}
-node {"role":"Label","value":"NAME"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"NAME"}
+node {"role":"Label","value":"Name"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Name"}
 node {"role":"Splitter","label":"Resize name"}
-node {"role":"Label","value":"VERSION"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"VERSION"}
+node {"role":"Label","value":"Version"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Version"}
 node {"role":"Splitter","label":"Resize version"}
-node {"role":"Label","value":"SUMMARY"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"SUMMARY"}
+node {"role":"Label","value":"Summary"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Summary"}
 node {"role":"CheckBox","on_action":["Click","Focus"],"label":"Select htop","toggled":"True"}
 node {"role":"Label","value":"htop"}
 node {"role":"Label","value":"APT, System"}

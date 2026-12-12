@@ -8,10 +8,16 @@ use super::{
 };
 use crate::{model::Tone, App};
 use gpui::{
-    div, img, prelude::*, rems, AnyElement, Div, ElementId, Focusable, FontWeight, Hsla,
-    ImageSource, MouseButton, ObjectFit, Rems, Role, SharedString, Stateful, Toggled,
-    Window as NativeWindow,
+    div, img, prelude::*, relative, rems, Animation, AnimationExt, AnyElement, Div, ElementId,
+    Focusable, FontWeight, Hsla, ImageSource, MouseButton, ObjectFit, Rems, Role, SharedString,
+    Stateful, Toggled, Window as NativeWindow,
 };
+
+pub(super) fn repeating(milliseconds: u64) -> Animation {
+    Animation::new(std::time::Duration::from_millis(milliseconds))
+        .repeat_synced()
+        .with_max_fps(30.)
+}
 
 /// Scale layout and type together, independently of display pixel density.
 pub fn unit(value: f32) -> Rems {
@@ -262,7 +268,60 @@ impl Window {
     }
 
     pub(super) fn icon(&self, name: &str, size: f32, color: Hsla) -> Div {
-        theme::icon(name, size * self.scale, color, self.skin.scheme.style).flex_shrink_0()
+        let size = size * self.scale;
+        let style = self.skin.scheme.style;
+        if name == "spinner" && !self.app.reduce_motion() {
+            return div()
+                .size(gpui::px(size))
+                .flex_none()
+                .child(
+                    div().with_animation("spin", repeating(1100), move |_, turn| {
+                        theme::icon_at("spinner", size, color, style, turn)
+                    }),
+                );
+        }
+        theme::icon(name, size, color, style).flex_shrink_0()
+    }
+
+    /// Keep the progress value, animation and screen reader description
+    /// identical in the page, details and activity views.
+    pub(super) fn progress_bar(
+        &self,
+        id: impl Into<ElementId>,
+        description: String,
+        fraction: Option<f32>,
+    ) -> Stateful<Div> {
+        let p = self.skin.palette;
+        let track = div()
+            .id(id)
+            .role(Role::ProgressIndicator)
+            .aria_label(description)
+            .when_some(fraction, |d, n| {
+                d.aria_min_numeric_value(0.)
+                    .aria_max_numeric_value(1.)
+                    .aria_numeric_value(n.into())
+            })
+            .h(unit(5.))
+            .flex_shrink_0()
+            .rounded_full()
+            .bg(p.line)
+            .overflow_hidden();
+        let fill = div().h_full().rounded_full().bg(p.accent);
+        if let Some(n) = fraction.filter(|n| *n > 0.) {
+            return track.child(fill.w(relative(n.clamp(0., 1.))));
+        }
+        // Start in view, including when a system preference freezes animations.
+        let segment = fill.relative().w(relative(0.3));
+        if self.app.reduce_motion() {
+            return track.child(segment.left(relative(0.35)));
+        }
+        track.child(
+            segment.with_animation("sweep", repeating(1250), |d, phase| {
+                let t = (phase + 0.35).fract();
+                let eased = t * t * (3. - 2. * t);
+                d.left(relative(1.3 * eased - 0.3))
+            }),
+        )
     }
 
     pub(super) fn checkbox(

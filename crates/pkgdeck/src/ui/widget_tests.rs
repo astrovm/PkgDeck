@@ -213,3 +213,291 @@ fn largest_text_keeps_filter_and_activity_controls_in_the_small_window() {
         );
     }
 }
+
+#[test]
+fn indeterminate_progress_moves_until_reduced_or_measured() {
+    fn segment(f: &mut Fixture) -> (f32, f32) {
+        f.draw();
+        f.cx.update(|window, _| {
+            let mut bars = window
+                .painted_quads()
+                .into_iter()
+                .map(|quad| quad.bounds)
+                .filter(|bounds| (bounds.size.height.0 - 5. * window.scale_factor()).abs() < 0.01)
+                .collect::<Vec<_>>();
+            bars.sort_by(|a, b| b.size.width.0.total_cmp(&a.size.width.0));
+            // Rounded rectangles emit a quad for each clip region.
+            bars.dedup();
+            let [track, fill, ..] = bars.as_slice() else {
+                panic!("expected a progress track and its segment: {bars:?}")
+            };
+            (
+                (fill.left().0 - track.left().0) / track.size.width.0,
+                fill.size.width.0 / track.size.width.0,
+            )
+        })
+    }
+    for (reduced, fraction) in [(false, None), (true, None), (false, Some(0.6))] {
+        let mut app = installed(1);
+        app.settings.reduce_motion = reduced;
+        app.page_changed -= std::time::Duration::from_secs(1);
+        app.busy = true;
+        app.writing = true;
+        app.progress.label = "Installing package".into();
+        app.progress.fraction = fraction;
+        let mut f = Fixture::new(app, [940., 640.]);
+        let start = segment(&mut f);
+        f.cx.executor()
+            .advance_clock(std::time::Duration::from_millis(250));
+        let end = segment(&mut f);
+        if let Some(value) = fraction {
+            assert_eq!(start, end);
+            assert!(
+                start.0.abs() < 0.01 && (start.1 - value as f32).abs() < 0.01,
+                "{start:?}"
+            );
+        } else if reduced {
+            assert_eq!(start, end);
+            assert!((start.0 + start.1 / 2. - 0.5).abs() < 0.01, "{start:?}");
+        } else {
+            assert!(end.0 > start.0 + 0.1, "{start:?} to {end:?}");
+        }
+    }
+}
+
+#[test]
+fn keyboard_navigation_survives_a_list_leaving_the_window() {
+    let mut f = Fixture::new(installed(8), [480., 760.]);
+    f.cx.simulate_keystrokes("ctrl-l home space");
+    f.draw();
+    f.root
+        .read_with(&f.cx, |view, _| assert!(view.app.page_open))
+        .expect("open package");
+    f.cx.simulate_keystrokes("escape");
+    f.draw();
+    f.root
+        .update(&mut f.cx, |view, window, _| {
+            assert!(!view.app.page_open);
+            assert!(view.list_focus.is_focused(window));
+        })
+        .expect("back to list");
+    f.cx.simulate_keystrokes("ctrl-5");
+    f.draw();
+    f.cx.simulate_keystrokes("ctrl-2");
+    f.draw();
+    f.root
+        .read_with(&f.cx, |view, _| assert_eq!(view.app.page, Page::Installed))
+        .expect("leave settings");
+    f.cx.simulate_keystrokes("ctrl-f tab");
+    f.draw();
+    f.root
+        .update(&mut f.cx, |view, window, _| {
+            assert!(view.list_focus.is_focused(window));
+        })
+        .expect("list is in the tab order");
+}
+
+#[test]
+fn a_refresh_preserves_the_scroll_position_without_a_selection() {
+    let mut f = Fixture::new(installed(100), [880., 620.]);
+    f.root
+        .update(&mut f.cx, |view, _, cx| {
+            view.list.scroll_to(gpui::ListOffset {
+                item_ix: 50,
+                offset_in_item: px(9.),
+            });
+            cx.notify();
+        })
+        .expect("scroll halfway");
+    f.draw();
+    let top = f
+        .root
+        .update(&mut f.cx, |view, _, cx| {
+            let top = view.list.logical_scroll_top();
+            assert_eq!(top.item_ix, 50);
+            assert!(view.app.selected.is_none());
+            let mut extra = view.app.rows[0].clone();
+            extra.name = "zzzz".into();
+            view.app.rows.push(extra);
+            view.app.invalidate();
+            cx.notify();
+            top
+        })
+        .expect("add package");
+    f.draw();
+    f.root
+        .read_with(&f.cx, |view, _| {
+            assert_eq!(view.list.item_count(), 101);
+            let after = view.list.logical_scroll_top();
+            assert_eq!(after.item_ix, top.item_ix);
+            assert_eq!(after.offset_in_item, top.offset_in_item);
+        })
+        .expect("preserve scroll");
+}
+
+fn focused_control(f: &mut Fixture, key: &str, expected: &str) -> String {
+    capture(f)
+        .into_iter()
+        .find(|line| line.ends_with(" focused"))
+        .unwrap_or_else(|| panic!("{key}: expected {expected}, focus left the controls"))
+}
+
+fn release(f: &mut Fixture, key: &'static str) {
+    f.cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse(key).expect("activation key"),
+    });
+    f.draw();
+}
+
+#[test]
+fn both_cancel_buttons_have_their_own_focus_while_opening_a_link() {
+    let mut app = app_with(Page::Search, Style::Modern, Appearance::Dark, json!([]));
+    app.busy = true;
+    app.opening = true;
+    let mut f = Fixture::new(app, [960., 680.]);
+    let cancel = |s: &str| s.contains(r#""label":"Cancel""#);
+    assert_eq!(capture(&mut f).iter().filter(|s| cancel(s)).count(), 2);
+    // Moving back from search goes through All sources and Activity.
+    // Moving forward from search goes straight to the inline action.
+    for (keys, tip) in [
+        (
+            "shift-tab shift-tab shift-tab",
+            "Cancel reading package data",
+        ),
+        ("ctrl-f tab", "Cancel opening the file or link"),
+    ] {
+        f.cx.simulate_keystrokes(keys);
+        f.draw();
+        let focused = focused_control(&mut f, keys, tip);
+        assert!(cancel(&focused) && focused.contains(tip), "{focused}");
+    }
+    f.cx.simulate_keystrokes("space");
+    release(&mut f, "space");
+    f.root
+        .read_with(&f.cx, |view, _| assert!(!view.app.opening))
+        .expect("opening canceled");
+    // The focused inline button has disappeared. The next shortcut still
+    // needs to reach the window.
+    f.cx.simulate_keystrokes("ctrl-5");
+    f.root
+        .read_with(&f.cx, |view, _| assert_eq!(view.app.page, Page::Settings))
+        .expect("settings after cancellation");
+}
+
+#[test]
+fn reverse_tab_wraps_to_the_last_enabled_control_and_enter_respects_focus() {
+    let mut app = installed(4);
+    app.ui.open_dialog = true;
+    app.ui.open_link = "https://example.invalid/app.flatpakref".into();
+    let mut f = Fixture::new(app, [900., 670.]);
+    for (key, expected) in [
+        ("shift-tab", "Close"),
+        ("shift-tab", "Preview link"),
+        ("tab", "Close"),
+        ("tab", "Paste an HTTPS link"),
+        ("tab", "Choose file…"),
+        ("shift-tab", "Paste an HTTPS link"),
+        ("shift-tab", "Close"),
+    ] {
+        f.cx.simulate_keystrokes(key);
+        f.draw();
+        let got = focused_control(&mut f, key, expected);
+        assert!(
+            got.contains(expected),
+            "{key}: expected {expected}, got {got}"
+        );
+    }
+    // GPUI clicks a focused button on release. simulate_keystrokes sends
+    // the press only, which must not submit the link behind Close.
+    f.cx.simulate_keystrokes("enter");
+    f.root
+        .read_with(&f.cx, |view, _| {
+            assert!(view.app.ui.open_dialog && !view.app.opening)
+        })
+        .expect("wait for key release");
+    release(&mut f, "enter");
+    f.root
+        .read_with(&f.cx, |view, _| {
+            assert!(!view.app.ui.open_dialog);
+            assert!(!view.app.opening);
+            assert!(view.app.opened.is_none());
+        })
+        .expect("close instead of previewing");
+}
+
+#[test]
+fn a_modal_rejects_a_late_focus_request_for_a_package() {
+    let mut app = installed(4);
+    app.ui.open_dialog = true;
+    let mut f = Fixture::new(app, [900., 670.]);
+    // Simulate a late accessibility focus request from the previous frame.
+    f.root
+        .update(&mut f.cx, |view, window, cx| {
+            view.list_focus.focus(window, cx);
+        })
+        .expect("external focus request");
+    f.cx.simulate_keystrokes("down space");
+    f.draw();
+    f.root
+        .update(&mut f.cx, |view, window, cx| {
+            assert!(view.modal_focus.contains_focused(window, cx));
+            assert!(view.app.selected.is_none() && !view.app.page_open);
+        })
+        .expect("no package action");
+    f.cx.simulate_keystrokes("escape");
+    f.draw();
+    f.root
+        .read_with(&f.cx, |view, _| assert!(view.modal.is_none()))
+        .expect("dismiss");
+}
+
+#[test]
+fn confirmation_details_scroll_by_keyboard_and_copy_exact_text() {
+    let mut app = installed(1);
+    let items = (0..100)
+        .map(|index| json!({"title":format!("Package {index}"), "preview": format!("/cache/package-{index}")}))
+        .collect::<Vec<_>>();
+    app.confirmation = Some(
+        serde_json::from_value(json!({
+            "action":"clean", "body":"Clean these packages?", "items":items,
+            "details":"Output from the dry run"
+        }))
+        .expect("cleanup review"),
+    );
+    app.confirm_open = true;
+    let mut f = Fixture::new(app, [900., 720.]);
+    let show = f.cx.debug_bounds("Show details").expect("collapsed review");
+    f.cx.simulate_click(show.center(), Modifiers::default());
+    f.draw();
+    assert!(f.cx.debug_bounds("Hide details").is_some());
+    assert!(focused_control(&mut f, "click", "Hide details").contains("Hide details"));
+    for (key, first, last) in [("pagedown", 1, 15), ("end", 85, 100), ("home", 0, 0)] {
+        f.cx.simulate_keystrokes(key);
+        f.draw();
+        f.root
+            .read_with(&f.cx, |view, _| {
+                let at = view.confirmation_list.logical_scroll_top().item_ix;
+                assert!((first..=last).contains(&at), "{key}: first item was {at}");
+                assert!(view.app.confirm_open);
+            })
+            .expect("scroll details");
+    }
+    for (key, text) in [
+        ("home", "/cache/package-0"),
+        ("end", "Output from the dry run"),
+    ] {
+        f.cx.simulate_keystrokes(key);
+        f.draw();
+        let row = f.cx.debug_bounds(text).expect("selectable command output");
+        f.cx.simulate_click(row.center(), Modifiers::default());
+        f.cx.simulate_keystrokes("ctrl-a ctrl-c");
+        f.cx.update(|_, cx| {
+            assert_eq!(
+                cx.read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .as_deref(),
+                Some(text)
+            )
+        });
+    }
+}

@@ -197,7 +197,6 @@ fn main() {
         }
     }
     if start_hidden {
-        app.platform.set_dock_visible(false);
         app.c().set_window_open(false);
         #[cfg(target_os = "linux")]
         app.sync_tray();

@@ -6,8 +6,7 @@ use crate::{
     model::{self, Activity, Tone},
 };
 use gpui::{
-    div, list, prelude::*, px, relative, ClipboardItem, Div, FontWeight, Role,
-    Window as NativeWindow,
+    div, list, prelude::*, px, ClipboardItem, Div, FontWeight, Role, Window as NativeWindow,
 };
 
 impl Window {
@@ -31,6 +30,7 @@ impl Window {
             .shadow_lg()
             .id("drawer")
             .role(Role::Dialog)
+            .a11y_synthetic_children(|tree| tree.parent_node().set_modal())
             .aria_label("Activity")
             .child(
                 row()
@@ -122,9 +122,11 @@ impl Window {
                 } else {
                     "Show output"
                 })
+                .id("failure-output-toggle")
                 .plain(true)
                 .compact(true)
-                .show(self, cx, |app| app.ui.notice_output = !app.ui.notice_output),
+                .show(self, cx, |app| app.ui.notice_output = !app.ui.notice_output)
+                .aria_expanded(expanded),
             );
         }
         buttons = buttons.child(Button::new("Dismiss").plain(true).compact(true).show(
@@ -203,7 +205,11 @@ impl Window {
                     .child(
                         row()
                             .gap(unit(6.))
-                            .child(label(title).font_weight(FontWeight::SEMIBOLD).truncate())
+                            .child(
+                                label(title.clone())
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .truncate(),
+                            )
                             .when(!others.is_empty(), |d| {
                                 d.child(
                                     self.muted(format!("and {} more", others.len()))
@@ -253,21 +259,7 @@ impl Window {
                 );
             }
             let fraction = if live { app.progress.bar() } else { None };
-            card = card.child(
-                div()
-                    .h(unit(5.))
-                    .rounded_full()
-                    .bg(p.line)
-                    .id(("progress", id))
-                    .role(Role::ProgressIndicator)
-                    .child(
-                        div()
-                            .h_full()
-                            .rounded_full()
-                            .bg(p.accent)
-                            .w(relative(fraction.unwrap_or(0.33))),
-                    ),
-            );
+            card = card.child(self.progress_bar(("progress", id), title, fraction));
         }
         if expanded {
             card = card.children(

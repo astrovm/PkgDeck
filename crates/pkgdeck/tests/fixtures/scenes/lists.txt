@@ -333,6 +333,7 @@ clip 1454.7,268.8..1464.0,1353.2
 quad 192.0,262.0..1464.0,1360.0 #1d1d1dff 24.0,24.0,24.0,24.0 0.0,0.0,0.0,0.0 #1d1d1d00
 clip 194.0,264.0..1462.0,1358.0
 quad 194.0,264.0..1462.0,332.0 #1d1d1dff 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #1d1d1d00
+quad 961.0,281.0..963.0,313.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
 clip 194.0,330.0..1462.0,332.0
 quad 194.0,264.0..1462.0,332.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec1e
 clip 224.3,361.3..283.7,420.7
@@ -424,11 +425,11 @@ node {"role":"Button","on_action":["Click","Focus"],"label":"Refresh","descripti
 node {"role":"Button","on_action":["Click","Focus"],"label":"Activity","description":"Activity (Ctrl+J)"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"All sources"}
 node {"role":"TextInput","on_action":["Focus"],"label":"Filter installed packages","value":"","placeholder":"Filter installed packages"}
-node {"role":"Label","value":"NAME"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"NAME"}
+node {"role":"Label","value":"Name"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Name"}
 node {"role":"Splitter","label":"Resize version"}
-node {"role":"Label","value":"VERSION"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"VERSION"}
+node {"role":"Label","value":"Version"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Version"}
 node {"role":"Label","value":"GIMP"}
 node {"role":"Label","value":"APT, System"}
 node {"role":"Label","value":"2.10"}
@@ -563,6 +564,8 @@ clip 2332.8,267.4..2344.0,1554.6
 quad 504.0,262.0..2344.0,1560.0 #1d1d1dff 24.0,24.0,24.0,24.0 0.0,0.0,0.0,0.0 #1d1d1d00
 clip 506.0,264.0..2342.0,1558.0
 quad 506.0,264.0..2342.0,332.0 #1d1d1dff 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #1d1d1d00
+quad 1191.0,281.0..1193.0,313.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
+quad 1523.0,281.0..1525.0,313.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
 clip 506.0,330.0..2342.0,332.0
 quad 506.0,264.0..2342.0,332.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec1e
 clip 536.3,361.3..595.7,420.7
@@ -661,14 +664,14 @@ node {"role":"Button","on_action":["Click","Focus"],"label":"Refresh","descripti
 node {"role":"Button","on_action":["Click","Focus"],"label":"Activity","description":"Activity (Ctrl+J)"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"All sources"}
 node {"role":"TextInput","on_action":["Focus"],"label":"Filter installed packages","value":"","placeholder":"Filter installed packages"}
-node {"role":"Label","value":"NAME"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"NAME"}
+node {"role":"Label","value":"Name"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Name"}
 node {"role":"Splitter","label":"Resize name"}
-node {"role":"Label","value":"VERSION"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"VERSION"}
+node {"role":"Label","value":"Version"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Version"}
 node {"role":"Splitter","label":"Resize version"}
-node {"role":"Label","value":"SUMMARY"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"SUMMARY"}
+node {"role":"Label","value":"Summary"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Summary"}
 node {"role":"Label","value":"GIMP"}
 node {"role":"Label","value":"APT, System"}
 node {"role":"Label","value":"2.10"}
@@ -1021,6 +1024,7 @@ clip 1454.7,268.8..1464.0,1353.2
 quad 192.0,262.0..1464.0,1360.0 #1d1d1dff 24.0,24.0,24.0,24.0 0.0,0.0,0.0,0.0 #1d1d1d00
 clip 194.0,264.0..1462.0,1358.0
 quad 194.0,264.0..1462.0,332.0 #1d1d1dff 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #1d1d1d00
+quad 961.0,281.0..963.0,313.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
 clip 194.0,330.0..1462.0,332.0
 quad 194.0,264.0..1462.0,332.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec1e
 clip 224.3,361.3..283.7,420.7
@@ -1102,11 +1106,11 @@ node {"role":"Button","on_action":["Click","Focus"],"label":"Refresh","descripti
 node {"role":"Button","on_action":["Click","Focus"],"label":"Activity","description":"Activity (Ctrl+J)"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"All sources"}
 node {"role":"TextInput","on_action":["Focus"],"label":"Filter installed packages","value":"","placeholder":"Filter installed packages"}
-node {"role":"Label","value":"NAME"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"NAME"}
+node {"role":"Label","value":"Name"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Name"}
 node {"role":"Splitter","label":"Resize version"}
-node {"role":"Label","value":"VERSION"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"VERSION"}
+node {"role":"Label","value":"Version"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Version"}
 node {"role":"Label","value":"GIMP"}
 node {"role":"Label","value":"APT, System"}
 node {"role":"Label","value":"2.10"}
@@ -1241,6 +1245,8 @@ clip 2332.8,267.4..2344.0,1554.6
 quad 504.0,262.0..2344.0,1560.0 #1d1d1dff 24.0,24.0,24.0,24.0 0.0,0.0,0.0,0.0 #1d1d1d00
 clip 506.0,264.0..2342.0,1558.0
 quad 506.0,264.0..2342.0,332.0 #1d1d1dff 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #1d1d1d00
+quad 1191.0,281.0..1193.0,313.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
+quad 1523.0,281.0..1525.0,313.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
 clip 506.0,330.0..2342.0,332.0
 quad 506.0,264.0..2342.0,332.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec1e
 clip 536.3,361.3..595.7,420.7
@@ -1329,14 +1335,14 @@ node {"role":"Button","on_action":["Click","Focus"],"label":"Refresh","descripti
 node {"role":"Button","on_action":["Click","Focus"],"label":"Activity","description":"Activity (Ctrl+J)"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"All sources"}
 node {"role":"TextInput","on_action":["Focus"],"label":"Filter installed packages","value":"","placeholder":"Filter installed packages"}
-node {"role":"Label","value":"NAME"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"NAME"}
+node {"role":"Label","value":"Name"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Name"}
 node {"role":"Splitter","label":"Resize name"}
-node {"role":"Label","value":"VERSION"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"VERSION"}
+node {"role":"Label","value":"Version"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Version"}
 node {"role":"Splitter","label":"Resize version"}
-node {"role":"Label","value":"SUMMARY"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"SUMMARY"}
+node {"role":"Label","value":"Summary"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Summary"}
 node {"role":"Label","value":"GIMP"}
 node {"role":"Label","value":"APT, System"}
 node {"role":"Label","value":"2.10"}
@@ -1530,6 +1536,8 @@ clip 196.0,310.0..1460.0,343.0
 quad 196.0,310.0..1460.0,376.0 LinearGradient(180, LinearColorStop { color: Hsla { h: 0.0, s: 0.0, l: 0.3529412, a: 1.0 }, percentage: 0.0 }, LinearColorStop { color: Hsla { h: 0.0, s: 0.0, l: 0.26666668, a: 1.0 }, percentage: 0.5 }) 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #00000000
 clip 196.0,343.0..1460.0,376.0
 quad 196.0,310.0..1460.0,376.0 LinearGradient(180, LinearColorStop { color: Hsla { h: 0.0, s: 0.0, l: 0.16862746, a: 1.0 }, percentage: 0.5 }, LinearColorStop { color: Hsla { h: 0.0, s: 0.0, l: 0.33333334, a: 1.0 }, percentage: 1.0 }) 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #00000000
+clip 196.0,310.0..1460.0,1356.0
+quad 963.0,327.0..965.0,359.0 #e6e6e61e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #e6e6e600
 clip 196.0,376.0..1460.0,378.0
 quad 196.0,310.0..1460.0,378.0 #e6e6e61e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #e6e6e61e
 clip 222.8,403.8..289.2,470.2
@@ -1721,11 +1729,11 @@ node {"role":"Button","on_action":["Click","Focus"],"label":"Refresh","descripti
 node {"role":"Button","on_action":["Click","Focus"],"label":"Activity","description":"Activity (Ctrl+J)"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"All sources"}
 node {"role":"TextInput","on_action":["Focus"],"label":"Filter installed packages","value":"","placeholder":"Filter installed packages"}
-node {"role":"Label","value":"NAME"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"NAME"}
+node {"role":"Label","value":"Name"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Name"}
 node {"role":"Splitter","label":"Resize version"}
-node {"role":"Label","value":"VERSION"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"VERSION"}
+node {"role":"Label","value":"Version"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Version"}
 node {"role":"Label","value":"Package 00"}
 node {"role":"Label","value":"APT, System"}
 node {"role":"Label","value":"1.0"}
@@ -1925,6 +1933,7 @@ clip 1455.9,326.2..1462.0,1353.8
 quad 194.0,322.0..1462.0,1358.0 #141618ff 14.0,14.0,14.0,14.0 0.0,0.0,0.0,0.0 #14161800
 clip 196.0,324.0..1460.0,1356.0
 quad 196.0,324.0..1460.0,392.0 #141618ff 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #14161800
+quad 963.0,341.0..965.0,373.0 #fcfcfc1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #fcfcfc00
 clip 196.0,390.0..1460.0,392.0
 quad 196.0,324.0..1460.0,392.0 #fcfcfc1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #fcfcfc1e
 clip 223.9,418.9..288.1,483.1
@@ -2054,11 +2063,11 @@ node {"role":"Button","on_action":["Click","Focus"],"label":"Refresh","descripti
 node {"role":"Button","on_action":["Click","Focus"],"label":"Activity","description":"Activity (Ctrl+J)"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"All sources"}
 node {"role":"TextInput","on_action":["Focus"],"label":"Filter installed packages","value":"","placeholder":"Filter installed packages"}
-node {"role":"Label","value":"NAME"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"NAME"}
+node {"role":"Label","value":"Name"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Name"}
 node {"role":"Splitter","label":"Resize version"}
-node {"role":"Label","value":"VERSION"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"VERSION"}
+node {"role":"Label","value":"Version"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Version"}
 node {"role":"Label","value":"Package 00"}
 node {"role":"Label","value":"APT, System"}
 node {"role":"Label","value":"1.0"}
@@ -2111,6 +2120,36 @@ node {"role":"Button","on_action":["Click"],"label":"Maximize window"}
 node {"role":"Button","on_action":["Click"],"label":"Close window"}
 node {"role":"Window"}
 == long Glass
+clip 4.9,4.2..1515.1,1399.0
+quad 0.0,0.0..1520.0,1400.0 LinearGradient(180, LinearColorStop { color: Hsla { h: 0.5925926, s: 0.3913044, l: 0.18039216, a: 1.0 }, percentage: 0.0 }, LinearColorStop { color: Hsla { h: 0.5952381, s: 0.41176468, l: 0.06666667, a: 1.0 }, percentage: 1.0 }) 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #00000000
+clip 0.0,0.0..1520.0,4.2
+quad 0.0,0.0..1520.0,1400.0 LinearGradient(180, LinearColorStop { color: Hsla { h: 0.5925926, s: 0.3913044, l: 0.18039216, a: 1.0 }, percentage: 0.0 }, LinearColorStop { color: Hsla { h: 0.5952381, s: 0.41176468, l: 0.06666667, a: 1.0 }, percentage: 1.0 }) 12.0,12.0,0.0,0.0 0.0,0.0,0.0,0.0 #00000000
+clip 0.0,1399.0..1520.0,1400.0
+quad 0.0,0.0..1520.0,1400.0 LinearGradient(180, LinearColorStop { color: Hsla { h: 0.5925926, s: 0.3913044, l: 0.18039216, a: 1.0 }, percentage: 0.0 }, LinearColorStop { color: Hsla { h: 0.5952381, s: 0.41176468, l: 0.06666667, a: 1.0 }, percentage: 1.0 }) 12.0,12.0,0.0,0.0 0.0,0.0,0.0,0.0 #00000000
+clip 0.0,4.2..4.9,1399.0
+quad 0.0,0.0..1520.0,1400.0 LinearGradient(180, LinearColorStop { color: Hsla { h: 0.5925926, s: 0.3913044, l: 0.18039216, a: 1.0 }, percentage: 0.0 }, LinearColorStop { color: Hsla { h: 0.5952381, s: 0.41176468, l: 0.06666667, a: 1.0 }, percentage: 1.0 }) 12.0,12.0,0.0,0.0 0.0,0.0,0.0,0.0 #00000000
+clip 1515.1,4.2..1520.0,1399.0
+quad 0.0,0.0..1520.0,1400.0 LinearGradient(180, LinearColorStop { color: Hsla { h: 0.5925926, s: 0.3913044, l: 0.18039216, a: 1.0 }, percentage: 0.0 }, LinearColorStop { color: Hsla { h: 0.5952381, s: 0.41176468, l: 0.06666667, a: 1.0 }, percentage: 1.0 }) 12.0,12.0,0.0,0.0 0.0,0.0,0.0,0.0 #00000000
+clip 4.9,4.2..1515.1,1399.0
+quad 0.0,0.0..1520.0,1400.0 LinearGradient(90, LinearColorStop { color: Hsla { h: 0.0, s: 0.0, l: 1.0, a: 0.039215688 }, percentage: 0.0 }, LinearColorStop { color: Hsla { h: 0.0, s: 0.0, l: 1.0, a: 0.0 }, percentage: 0.5 }) 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #00000000
+clip 0.0,0.0..1520.0,4.2
+quad 0.0,0.0..1520.0,1400.0 LinearGradient(90, LinearColorStop { color: Hsla { h: 0.0, s: 0.0, l: 1.0, a: 0.039215688 }, percentage: 0.0 }, LinearColorStop { color: Hsla { h: 0.0, s: 0.0, l: 1.0, a: 0.0 }, percentage: 0.5 }) 12.0,12.0,0.0,0.0 0.0,0.0,0.0,0.0 #00000000
+clip 0.0,1399.0..1520.0,1400.0
+quad 0.0,0.0..1520.0,1400.0 LinearGradient(90, LinearColorStop { color: Hsla { h: 0.0, s: 0.0, l: 1.0, a: 0.039215688 }, percentage: 0.0 }, LinearColorStop { color: Hsla { h: 0.0, s: 0.0, l: 1.0, a: 0.0 }, percentage: 0.5 }) 12.0,12.0,0.0,0.0 0.0,0.0,0.0,0.0 #00000000
+clip 0.0,4.2..4.9,1399.0
+quad 0.0,0.0..1520.0,1400.0 LinearGradient(90, LinearColorStop { color: Hsla { h: 0.0, s: 0.0, l: 1.0, a: 0.039215688 }, percentage: 0.0 }, LinearColorStop { color: Hsla { h: 0.0, s: 0.0, l: 1.0, a: 0.0 }, percentage: 0.5 }) 12.0,12.0,0.0,0.0 0.0,0.0,0.0,0.0 #00000000
+clip 1515.1,4.2..1520.0,1399.0
+quad 0.0,0.0..1520.0,1400.0 LinearGradient(90, LinearColorStop { color: Hsla { h: 0.0, s: 0.0, l: 1.0, a: 0.039215688 }, percentage: 0.0 }, LinearColorStop { color: Hsla { h: 0.0, s: 0.0, l: 1.0, a: 0.0 }, percentage: 0.5 }) 12.0,12.0,0.0,0.0 0.0,0.0,0.0,0.0 #00000000
+clip 4.9,4.2..1515.1,1399.0
+quad 0.0,0.0..1520.0,1400.0 LinearGradient(90, LinearColorStop { color: Hsla { h: 0.0, s: 0.0, l: 0.0, a: 0.0 }, percentage: 0.5 }, LinearColorStop { color: Hsla { h: 0.0, s: 0.0, l: 0.0, a: 0.078431375 }, percentage: 1.0 }) 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #00000000
+clip 0.0,0.0..1520.0,4.2
+quad 0.0,0.0..1520.0,1400.0 LinearGradient(90, LinearColorStop { color: Hsla { h: 0.0, s: 0.0, l: 0.0, a: 0.0 }, percentage: 0.5 }, LinearColorStop { color: Hsla { h: 0.0, s: 0.0, l: 0.0, a: 0.078431375 }, percentage: 1.0 }) 12.0,12.0,0.0,0.0 0.0,0.0,0.0,0.0 #00000000
+clip 0.0,1399.0..1520.0,1400.0
+quad 0.0,0.0..1520.0,1400.0 LinearGradient(90, LinearColorStop { color: Hsla { h: 0.0, s: 0.0, l: 0.0, a: 0.0 }, percentage: 0.5 }, LinearColorStop { color: Hsla { h: 0.0, s: 0.0, l: 0.0, a: 0.078431375 }, percentage: 1.0 }) 12.0,12.0,0.0,0.0 0.0,0.0,0.0,0.0 #00000000
+clip 0.0,4.2..4.9,1399.0
+quad 0.0,0.0..1520.0,1400.0 LinearGradient(90, LinearColorStop { color: Hsla { h: 0.0, s: 0.0, l: 0.0, a: 0.0 }, percentage: 0.5 }, LinearColorStop { color: Hsla { h: 0.0, s: 0.0, l: 0.0, a: 0.078431375 }, percentage: 1.0 }) 12.0,12.0,0.0,0.0 0.0,0.0,0.0,0.0 #00000000
+clip 1515.1,4.2..1520.0,1399.0
+quad 0.0,0.0..1520.0,1400.0 LinearGradient(90, LinearColorStop { color: Hsla { h: 0.0, s: 0.0, l: 0.0, a: 0.0 }, percentage: 0.5 }, LinearColorStop { color: Hsla { h: 0.0, s: 0.0, l: 0.0, a: 0.078431375 }, percentage: 1.0 }) 12.0,12.0,0.0,0.0 0.0,0.0,0.0,0.0 #00000000
 clip 4.9,4.2..1515.1,1399.0
 quad 0.0,0.0..1520.0,1400.0 #3030307a 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #00000000
 clip 0.0,0.0..1520.0,4.2
@@ -2462,6 +2501,7 @@ clip 1439.4,329.3..1444.0,1336.7
 quad 212.0,326.0..1444.0,1340.0 #17191cff 10.0,10.0,10.0,10.0 0.0,0.0,0.0,0.0 #17191c00
 clip 214.0,328.0..1442.0,1338.0
 quad 214.0,328.0..1442.0,396.0 LinearGradient(180, LinearColorStop { color: Hsla { h: 0.625, s: 0.045454543, l: 0.17254902, a: 1.0 }, percentage: 0.0 }, LinearColorStop { color: Hsla { h: 0.59999996, s: 0.09803921, l: 0.1, a: 1.0 }, percentage: 1.0 }) 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #2a2b2e00
+quad 981.0,345.0..983.0,377.0 #eef3fa1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #eef3fa00
 clip 214.0,394.0..1442.0,396.0
 quad 214.0,328.0..1442.0,396.0 #3e4044ff 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #3e4044ff
 clip 241.3,422.3..306.7,487.7
@@ -2691,11 +2731,11 @@ node {"role":"Button","on_action":["Click","Focus"],"label":"Refresh","descripti
 node {"role":"Button","on_action":["Click","Focus"],"label":"Activity","description":"Activity (Ctrl+J)"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"All sources"}
 node {"role":"TextInput","on_action":["Focus"],"label":"Filter installed packages","value":"","placeholder":"Filter installed packages"}
-node {"role":"Label","value":"NAME"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"NAME"}
+node {"role":"Label","value":"Name"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Name"}
 node {"role":"Splitter","label":"Resize version"}
-node {"role":"Label","value":"VERSION"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"VERSION"}
+node {"role":"Label","value":"Version"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Version"}
 node {"role":"Label","value":"Package 00"}
 node {"role":"Label","value":"APT, System"}
 node {"role":"Label","value":"1.0"}
@@ -3004,6 +3044,7 @@ clip 1453.5,372.9..1464.0,1353.1
 quad 248.0,366.0..1464.0,1360.0 #2a2a2dff 26.0,26.0,26.0,26.0 0.0,0.0,0.0,0.0 #2a2a2d00
 clip 250.0,368.0..1462.0,1358.0
 quad 250.0,368.0..1462.0,436.0 #2a2a2dff 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #2a2a2d00
+quad 979.0,385.0..981.0,417.0 #f5f5f71e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #f5f5f700
 clip 250.0,434.0..1462.0,436.0
 quad 250.0,368.0..1462.0,436.0 #f5f5f71e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #f5f5f71e
 clip 280.9,465.9..339.1,524.1
@@ -3129,11 +3170,11 @@ node {"role":"Button","on_action":["Click","Focus"],"label":"Refresh","descripti
 node {"role":"Button","on_action":["Click","Focus"],"label":"Activity","description":"Activity (Ctrl+J)"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"All sources"}
 node {"role":"TextInput","on_action":["Focus"],"label":"Filter installed packages","value":"","placeholder":"Filter installed packages"}
-node {"role":"Label","value":"NAME"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"NAME"}
+node {"role":"Label","value":"Name"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Name"}
 node {"role":"Splitter","label":"Resize version"}
-node {"role":"Label","value":"VERSION"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"VERSION"}
+node {"role":"Label","value":"Version"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Version"}
 node {"role":"Label","value":"Package 00"}
 node {"role":"Label","value":"APT, System"}
 node {"role":"Label","value":"1.0"}
@@ -3562,6 +3603,7 @@ clip 1451.3,325.3..1456.0,1348.7
 quad 200.0,322.0..1456.0,1352.0 #2a2b2fff 10.0,10.0,10.0,10.0 0.0,0.0,0.0,0.0 #2a2b2f00
 clip 202.0,324.0..1454.0,1350.0
 quad 202.0,324.0..1454.0,392.0 LinearGradient(180, LinearColorStop { color: Hsla { h: 0.6666667, s: 0.028571425, l: 0.27450982, a: 1.0 }, percentage: 0.0 }, LinearColorStop { color: Hsla { h: 0.6333333, s: 0.05617977, l: 0.17450981, a: 1.0 }, percentage: 1.0 }) 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #44444800
+quad 969.0,341.0..971.0,373.0 #f0f2f61e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #f0f2f600
 clip 202.0,390.0..1454.0,392.0
 quad 202.0,324.0..1454.0,392.0 #191a1cff 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #191a1cff
 clip 229.3,418.3..294.7,483.7
@@ -3811,11 +3853,11 @@ node {"role":"Button","on_action":["Click","Focus"],"label":"Refresh","descripti
 node {"role":"Button","on_action":["Click","Focus"],"label":"Activity","description":"Activity (Ctrl+J)"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"All sources"}
 node {"role":"TextInput","on_action":["Focus"],"label":"Filter installed packages","value":"","placeholder":"Filter installed packages"}
-node {"role":"Label","value":"NAME"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"NAME"}
+node {"role":"Label","value":"Name"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Name"}
 node {"role":"Splitter","label":"Resize version"}
-node {"role":"Label","value":"VERSION"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"VERSION"}
+node {"role":"Label","value":"Version"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Version"}
 node {"role":"Label","value":"Package 00"}
 node {"role":"Label","value":"APT, System"}
 node {"role":"Label","value":"1.0"}
@@ -3956,6 +3998,7 @@ quad 202.0,312.0..1454.0,314.0 #5d5d5dff 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #000000
 quad 202.0,312.0..204.0,374.0 #5d5d5dff 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #00000000
 quad 202.0,372.0..1454.0,374.0 #1d1d1dff 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #00000000
 quad 1452.0,312.0..1454.0,374.0 #1d1d1dff 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #00000000
+quad 967.0,327.0..969.0,359.0 #eeeeee1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #eeeeee00
 clip 200.0,376.0..1456.0,378.0
 quad 200.0,310.0..1456.0,378.0 #eeeeee1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #eeeeee1e
 clip 200.0,378.0..1456.0,1352.0
@@ -4088,11 +4131,11 @@ node {"role":"Button","on_action":["Click","Focus"],"label":"Refresh","descripti
 node {"role":"Button","on_action":["Click","Focus"],"label":"Activity","description":"Activity (Ctrl+J)"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"All sources"}
 node {"role":"TextInput","on_action":["Focus"],"label":"Filter installed packages","value":"","placeholder":"Filter installed packages"}
-node {"role":"Label","value":"NAME"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"NAME"}
+node {"role":"Label","value":"Name"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Name"}
 node {"role":"Splitter","label":"Resize version"}
-node {"role":"Label","value":"VERSION"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"VERSION"}
+node {"role":"Label","value":"Version"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Version"}
 node {"role":"Label","value":"Package 00"}
 node {"role":"Label","value":"APT, System"}
 node {"role":"Label","value":"1.0"}
@@ -4540,6 +4583,8 @@ clip 2332.8,267.4..2344.0,1554.6
 quad 504.0,262.0..2344.0,1560.0 #1d1d1dff 24.0,24.0,24.0,24.0 0.0,0.0,0.0,0.0 #1d1d1d00
 clip 506.0,264.0..2342.0,1558.0
 quad 506.0,264.0..2342.0,332.0 #1d1d1dff 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #1d1d1d00
+quad 1191.0,281.0..1193.0,313.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
+quad 1523.0,281.0..1525.0,313.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
 clip 506.0,330.0..2342.0,332.0
 quad 506.0,264.0..2342.0,332.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec1e
 clip 530.0,332.0..602.0,333.0
@@ -4732,14 +4777,14 @@ node {"role":"Button","on_action":["Click","Focus"],"label":"Refresh","descripti
 node {"role":"Button","on_action":["Click","Focus"],"label":"Activity","description":"Activity (Ctrl+J)"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"All sources"}
 node {"role":"TextInput","on_action":["Focus"],"label":"Filter installed packages","value":"","placeholder":"Filter installed packages"}
-node {"role":"Label","value":"NAME"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"NAME"}
+node {"role":"Label","value":"Name"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Name"}
 node {"role":"Splitter","label":"Resize name"}
-node {"role":"Label","value":"VERSION"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"VERSION"}
+node {"role":"Label","value":"Version"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Version"}
 node {"role":"Splitter","label":"Resize version"}
-node {"role":"Label","value":"SUMMARY"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"SUMMARY"}
+node {"role":"Label","value":"Summary"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Summary"}
 node {"role":"Label","value":"Package 49"}
 node {"role":"Label","value":"APT, System"}
 node {"role":"Label","value":"1.0"}
@@ -4920,6 +4965,7 @@ clip 1454.7,268.8..1464.0,1353.2
 quad 192.0,262.0..1464.0,1360.0 #1d1d1dff 24.0,24.0,24.0,24.0 0.0,0.0,0.0,0.0 #1d1d1d00
 clip 194.0,264.0..1462.0,1358.0
 quad 194.0,264.0..1462.0,332.0 #1d1d1dff 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #1d1d1d00
+quad 961.0,281.0..963.0,313.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
 clip 194.0,330.0..1462.0,332.0
 quad 194.0,264.0..1462.0,332.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec1e
 clip 224.3,361.3..283.7,420.7
@@ -5057,11 +5103,11 @@ node {"role":"Button","on_action":["Click","Focus"],"label":"Refresh","descripti
 node {"role":"Button","on_action":["Click","Focus"],"label":"Activity","description":"Activity (Ctrl+J)"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"All sources"}
 node {"role":"TextInput","on_action":["Focus"],"label":"Filter installed packages","value":"","placeholder":"Filter installed packages"}
-node {"role":"Label","value":"NAME"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"NAME"}
+node {"role":"Label","value":"Name"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Name"}
 node {"role":"Splitter","label":"Resize version"}
-node {"role":"Label","value":"VERSION"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"VERSION"}
+node {"role":"Label","value":"Version"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Version"}
 node {"role":"Label","value":"Package 00"}
 node {"role":"Label","value":"APT, System"}
 node {"role":"Label","value":"1.0"}
@@ -5221,6 +5267,8 @@ clip 2332.8,267.4..2344.0,1554.6
 quad 504.0,262.0..2344.0,1560.0 #1d1d1dff 24.0,24.0,24.0,24.0 0.0,0.0,0.0,0.0 #1d1d1d00
 clip 506.0,264.0..2342.0,1558.0
 quad 506.0,264.0..2342.0,332.0 #1d1d1dff 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #1d1d1d00
+quad 1191.0,281.0..1193.0,313.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
+quad 1523.0,281.0..1525.0,313.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
 clip 506.0,330.0..2342.0,332.0
 quad 506.0,264.0..2342.0,332.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec1e
 clip 536.3,361.3..595.7,420.7
@@ -5383,14 +5431,14 @@ node {"role":"Button","on_action":["Click","Focus"],"label":"Refresh","descripti
 node {"role":"Button","on_action":["Click","Focus"],"label":"Activity","description":"Activity (Ctrl+J)"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"All sources"}
 node {"role":"TextInput","on_action":["Focus"],"label":"Filter installed packages","value":"","placeholder":"Filter installed packages"}
-node {"role":"Label","value":"NAME"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"NAME"}
+node {"role":"Label","value":"Name"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Name"}
 node {"role":"Splitter","label":"Resize name"}
-node {"role":"Label","value":"VERSION"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"VERSION"}
+node {"role":"Label","value":"Version"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Version"}
 node {"role":"Splitter","label":"Resize version"}
-node {"role":"Label","value":"SUMMARY"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"SUMMARY"}
+node {"role":"Label","value":"Summary"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Summary"}
 node {"role":"Label","value":"Package 00"}
 node {"role":"Label","value":"APT, System"}
 node {"role":"Label","value":"1.0"}

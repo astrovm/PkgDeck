@@ -134,6 +134,14 @@ impl Window {
         let key = event.keystroke.key.as_str();
         let mods = event.keystroke.modifiers;
         let command = mods.secondary(cx) && !mods.alt;
+        // An accessibility request may target a page control from the frame
+        // before the dialog opened. Never send it a key behind the overlay.
+        if self.modal.is_some() && !self.modal_focus.contains_focused(window, cx) {
+            self.modal_focus.focus(window, cx);
+            if key != "escape" && key != "tab" {
+                return true;
+            }
+        }
         if key == "tab" && !command && !mods.alt {
             if mods.shift {
                 window.focus_prev(cx);
@@ -141,10 +149,11 @@ impl Window {
                 window.focus_next(cx);
             }
             if self.modal.is_some() && !self.modal_focus.contains_focused(window, cx) {
-                self.modal_focus.focus(window, cx);
                 if mods.shift {
+                    self.modal_end.focus(window, cx);
                     window.focus_prev(cx);
                 } else {
+                    self.modal_focus.focus(window, cx);
                     window.focus_next(cx);
                 }
                 if !self.modal_focus.contains_focused(window, cx) {
@@ -154,9 +163,23 @@ impl Window {
             return true;
         }
         if let Some(dialog) = self.modal {
-            return self.dialog_key(dialog, key, command, mods.alt);
+            let link_focused = self
+                .inputs
+                .get(&Field::Link)
+                .is_some_and(|input| input.focus_handle(cx).is_focused(window));
+            return self.dialog_key(dialog, key, command, mods.alt, link_focused);
         }
-        if (mods.alt && key == "left") || (cfg!(target_os = "macos") && command && key == "[") {
+        // Option-Left moves one word in a macOS editor.
+        let editing_word = cfg!(target_os = "macos")
+            && mods.alt
+            && key == "left"
+            && self
+                .inputs
+                .values()
+                .any(|input| input.focus_handle(cx).is_focused(window));
+        if (mods.alt && !mods.shift && key == "left" && !editing_word)
+            || (cfg!(target_os = "macos") && command && key == "[")
+        {
             self.back();
             return true;
         }
@@ -421,8 +444,9 @@ impl Window {
             } else {
                 div().rounded(skin.round(9.))
             };
+            let selected_ink = skin.selected_ink();
             let ink = if active {
-                skin.selected_ink().unwrap_or(p.accent)
+                selected_ink.unwrap_or(p.ink)
             } else {
                 p.ink
             };
@@ -446,7 +470,15 @@ impl Window {
                 .focus_visible(|d| d.border_2().border_color(p.accent))
                 .when(rail, |d| d.justify_center())
                 .when(!rail, |d| d.px(unit(12.)))
-                .child(self.icon(page.icon(), 20., if active { ink } else { p.muted }))
+                .child(self.icon(
+                    page.icon(),
+                    20.,
+                    if active {
+                        selected_ink.unwrap_or(p.accent)
+                    } else {
+                        p.muted
+                    },
+                ))
                 .when(!rail, |d| {
                     d.child(
                         label(page.name())
@@ -480,6 +512,18 @@ impl Window {
             );
         }
         bar
+    }
+
+    fn showing_details(&self) -> bool {
+        self.app
+            .selected_row()
+            .is_some_and(|row| !row.is_package() || self.app.page_open)
+    }
+
+    fn list_visible(&self) -> bool {
+        self.app.opened.is_none()
+            && self.app.page.lists()
+            && (!self.showing_details() || self.content_width() >= SPLIT_FROM)
     }
 
     fn content(&mut self, window: &mut NativeWindow, cx: &mut Context<Self>) -> Div {
@@ -528,6 +572,8 @@ impl Window {
                     .child(label("Opening…").flex_1())
                     .child(
                         Button::new("Cancel")
+                            .id("cancel-opening")
+                            .tooltip("Cancel opening the file or link")
                             .compact(true)
                             .show(self, cx, App::cancel),
                     ),
@@ -543,10 +589,7 @@ impl Window {
         if let Some(banner) = self.notice_banner(window, cx) {
             content = content.child(banner);
         }
-        let details = self
-            .app
-            .selected_row()
-            .is_some_and(|row| !row.is_package() || self.app.page_open);
+        let details = self.showing_details();
         let width = self.content_width();
         let narrow = width < SPLIT_FROM;
         let share = self.app.settings.details_width;
@@ -567,7 +610,7 @@ impl Window {
             width
         };
         let mut body = row().flex_1().min_h_0().items_stretch().overflow_hidden();
-        if !details || !narrow {
+        if self.list_visible() {
             body = body.child(self.package_list(window, cx));
         }
         if details {
@@ -590,6 +633,20 @@ impl Window {
     }
 
     fn focus_requests(&mut self, window: &mut NativeWindow, cx: &mut Context<Self>) {
+        // A control can disappear without a key press, for example when
+        // a job finishes or a selected row scrolls out of a virtual list.
+        // Keep shortcuts in the active page or dialog in that case too.
+        self.focus_watch.get_or_insert_with(|| {
+            cx.on_focus_lost(window, |view, window, cx| {
+                if view.modal.is_some() {
+                    view.modal_focus.focus(window, cx);
+                } else if let Some(parent) = window.focus_lost_restore_target(cx) {
+                    parent.focus(window, cx);
+                } else {
+                    view.focus.focus(window, cx);
+                }
+            })
+        });
         let dialog = Dialog::current(&self.app);
         if self.modal != dialog {
             if self.modal.is_none() {
@@ -624,10 +681,12 @@ impl Window {
         } else if std::mem::take(&mut ui.focus_filter) {
             self.focused_field = Some(Field::Filter);
             ui.focus_list = false;
-        } else if std::mem::take(&mut ui.focus_list) {
+        } else if std::mem::take(&mut ui.focus_list) && self.list_visible() {
             self.list_focus.focus(window, cx);
         }
-        if window.focused(cx).is_none() {
+        if window.focused(cx).is_none()
+            || (self.list_focus.is_focused(window) && !self.list_visible())
+        {
             self.focus.focus(window, cx);
         }
     }
@@ -640,7 +699,6 @@ impl Render for Window {
             thumb.repeat(window);
         }
         self.app.refresh_items();
-        self.focus_requests(window, cx);
         self.fields_in_use.clear();
         let p = self.skin.palette;
         let stored = self
@@ -654,26 +712,29 @@ impl Render for Window {
         } else {
             stored.max(SIDEBAR_FLOOR)
         };
+        self.focus_requests(window, cx);
         let mut body = row()
             .relative()
             .size_full()
             .items_stretch()
             .overflow_hidden()
             .bg(p.canvas);
-        if self.skin.scheme.style == crate::settings::Style::Glass {
-            if let Some(wallpaper) = &self.wallpaper {
-                body = body.child(
-                    img(wallpaper.clone())
-                        .absolute()
-                        .inset_0()
-                        .size_full()
-                        .object_fit(ObjectFit::Cover)
-                        .opacity(0.42),
-                );
-            } else if crate::backdrop::can_blur() {
+        let backdrop = if self.skin.scheme.style == crate::settings::Style::Glass {
+            if crate::backdrop::can_blur() {
                 body = body.bg(p.canvas.opacity(0.74));
             }
-        }
+            self.wallpaper.as_ref().map(|wallpaper| {
+                img(wallpaper.clone())
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .object_fit(ObjectFit::Cover)
+                    .into_any_element()
+            })
+        } else {
+            None
+        };
+        let native_linux = frame::native_linux(window);
         let mut content = self.content(window, cx);
         if !self.app.reduce_motion() {
             let t = (self.app.page_changed.elapsed().as_secs_f32() / 0.16).clamp(0., 1.);
@@ -691,7 +752,18 @@ impl Render for Window {
             body = body.child(toasts);
         }
         if let Some(dialog) = self.modal {
-            body = body.child(self.overlay(dialog, window, cx));
+            // A hit-test veil alone still allows screen readers to focus or
+            // activate a covered button. Hide the entire page subtree.
+            let page = body
+                .id("covered-page")
+                .role(Role::Group)
+                .a11y_synthetic_children(|tree| tree.parent_node().set_hidden());
+            body = div()
+                .relative()
+                .size_full()
+                .overflow_hidden()
+                .child(page)
+                .child(self.overlay(dialog, window, cx));
         }
         self.inputs
             .retain(|key, _| self.fields_in_use.contains(key));
@@ -751,6 +823,8 @@ impl Render for Window {
                 self.skin,
                 self.sidebar_width * self.scale,
                 window,
+                native_linux,
+                backdrop,
             ))
     }
 }

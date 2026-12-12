@@ -295,6 +295,7 @@ node {"role":"Label","value":""}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Remove Tool from AppImage, System","description":"Remove Tool from AppImage, System"}
 node {"role":"Button","on_action":["Click"],"label":"Installed. Tool, AppImage, System, ","selected":false,"position_in_set":4,"size_of_set":4}
 node {"role":"List","on_action":["Focus"],"label":"Packages"}
+node {"role":"Group"}
 node {"role":"Label","value":"Add Flatpak repository"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Close","description":"Close"}
 node {"role":"Label","value":"Name"}
@@ -417,6 +418,8 @@ clip 2332.8,267.4..2344.0,1554.6
 quad 504.0,262.0..2344.0,1560.0 #1d1d1dff 24.0,24.0,24.0,24.0 0.0,0.0,0.0,0.0 #1d1d1d00
 clip 506.0,264.0..2342.0,1558.0
 quad 506.0,264.0..2342.0,332.0 #1d1d1dff 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #1d1d1d00
+quad 1191.0,281.0..1193.0,313.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
+quad 1523.0,281.0..1525.0,313.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
 clip 506.0,330.0..2342.0,332.0
 quad 506.0,264.0..2342.0,332.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec1e
 clip 536.3,361.3..595.7,420.7
@@ -589,14 +592,14 @@ node {"role":"Button","on_action":["Click","Focus"],"label":"Refresh","descripti
 node {"role":"Button","on_action":["Click","Focus"],"label":"Activity","description":"Activity (Ctrl+J)"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"All sources"}
 node {"role":"TextInput","on_action":["Focus"],"label":"Filter installed packages","value":"","placeholder":"Filter installed packages"}
-node {"role":"Label","value":"NAME"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"NAME"}
+node {"role":"Label","value":"Name"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Name"}
 node {"role":"Splitter","label":"Resize name"}
-node {"role":"Label","value":"VERSION"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"VERSION"}
+node {"role":"Label","value":"Version"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Version"}
 node {"role":"Splitter","label":"Resize version"}
-node {"role":"Label","value":"SUMMARY"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"SUMMARY"}
+node {"role":"Label","value":"Summary"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Summary"}
 node {"role":"Label","value":"GIMP"}
 node {"role":"Label","value":"APT, System"}
 node {"role":"Label","value":"2.10"}
@@ -623,6 +626,7 @@ node {"role":"Label","value":""}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Remove Tool from AppImage, System","description":"Remove Tool from AppImage, System"}
 node {"role":"Button","on_action":["Click"],"label":"Installed. Tool, AppImage, System, ","selected":false,"position_in_set":4,"size_of_set":4}
 node {"role":"List","on_action":["Focus"],"label":"Packages"}
+node {"role":"Group"}
 node {"role":"Label","value":"Add Flatpak repository"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Close","description":"Close"}
 node {"role":"Label","value":"Name"}
@@ -921,6 +925,7 @@ node {"role":"Label","value":""}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Remove Tool from AppImage, System","description":"Remove Tool from AppImage, System"}
 node {"role":"Button","on_action":["Click"],"label":"Installed. Tool, AppImage, System, ","selected":false,"position_in_set":4,"size_of_set":4}
 node {"role":"List","on_action":["Focus"],"label":"Packages"}
+node {"role":"Group"}
 node {"role":"Label","value":"Confirm changes"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Close","description":"Close"}
 node {"role":"Label","value":"2 updates, 12 MB to download"}
@@ -942,8 +947,8 @@ node {"role":"Label","value":"Install"}
 node {"role":"Label","value":"· 1"}
 node {"role":"Label","value":"libfoo"}
 node {"role":"Label","value":"1.2"}
-node {"role":"Label","value":"A dependency"}
-node {"role":"Label","value":"apt-get upgrade"}
+node {"role":"Label","on_action":["Focus"],"label":"A dependency"}
+node {"role":"Label","on_action":["Focus"],"label":"apt-get upgrade"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Cancel"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"upgrade","description":"Ctrl+Enter"}
 node {"role":"Dialog","label":"Confirm changes"}
@@ -1059,6 +1064,8 @@ clip 2332.8,267.4..2344.0,1554.6
 quad 504.0,262.0..2344.0,1560.0 #1d1d1dff 24.0,24.0,24.0,24.0 0.0,0.0,0.0,0.0 #1d1d1d00
 clip 506.0,264.0..2342.0,1558.0
 quad 506.0,264.0..2342.0,332.0 #1d1d1dff 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #1d1d1d00
+quad 1191.0,281.0..1193.0,313.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
+quad 1523.0,281.0..1525.0,313.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
 clip 506.0,330.0..2342.0,332.0
 quad 506.0,264.0..2342.0,332.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec1e
 clip 536.3,361.3..595.7,420.7
@@ -1221,14 +1228,14 @@ node {"role":"Button","label":"Refresh","description":"Refresh this page (Ctrl+R
 node {"role":"Button","on_action":["Click","Focus"],"label":"Activity","description":"Activity (Ctrl+J)"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"All sources"}
 node {"role":"TextInput","on_action":["Focus"],"label":"Filter installed packages","value":"","placeholder":"Filter installed packages"}
-node {"role":"Label","value":"NAME"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"NAME"}
+node {"role":"Label","value":"Name"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Name"}
 node {"role":"Splitter","label":"Resize name"}
-node {"role":"Label","value":"VERSION"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"VERSION"}
+node {"role":"Label","value":"Version"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Version"}
 node {"role":"Splitter","label":"Resize version"}
-node {"role":"Label","value":"SUMMARY"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"SUMMARY"}
+node {"role":"Label","value":"Summary"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Summary"}
 node {"role":"Label","value":"GIMP"}
 node {"role":"Label","value":"APT, System"}
 node {"role":"Label","value":"2.10"}
@@ -1255,6 +1262,7 @@ node {"role":"Label","value":""}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Remove Tool from AppImage, System","description":"Remove Tool from AppImage, System"}
 node {"role":"Button","on_action":["Click"],"label":"Installed. Tool, AppImage, System, ","selected":false,"position_in_set":4,"size_of_set":4}
 node {"role":"List","on_action":["Focus"],"label":"Packages"}
+node {"role":"Group"}
 node {"role":"Label","value":"Confirm changes"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Close","description":"Close"}
 node {"role":"Label","value":"2 updates, 12 MB to download"}
@@ -1276,8 +1284,8 @@ node {"role":"Label","value":"Install"}
 node {"role":"Label","value":"· 1"}
 node {"role":"Label","value":"libfoo"}
 node {"role":"Label","value":"1.2"}
-node {"role":"Label","value":"A dependency"}
-node {"role":"Label","value":"apt-get upgrade"}
+node {"role":"Label","on_action":["Focus"],"label":"A dependency"}
+node {"role":"Label","on_action":["Focus"],"label":"apt-get upgrade"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Cancel"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"upgrade","description":"Ctrl+Enter"}
 node {"role":"Dialog","label":"Confirm changes"}
@@ -2095,6 +2103,7 @@ node {"role":"Label","value":""}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Remove Tool from AppImage, System","description":"Remove Tool from AppImage, System"}
 node {"role":"Button","on_action":["Click"],"label":"Installed. Tool, AppImage, System, ","selected":false,"position_in_set":4,"size_of_set":4}
 node {"role":"List","on_action":["Focus"],"label":"Packages"}
+node {"role":"Group"}
 node {"role":"Label","value":"Install from a file or link"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Close","description":"Close"}
 node {"role":"TextInput","on_action":["Focus"],"label":"Paste an HTTPS link","value":"https://example.invalid/app.flatpakref","placeholder":"Paste an HTTPS link"} focused
@@ -2213,6 +2222,8 @@ clip 2332.8,267.4..2344.0,1554.6
 quad 504.0,262.0..2344.0,1560.0 #1d1d1dff 24.0,24.0,24.0,24.0 0.0,0.0,0.0,0.0 #1d1d1d00
 clip 506.0,264.0..2342.0,1558.0
 quad 506.0,264.0..2342.0,332.0 #1d1d1dff 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #1d1d1d00
+quad 1191.0,281.0..1193.0,313.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
+quad 1523.0,281.0..1525.0,313.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
 clip 506.0,330.0..2342.0,332.0
 quad 506.0,264.0..2342.0,332.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec1e
 clip 536.3,361.3..595.7,420.7
@@ -2367,14 +2378,14 @@ node {"role":"Button","on_action":["Click","Focus"],"label":"Refresh","descripti
 node {"role":"Button","on_action":["Click","Focus"],"label":"Activity","description":"Activity (Ctrl+J)"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"All sources"}
 node {"role":"TextInput","on_action":["Focus"],"label":"Filter installed packages","value":"","placeholder":"Filter installed packages"}
-node {"role":"Label","value":"NAME"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"NAME"}
+node {"role":"Label","value":"Name"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Name"}
 node {"role":"Splitter","label":"Resize name"}
-node {"role":"Label","value":"VERSION"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"VERSION"}
+node {"role":"Label","value":"Version"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Version"}
 node {"role":"Splitter","label":"Resize version"}
-node {"role":"Label","value":"SUMMARY"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"SUMMARY"}
+node {"role":"Label","value":"Summary"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Summary"}
 node {"role":"Label","value":"GIMP"}
 node {"role":"Label","value":"APT, System"}
 node {"role":"Label","value":"2.10"}
@@ -2401,6 +2412,7 @@ node {"role":"Label","value":""}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Remove Tool from AppImage, System","description":"Remove Tool from AppImage, System"}
 node {"role":"Button","on_action":["Click"],"label":"Installed. Tool, AppImage, System, ","selected":false,"position_in_set":4,"size_of_set":4}
 node {"role":"List","on_action":["Focus"],"label":"Packages"}
+node {"role":"Group"}
 node {"role":"Label","value":"Install from a file or link"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Close","description":"Close"}
 node {"role":"TextInput","on_action":["Focus"],"label":"Paste an HTTPS link","value":"https://example.invalid/app.flatpakref","placeholder":"Paste an HTTPS link"} focused
@@ -2673,6 +2685,7 @@ node {"role":"Label","value":""}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Remove Tool from AppImage, System","description":"Remove Tool from AppImage, System"}
 node {"role":"Button","on_action":["Click"],"label":"Installed. Tool, AppImage, System, ","selected":false,"position_in_set":4,"size_of_set":4}
 node {"role":"List","on_action":["Focus"],"label":"Packages"}
+node {"role":"Group"}
 node {"role":"TextInput","on_action":["Focus"],"label":"Find a source","value":"","placeholder":"Find a source"} focused
 node {"role":"Label","value":"System"}
 node {"role":"Label","value":"APT"}
@@ -2799,6 +2812,8 @@ clip 2332.8,267.4..2344.0,1554.6
 quad 504.0,262.0..2344.0,1560.0 #1d1d1dff 24.0,24.0,24.0,24.0 0.0,0.0,0.0,0.0 #1d1d1d00
 clip 506.0,264.0..2342.0,1558.0
 quad 506.0,264.0..2342.0,332.0 #1d1d1dff 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #1d1d1d00
+quad 1191.0,281.0..1193.0,313.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
+quad 1523.0,281.0..1525.0,313.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
 clip 506.0,330.0..2342.0,332.0
 quad 506.0,264.0..2342.0,332.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec1e
 clip 536.3,361.3..595.7,420.7
@@ -2939,14 +2954,14 @@ node {"role":"Button","on_action":["Click","Focus"],"label":"Refresh","descripti
 node {"role":"Button","on_action":["Click","Focus"],"label":"Activity","description":"Activity (Ctrl+J)"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"All sources"}
 node {"role":"TextInput","on_action":["Focus"],"label":"Filter installed packages","value":"","placeholder":"Filter installed packages"}
-node {"role":"Label","value":"NAME"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"NAME"}
+node {"role":"Label","value":"Name"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Name"}
 node {"role":"Splitter","label":"Resize name"}
-node {"role":"Label","value":"VERSION"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"VERSION"}
+node {"role":"Label","value":"Version"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Version"}
 node {"role":"Splitter","label":"Resize version"}
-node {"role":"Label","value":"SUMMARY"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"SUMMARY"}
+node {"role":"Label","value":"Summary"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Summary"}
 node {"role":"Label","value":"GIMP"}
 node {"role":"Label","value":"APT, System"}
 node {"role":"Label","value":"2.10"}
@@ -2973,6 +2988,7 @@ node {"role":"Label","value":""}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Remove Tool from AppImage, System","description":"Remove Tool from AppImage, System"}
 node {"role":"Button","on_action":["Click"],"label":"Installed. Tool, AppImage, System, ","selected":false,"position_in_set":4,"size_of_set":4}
 node {"role":"List","on_action":["Focus"],"label":"Packages"}
+node {"role":"Group"}
 node {"role":"TextInput","on_action":["Focus"],"label":"Find a source","value":"","placeholder":"Find a source"} focused
 node {"role":"Label","value":"System"}
 node {"role":"Label","value":"APT"}
@@ -3409,6 +3425,7 @@ node {"role":"Label","value":""}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Remove Tool from AppImage, System","description":"Remove Tool from AppImage, System"}
 node {"role":"Button","on_action":["Click"],"label":"Installed. Tool, AppImage, System, ","selected":false,"position_in_set":4,"size_of_set":4}
 node {"role":"List","on_action":["Focus"],"label":"Packages"}
+node {"role":"Group"}
 node {"role":"Label","value":"Repositories"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Close","description":"Close"}
 node {"role":"CheckBox","label":"Enabled","toggled":"True"}
@@ -3544,6 +3561,8 @@ clip 2332.8,267.4..2344.0,1554.6
 quad 504.0,262.0..2344.0,1560.0 #1d1d1dff 24.0,24.0,24.0,24.0 0.0,0.0,0.0,0.0 #1d1d1d00
 clip 506.0,264.0..2342.0,1558.0
 quad 506.0,264.0..2342.0,332.0 #1d1d1dff 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #1d1d1d00
+quad 1191.0,281.0..1193.0,313.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
+quad 1523.0,281.0..1525.0,313.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
 clip 506.0,330.0..2342.0,332.0
 quad 506.0,264.0..2342.0,332.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec1e
 clip 536.3,361.3..595.7,420.7
@@ -3840,14 +3859,14 @@ node {"role":"Button","on_action":["Click","Focus"],"label":"Refresh","descripti
 node {"role":"Button","on_action":["Click","Focus"],"label":"Activity","description":"Activity (Ctrl+J)"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"All sources"}
 node {"role":"TextInput","on_action":["Focus"],"label":"Filter installed packages","value":"","placeholder":"Filter installed packages"}
-node {"role":"Label","value":"NAME"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"NAME"}
+node {"role":"Label","value":"Name"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Name"}
 node {"role":"Splitter","label":"Resize name"}
-node {"role":"Label","value":"VERSION"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"VERSION"}
+node {"role":"Label","value":"Version"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Version"}
 node {"role":"Splitter","label":"Resize version"}
-node {"role":"Label","value":"SUMMARY"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"SUMMARY"}
+node {"role":"Label","value":"Summary"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Summary"}
 node {"role":"Label","value":"GIMP"}
 node {"role":"Label","value":"APT, System"}
 node {"role":"Label","value":"2.10"}
@@ -3874,6 +3893,7 @@ node {"role":"Label","value":""}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Remove Tool from AppImage, System","description":"Remove Tool from AppImage, System"}
 node {"role":"Button","on_action":["Click"],"label":"Installed. Tool, AppImage, System, ","selected":false,"position_in_set":4,"size_of_set":4}
 node {"role":"List","on_action":["Focus"],"label":"Packages"}
+node {"role":"Group"}
 node {"role":"Label","value":"Repositories"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Close","description":"Close"}
 node {"role":"CheckBox","label":"Enabled","toggled":"True"}
@@ -4121,6 +4141,7 @@ node {"role":"Label","value":""}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Remove Tool from AppImage, System","description":"Remove Tool from AppImage, System"}
 node {"role":"Button","on_action":["Click"],"label":"Installed. Tool, AppImage, System, ","selected":false,"position_in_set":4,"size_of_set":4}
 node {"role":"List","on_action":["Focus"],"label":"Packages"}
+node {"role":"Group"}
 node {"role":"Label","value":"A screenshot that didn't load"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Close","description":"Close"}
 node {"role":"Image","label":"A screenshot that didn't load"}
@@ -4237,6 +4258,8 @@ clip 2332.8,267.4..2344.0,1554.6
 quad 504.0,262.0..2344.0,1560.0 #1d1d1dff 24.0,24.0,24.0,24.0 0.0,0.0,0.0,0.0 #1d1d1d00
 clip 506.0,264.0..2342.0,1558.0
 quad 506.0,264.0..2342.0,332.0 #1d1d1dff 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #1d1d1d00
+quad 1191.0,281.0..1193.0,313.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
+quad 1523.0,281.0..1525.0,313.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
 clip 506.0,330.0..2342.0,332.0
 quad 506.0,264.0..2342.0,332.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec1e
 clip 536.3,361.3..595.7,420.7
@@ -4335,14 +4358,14 @@ node {"role":"Button","on_action":["Click","Focus"],"label":"Refresh","descripti
 node {"role":"Button","on_action":["Click","Focus"],"label":"Activity","description":"Activity (Ctrl+J)"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"All sources"}
 node {"role":"TextInput","on_action":["Focus"],"label":"Filter installed packages","value":"","placeholder":"Filter installed packages"}
-node {"role":"Label","value":"NAME"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"NAME"}
+node {"role":"Label","value":"Name"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Name"}
 node {"role":"Splitter","label":"Resize name"}
-node {"role":"Label","value":"VERSION"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"VERSION"}
+node {"role":"Label","value":"Version"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Version"}
 node {"role":"Splitter","label":"Resize version"}
-node {"role":"Label","value":"SUMMARY"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"SUMMARY"}
+node {"role":"Label","value":"Summary"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Summary"}
 node {"role":"Label","value":"GIMP"}
 node {"role":"Label","value":"APT, System"}
 node {"role":"Label","value":"2.10"}
@@ -4369,6 +4392,7 @@ node {"role":"Label","value":""}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Remove Tool from AppImage, System","description":"Remove Tool from AppImage, System"}
 node {"role":"Button","on_action":["Click"],"label":"Installed. Tool, AppImage, System, ","selected":false,"position_in_set":4,"size_of_set":4}
 node {"role":"List","on_action":["Focus"],"label":"Packages"}
+node {"role":"Group"}
 node {"role":"Label","value":"A screenshot that didn't load"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Close","description":"Close"}
 node {"role":"Image","label":"A screenshot that didn't load"}
@@ -4727,6 +4751,7 @@ node {"role":"Label","value":""}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Remove Tool from AppImage, System","description":"Remove Tool from AppImage, System"}
 node {"role":"Button","on_action":["Click"],"label":"Installed. Tool, AppImage, System, ","selected":false,"position_in_set":4,"size_of_set":4}
 node {"role":"List","on_action":["Focus"],"label":"Packages"}
+node {"role":"Group"}
 node {"role":"Label","value":"Set up PkgDeck"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Close","description":"Close"}
 node {"role":"Label","value":"Start at login"}
@@ -4854,6 +4879,8 @@ clip 2332.8,267.4..2344.0,1554.6
 quad 504.0,262.0..2344.0,1560.0 #1d1d1dff 24.0,24.0,24.0,24.0 0.0,0.0,0.0,0.0 #1d1d1d00
 clip 506.0,264.0..2342.0,1558.0
 quad 506.0,264.0..2342.0,332.0 #1d1d1dff 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #1d1d1d00
+quad 1191.0,281.0..1193.0,313.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
+quad 1523.0,281.0..1525.0,313.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
 clip 506.0,330.0..2342.0,332.0
 quad 506.0,264.0..2342.0,332.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec1e
 clip 536.3,361.3..595.7,420.7
@@ -5082,14 +5109,14 @@ node {"role":"Button","on_action":["Click","Focus"],"label":"Refresh","descripti
 node {"role":"Button","on_action":["Click","Focus"],"label":"Activity","description":"Activity (Ctrl+J)"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"All sources"}
 node {"role":"TextInput","on_action":["Focus"],"label":"Filter installed packages","value":"","placeholder":"Filter installed packages"}
-node {"role":"Label","value":"NAME"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"NAME"}
+node {"role":"Label","value":"Name"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Name"}
 node {"role":"Splitter","label":"Resize name"}
-node {"role":"Label","value":"VERSION"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"VERSION"}
+node {"role":"Label","value":"Version"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Version"}
 node {"role":"Splitter","label":"Resize version"}
-node {"role":"Label","value":"SUMMARY"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"SUMMARY"}
+node {"role":"Label","value":"Summary"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Summary"}
 node {"role":"Label","value":"GIMP"}
 node {"role":"Label","value":"APT, System"}
 node {"role":"Label","value":"2.10"}
@@ -5116,6 +5143,7 @@ node {"role":"Label","value":""}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Remove Tool from AppImage, System","description":"Remove Tool from AppImage, System"}
 node {"role":"Button","on_action":["Click"],"label":"Installed. Tool, AppImage, System, ","selected":false,"position_in_set":4,"size_of_set":4}
 node {"role":"List","on_action":["Focus"],"label":"Packages"}
+node {"role":"Group"}
 node {"role":"Label","value":"Set up PkgDeck"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Close","description":"Close"}
 node {"role":"Label","value":"Start at login"}
@@ -5373,6 +5401,7 @@ node {"role":"Label","value":""}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Remove Tool from AppImage, System","description":"Remove Tool from AppImage, System"}
 node {"role":"Button","on_action":["Click"],"label":"Installed. Tool, AppImage, System, ","selected":false,"position_in_set":4,"size_of_set":4}
 node {"role":"List","on_action":["Focus"],"label":"Packages"}
+node {"role":"Group"}
 node {"role":"Label","value":"Source checks"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Close","description":"Close"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Copy diagnostics"}
@@ -5489,6 +5518,8 @@ clip 2332.8,267.4..2344.0,1554.6
 quad 504.0,262.0..2344.0,1560.0 #1d1d1dff 24.0,24.0,24.0,24.0 0.0,0.0,0.0,0.0 #1d1d1d00
 clip 506.0,264.0..2342.0,1558.0
 quad 506.0,264.0..2342.0,332.0 #1d1d1dff 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #1d1d1d00
+quad 1191.0,281.0..1193.0,313.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
+quad 1523.0,281.0..1525.0,313.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
 clip 506.0,330.0..2342.0,332.0
 quad 506.0,264.0..2342.0,332.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec1e
 clip 536.3,361.3..595.7,420.7
@@ -5605,14 +5636,14 @@ node {"role":"Button","on_action":["Click","Focus"],"label":"Refresh","descripti
 node {"role":"Button","on_action":["Click","Focus"],"label":"Activity","description":"Activity (Ctrl+J)"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"All sources"}
 node {"role":"TextInput","on_action":["Focus"],"label":"Filter installed packages","value":"","placeholder":"Filter installed packages"}
-node {"role":"Label","value":"NAME"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"NAME"}
+node {"role":"Label","value":"Name"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Name"}
 node {"role":"Splitter","label":"Resize name"}
-node {"role":"Label","value":"VERSION"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"VERSION"}
+node {"role":"Label","value":"Version"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Version"}
 node {"role":"Splitter","label":"Resize version"}
-node {"role":"Label","value":"SUMMARY"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"SUMMARY"}
+node {"role":"Label","value":"Summary"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Summary"}
 node {"role":"Label","value":"GIMP"}
 node {"role":"Label","value":"APT, System"}
 node {"role":"Label","value":"2.10"}
@@ -5639,6 +5670,7 @@ node {"role":"Label","value":""}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Remove Tool from AppImage, System","description":"Remove Tool from AppImage, System"}
 node {"role":"Button","on_action":["Click"],"label":"Installed. Tool, AppImage, System, ","selected":false,"position_in_set":4,"size_of_set":4}
 node {"role":"List","on_action":["Focus"],"label":"Packages"}
+node {"role":"Group"}
 node {"role":"Label","value":"Source checks"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Close","description":"Close"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Copy diagnostics"}
@@ -5965,6 +5997,7 @@ node {"role":"Label","value":""}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Remove Tool from AppImage, System","description":"Remove Tool from AppImage, System"}
 node {"role":"Button","on_action":["Click"],"label":"Installed. Tool, AppImage, System, ","selected":false,"position_in_set":4,"size_of_set":4}
 node {"role":"List","on_action":["Focus"],"label":"Packages"}
+node {"role":"Group"}
 node {"role":"TextInput","on_action":["Focus"],"label":"Find a source","value":"","placeholder":"Find a source"} focused
 node {"role":"Label","value":"System"}
 node {"role":"Label","value":"APT"}
@@ -6257,6 +6290,8 @@ clip 2332.8,267.4..2344.0,1554.6
 quad 504.0,262.0..2344.0,1560.0 #1d1d1dff 24.0,24.0,24.0,24.0 0.0,0.0,0.0,0.0 #1d1d1d00
 clip 506.0,264.0..2342.0,1558.0
 quad 506.0,264.0..2342.0,332.0 #1d1d1dff 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #1d1d1d00
+quad 1191.0,281.0..1193.0,313.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
+quad 1523.0,281.0..1525.0,313.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec00
 clip 506.0,330.0..2342.0,332.0
 quad 506.0,264.0..2342.0,332.0 #ececec1e 0.0,0.0,0.0,0.0 0.0,0.0,0.0,0.0 #ececec1e
 clip 536.3,361.3..595.7,420.7
@@ -6453,14 +6488,14 @@ node {"role":"Button","on_action":["Click","Focus"],"label":"Refresh","descripti
 node {"role":"Button","on_action":["Click","Focus"],"label":"Activity","description":"Activity (Ctrl+J)"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"All sources"}
 node {"role":"TextInput","on_action":["Focus"],"label":"Filter installed packages","value":"","placeholder":"Filter installed packages"}
-node {"role":"Label","value":"NAME"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"NAME"}
+node {"role":"Label","value":"Name"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Name"}
 node {"role":"Splitter","label":"Resize name"}
-node {"role":"Label","value":"VERSION"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"VERSION"}
+node {"role":"Label","value":"Version"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Version"}
 node {"role":"Splitter","label":"Resize version"}
-node {"role":"Label","value":"SUMMARY"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"SUMMARY"}
+node {"role":"Label","value":"Summary"}
+node {"role":"Button","on_action":["Click","Focus"],"label":"Summary"}
 node {"role":"Label","value":"GIMP"}
 node {"role":"Label","value":"APT, System"}
 node {"role":"Label","value":"2.10"}
@@ -6487,6 +6522,7 @@ node {"role":"Label","value":""}
 node {"role":"Button","on_action":["Click","Focus"],"label":"Remove Tool from AppImage, System","description":"Remove Tool from AppImage, System"}
 node {"role":"Button","on_action":["Click"],"label":"Installed. Tool, AppImage, System, ","selected":false,"position_in_set":4,"size_of_set":4}
 node {"role":"List","on_action":["Focus"],"label":"Packages"}
+node {"role":"Group"}
 node {"role":"TextInput","on_action":["Focus"],"label":"Find a source","value":"","placeholder":"Find a source"} focused
 node {"role":"Label","value":"System"}
 node {"role":"Label","value":"APT"}

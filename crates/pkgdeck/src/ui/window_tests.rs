@@ -242,6 +242,17 @@ async fn closing_to_the_tray_releases_the_window_and_reopens_the_same_search(
         assert!(view.app.search_due.is_some());
         assert_eq!(window.rem_size(), px(20.));
         assert_eq!((view.width, view.height), (720., 520.));
+        assert_eq!(window_size(&view.app.settings), [900., 650.]);
+        window.toggle_fullscreen();
+    });
+    // Like X11, the test platform reports regular window bounds even when
+    // fullscreen. Neither the resize nor closing there may change the size
+    // used to restore the next window.
+    first.simulate_resize(size(px(1280.), px(800.)));
+    view.update_in(&mut first, |view, window, _| {
+        assert!(window.is_fullscreen());
+        assert_eq!(window.viewport_size(), size(px(1280.), px(800.)));
+        assert_eq!(window_size(&view.app.settings), [900., 650.]);
         view.app.handle(Event::Toggle);
         assert_eq!(
             std::mem::take(&mut view.app.window_request),

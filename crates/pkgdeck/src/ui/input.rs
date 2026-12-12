@@ -869,4 +869,131 @@ mod tests {
             assert!(tree.contains(&format!("\"{field}\"")), "{tree}");
         }
     }
+    #[test]
+    fn native_ranges_round_up_to_scalar_boundaries_and_never_reverse() {
+        // Exercise all pairs of native offsets in mixed one- and two-unit
+        // scalars, including malformed ranges from an input method.
+        for first in ["", "a", "🤝", "\u{301}", "汉"] {
+            for second in ["", "b", "🦀", "ä", "界"] {
+                for last in ["", "c", "🦉", "\u{200d}"] {
+                    let text = format!("{first}{second}{last}");
+                    let buffer = Buffer {
+                        text: text.clone().into(),
+                        anchor: 0,
+                        caret: 0,
+                    };
+                    let boundaries = (0..=text.len())
+                        .filter(|&byte| text.is_char_boundary(byte))
+                        .map(|byte| (text[..byte].encode_utf16().count(), byte))
+                        .collect::<Vec<_>>();
+                    let native_len = text.encode_utf16().count();
+                    let adjust = |offset: usize| {
+                        boundaries
+                            .iter()
+                            .find(|(n, _)| *n >= offset)
+                            .copied()
+                            .unwrap_or((native_len, text.len()))
+                    };
+                    for left in 0..=native_len + 2 {
+                        for right in 0..=native_len + 2 {
+                            let from = adjust(left);
+                            let to = adjust(right.max(left));
+                            let bytes = byte_range(&text, left..right);
+                            assert_eq!(bytes, from.1..to.1, "{text:?} {left}..{right}");
+                            assert_eq!(buffer.utf16_range(bytes), from.0..to.0);
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(byte_range("🦀", usize::MAX..usize::MAX), 4..4);
+    }
+
+    #[test]
+    fn cursor_motion_respects_graphemes_words_and_punctuation() {
+        let text = "  go! café? 😎";
+        let word = |caret, motion| {
+            Buffer {
+                text: text.into(),
+                caret,
+                anchor: caret,
+            }
+            .target(motion)
+        };
+        for (caret, left, right) in [
+            (0, 0, 4),
+            (2, 0, 4),
+            (3, 2, 4),
+            (4, 2, 11),
+            (6, 2, 11),
+            (11, 6, 17),
+            (17, 6, 17),
+        ] {
+            assert_eq!(word(caret, Motion::WordLeft), left, "back from {caret}");
+            assert_eq!(
+                word(caret, Motion::WordRight),
+                right,
+                "forward from {caret}"
+            );
+        }
+        for (from, to) in [(0, 1), (8, 9), (9, 11), (13, 17)] {
+            assert_eq!(word(from, Motion::Right), to);
+            assert_eq!(word(to, Motion::Left), from);
+        }
+        assert_eq!(word(0, Motion::Left), 0);
+        assert_eq!(word(17, Motion::Right), 17);
+        assert_eq!(
+            single_line("a\r\nb\tc\u{b}d\u{c}e\u{85}f\u{2028}g\u{2029}h\ri\nj"),
+            "a b c d e f g h i j"
+        );
+    }
+
+    #[gpui::test]
+    fn editor_undo_is_bounded_and_a_new_edit_discards_redo(cx: &mut TestAppContext) {
+        let (view, cx) = editor(cx, "");
+        view.update_in(cx, |input, window, cx| {
+            for _ in 0..66 {
+                input.replace_text_in_range(None, "x", window, cx);
+            }
+            for _ in 0..66 {
+                input.edit(&Edit::Undo, window, cx);
+            }
+            assert_eq!(input.text(), "xx");
+            assert_eq!(input.redo.len(), 64);
+            input.edit(&Edit::Redo, window, cx);
+            assert_eq!(input.text(), "xxx");
+            input.replace_text_in_range(None, "y", window, cx);
+            input.edit(&Edit::Redo, window, cx);
+            assert_eq!(input.text(), "xxxy");
+            input.set_text("client", cx);
+            input.edit(&Edit::Undo, window, cx);
+            assert_eq!(input.text(), "client");
+            input.set_selected_text_range(1..5, window, cx);
+            input.edit(&Edit::Move(Motion::Left), window, cx);
+            assert_eq!(input.buffer.selection(), 1..1);
+            input.edit(&Edit::Extend(Motion::End), window, cx);
+            input.edit(&Edit::Delete(Motion::Left), window, cx);
+            assert_eq!(input.text(), "c");
+        });
+    }
+
+    #[gpui::test]
+    fn unmarking_commits_a_composition_and_canceling_does_not(cx: &mut TestAppContext) {
+        let (view, cx) = editor(cx, "a");
+        view.update_in(cx, |input, window, cx| {
+            input.replace_and_mark_text_in_range(None, "🍵", Some(0..2), window, cx);
+            input.unmark_text(window, cx);
+            assert_eq!(input.text(), "a🍵");
+            assert!(input.marked_text_range(window, cx).is_none());
+            input.edit(&Edit::Undo, window, cx);
+            assert_eq!(input.text(), "a");
+            input.replace_and_mark_text_in_range(None, "ab", None, window, cx);
+            input.replace_and_mark_text_in_range(None, "", None, window, cx);
+            assert_eq!(input.text(), "a");
+            assert!(input.undo.is_empty());
+            assert!(input.marked.is_none());
+            input.edit(&Edit::Redo, window, cx);
+            assert_eq!(input.text(), "a🍵");
+        });
+    }
 }

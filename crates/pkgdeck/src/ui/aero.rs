@@ -4,12 +4,16 @@
 //! window's content; the title on the glass in a white glow; and the
 //! caption buttons hung from the top edge.
 //!
-//! The enclosing window supplies the desktop or its wallpaper fallback.
+//! Where the compositor cannot blur, a wallpaper or a painted sky sits
+//! under the same translucent frame.
 
 use super::frame::{Caption, Press, WindowState};
 use super::shade::{self, frame, rect, Rect};
 use super::skin::{channels, gray, lerp, rgb};
-use gpui::{fill, px, BoxShadow, Corners, Hsla, Pixels, Rgba, Window};
+use gpui::{
+    fill, linear_color_stop, linear_gradient, px, AnyElement, BoxShadow, Corners, Hsla,
+    IntoElement, Pixels, Rgba, Styled, Window,
+};
 
 /// How Windows 7 balances a glass colour of intensity `alpha`, in percent:
 /// plain colour, the colour lit by the brightness behind (afterglow), and
@@ -45,6 +49,51 @@ pub fn mix(glass: Hsla, active: bool) -> Hsla {
 
     let [r, g, b] = color.map(|c| (c / cover).clamp(0., 1.));
     Rgba { r, g, b, a: cover }.into()
+}
+
+pub(super) fn backdrop(
+    wallpaper: Option<AnyElement>,
+    blur: bool,
+    dark: bool,
+    corners: Corners<Pixels>,
+) -> Option<AnyElement> {
+    if blur {
+        return None;
+    }
+    if let Some(mut wallpaper) = wallpaper {
+        // GPUI clips images to their own radii. The parent's overflow
+        // mask is rectangular and would leave square wallpaper corners.
+        if let Some(image) = wallpaper.downcast_mut::<gpui::Img>() {
+            image.style().corner_radii.top_left = Some(corners.top_left.into());
+            image.style().corner_radii.top_right = Some(corners.top_right.into());
+        }
+        return Some(wallpaper);
+    }
+    Some(
+        shade::art(move |full, w| {
+            let (top, bottom) = if dark {
+                (rgb(0x1c2c40), rgb(0x0a1018))
+            } else {
+                (rgb(0xe2edfb), rgb(0xc4d8f2))
+            };
+            w.paint_quad(fill(full, shade::gradient(top, bottom)).corner_radii(corners));
+            // Fade the highlight and shade independently to the centre.
+            let light = Hsla::white().opacity(if dark { 10. / 255. } else { 40. / 255. });
+            let shadow = Hsla::black().opacity(20. / 255.);
+            for (from, to, start, end) in [
+                (light, light.opacity(0.), 0., 0.5),
+                (shadow.opacity(0.), shadow, 0.5, 1.),
+            ] {
+                let tint = linear_gradient(
+                    90.,
+                    linear_color_stop(from, start),
+                    linear_color_stop(to, end),
+                );
+                w.paint_quad(fill(full, tint).corner_radii(corners));
+            }
+        })
+        .into_any_element(),
+    )
 }
 
 pub(super) fn paint_frame(
@@ -271,6 +320,117 @@ fn symbol(w: &mut Window, b: Rect, caption: Caption, maximized: bool, active: bo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::{div, ParentElement, TestAppContext};
+
+    struct Desktop {
+        blur: bool,
+        wallpaper: bool,
+        dark: bool,
+    }
+
+    impl gpui::Render for Desktop {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let corners = Corners {
+                top_left: px(6.),
+                top_right: px(6.),
+                ..Default::default()
+            };
+            let wallpaper = self.wallpaper.then(|| {
+                div()
+                    .absolute()
+                    .size_full()
+                    .bg(rgb(0x123456))
+                    .into_any_element()
+            });
+            div()
+                .size_full()
+                .children(backdrop(wallpaper, self.blur, self.dark, corners))
+        }
+    }
+
+    #[gpui::test]
+    fn wallpaper_follows_the_glass_corners(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        cx.draw(
+            Default::default(),
+            gpui::size(px(800.), px(600.)),
+            |_, _| {
+                // Inspect the styled element before GPUI needs to load any pixels.
+                for radius in [px(6.), px(0.)] {
+                    let corners = Corners {
+                        top_left: radius,
+                        top_right: radius,
+                        ..Default::default()
+                    };
+                    let image = gpui::img("wallpaper")
+                        .rounded_tl(px(1.))
+                        .rounded_tr(px(1.))
+                        .into_any_element();
+                    let mut layer =
+                        backdrop(Some(image), false, false, corners).expect("wallpaper");
+                    let image = layer.downcast_mut::<gpui::Img>().expect("cached image");
+                    assert_eq!(image.style().corner_radii.top_left, Some(radius.into()));
+                    assert_eq!(image.style().corner_radii.top_right, Some(radius.into()));
+                }
+                div()
+            },
+        );
+    }
+
+    #[gpui::test]
+    fn glass_uses_exactly_one_full_window_backdrop(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, _| Desktop {
+            blur: true,
+            wallpaper: false,
+            dark: false,
+        });
+        for (blur, wallpaper, dark) in [
+            (false, false, false),
+            (false, false, true),
+            (false, true, false),
+            (true, true, false),
+            (true, false, false),
+        ] {
+            view.write(
+                cx,
+                Desktop {
+                    blur,
+                    wallpaper,
+                    dark,
+                },
+            );
+            cx.run_until_parked();
+            cx.update(|w, _| {
+                let full = Rect::new(Default::default(), w.viewport_size()).scale(w.scale_factor());
+                let quads = w.painted_quads();
+                let sky = if dark {
+                    shade::gradient(rgb(0x1c2c40), rgb(0x0a1018))
+                } else {
+                    shade::gradient(rgb(0xe2edfb), rgb(0xc4d8f2))
+                };
+                // GPUI splits a rounded quad into a rectangular interior
+                // and masked edge strips. Inspect the strip at the corner.
+                let painted = quads
+                    .iter()
+                    .find(|q| q.background == sky && q.content_mask.bounds.origin == full.origin);
+                let cached = quads
+                    .iter()
+                    .find(|q| q.background.as_solid() == Some(rgb(0x123456)));
+                assert_eq!(
+                    cached.map(|q| q.bounds),
+                    (!blur && wallpaper).then_some(full)
+                );
+                assert_eq!(
+                    painted.map(|q| q.bounds),
+                    (!blur && !wallpaper).then_some(full)
+                );
+                if let Some(sky) = painted {
+                    assert_eq!(sky.corner_radii.top_left, px(6.).scale(w.scale_factor()));
+                    assert_eq!(sky.corner_radii.bottom_left, px(0.).scale(w.scale_factor()));
+                }
+            });
+        }
+    }
 
     #[test]
     fn windows_7_balances_match_its_swatches() {

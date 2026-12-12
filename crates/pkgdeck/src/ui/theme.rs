@@ -553,6 +553,10 @@ fn icon_tones(family: Family, hue: Hsla) -> (Hsla, Hsla, Hsla) {
 /// Icons retain the old toolbar colours on the four period desktops.
 /// Unknown sources get their own initials instead of sharing a package glyph.
 pub fn icon(name: &str, size: f32, color: Hsla, style: Style) -> Div {
+    icon_at(name, size, color, style, 0.)
+}
+
+pub(super) fn icon_at(name: &str, size: f32, color: Hsla, style: Style, turn: f32) -> Div {
     let view = div().size(px(size)).flex_none();
     if !icons::drawn(name) {
         let letters = icons::monogram(name);
@@ -577,7 +581,10 @@ pub fn icon(name: &str, size: f32, color: Hsla, style: Style) -> Div {
     }
     let family = style.family();
     let name = name.to_owned();
-    view.child(art(move |bounds, window| {
+    // Resolve the ink during paint so GPUI can apply focus and group-hover
+    // styles to vector icons in the same pass as text.
+    view.text_color(color).child(art(move |bounds, window| {
+        let color = window.text_style().color;
         let scale = f32::from(bounds.size.width) / 24.;
         let at = |x: f32, y: f32| bounds.origin + point(px(x * scale), px(y * scale));
         if name == "heart" {
@@ -659,7 +666,7 @@ pub fn icon(name: &str, size: f32, color: Hsla, style: Style) -> Div {
         }
         match name.as_str() {
             "system-image" | "rustup" => arc(12., 12., 2.5, 0., 360.),
-            "spinner" => arc(12., 12., 9., -90., 180.),
+            "spinner" => arc(12., 12., 9., 360. * turn - 90., 360. * turn + 180.),
             "refresh" => {
                 arc(12., 12., 9., -158.4, -21.6);
                 arc(12., 12., 9., 21.6, 158.4);

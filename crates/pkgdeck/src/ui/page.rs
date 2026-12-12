@@ -15,7 +15,7 @@ use crate::{
     model::{self, Action, Details, Page, Row, Source, UpdateSource, Variable},
 };
 use gpui::{
-    div, prelude::*, relative, Div, KeyDownEvent, Role, ScrollHandle, Stateful,
+    div, prelude::*, relative, AnimationExt, Div, KeyDownEvent, Role, ScrollHandle, Stateful,
     Window as NativeWindow,
 };
 use std::time::Instant;
@@ -793,7 +793,14 @@ impl Window {
                     .bg(self.skin.palette.hover),
             );
         }
-        div().child(bars)
+        if self.app.reduce_motion() {
+            return div().child(bars);
+        }
+        div().child(
+            bars.with_animation("pulse", super::widgets::repeating(1600), |bars, phase| {
+                bars.opacity(0.78 + 0.22 * (phase * std::f32::consts::TAU).sin())
+            }),
+        )
     }
 
     fn inline_review(&self, window: &mut NativeWindow, cx: &mut Context<Self>) -> Option<[Div; 2]> {

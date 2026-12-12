@@ -313,4 +313,83 @@ mod tests {
         assert_eq!(xp.step(1.), Some(-40.));
         assert_eq!(xp.step(270.), Some(40.));
     }
+    #[test]
+    fn thumb_length_and_position_scale_with_both_content_and_viewport() {
+        for family in [
+            Family::Modern,
+            Family::Gel,
+            Family::Retro,
+            Family::Glass,
+            Family::Luna,
+        ] {
+            for scale in [0.75, 1., 1.25, 2.] {
+                for height in [0., 1., 63., 64., 65., 128., 300., 4096.] {
+                    for max in [0., 1., 42., 500., 20_000.] {
+                        let mut last = 0.;
+                        for progress in [-0.1_f32, 0., 0.1, 0.5, 0.99, 1., 1.1] {
+                            let geometry =
+                                Geometry::new(height, max, progress * max, family, scale);
+                            if height == 0. || max == 0. {
+                                assert!(geometry.is_none());
+                                continue;
+                            }
+                            let g = geometry.expect("scrollable area");
+                            let arrow = if family == Family::Modern || height < 64. * scale {
+                                0.
+                            } else {
+                                16. * scale
+                            };
+                            let track = height - 2. * arrow;
+                            assert_eq!(g.arrow, arrow);
+                            assert_eq!(g.top, if family == Family::Gel { 0. } else { arrow });
+                            assert_eq!(g.end - g.top, track);
+                            let length = (height / (max + height) * track)
+                                .max(24. * scale)
+                                .min(track);
+                            assert!((g.length - length).abs() < 0.001);
+                            let at = g.top + progress.clamp(0., 1.) * (track - length);
+                            assert!((g.start - at).abs() < 0.001);
+                            assert!(g.start >= last);
+                            last = g.start;
+                            assert_eq!(g.step(g.start), None);
+                            if g.start > g.top {
+                                assert_eq!(g.step(g.top), Some(-track));
+                            }
+                            if g.start + g.length < g.end {
+                                assert_eq!(g.step(g.start + g.length), Some(track));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn dragging_preserves_the_horizontal_offset_and_clamps_both_ends() {
+        let handle = ScrollHandle::new();
+        handle.set_offset(point(px(-20.), px(-100.)));
+        let track = Track::Area(handle.clone());
+        let g = Geometry::new(200., 600., 100., Family::Modern, 1.).expect("can drag");
+        let drag = Thumb::begin(track.clone(), g, px(40.));
+        assert!(drag.step.is_none());
+        for (pointer, expected) in [
+            (40., 100.),
+            (30., 60.),
+            (70., 220.),
+            (900., 600.),
+            (-10., 0.),
+        ] {
+            drag.update(px(pointer));
+            assert_eq!(handle.offset(), point(px(-20.), px(-expected)));
+        }
+        drag.end();
+        for (pointer, offset) in [(10., 0.), (80., 300.)] {
+            let page = Thumb::begin(track.clone(), g, px(pointer));
+            assert!(page.step.is_some());
+            page.update(px(155.));
+            assert_eq!(handle.offset(), point(px(-20.), px(-offset)));
+            page.end();
+        }
+    }
 }

@@ -112,7 +112,7 @@ iconutil -c icns -o "$work/PkgDeck CI Owned.app/Contents/Resources/AppIcon.icns"
 /usr/bin/plutil -insert CFBundleIconFile -string AppIcon -- "$work/PkgDeck CI Owned.app/Contents/Info.plist"
 ditto -c -k --keepParent "$work/PkgDeck CI Owned.app" "$work/fixture.zip"
 digest=$(shasum -a 256 "$work/fixture.zip" | awk '{print $1}')
-brew tap-new --no-git "$tap"
+HOMEBREW_DEVELOPER=1 brew tap-new --no-git "$tap"
 recipe="$(brew --repository "$tap")/Casks/pkgdeck-ci-owned.rb"
 mkdir -p "$(dirname "$recipe")"
 cat > "$recipe" <<EOF

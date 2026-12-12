@@ -65,6 +65,7 @@ pub(super) fn selectable(
         .id(id)
         .min_w_0()
         .role(Role::Label)
+        .debug_selector(|| value.to_string())
         .aria_label(value)
         .track_focus(&focus)
         .tab_stop(true)

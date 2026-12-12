@@ -336,19 +336,19 @@ impl Window {
             + 48.
             + 6.;
         for (col, name, width) in [
-            (Column::Name, "NAME", cols.name),
+            (Column::Name, "Name", cols.name),
             (
                 Column::Version,
                 if app.page == Page::Clean {
-                    "SIZE"
+                    "Size"
                 } else {
-                    "VERSION"
+                    "Version"
                 },
                 cols.version,
             ),
             (
                 Column::Summary,
-                "SUMMARY",
+                "Summary",
                 cols.available - cols.name - cols.version - 24.,
             ),
         ] {
@@ -416,7 +416,11 @@ impl Window {
                     },
                     cx,
                 )
-                .mx(unit(2.)),
+                .mx(unit(2.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(div().w(gpui::px(1.)).h(unit(16.)).bg(p.line)),
             );
         }
         header
@@ -636,8 +640,12 @@ impl Window {
         if changed_page || self.list.item_count() != count || self.list_height != item_height {
             let top = self.list.logical_scroll_top();
             self.list.reset_with_uniform_height(count, px(item_height));
-            if !changed_page && self.list_height != item_height && top.item_ix < count {
-                self.list.scroll_to(top);
+            if !changed_page && count != 0 {
+                if top.item_ix < count {
+                    self.list.scroll_to(top);
+                } else {
+                    self.list.scroll_to_end();
+                }
             }
             self.list_height = item_height;
             self.list_page = Some(self.app.page);
@@ -807,6 +815,7 @@ impl Window {
             // GPUI carries a mouse press between frames by element ID. A
             // refresh can put a different package under the same pointer.
             .id(format!("package-{index}-{identity}"))
+            .group("package-row")
             .flex()
             .flex_row()
             .items_center()
@@ -1014,15 +1023,30 @@ impl Window {
             } else {
                 action_tip(action, title, &line)
             };
+            let enabled = running || (app.can_act() && !retaining);
+            // Keep a long list of removal actions quiet until the user
+            // points to a row or selects it.
+            let icon = if running {
+                self.icon("cancel", 15., muted)
+            } else if !enabled {
+                self.icon(action.icon(), 15., muted)
+            } else {
+                let active = solid.unwrap_or_else(|| tone(&p, action.tone()));
+                let resting = if selected {
+                    active
+                } else {
+                    muted.opacity(0.45)
+                };
+                self.icon(action.icon(), 15., resting)
+                    .group_hover("package-row", |d| d.text_color(active))
+            };
             actions = actions.child(
                 Button::new(tip)
-                    .icon(if running { "cancel" } else { action.icon() })
                     .id(("act", index))
                     .icon_only(true)
                     .compact(true)
                     .plain(true)
-                    .danger(action.tone() == model::Tone::Danger && !running)
-                    .enabled(running || (app.can_act() && !retaining))
+                    .enabled(enabled)
                     .show(self, cx, move |app| {
                         if !current(app, index, &identity) {
                             return;
@@ -1032,7 +1056,8 @@ impl Window {
                         } else {
                             app.run_row_action(index);
                         }
-                    }),
+                    })
+                    .child(icon),
             );
         }
         column()

@@ -454,6 +454,7 @@ cat >"$work/libs-bin/objdump" <<'OBJDUMP'
 #!/usr/bin/env bash
 # libpng is linked only by the system FreeType library.
 [[ $1 == -p ]] || exit 1
+echo "  SONAME               ${2##*/}"
 awk '$2 == "=>" && $1 != "libpng16.so.16" {print "  NEEDED               " $1}' "$LIBS_LDD/${2##*/}"
 OBJDUMP
 printf '#!/bin/sh\necho x86_64\n' >"$work/libs-bin/uname"

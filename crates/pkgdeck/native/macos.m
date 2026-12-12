@@ -191,18 +191,16 @@ void pkgdeck_mac_fill_window(void *view, int fill, unsigned char r, unsigned cha
         : [NSColor clearColor];
 }
 
-// macOS 27 keeps the system's traffic lights: the content runs up under a
-// see-through title bar, and an empty toolbar makes the bar as tall as
-// PkgDeck's own, with the lights in its middle. `unified` 0 puts the usual
-// title bar back. Changes only what differs, so it can run every frame.
-// Returns 0 while the window has no title bar yet: the platform puts it back after
-// the frame that asks, and resets the style mask when it does.
-int pkgdeck_mac_unify_title_bar(void *view, int unified) {
+// GPUI can hide the native controls, but a custom frame also needs the
+// title bar's space. macOS 27 uses that space with the native lights over
+// the sidebar. Only that style needs a toolbar to center the lights.
+int pkgdeck_mac_unify_title_bar(void *view, int unified, int custom) {
     NSWindow *window = [(NSView *)view window];
     if (!window) return 1;
     NSWindowStyleMask mask = window.styleMask;
     if (unified && !(mask & NSWindowStyleMaskTitled)) return 0;
-    NSWindowStyleMask want = unified
+    BOOL full = unified || custom;
+    NSWindowStyleMask want = full
         ? mask | NSWindowStyleMaskFullSizeContentView
         : mask & ~NSWindowStyleMaskFullSizeContentView;
     if (want != mask) {
@@ -210,8 +208,8 @@ int pkgdeck_mac_unify_title_bar(void *view, int unified) {
         // Changing the mask can reset the first responder.
         [window makeFirstResponder:(NSView *)view];
     }
-    if (window.titlebarAppearsTransparent != (BOOL)unified) window.titlebarAppearsTransparent = unified;
-    NSWindowTitleVisibility title = unified ? NSWindowTitleHidden : NSWindowTitleVisible;
+    if (window.titlebarAppearsTransparent != full) window.titlebarAppearsTransparent = full;
+    NSWindowTitleVisibility title = full ? NSWindowTitleHidden : NSWindowTitleVisible;
     if (window.titleVisibility != title) window.titleVisibility = title;
     if (unified && !window.toolbar) {
         NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"io.github.astrovm.PkgDeck"];
@@ -230,13 +228,7 @@ int pkgdeck_mac_unify_title_bar(void *view, int unified) {
     return 1;
 }
 
-// Hide the Dock icon while only the menu bar icon is left, and bring it back.
-void pkgdeck_mac_set_dock_visible(int visible) {
-    [[NSApplication sharedApplication] setActivationPolicy:visible ? NSApplicationActivationPolicyRegular : NSApplicationActivationPolicyAccessory];
-}
-
-// While no window is open the toolkit's loop isn't running, so the menu bar
-// icon's clicks are handed out here, for up to `seconds`.
+// Synchronous tray tests can run without the application event loop.
 void pkgdeck_mac_pump(double seconds) {
     @autoreleasepool {
         NSDate *until = [NSDate dateWithTimeIntervalSinceNow:seconds];

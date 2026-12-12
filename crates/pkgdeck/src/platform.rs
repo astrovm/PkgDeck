@@ -54,10 +54,13 @@ mod native {
         fn pkgdeck_mac_set_badge(label: *const c_char);
         fn pkgdeck_mac_set_tray(visible: c_int, png: *const c_uchar, length: c_ulong);
         fn pkgdeck_mac_activate();
-        fn pkgdeck_mac_set_dock_visible(visible: c_int);
         fn pkgdeck_mac_pump(seconds: f64);
         fn pkgdeck_mac_tray_titles() -> *mut c_char;
-        fn pkgdeck_mac_unify_title_bar(view: *mut std::ffi::c_void, unified: c_int) -> c_int;
+        fn pkgdeck_mac_unify_title_bar(
+            view: *mut std::ffi::c_void,
+            unified: c_int,
+            custom: c_int,
+        ) -> c_int;
         fn pkgdeck_mac_fill_window(
             view: *mut std::ffi::c_void,
             fill: c_int,
@@ -130,9 +133,6 @@ mod native {
     pub fn activate() {
         unsafe { pkgdeck_mac_activate() }
     }
-    pub fn set_dock_visible(visible: bool) {
-        unsafe { pkgdeck_mac_set_dock_visible(visible.into()) }
-    }
     pub fn pump(seconds: f64) {
         unsafe { pkgdeck_mac_pump(seconds) }
     }
@@ -141,8 +141,12 @@ mod native {
         unsafe { pkgdeck_mac_fill_window(view.as_ptr(), fill.is_some().into(), r, g, b) }
     }
     /// `view` must be the window's live `NSView`, on the main thread.
-    pub fn unify_title_bar(view: std::ptr::NonNull<std::ffi::c_void>, unified: bool) -> bool {
-        unsafe { pkgdeck_mac_unify_title_bar(view.as_ptr(), unified.into()) != 0 }
+    pub fn unify_title_bar(
+        view: std::ptr::NonNull<std::ffi::c_void>,
+        unified: bool,
+        custom: bool,
+    ) -> bool {
+        unsafe { pkgdeck_mac_unify_title_bar(view.as_ptr(), unified.into(), custom.into()) != 0 }
     }
     pub fn tray_titles() -> Vec<String> {
         unsafe {
@@ -782,16 +786,6 @@ impl Platform {
         return vec!["Open".into(), "Check now".into(), "Quit".into()];
     }
 
-    /// Show or hide the Dock icon while the window hides in the menu bar.
-    pub fn set_dock_visible(&self, visible: bool) {
-        #[cfg(target_os = "macos")]
-        {
-            native::set_dock_visible(visible);
-        }
-        #[cfg(not(target_os = "macos"))]
-        let _ = visible;
-    }
-
     /// The accent the tray icon is drawn in.
     pub fn icon(&self) -> Hsla {
         self.icon
@@ -878,20 +872,8 @@ fn tray_icon(hue: Hsla) -> Vec<ksni::Icon> {
     }]
 }
 
-/// Fills the Mac window behind its content and system title bar with
-/// `fill`'s colour, or makes it see-through with none.
 #[cfg(target_os = "macos")]
-pub fn fill_window(view: std::ptr::NonNull<std::ffi::c_void>, fill: Option<[u8; 3]>) {
-    native::fill_window(view, fill);
-}
-
-/// Runs the Mac window's content up under a see-through title bar as tall
-/// as a toolbar's, the system's lights in its middle, or puts the usual
-/// title bar back. False while the window has no title bar to change.
-#[cfg(target_os = "macos")]
-pub fn unify_title_bar(view: std::ptr::NonNull<std::ffi::c_void>, unified: bool) -> bool {
-    native::unify_title_bar(view, unified)
-}
+pub(crate) use native::{fill_window, unify_title_bar};
 
 /// Finds out whether the desktop can blur, once, off the caller's thread,
 /// and wakes the window when it knows.

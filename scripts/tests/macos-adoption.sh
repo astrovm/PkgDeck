@@ -62,7 +62,7 @@ EOF
 codesign --force --sign - "$bundle"
 ditto -c -k --keepParent "$bundle" "$work/fixture.zip"
 digest=$(shasum -a 256 "$work/fixture.zip" | awk '{print $1}')
-brew tap-new --no-git "$tap"
+HOMEBREW_DEVELOPER=1 brew tap-new --no-git "$tap"
 recipe="$(brew --repository "$tap")/Casks/pkgdeck-adopt-fixture.rb"
 mkdir -p "$(dirname "$recipe")"
 cat > "$recipe" <<EOF

@@ -122,8 +122,10 @@ pub struct Window {
     pub app: App,
     pub(super) skin: Skin,
     pub(super) focus: FocusHandle,
+    pub(super) focus_watch: Option<gpui::Subscription>,
     pub(super) list_focus: FocusHandle,
     pub(super) modal_focus: FocusHandle,
+    pub(super) modal_end: FocusHandle,
     pub(super) previous_focus: Option<FocusHandle>,
     pub(super) inputs: HashMap<Field, Entity<input::Input>>,
     pub(super) list: ListState,
@@ -162,8 +164,10 @@ impl Window {
             app,
             skin,
             focus: cx.focus_handle(),
-            list_focus: cx.focus_handle(),
+            focus_watch: None,
+            list_focus: cx.focus_handle().tab_stop(true),
             modal_focus: cx.focus_handle(),
+            modal_end: cx.focus_handle(),
             previous_focus: None,
             inputs: HashMap::new(),
             list: ListState::new(0, ListAlignment::Top, px(100.)),
@@ -223,8 +227,15 @@ impl Window {
         });
     }
 
+    fn remember_window(&mut self, window: &NativeWindow) {
+        // X11 reports ordinary window bounds during fullscreen.
+        if !window.is_fullscreen() {
+            remember_size(&mut self.app.settings, window.window_bounds());
+        }
+    }
+
     fn detach(&mut self, window: &mut NativeWindow) {
-        remember_size(&mut self.app.settings, window.window_bounds());
+        self.remember_window(window);
         self.app.window_visible = false;
         self.app.c().set_window_open(false);
         self.app.dragging = false;
@@ -232,6 +243,7 @@ impl Window {
         self.appearance = None;
         self.modal = None;
         self.previous_focus = None;
+        self.focus_watch = None;
         self.media = None;
         self.wallpaper = None;
         self.inputs.clear();
@@ -271,6 +283,8 @@ impl Window {
         if !self.app.window_visible {
             return;
         }
+        // A maximized window no longer reports the last normal bounds.
+        self.remember_window(window);
         let blur = scheme.style == Style::Glass && crate::backdrop::can_blur();
         let hue = theme::logo_tint(scheme.accent, scheme.custom_accent);
         let appearance = (scheme.style, blur, self.skin.palette.canvas, hue);
@@ -328,7 +342,6 @@ impl Window {
     ) {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
         let system = frame == WindowDecorations::Server;
-        window.set_native_titlebar_visibility(system);
         if let Ok(handle) = HasWindowHandle::window_handle(window) {
             if let RawWindowHandle::AppKit(handle) = handle.as_raw() {
                 let [r, g, b, _] = u32::from(self.skin.palette.canvas.to_rgb()).to_be_bytes();
@@ -339,12 +352,15 @@ impl Window {
                 if !crate::platform::unify_title_bar(
                     handle.ns_view,
                     system && self.app.settings.style == Style::Liquid,
+                    !system,
                 ) {
                     self.appearance = None;
                     window.request_animation_frame();
                 }
             }
         }
+        // A change to the style mask can recreate the title bar.
+        window.set_native_titlebar_visibility(system);
     }
 
     pub(super) fn smoke_frame(&mut self, window: &NativeWindow) {
@@ -400,8 +416,29 @@ pub fn run(
     }
     let hidden = hidden && cfg!(target_os = "macos");
     let application = gpui_platform::application().with_quit_mode(QuitMode::Explicit);
+    // GPUI must create its own NSApplication subclass first. Starting with
+    // the accessory policy also avoids flashing a Dock icon at login.
+    let application = if hidden {
+        application.with_windowing(gpui::WindowingRequest::Headless)
+    } else {
+        application
+    };
     application.on_reopen(|_| crate::platform::send(crate::platform::Event::Open));
     application.run(move |cx| {
+        // With no display GPUI can still open offscreen windows for tests.
+        // A desktop launch must never report one of those as visible.
+        #[cfg(target_os = "linux")]
+        if cx.graphical_environment().is_none() {
+            eprintln!("pkgdeck: cannot open a window without a Wayland or X11 display");
+            std::process::exit(1);
+        }
+        if hidden && app.launch.smoke_test {
+            // Exercise the same menu bar -> window transition as a second launch.
+            if cx.graphical_environment().is_none() {
+                println!("PKGDECK_BACKGROUND_READY");
+            }
+            app.handle(crate::platform::Event::Open);
+        }
         let view = cx.new(|cx| Window::new(app, cx));
         let save = view.clone();
         cx.on_app_quit(move |cx| {
@@ -421,9 +458,8 @@ pub fn run(
                         first = false;
                     }
                     let options = cx.update(|cx| {
-                        let app = &view.read(cx).app;
-                        app.platform.set_dock_visible(true);
-                        options(app, cx)
+                        cx.set_activation_policy(gpui::ActivationPolicy::Regular);
+                        options(&view.read(cx).app, cx)
                     });
                     let root = view.clone();
                     let cache = media.clone();
@@ -467,8 +503,8 @@ pub fn run(
                             {
                                 break;
                             }
-                            tray = view.update(cx, |this, _| {
-                                this.app.platform.set_dock_visible(false);
+                            tray = view.update(cx, |this, cx| {
+                                cx.set_activation_policy(gpui::ActivationPolicy::Accessory);
                                 Tray::new(cfg!(target_os = "linux") && !this.app.launch.smoke_test)
                             });
                             crate::memory::release();
