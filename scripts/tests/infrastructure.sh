@@ -29,16 +29,20 @@ trap 'rm -rf "$work"' EXIT
 # cargo-mutants leaves test code alone only under a plain #[cfg(test)]. It
 # does not read cfg(all(test, ...)), so test-only code under one is mutated
 # like app code and comes back as missed or timed out. The check finds
-# `test` as one of the conditions of all(...), wherever it stands, also in
-# an attribute that rustfmt wrapped over several lines. A comment may name
-# the form.
+# `test` as one of the conditions of an attribute's all(...), wherever it
+# stands, also in an attribute that rustfmt wrapped over several lines. A
+# comment may name the form.
 mixed_cfg() {
     local nested='\(([^()]|\([^()]*\))*\)'
-    {
-        grep -rnE --include='*.rs' "cfg\(all\((([^()]|$nested)*, *)?test *[,)]" "$@" \
-            | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true
-        grep -rnE -A8 --include='*.rs' 'cfg\(all\($' "$@" | grep -E '^[^:]+-[0-9]+-[[:space:]]*test,?$' || true
-    }
+    grep -rnE --include='*.rs' "#!?\[cfg\(all\((([^()]|$nested)*, *)?test *[,)]" "$@" \
+        | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true
+    # A wrapped attribute: `test,` on its own line before the attribute ends.
+    find "$@" -name '*.rs' -exec awk '
+        FNR == 1 { wrapped = 0 }
+        /#!?\[cfg\(all\($/ { wrapped = 1; next }
+        wrapped && /^[[:space:]]*\)\)\]/ { wrapped = 0 }
+        wrapped && /^[[:space:]]*test,?$/ { print FILENAME ":" FNR ":" $0 }
+    ' {} +
 }
 cfg_fixture="$work/cfg"
 mkdir -p "$cfg_fixture/stopped" "$cfg_fixture/allowed"
@@ -66,6 +70,13 @@ cat >"$cfg_fixture/allowed/forms.rs" <<'RUST'
     target_os = "linux",
     not(test),
 ))]
+fn f() {
+    let x = 1; // as cfg(all(test, unix)) would
+    Config {
+        name,
+        test,
+    }
+}
 RUST
 stopped=$(mixed_cfg "$cfg_fixture/stopped" | wc -l)
 (( stopped == 7 )) || { echo "The cfg(all(test)) check finds $stopped of 7 forms"; exit 1; }

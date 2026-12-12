@@ -30,13 +30,18 @@ impl Runtime {
         flatpak_info: bool,
         executable: Option<&Path>,
     ) -> Self {
-        let appdir = env
-            .get(&OsString::from("APPDIR"))
+        // A variable that is set but empty names no package, and every path
+        // starts with the empty path.
+        let named = |name: &str| {
+            env.get(&OsString::from(name))
+                .filter(|value| !value.is_empty())
+        };
+        let appdir = named("APPDIR")
             .map(PathBuf::from)
             .map(|dir| fs::canonicalize(&dir).unwrap_or(dir));
-        if env.contains_key(&OsString::from("SNAP")) {
+        if named("SNAP").is_some() {
             Self::Snap
-        } else if flatpak_info || env.contains_key(&OsString::from("FLATPAK_ID")) {
+        } else if flatpak_info || named("FLATPAK_ID").is_some() {
             Self::Flatpak
         } else if appdir
             .zip(executable)

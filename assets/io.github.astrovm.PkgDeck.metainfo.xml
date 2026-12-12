@@ -12,7 +12,7 @@
   <releases>
     <release version="0.15.8" date="2026-12-12">
       <description>
-        <p>PkgDeck finds your tools and pip environments again when the APPDIR or SNAP variable is set but empty.</p>
+        <p>An APPDIR, SNAP or FLATPAK_ID variable that is set but empty no longer hides your tools or makes PkgDeck act as a packaged copy.</p>
       </description>
     </release>
     <release version="0.15.7" date="2026-11-21">
