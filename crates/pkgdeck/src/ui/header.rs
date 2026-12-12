@@ -1,0 +1,561 @@
+//! Page header, progress, notices and batch controls.
+
+use super::{dialogs, list, settings_page::keys, widgets::*, window::Window};
+use crate::{
+    app::{App, ToastAction},
+    model::{self, Page, Tone},
+};
+use gpui::{div, prelude::*, relative, Div, FontWeight, Role};
+use std::time::Instant;
+
+impl Window {
+    pub(super) fn badge(&self, text: String) -> Div {
+        let p = self.skin.palette;
+        row()
+            .justify_center()
+            .min_w(unit(19.))
+            .h(unit(19.))
+            .px(unit(5.))
+            .rounded_full()
+            .bg(p.accent)
+            .text_color(p.accent_ink)
+            .text_size(unit(11.))
+            .line_height(unit(15.))
+            .font_weight(FontWeight::BOLD)
+            .child(text)
+    }
+
+    pub(super) fn header(&self, cx: &mut Context<Self>) -> Div {
+        let app = &self.app;
+        let page = app.page;
+        let width = self.content_width();
+        let lists = page.lists() && app.opened.is_none();
+        let p = self.skin.palette;
+        let failures = if lists && !app.items.is_empty() {
+            app.read_failures()
+        } else {
+            Vec::new()
+        };
+        let adoptable = if page == Page::Installed && lists {
+            app.rows
+                .iter()
+                .filter(|row| row.source == "appimage" && model::can_adopt(row, &app.catalog))
+                .count()
+        } else {
+            0
+        };
+        let open = page == Page::Search && lists && !model::file_patterns(&app.catalog).is_empty();
+        let filtered = lists
+            && (app.page_sources.contains_key(&page)
+                || (page == Page::Installed && app.duplicates_only));
+        let slots = 1
+            + 2 * usize::from(lists)
+            + usize::from(open || adoptable > 1)
+            + usize::from(!failures.is_empty())
+            + usize::from(filtered);
+        let stacked = width < 145. + 42. * slots as f32;
+        let room = if stacked { width } else { width - 190. };
+        let compact = room < slots as f32 * 118.;
+        let tight = room < slots as f32 * 42.;
+        let mut heading = column().flex_1().gap(unit(1.)).child(
+            title(page.name())
+                .id("page-heading")
+                .role(Role::Heading)
+                .aria_label(page.name())
+                .aria_level(1)
+                .text_size(unit(24.))
+                .line_height(unit(30.)),
+        );
+        if lists {
+            let (line, hover) = list::subtitle(app);
+            let line = row()
+                .id("status")
+                .gap(unit(6.))
+                .child(self.muted(line).truncate())
+                .when(
+                    ((app.busy && !app.writing) || app.refreshing) && !app.items.is_empty(),
+                    |d| d.child(self.icon("spinner", 14., p.accent)),
+                );
+            heading = heading.child(line.when_some(hover, |d, tip| hint(d, self.skin, tip)));
+        }
+        let mut controls = row().flex_shrink_0().gap(unit(if tight { 3. } else { 8. }));
+        if open {
+            controls = controls.child(
+                Button::new("Install from file…")
+                    .icon("package")
+                    .icon_only(compact)
+                    .compact(tight)
+                    .tooltip("Install from a file or link")
+                    .enabled(!app.writing)
+                    .show(self, cx, |app| {
+                        app.c().check_sources();
+                        app.react();
+                        app.ui.open_link.clear();
+                        app.ui.open_dialog = true;
+                    }),
+            );
+        }
+        if adoptable > 1 {
+            controls = controls.child(
+                Button::new(format!("Manage {adoptable} AppImages"))
+                    .icon("install")
+                    .icon_only(compact)
+                    .compact(tight)
+                    .tooltip(format!("Manage {adoptable} AppImages with PkgDeck"))
+                    .enabled(app.can_act() && app.retained.is_none())
+                    .show(self, cx, |app| app.propose("adopt-all")),
+            );
+        }
+        if !failures.is_empty() {
+            let caption = model::failure_title(&failures);
+            let tip = if page == Page::Updates {
+                format!("{caption}. Update all will retry the check.")
+            } else {
+                caption.clone()
+            };
+            controls = controls.child(
+                Button::new(caption)
+                    .icon("warning")
+                    .icon_only(compact || room < 650.)
+                    .compact(tight)
+                    .tooltip(tip)
+                    .show(self, cx, |app| app.ui.checks_open = true)
+                    .text_color(p.warning),
+            );
+        }
+        if lists {
+            let reading = app.busy && (!app.writing || app.checking_updates);
+            let refresh = if reading {
+                Button::new("Cancel")
+                    .icon("cancel")
+                    .tooltip("Cancel this check")
+            } else {
+                Button::new("Refresh")
+                    .icon("refresh")
+                    .tooltip(keys("Refresh this page (Ctrl+R)"))
+                    .enabled(!app.busy && app.confirmation.is_none())
+            };
+            controls = controls.child(refresh.icon_only(compact).compact(tight).show(
+                self,
+                cx,
+                move |app| {
+                    if reading {
+                        app.cancel();
+                    } else {
+                        app.refresh_page();
+                    }
+                },
+            ));
+        }
+        let count = app.queued_count() + usize::from(app.writing);
+        let mut activity = Button::new(if app.writing { "Working" } else { "Activity" })
+            .icon("activity")
+            .icon_only(compact)
+            .compact(tight)
+            .selected(app.writing)
+            .tooltip(keys("Activity (Ctrl+J)"))
+            .show(self, cx, App::toggle_activity)
+            .relative();
+        if count > 0 {
+            activity = activity.child(
+                self.badge(count.to_string())
+                    .absolute()
+                    .top(unit(-6.))
+                    .right(unit(-6.)),
+            );
+        } else if app.failure_unseen {
+            activity = activity.child(
+                div()
+                    .absolute()
+                    .top(unit(-3.))
+                    .right(unit(-3.))
+                    .size(unit(11.))
+                    .rounded_full()
+                    .bg(p.warning)
+                    .border_1()
+                    .border_color(p.surface)
+                    .id("failure-dot")
+                    .role(Role::Status)
+                    .aria_label("Change failed"),
+            );
+        }
+        controls = controls.child(activity);
+        if lists && page.filters_sources() {
+            let caption = match (
+                app.page_sources.contains_key(&page),
+                page == Page::Installed && app.duplicates_only,
+            ) {
+                (true, true) => format!("{}, duplicates", app.source_summary(page)),
+                (false, true) => "Duplicates".into(),
+                _ => app.source_summary(page),
+            };
+            controls = controls.child(
+                Button::new(caption.clone())
+                    .id("filter-sources")
+                    .icon("filter")
+                    .icon_only(compact || caption.chars().count() > 22)
+                    .compact(tight)
+                    .selected(filtered)
+                    .show(self, cx, dialogs::open_picker),
+            );
+            if filtered {
+                controls = controls.child(
+                    Button::new("Clear filter")
+                        .icon("cancel")
+                        .icon_only(true)
+                        .compact(tight)
+                        .plain(true)
+                        .show(self, cx, dialogs::clear_filter),
+                );
+            }
+        }
+        if stacked {
+            column()
+                .gap(unit(6.))
+                .flex_shrink_0()
+                .child(heading.flex_none())
+                .child(controls)
+        } else {
+            row()
+                .gap(unit(8.))
+                .min_h(unit(40.))
+                .flex_shrink_0()
+                .child(heading)
+                .child(controls)
+        }
+    }
+
+    pub(super) fn progress_card(&self, cx: &mut Context<Self>) -> Div {
+        let progress = &self.app.progress;
+        let p = self.skin.palette;
+        let fraction = progress.bar();
+        let count = progress.count();
+        self.skin
+            .panel()
+            .flex()
+            .flex_col()
+            .gap(unit(6.))
+            .px(unit(12.))
+            .py(unit(8.))
+            .flex_shrink_0()
+            .child(
+                row()
+                    .gap(unit(8.))
+                    .child(self.icon("spinner", 16., p.accent))
+                    .child(
+                        label(progress.label.clone())
+                            .truncate()
+                            .flex_1()
+                            .font_weight(FontWeight::SEMIBOLD),
+                    )
+                    .when(!count.is_empty(), |d| d.child(self.muted(count)))
+                    .child(
+                        Button::new("Cancel")
+                            .icon("cancel")
+                            .compact(true)
+                            .plain(true)
+                            .icon_only(self.content_width() < 350.)
+                            .show(self, cx, App::cancel),
+                    ),
+            )
+            .child(
+                div()
+                    .id("progress")
+                    .role(Role::ProgressIndicator)
+                    .aria_label(progress.label.clone())
+                    .when_some(fraction, |d, n| {
+                        d.aria_min_numeric_value(0.)
+                            .aria_max_numeric_value(1.)
+                            .aria_numeric_value(n.into())
+                    })
+                    .h(unit(5.))
+                    .rounded_full()
+                    .bg(p.line)
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .h_full()
+                            .rounded_full()
+                            .w(relative(fraction.unwrap_or(0.34).clamp(0., 1.)))
+                            .bg(p.accent),
+                    ),
+            )
+    }
+
+    pub(super) fn notice_banner(
+        &self,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Stateful<Div>> {
+        let notice = &self.app.notice;
+        if notice.is_empty() || notice.is_toast() || self.app.notice_page != self.app.page {
+            return None;
+        }
+        let p = self.skin.palette;
+        let color = if notice.kind == "error" {
+            p.danger
+        } else {
+            p.warning
+        };
+        let expanded = self.app.ui.notice_output;
+        let mut card = column()
+            .gap(unit(6.))
+            .rounded(self.skin.round(12.))
+            .border_1()
+            .border_color(color.opacity(0.35))
+            .bg(color.opacity(if p.dark { 0.12 } else { 0.08 }))
+            .px(unit(12.))
+            .py(unit(8.))
+            .id("notice")
+            .role(Role::Alert)
+            .child(
+                row()
+                    .gap(unit(8.))
+                    .child(self.icon("warning", 18., color))
+                    .child(
+                        label(notice.title.clone())
+                            .flex_1()
+                            .font_weight(FontWeight::SEMIBOLD),
+                    )
+                    .when(notice.retry, |d| {
+                        d.child(Button::new("Retry").compact(true).icon("refresh").show(
+                            self,
+                            cx,
+                            |app| {
+                                app.c().retry_change();
+                                app.react();
+                            },
+                        ))
+                    })
+                    .child(
+                        Button::new("Dismiss")
+                            .icon("cancel")
+                            .icon_only(true)
+                            .compact(true)
+                            .plain(true)
+                            .show(self, cx, |app| {
+                                app.c().dismiss_notice();
+                                app.react();
+                                app.ui.notice_output = false;
+                            }),
+                    ),
+            );
+        if !notice.detail.is_empty() {
+            card = card.child(
+                self.muted(notice.detail.clone())
+                    .debug_selector(|| notice.detail.clone()),
+            );
+        }
+        if !notice.output.is_empty() {
+            card = card.child(
+                row().child(
+                    Button::new(if expanded {
+                        "Hide details"
+                    } else {
+                        "Show details"
+                    })
+                    .compact(true)
+                    .plain(true)
+                    .show(self, cx, |app| app.ui.notice_output = !app.ui.notice_output),
+                ),
+            );
+            if expanded {
+                card = card.child(self.output(notice.output.clone(), "notice-output", window, cx));
+            }
+        }
+        Some(card)
+    }
+
+    pub(super) fn batch_actions(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let app = &self.app;
+        let width = self.content_width();
+        let clean = match app.page {
+            Page::Updates => false,
+            Page::Clean => true,
+            _ => return None,
+        };
+        let mut total = 0;
+        let mut selected = 0;
+        let mut missing = false;
+        let mut bytes = 0u64;
+        for row in app.items.iter().filter_map(|i| app.shown_rows().get(i.raw)) {
+            if !(if clean {
+                row.batch_cleanable()
+            } else {
+                row.selectable_update()
+            }) {
+                continue;
+            }
+            total += 1;
+            if app.row_checked(row) {
+                selected += 1;
+                bytes = bytes.saturating_add(row.bytes.unwrap_or(0));
+            } else if !clean || app.select_all_checks(row) {
+                missing = true;
+            }
+        }
+        if total == 0 || (selected == 0 && !missing) {
+            return None;
+        }
+        let mut buttons = row().justify_end().flex_shrink_0().gap(unit(8.));
+        let toggle = Button::new(if missing { "Select all" } else { "Select none" })
+            .icon(if missing { "installed" } else { "cancel" })
+            .icon_only(width < 420.);
+        let toggle = if clean && missing {
+            toggle.tooltip("Tasks that start unchecked stay that way until you check them")
+        } else {
+            toggle
+        };
+        buttons = buttons.child(toggle.show(self, cx, move |app| {
+            if clean {
+                app.set_all_checked(missing);
+            } else if missing {
+                app.unchecked.clear();
+            } else {
+                app.unchecked = app
+                    .items
+                    .iter()
+                    .filter_map(|i| app.shown_rows().get(i.raw))
+                    .filter(|row| row.selectable_update())
+                    .map(model::Row::identity)
+                    .collect();
+            }
+        }));
+        if clean && selected > 0 {
+            let action = if selected == total {
+                "Clean all"
+            } else {
+                "Clean selected"
+            };
+            let name = if bytes == 0 {
+                action.to_owned()
+            } else {
+                format!("{action} ({})", model::size(bytes))
+            };
+            buttons = buttons.child(
+                Button::new(if width < 320. {
+                    action.to_owned()
+                } else {
+                    name.clone()
+                })
+                .tooltip(name)
+                .icon("remove")
+                .primary(true)
+                .danger(true)
+                .enabled(app.can_act() && app.retained.is_none())
+                .show(self, cx, App::clean_selected),
+            );
+        } else if !clean && app.updates_to_run() > 0 {
+            let name = if !missing {
+                "Update all".to_owned()
+            } else if width < 560. {
+                "Update".to_owned()
+            } else {
+                format!("Update selected ({})", app.updates_to_run())
+            };
+            buttons = buttons.child(
+                Button::new(name)
+                    .icon("updates")
+                    .primary(true)
+                    .tooltip(keys("Ctrl+Shift+U"))
+                    .enabled(!app.checking_updates && (!app.busy || app.writing))
+                    .show(self, cx, App::upgrade_updates),
+            );
+        }
+        Some(buttons)
+    }
+
+    pub(super) fn toasts(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let app = &self.app;
+        if app.toast.is_none() && app.restart_toast.is_none() {
+            return None;
+        }
+        let p = self.skin.palette;
+        let mut stack = column()
+            .absolute()
+            .items_center()
+            .left(unit(self.sidebar_width + self.margin()))
+            .right(unit(self.margin()))
+            .bottom(unit(if matches!(app.page, Page::Updates | Page::Clean) {
+                72.
+            } else {
+                24.
+            }))
+            .gap(unit(10.));
+        for (restart, toast) in [(false, &app.toast), (true, &app.restart_toast)] {
+            let Some(toast) = toast else { continue };
+            let icon = match toast.tone {
+                Tone::Success => "installed",
+                Tone::Warning | Tone::Danger => "warning",
+                _ => "info",
+            };
+            let mut card = self
+                .skin
+                .panel()
+                .id(("toast", usize::from(restart)))
+                .flex()
+                .flex_row()
+                .items_center()
+                .role(Role::Status)
+                .occlude()
+                .bg(p.surface)
+                .shadow_lg()
+                .max_w(unit(self.content_width().min(560.)))
+                .gap(unit(8.))
+                .px(unit(12.))
+                .py(unit(10.))
+                .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
+                    view.toast_hovered[usize::from(restart)] = *hovered;
+                    view.hold_toasts(Instant::now());
+                    view.changed(cx);
+                }))
+                .child(self.icon(icon, 20., tone(&p, toast.tone)))
+                .child(label(toast.text.clone()).line_clamp(3));
+            if let Some(action) = toast.action {
+                let text = match action {
+                    ToastAction::Undo => "Undo",
+                    ToastAction::Restart => "Restart",
+                    ToastAction::Details => "Details",
+                };
+                card = card.child(Button::new(text).compact(true).selected(true).show(
+                    self,
+                    cx,
+                    move |app| app.toast_action(action),
+                ));
+            }
+            stack = stack.child(
+                card.child(
+                    Button::new("Close")
+                        .icon("cancel")
+                        .icon_only(true)
+                        .compact(true)
+                        .plain(true)
+                        .show(self, cx, move |app| {
+                            if restart {
+                                app.restart_toast = None;
+                            } else {
+                                app.hide_toast();
+                            }
+                        }),
+                ),
+            );
+        }
+        Some(stack)
+    }
+
+    pub(super) fn hold_toasts(&mut self, now: Instant) {
+        for (hovered, toast) in self
+            .toast_hovered
+            .iter_mut()
+            .zip([&mut self.app.toast, &mut self.app.restart_toast])
+        {
+            if let Some(toast) = toast {
+                if *hovered {
+                    toast.shown = now;
+                }
+            } else {
+                *hovered = false;
+            }
+        }
+    }
+}

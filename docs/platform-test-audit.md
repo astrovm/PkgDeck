@@ -5,8 +5,8 @@ macOS on x86_64 and aarch64. This document describes the CI coverage contract;
 the checks on the exact PR commit determine whether it passed. Windows is not
 a supported build target.
 
-The GUI moved from Qt/QML to egui after this audit. The tables and notes below
-describe the egui app. The findings are kept as they were found.
+The tables and notes below describe the earlier egui app. PkgDeck now uses
+GPUI. See [Development](development.md) for the current test setup.
 
 ## Shared and platform-specific suites
 

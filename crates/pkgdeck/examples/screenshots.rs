@@ -2,17 +2,20 @@
 //! a display: `cargo run -p pkgdeck --example screenshots`. `--themes` draws
 //! only the README grid.
 
-use eframe::egui;
-use egui_kittest::Harness;
+mod support;
+
+use gpui::{div, prelude::*, px};
 use pkgdeck::{
     app::Launch,
     model::{self, Page},
     platform::Platform,
-    settings::{Appearance, Store},
+    settings::{Appearance, Store, Style},
+    theme::{self, Palette, Scheme},
     App,
 };
 use serde_json::{json, Value};
 use std::path::PathBuf;
+use support::{Renderer, SCALE};
 
 fn row(name: &str, display: &str, source: &str, extra: Value) -> model::Row {
     let mut value = json!({
@@ -164,98 +167,110 @@ fn update_rows() -> Vec<model::Row> {
 /// The height of the window's title bar, in points.
 const TITLE_BAR: f32 = 34.0;
 
-/// A title bar and outline like a desktop's around the window, so the
-/// screenshots look like a window rather than a bare page.
-fn title_bar(ui: &egui::Ui, bar: egui::Rect, window: egui::Rect) {
-    use egui::{pos2, vec2, Align2, CornerRadius, Rect, Stroke, StrokeKind};
-    let palette = pkgdeck::theme::Palette::current(ui.ctx());
-    let painter = ui.painter();
-    painter.rect_filled(bar, CornerRadius::ZERO, palette.surface);
-    painter.line_segment(
-        [bar.left_bottom(), bar.right_bottom()],
-        Stroke::new(1.0, palette.line),
-    );
-    let logo = Rect::from_center_size(pos2(bar.left() + 20.0, bar.center().y), vec2(18.0, 18.0));
-    egui::Image::new(egui::include_image!("../assets/logo.svg"))
-        .fit_to_exact_size(logo.size())
-        .paint_at(ui, logo);
-    painter.text(
-        bar.center(),
-        Align2::CENTER_CENTER,
-        "PkgDeck",
-        pkgdeck::theme::font(13.5),
-        palette.ink,
-    );
-    // Minimize, maximize and close, right to left.
-    let stroke = Stroke::new(1.4, palette.ink);
-    let center = |slot: f32| pos2(bar.right() - 20.0 - slot * 30.0, bar.center().y);
-    let close = center(0.0);
-    for (a, b) in [(-4.5, -4.5), (-4.5, 4.5)] {
-        painter.line_segment([close + vec2(a, b), close - vec2(a, b)], stroke);
+/// Modern leaves the frame to the desktop. Use the app's own colours,
+/// logo and icons to stand in for it on a headless display.
+struct DesktopFrame {
+    scheme: Scheme,
+    palette: Palette,
+}
+
+impl Render for DesktopFrame {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
+        let scheme = self.scheme;
+        let palette = self.palette;
+        let hue = theme::logo_tint(scheme.accent, scheme.custom_accent);
+        let bar = div()
+            .relative()
+            .w_full()
+            .h(px(TITLE_BAR))
+            .bg(palette.surface)
+            .border_b_1()
+            .border_color(palette.line)
+            .flex()
+            .items_center()
+            .justify_center()
+            .font_family(theme::font_family(scheme))
+            .text_size(px(13.5))
+            .text_color(palette.ink)
+            .child(theme::logo(hue, 18.).absolute().left(px(11.)))
+            .child("PkgDeck")
+            .child(
+                div()
+                    .absolute()
+                    .right(px(12.))
+                    .flex()
+                    .gap(px(14.))
+                    .children(
+                        ["down", "up", "cancel"]
+                            .map(|name| theme::icon(name, 16., palette.ink, scheme.style)),
+                    ),
+            );
+        div()
+            .relative()
+            .size_full()
+            .bg(palette.canvas)
+            .child(bar)
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .border_1()
+                    .border_color(palette.strong_line),
+            )
     }
-    let up = center(1.0);
-    painter.line_segment([up + vec2(-5.0, 2.5), up + vec2(0.0, -2.5)], stroke);
-    painter.line_segment([up + vec2(0.0, -2.5), up + vec2(5.0, 2.5)], stroke);
-    let down = center(2.0);
-    painter.line_segment([down + vec2(-5.0, -2.5), down + vec2(0.0, 2.5)], stroke);
-    painter.line_segment([down + vec2(0.0, 2.5), down + vec2(5.0, -2.5)], stroke);
-    painter.rect_stroke(
-        window,
-        CornerRadius::ZERO,
-        Stroke::new(1.0, palette.strong_line),
-        StrokeKind::Inside,
-    );
 }
 
-fn render(name: &str, size: [f32; 2], prepare: impl FnOnce(&mut App)) {
-    let image = capture(size, prepare);
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/screenshots");
-    image.save(dir.join(format!("{name}.png"))).unwrap();
-}
+impl Renderer {
+    fn render(&mut self, name: &str, size: [f32; 2], prepare: impl FnOnce(&mut App)) {
+        let image = self.screenshot(size, prepare);
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/screenshots");
+        image
+            .save(dir.join(format!("{name}.png")))
+            .expect("save the documentation screenshot");
+    }
 
-fn capture(size: [f32; 2], prepare: impl FnOnce(&mut App)) -> image::RgbaImage {
-    let mut app = app();
-    prepare(&mut app);
-    app.invalidate();
-    // Past the page's fade-in, which runs on the wall clock.
-    app.page_changed = std::time::Instant::now() - std::time::Duration::from_secs(1);
-    // The older styles draw their own title bar; only Modern leaves it to
-    // the system, so only there does the harness add one.
-    let framed = app.settings.style.family() != pkgdeck::settings::Family::Modern;
-    let mut harness = Harness::builder()
-        .with_size(egui::vec2(size[0], size[1] + TITLE_BAR))
-        .with_pixels_per_point(2.0)
-        .wgpu()
-        .build_ui_state(
-            |ui, (ready, app): &mut (bool, App)| {
-                if !*ready {
-                    pkgdeck::setup(ui.ctx(), std::path::Path::new("/"), None);
-                    *ready = true;
-                    return;
-                }
-                let full = ui.max_rect();
-                if framed {
-                    pkgdeck::ui::show(app, ui);
-                    return;
-                }
-                let bar = egui::Rect::from_min_size(full.min, egui::vec2(full.width(), TITLE_BAR));
-                let body =
-                    egui::Rect::from_min_max(egui::pos2(full.left(), bar.bottom()), full.max);
-                ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
-                    pkgdeck::ui::show(app, ui)
-                });
-                title_bar(ui, bar, full);
-            },
-            (false, app),
+    fn screenshot(
+        &mut self,
+        [width, height]: [f32; 2],
+        prepare: impl FnOnce(&mut App),
+    ) -> image::RgbaImage {
+        let mut app = app();
+        prepare(&mut app);
+        app.invalidate();
+        // Past the page's fade-in, which runs on the wall clock.
+        app.page_changed = std::time::Instant::now() - std::time::Duration::from_secs(1);
+
+        let full = [width, height + TITLE_BAR];
+        if app.settings.style != Style::Modern {
+            self.show(full, |cx| pkgdeck::Window::new(app, cx));
+            return self.capture();
+        }
+
+        // The window uses its viewport for layout. Give the app only the
+        // content area, then fit the image inside the one-point outline.
+        let scheme = Scheme::of(&app.settings);
+        let palette = Palette::of(scheme, app.settings.appearance == Appearance::Dark);
+        self.show([width, height], |cx| pkgdeck::Window::new(app, cx));
+        let body = self.capture();
+        self.show(full, |_| DesktopFrame { scheme, palette });
+        let mut frame = self.capture();
+        let top = frame.height() - body.height();
+        let inner = image::imageops::crop_imm(
+            &body,
+            SCALE,
+            0,
+            body.width() - 2 * SCALE,
+            body.height() - SCALE,
         );
-    harness.run_steps(60);
-    harness.render().expect("render")
+        image::imageops::replace(&mut frame, &*inner, i64::from(SCALE), i64::from(top));
+        frame
+    }
 }
 
 /// The README's grid: Settings in nine looks, three across and three
 /// down, each shrunk to the same width with a clear gap between them.
-fn themes() {
-    use pkgdeck::settings::{Accent, Style};
+fn themes(renderer: &mut Renderer) {
+    use pkgdeck::settings::Accent;
     const TILE: u32 = 800;
     const GAP: u32 = 32;
     const COLUMNS: u32 = 3;
@@ -273,7 +288,7 @@ fn themes() {
     let tiles: Vec<image::RgbaImage> = looks
         .into_iter()
         .map(|(style, dark, accent)| {
-            let shot = capture([1000.0, 720.0], |app| {
+            let shot = renderer.screenshot([1000.0, 720.0], |app| {
                 app.page = Page::Settings;
                 app.rows = vec![];
                 app.settings.style = style;
@@ -308,6 +323,7 @@ fn themes() {
 }
 
 fn main() {
+    let mut renderer = Renderer::new();
     if std::env::args().any(|arg| arg == "--refresh") {
         for (name, size, state) in [
             ("updates-refresh-after", [1180.0, 720.0], "empty"),
@@ -315,7 +331,7 @@ fn main() {
             ("updates-refresh-narrow", [400.0, 640.0], "empty"),
             ("updates-refresh-failed", [1180.0, 720.0], "failed"),
         ] {
-            render(name, size, |app| {
+            renderer.render(name, size, |app| {
                 app.page = Page::Updates;
                 app.rows.clear();
                 app.background.available = 0;
@@ -340,14 +356,14 @@ fn main() {
     }
 
     if std::env::args().any(|arg| arg == "--themes") {
-        return themes();
+        return themes(&mut renderer);
     }
-    render("search", [1180.0, 720.0], |app| {
+    renderer.render("search", [1180.0, 720.0], |app| {
         app.query = "ripgrep".into();
         app.result_query = "ripgrep".into();
         app.rows = search_rows();
     });
-    render("details", [1280.0, 780.0], |app| {
+    renderer.render("details", [1280.0, 780.0], |app| {
         app.page = Page::Installed;
         app.rows = firefox_rows();
         app.refresh_items();
@@ -364,20 +380,20 @@ fn main() {
         }))
         .unwrap();
     });
-    render("updates", [1180.0, 640.0], |app| {
+    renderer.render("updates", [1180.0, 640.0], |app| {
         app.page = Page::Updates;
         app.rows = update_rows();
     });
-    render("narrow", [520.0, 820.0], |app| {
+    renderer.render("narrow", [520.0, 820.0], |app| {
         app.page = Page::Installed;
         app.rows = firefox_rows();
     });
-    render("settings-clean", [1180.0, 760.0], |app| {
+    renderer.render("settings-clean", [1180.0, 760.0], |app| {
         app.page = Page::Settings;
         app.ui.settings_tab = pkgdeck::ui::SettingsTab::Clean;
         app.rows = vec![];
     });
-    render("repositories", [1180.0, 760.0], |app| {
+    renderer.render("repositories", [1180.0, 760.0], |app| {
         app.page = Page::Settings;
         app.ui.settings_tab = pkgdeck::ui::SettingsTab::Sources;
         app.rows = vec![];

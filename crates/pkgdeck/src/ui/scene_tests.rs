@@ -1,10 +1,7 @@
-//! The whole window, drawn headless in fixed states and compared with the
-//! reviewed scenes in `tests/fixtures/scenes`. A scene holds every painted
-//! shape and every control, so a change to the layout, the placement of
-//! text and controls, their colours or their state shows here. Fonts come
-//! from the bundled faces only, so the scenes match on every machine.
-//! Linux only: a few settings rows differ by platform on purpose.
-use super::scene::{capture, check};
+//! Compare GPUI controls and paint commands at each breakpoint. The
+//! test platform uses deterministic metrics, independent of host fonts.
+//! Linux only, because the set of actions and settings varies by OS.
+use super::scene::{capture, check, Fixture};
 use crate::{
     app::{App, Launch, Toast, ToastAction},
     model::{Page, Tone},
@@ -12,8 +9,6 @@ use crate::{
     settings::{Appearance, Store, Style},
     ui::SettingsTab,
 };
-use eframe::egui;
-use egui_kittest::{kittest::Queryable, Harness};
 use pkgdeck_app::controller::ffi::create_synthetic_controller;
 use serde_json::{json, Value};
 use std::{
@@ -21,15 +16,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-const WIDE: egui::Vec2 = egui::vec2(1200.0, 800.0);
+const WIDE: [f32; 2] = [1200.0, 800.0];
 /// Below the rail width, above the medium list.
-const MEDIUM: egui::Vec2 = egui::vec2(760.0, 700.0);
+const MEDIUM: [f32; 2] = [760.0, 700.0];
 /// The compact list, one column of text per row.
-const COMPACT: egui::Vec2 = egui::vec2(520.0, 760.0);
+const COMPACT: [f32; 2] = [520.0, 760.0];
 /// A named change to the app before it is drawn.
 type Change<'a> = (&'a str, &'a dyn Fn(&mut App));
 
-const SIZES: [(&str, egui::Vec2); 3] = [("wide", WIDE), ("medium", MEDIUM), ("compact", COMPACT)];
+const SIZES: [(&str, [f32; 2]); 3] = [("wide", WIDE), ("medium", MEDIUM), ("compact", COMPACT)];
 
 fn package(name: &str, display: &str, extra: Value) -> Value {
     let mut row = json!({
@@ -166,7 +161,7 @@ fn rows(page: Page) -> Value {
     }
 }
 
-fn app_with(page: Page, style: Style, appearance: Appearance, rows: Value) -> App {
+pub(super) fn app_with(page: Page, style: Style, appearance: Appearance, rows: Value) -> App {
     let (store, settings) = Store::open(None, None);
     let mut platform = Platform::start(|| {});
     platform.record_notifications();
@@ -198,33 +193,10 @@ fn dark(page: Page) -> App {
     app(page, Style::Modern, Appearance::Dark)
 }
 
-fn harness(app: App, size: egui::Vec2) -> Harness<'static, (bool, App)> {
-    let mut harness = Harness::builder()
-        .with_size(size)
-        .with_step_dt(0.25)
-        .build_ui_state(
-            |ui, (ready, app): &mut (bool, App)| {
-                if !*ready {
-                    // No host fonts: the bundled faces and egui's fallbacks.
-                    let root =
-                        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-                    crate::setup(ui.ctx(), &root, None);
-                    *ready = true;
-                    return;
-                }
-                super::show(app, ui);
-            },
-            (false, app),
-        );
-    harness.run_steps(6);
-    harness
+fn scene(app: App, size: [f32; 2]) -> Vec<String> {
+    capture(&mut Fixture::new(app, size))
 }
 
-fn scene(app: App, size: egui::Vec2) -> Vec<String> {
-    capture(&harness(app, size))
-}
-
-/// Every width of `make`'s state, by name.
 fn widths(scenes: &mut BTreeMap<String, Vec<String>>, name: &str, make: impl Fn() -> App) {
     for (width, size) in SIZES {
         scenes.insert(format!("{name} {width}"), scene(make(), size));
@@ -426,7 +398,7 @@ fn dialogs_draw_the_reviewed_scene() {
         open(&mut app);
         app
     };
-    let states: [Change; 9] = [
+    let states: [Change; 10] = [
         ("confirm", &|app| {
             app.confirmation = Some(
                 serde_json::from_value(json!({
@@ -480,6 +452,10 @@ fn dialogs_draw_the_reviewed_scene() {
         ("source checks", &|app| app.ui.checks_open = true),
         ("setup", &|app| app.ui.setup_open = true),
         ("picker", &|app| app.ui.picker_open = true),
+        ("unavailable sources", &|app| {
+            app.ui.picker_open = true;
+            app.ui.picker_unavailable = true;
+        }),
         ("screenshot", &|app| {
             app.ui.screenshot = Some(("".into(), "A screenshot that didn't load".into()));
         }),
@@ -673,20 +649,18 @@ fn long_lists_and_pointer_feedback_draw_the_reviewed_scene() {
     // Scrolled to the end with the keyboard, the last row chosen.
     let mut focused = long();
     focused.ui.focus_list = true;
-    let mut ended = harness(focused, WIDE);
-    ended.key_press(egui::Key::End);
-    ended.run_steps(6);
-    scenes.insert("long end".into(), capture(&ended));
+    let mut ended = Fixture::new(focused, WIDE);
+    ended.cx.simulate_keystrokes("end");
+    ended.draw();
+    scenes.insert("long end".into(), capture(&mut ended));
     // The pointer over a row, then over its button.
     for (width, size) in SIZES {
-        let mut pointed = harness(dark(Page::Installed), size);
-        let row = pointed.get_by_label_contains("htop, APT").rect();
+        let mut pointed = Fixture::new(dark(Page::Installed), size);
+        let row = pointed.row("htop");
         pointed.hover_at(row.center());
-        pointed.run_steps(6);
-        scenes.insert(format!("hover row {width}"), capture(&pointed));
-        pointed.hover_at(egui::pos2(row.right() - 24.0, row.center().y));
-        pointed.run_steps(6);
-        scenes.insert(format!("hover button {width}"), capture(&pointed));
+        scenes.insert(format!("hover row {width}"), capture(&mut pointed));
+        pointed.hover_button(row);
+        scenes.insert(format!("hover button {width}"), capture(&mut pointed));
     }
     check("lists", &scenes);
 }

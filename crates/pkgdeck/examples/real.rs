@@ -3,51 +3,74 @@
 //! `cargo run -p pkgdeck --example real`. Nothing is installed, removed or
 //! updated, and background checks stay off.
 
-use eframe::egui;
-use egui_kittest::Harness;
+mod support;
+
+use gpui::Entity;
 use pkgdeck::{
     app::Launch,
     model::Page,
     platform::Platform,
     settings::{Appearance, Settings, Store},
-    App,
+    App, Window,
 };
 use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
+use support::Renderer;
 
-type State = (bool, App);
-
-fn step(harness: &mut Harness<'_, State>, frames: usize) {
-    for _ in 0..frames {
-        harness.state_mut().1.tick(Instant::now());
-        harness.step();
-        std::thread::sleep(Duration::from_millis(16));
-    }
+struct Session {
+    view: Entity<Window>,
+    renderer: Renderer,
 }
 
-fn settle(harness: &mut Harness<'_, State>, what: &str) {
-    let deadline = Instant::now() + Duration::from_secs(120);
-    step(harness, 10);
-    while harness.state().1.busy && Instant::now() < deadline {
-        step(harness, 5);
+impl Session {
+    fn update(&mut self, change: impl FnOnce(&mut App)) {
+        self.view
+            .update(&mut self.renderer.cx, |view, _| change(&mut view.app));
     }
-    step(harness, 30);
-    let app = &harness.state().1;
-    eprintln!(
-        "{what}: {} rows, {} shown, busy {}",
-        app.rows.len(),
-        app.items.len(),
-        app.busy
-    );
-}
 
-fn save(harness: &mut Harness<'_, State>, name: &str) {
-    let image = harness.render().expect("render");
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/real");
-    std::fs::create_dir_all(&dir).unwrap();
-    image.save(dir.join(format!("{name}.png"))).unwrap();
+    fn step(&mut self, frames: usize) {
+        const FRAME: Duration = Duration::from_millis(16);
+        for _ in 0..frames {
+            self.update(|app| {
+                app.tick(Instant::now());
+            });
+            self.renderer.frame(FRAME);
+            std::thread::sleep(FRAME);
+        }
+    }
+
+    fn settle(&mut self, what: &str) {
+        let deadline = Instant::now() + Duration::from_secs(120);
+        self.step(10);
+        while self
+            .view
+            .read_with(&self.renderer.cx, |view, _| view.app.busy)
+            && Instant::now() < deadline
+        {
+            self.step(5);
+        }
+        self.step(30);
+        self.view.read_with(&self.renderer.cx, |view, _| {
+            let app = &view.app;
+            eprintln!(
+                "{what}: {} rows, {} shown, busy {}",
+                app.rows.len(),
+                app.items.len(),
+                app.busy
+            );
+        });
+    }
+
+    fn save(&mut self, name: &str) {
+        let image = self.renderer.capture();
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/real");
+        std::fs::create_dir_all(&dir).expect("create the real package screenshots directory");
+        image
+            .save(dir.join(format!("{name}.png")))
+            .expect("save the package screenshot");
+    }
 }
 
 fn main() {
@@ -64,38 +87,28 @@ fn main() {
         Platform::start(|| {}),
         Launch::default(),
     );
-    let mut harness = Harness::builder()
-        .with_size(egui::vec2(1280.0, 820.0))
-        .with_pixels_per_point(2.0)
-        .wgpu()
-        .build_ui_state(
-            |ui, (ready, app): &mut State| {
-                if !*ready {
-                    pkgdeck::setup(ui.ctx(), std::path::Path::new("/"), None);
-                    *ready = true;
-                    return;
-                }
-                pkgdeck::ui::show(app, ui)
-            },
-            (false, app),
-        );
+    let mut renderer = Renderer::new();
+    let view = renderer.show([1280.0, 820.0], |cx| Window::new(app, cx));
+    let mut session = Session { view, renderer };
     for page in [Page::Installed, Page::Updates, Page::Clean, Page::Settings] {
-        harness.state_mut().1.open_page(page);
-        settle(&mut harness, page.name());
-        save(&mut harness, page.name());
+        session.update(|app| app.open_page(page));
+        session.settle(page.name());
+        session.save(page.name());
     }
-    harness.state_mut().1.open_page(Page::Installed);
-    settle(&mut harness, "Installed again");
-    harness.state_mut().1.choose(0, true);
-    settle(&mut harness, "details");
-    step(&mut harness, 60);
-    save(&mut harness, "details");
-    harness.state_mut().1.open_page(Page::Search);
-    harness.state_mut().1.query = "git".into();
-    harness.state_mut().1.submit_search();
-    settle(&mut harness, "Search");
-    save(&mut harness, "Search");
-    harness.state_mut().1.open_page(Page::Settings);
-    step(&mut harness, 30);
-    save(&mut harness, "Settings");
+    session.update(|app| app.open_page(Page::Installed));
+    session.settle("Installed again");
+    session.update(|app| app.choose(0, true));
+    session.settle("details");
+    session.step(60);
+    session.save("details");
+    session.update(|app| {
+        app.open_page(Page::Search);
+        app.query = "git".into();
+        app.submit_search();
+    });
+    session.settle("Search");
+    session.save("Search");
+    session.update(|app| app.open_page(Page::Settings));
+    session.step(30);
+    session.save("Settings");
 }

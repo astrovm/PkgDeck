@@ -5,7 +5,7 @@
 //! [`Event`]s the window reads each frame.
 
 use crate::ui::theme;
-use eframe::egui::Color32;
+use gpui::Hsla;
 use std::cell::Cell;
 use std::sync::{mpsc, Mutex};
 use std::time::{Duration, Instant};
@@ -56,7 +56,6 @@ mod native {
         fn pkgdeck_mac_activate();
         fn pkgdeck_mac_set_dock_visible(visible: c_int);
         fn pkgdeck_mac_pump(seconds: f64);
-        fn pkgdeck_mac_watch_reopen(watching: c_int);
         fn pkgdeck_mac_tray_titles() -> *mut c_char;
         fn pkgdeck_mac_unify_title_bar(view: *mut std::ffi::c_void, unified: c_int) -> c_int;
         fn pkgdeck_mac_fill_window(
@@ -137,10 +136,6 @@ mod native {
     pub fn pump(seconds: f64) {
         unsafe { pkgdeck_mac_pump(seconds) }
     }
-    pub fn watch_reopen(watching: bool) {
-        unsafe { pkgdeck_mac_watch_reopen(watching.into()) }
-    }
-    /// `view` must be the window's live `NSView`, on the main thread.
     pub fn fill_window(view: std::ptr::NonNull<std::ffi::c_void>, fill: Option<[u8; 3]>) {
         let [r, g, b] = fill.unwrap_or_default();
         unsafe { pkgdeck_mac_fill_window(view.as_ptr(), fill.is_some().into(), r, g, b) }
@@ -532,7 +527,7 @@ pub struct Platform {
     #[cfg(target_os = "linux")]
     tray: Option<linux::Handle>,
     /// The accent the Dock and tray icons are drawn in.
-    icon: Color32,
+    icon: Hsla,
     /// macOS lets PkgDeck post its own notifications.
     authorized: bool,
     /// Notifications kept instead of shown, for tests.
@@ -551,14 +546,14 @@ pub struct Platform {
 #[cfg(target_os = "macos")]
 const TEMPLATE_ICON: &[u8] = include_bytes!("../assets/logo-template.png");
 /// The logo's own blue, which the installed icons are drawn in.
-fn blue() -> Color32 {
+fn blue() -> Hsla {
     theme::logo_tint(crate::settings::Accent::Blue, None)
 }
 
 /// Whether the tray can send the installed icon's name instead of pixels:
 /// only while it is drawn in the logo's own blue.
 #[cfg(target_os = "linux")]
-fn named_icon(hue: Color32) -> bool {
+fn named_icon(hue: Hsla) -> bool {
     hue == blue()
 }
 
@@ -787,14 +782,6 @@ impl Platform {
         return vec!["Open".into(), "Check now".into(), "Quit".into()];
     }
 
-    /// While no window is open, opening PkgDeck again sends [`Event::Open`].
-    pub fn watch_reopen(&self, watching: bool) {
-        #[cfg(target_os = "macos")]
-        native::watch_reopen(watching);
-        #[cfg(not(target_os = "macos"))]
-        let _ = watching;
-    }
-
     /// Show or hide the Dock icon while the window hides in the menu bar.
     pub fn set_dock_visible(&self, visible: bool) {
         #[cfg(target_os = "macos")]
@@ -806,13 +793,13 @@ impl Platform {
     }
 
     /// The accent the tray icon is drawn in.
-    pub fn icon(&self) -> Color32 {
+    pub fn icon(&self) -> Hsla {
         self.icon
     }
 
     /// Draws the Linux tray icon in the accent. macOS keeps the bundle's
     /// Dock icon and the system's black or white menu bar template.
-    pub fn set_icon(&mut self, hue: Color32) {
+    pub fn set_icon(&mut self, hue: Hsla) {
         if hue == self.icon {
             return;
         }
@@ -875,7 +862,7 @@ fn host_libraries(paths: &std::ffi::OsStr, appdir: &std::path::Path) -> Option<s
 
 /// The colour logo as the StatusNotifierItem wants it: ARGB, big-endian.
 #[cfg(target_os = "linux")]
-fn tray_icon(hue: Color32) -> Vec<ksni::Icon> {
+fn tray_icon(hue: Hsla) -> Vec<ksni::Icon> {
     const SIZE: u32 = 64;
     let rgba = theme::logo_rgba(hue, SIZE);
     let data = rgba
@@ -907,11 +894,10 @@ pub fn unify_title_bar(view: std::ptr::NonNull<std::ffi::c_void>, unified: bool)
 }
 
 /// Finds out whether the desktop can blur, once, off the caller's thread,
-/// and repaints `ctx` when it knows.
-pub fn probe_blur(ctx: &eframe::egui::Context) {
+/// and wakes the window when it knows.
+pub fn probe_blur() {
     use crate::backdrop;
     static PROBE: std::sync::Once = std::sync::Once::new();
-    backdrop::watch(ctx);
     PROBE.call_once(|| {
         if !backdrop::probe_needed() {
             return;
@@ -961,15 +947,16 @@ fn kwin_blur_loaded() -> Option<bool> {
     reply.body().deserialize::<bool>().ok()
 }
 
-/// Asks the desktop to blur behind the X11 window `window`, or to stop.
+/// Update the X11 icon and request or remove background blur.
 /// KWin reads this property; an empty region means the whole window, as
-/// winit asks on Wayland and macOS. The few pixels outside the rounded
+/// GPUI asks on Wayland and macOS. The few pixels outside the rounded
 /// top corners blur too, too small to notice; content covers the rest.
 /// One thread does the asking, so quick toggles land in order.
 #[cfg(target_os = "linux")]
-pub fn blur_x11(window: u32, blur: bool) {
+pub fn set_x11_appearance(window: u32, blur: bool, hue: Hsla) {
     use std::sync::mpsc::{channel, Sender};
-    static ASK: Mutex<Option<Sender<(u32, bool)>>> = Mutex::new(None);
+    type Appearance = (u32, bool, Hsla);
+    static ASK: Mutex<Option<Sender<Appearance>>> = Mutex::new(None);
     let Ok(mut ask) = ASK.lock() else {
         return;
     };
@@ -977,18 +964,20 @@ pub fn blur_x11(window: u32, blur: bool) {
         let (sender, asks) = channel();
         std::thread::spawn(move || {
             let mut connection = None;
-            for (window, blur) in asks {
+            for (window, blur, hue) in asks {
                 if connection.is_none() {
                     connection = x11rb::connect(None).ok().map(|(connection, _)| connection);
                 }
                 if let Some(connection) = &connection {
                     set_blur_region(connection, window, blur);
+                    set_window_icon(connection, window, hue);
+                    let _ = x11rb::connection::Connection::flush(connection);
                 }
             }
         });
         sender
     });
-    let _ = sender.send((window, blur));
+    let _ = sender.send((window, blur, hue));
 }
 
 #[cfg(target_os = "linux")]
@@ -1015,7 +1004,34 @@ fn set_blur_region(connection: &impl x11rb::connection::Connection, window: u32,
     } else {
         connection.delete_property(window, atom.atom).map(drop)
     };
-    let _ = connection.flush();
+}
+
+/// GPUI installs the initial icon. X11 uses a CARDINAL array with two
+/// dimensions followed by one ARGB value per pixel for later updates.
+#[cfg(target_os = "linux")]
+fn set_window_icon(connection: &impl x11rb::connection::Connection, window: u32, hue: Hsla) {
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, PropMode};
+    use x11rb::wrapper::ConnectionExt as _;
+    let Ok(atom) = connection
+        .intern_atom(false, b"_NET_WM_ICON")
+        .map_err(drop)
+        .and_then(|cookie| cookie.reply().map_err(drop))
+    else {
+        return;
+    };
+    let mut data = vec![64, 64];
+    data.extend(
+        theme::logo_rgba(hue, 64)
+            .chunks_exact(4)
+            .map(|rgba| u32::from_be_bytes([rgba[3], rgba[0], rgba[1], rgba[2]])),
+    );
+    let _ = connection.change_property32(
+        PropMode::REPLACE,
+        window,
+        atom.atom,
+        AtomEnum::CARDINAL,
+        &data,
+    );
 }
 
 /// Starts the one wallpaper load. Tests mark it done, so they never read
@@ -1024,13 +1040,10 @@ pub(crate) static WALLPAPER_LOAD: std::sync::Once = std::sync::Once::new();
 
 /// The wallpaper's copy once loaded, if allowed. The first call starts
 /// loading it off the caller's thread, from the cache when an earlier run
-/// made it, and repaints `ctx` when it's ready.
-pub fn wallpaper(
-    ctx: &eframe::egui::Context,
-) -> Option<std::sync::Arc<crate::backdrop::Wallpaper>> {
+/// made it, and wakes the window when it's ready.
+pub fn wallpaper() -> Option<std::sync::Arc<crate::backdrop::Wallpaper>> {
     use crate::backdrop;
     let cache = backdrop::wallpaper_cache()?;
-    backdrop::watch(ctx);
     WALLPAPER_LOAD.call_once(|| {
         std::thread::spawn(move || {
             let home = std::env::var("HOME").ok().map(std::path::PathBuf::from);
@@ -1101,11 +1114,11 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn the_tray_names_its_icon_only_in_the_logo_blue() {
-        use super::{named_icon, theme, tray_icon, Color32};
+        use super::{named_icon, theme, tray_icon};
         use crate::settings::Accent;
         assert!(named_icon(theme::logo_tint(Accent::Blue, None)));
         assert!(!named_icon(theme::logo_tint(Accent::Green, None)));
-        assert!(!named_icon(Color32::TRANSPARENT));
+        assert!(!named_icon(gpui::transparent_black()));
         // The pixels go as ARGB at 64 by 64.
         let hue = theme::logo_tint(Accent::Green, None);
         let icons = tray_icon(hue);
@@ -1681,12 +1694,12 @@ mod tests {
     /// empty region means the whole window. Checked on a private X server.
     #[cfg(target_os = "linux")]
     #[test]
-    fn blur_sets_and_clears_the_kde_blur_region() {
+    fn x11_tracks_blur_and_accent_changes() {
         use std::io::Read as _;
         use x11rb::connection::Connection as _;
         use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, CreateWindowAux, WindowClass};
 
-        // blur_x11 asks on its own connection to the display DISPLAY names,
+        // set_x11_appearance asks on its own connection to the display DISPLAY names,
         // so it runs in a child that has the private display there.
         const BLUR_WINDOW: &str = "PKGDECK_TEST_BLUR_WINDOW";
         if let Some(window) = std::env::var_os(BLUR_WINDOW) {
@@ -1706,13 +1719,51 @@ mod tests {
                     .unwrap();
                 reply.type_ == u32::from(AtomEnum::CARDINAL)
             };
-            for blur in [true, false] {
-                blur_x11(window, blur);
+            let icon_atom = connection
+                .intern_atom(false, b"_NET_WM_ICON")
+                .expect("request icon atom")
+                .reply()
+                .expect("icon atom")
+                .atom;
+            let icon = || {
+                let reply = connection
+                    .get_property(false, window, icon_atom, AtomEnum::CARDINAL, 0, 4098)
+                    .expect("request window icon")
+                    .reply()
+                    .expect("read window icon");
+                reply
+                    .value32()
+                    .map(|values| values.collect::<Vec<_>>())
+                    .unwrap_or_default()
+            };
+            for (blur, hue) in [
+                (true, gpui::rgb(0x2374c0).into()),
+                (false, gpui::rgb(0xe03b72).into()),
+            ] {
+                let rgba = crate::theme::logo_rgba(hue, 64);
+                let mut expected = vec![64, 64];
+                expected.extend(
+                    rgba.chunks_exact(4)
+                        .map(|pixel| u32::from_be_bytes([pixel[3], pixel[0], pixel[1], pixel[2]])),
+                );
+                set_x11_appearance(window, blur, hue);
                 let deadline = std::time::Instant::now() + Duration::from_secs(10);
-                while blurred() != blur && std::time::Instant::now() < deadline {
+                while (blurred() != blur || icon() != expected)
+                    && std::time::Instant::now() < deadline
+                {
                     std::thread::sleep(Duration::from_millis(10));
                 }
                 assert_eq!(blurred(), blur);
+                let actual = icon();
+                assert_eq!(
+                    actual.len(),
+                    expected.len(),
+                    "the window icon has two dimensions and 64 by 64 pixels"
+                );
+                assert_eq!(
+                    actual, expected,
+                    "the window icon follows the current accent"
+                );
             }
             return;
         }
@@ -1779,7 +1830,7 @@ mod tests {
         let check = std::process::Command::new(std::env::current_exe().expect("test binary"))
             .args([
                 "--exact",
-                "platform::tests::blur_sets_and_clears_the_kde_blur_region",
+                "platform::tests::x11_tracks_blur_and_accent_changes",
             ])
             .env("DISPLAY", &display)
             .env(BLUR_WINDOW, window.to_string())

@@ -62,6 +62,13 @@ a broken setup shows before the weekly run.
 
 - `crates/pkgdeck/tests/app.rs` runs the window's logic against a fake
   package manager, with no window.
+- `crates/pkgdeck/tests/ui.rs` drives GPUI with mouse and keyboard input
+  and reads its accessibility tree. For optimized tests, use
+  `cargo --config 'profile.release.package.gpui.debug-assertions=true' test --locked --release -p pkgdeck`
+  so the driver can locate controls.
+- On Linux, `cargo test --locked -p pkgdeck --lib ui::scene_tests` compares
+  layout and accessible names at each window size. Set
+  `PKGDECK_UPDATE_LAYOUT=1` to record a reviewed layout change.
 - Unit tests in `crates/pkgdeck/src` cover the list rules, settings, opening
   files and links, and the media cache.
 - `crates/pkgdeck/tests/smoke.rs` opens the real window on Xvfb (Linux).
@@ -81,17 +88,20 @@ For the macOS app bundle and the Linux CLI-only Homebrew package, see
 
 ## SDK and prerequisites
 
-The GUI is drawn with egui, so there's no GUI toolkit or SDK to install.
-`setup-dev.sh` only installs `cargo-llvm-cov`. Rust comes from
-`rust-toolchain.toml`.
+Cargo builds GPUI with the app. Linux uses wgpu on X11 or Wayland.
+macOS uses Metal. `setup-dev.sh` installs `cargo-llvm-cov`. Rust comes
+from `rust-toolchain.toml`.
 
 You need:
 
 - rustup and Cargo
 - a C and C++ compiler
 - `libapt-pkg-dev`, jq, pkg-config, and LLD
-- on Linux, the OpenGL/EGL, X11, Wayland and xkbcommon libraries listed in
-  `.github/actions/setup-desktop/action.yml`
+- on Linux, Fontconfig, FreeType, XCB, xkbcommon, X11, Wayland and the
+  graphics libraries in `.github/actions/setup-desktop/action.yml`. Mesa
+  provides a software Vulkan driver for tests on Xvfb.
+- on macOS, Xcode with the Metal toolchain. Check it with
+  `xcrun metal --version`.
 
 `setup-dev.sh` tells you which commands are missing. It never installs system
 packages or changes permissions.
@@ -267,7 +277,7 @@ Flatpak/Snap bridges, FUSE, or a real display.
 - `cargo xtask` runs the Rust acceptance tests: `gui`, `gui-failure`,
   `gui-lifecycle`, `gui-write`, and `apt-lock-probe`. Build it once with
   `cargo build -p pkgdeck-tools`; `scripts/xtask.sh` runs it for package
-  checks. GUI tests drive the egui window on private Xvfb displays with
+  checks. GUI tests drive the GPUI window on private Xvfb displays with
   xdotool, using temporary settings. These
   test tools don't count toward the 100% coverage gate.
 - `scripts/build-apt.sh` builds the separate APT reader (GPL-2.0-or-later)

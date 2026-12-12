@@ -24,3 +24,15 @@ reason = "zbus_names 4, through zbus 5. Goes away when those crates move to zbus
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0372"
 reason = "zvariant_derive 5, through zbus 5. Goes away when those crates move to zbus 6."
+
+# GPUI 0.3.0 and its Linux text stack use ttf-parser directly. No maintained
+# release is available. Remove this when GPUI switches to another parser.
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0192"
+reason = "Unmaintained ttf-parser 0.25.1 required by GPUI and fontdb. No fixed release."
+
+# Cargo locks image's optional AVIF encoder even though GPUI and PkgDeck
+# disable it. cargo tree -p pkgdeck --target all -i paste shows no users.
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0436"
+reason = "Unmaintained paste 1.0.15 via rav1e. Locked but not built or shipped."

@@ -1,7 +1,7 @@
 //! `pkgdeck`: the window. With `--background` it starts in the tray or
 //! menu bar; a second launch hands its file or link to the running one.
 
-use pkgdeck::{app, opening, platform, settings, App, Window};
+use pkgdeck::{app, opening, platform, settings, App};
 #[cfg(target_os = "macos")]
 use std::ffi::OsString;
 #[cfg(target_os = "macos")]
@@ -95,78 +95,6 @@ fn parse(args: &[String]) -> app::Launch {
 /// running stays as it is.
 fn quiet(launch: &app::Launch) -> bool {
     launch.background && launch.input.is_empty()
-}
-
-/// The window's first size: 4:3, as tall as before so it still fits a
-/// 1366×768 screen.
-const DEFAULT_SIZE: [f32; 2] = [1040.0, 780.0];
-/// The smallest the window can be.
-const MIN_SIZE: [f32; 2] = [360.0, 400.0];
-
-/// The size the window last had, or [`DEFAULT_SIZE`] the first time.
-/// eframe keeps it within the largest screen.
-fn last_size(settings: &settings::Settings) -> [f32; 2] {
-    let size = [settings.window_width, settings.window_height];
-    if size.iter().all(|side| side.is_finite() && *side > 0.0) {
-        [size[0].max(MIN_SIZE[0]), size[1].max(MIN_SIZE[1])]
-    } else {
-        DEFAULT_SIZE
-    }
-}
-
-/// `decorated` is whether the system draws the window's frame: the older
-/// styles draw their own, unless the desktop they copy is the one running.
-/// The window opens at `size`, maximized if `maximized`.
-fn options(decorated: bool, size: [f32; 2], maximized: bool) -> eframe::NativeOptions {
-    let viewport = eframe::egui::ViewportBuilder::default()
-        .with_title("PkgDeck")
-        .with_decorations(decorated)
-        // Glass styles let the desktop show through, blurred.
-        .with_transparent(true)
-        .with_app_id("io.github.astrovm.PkgDeck")
-        .with_inner_size(size)
-        .with_maximized(maximized)
-        .with_min_inner_size(MIN_SIZE)
-        .with_drag_and_drop(true);
-    // macOS already has a full-resolution, multi-size icon in the bundle.
-    // Supplying a window icon makes eframe replace it in the Dock.
-    #[cfg(not(target_os = "macos"))]
-    let viewport = viewport.with_icon(
-        eframe::icon_data::from_png_bytes(include_bytes!("../assets/logo-64.png"))
-            .unwrap_or_default(),
-    );
-    // An absent icon selects eframe's default. Its empty icon sentinel
-    // instead leaves NSApplication's bundled icon alone.
-    #[cfg(target_os = "macos")]
-    let viewport = viewport.with_icon(eframe::egui::IconData::default());
-    eframe::NativeOptions {
-        viewport,
-        run_and_return: true,
-        ..Default::default()
-    }
-}
-
-/// Finish AppKit launch through the same event loop that will own windows
-/// later. A menu-bar-only launch must also register with macOS, but calling
-/// finishLaunching ourselves would bypass winit's launch delegate.
-#[cfg(target_os = "macos")]
-fn start_macos_background() -> eframe::Result {
-    struct Startup;
-    impl eframe::App for Startup {
-        fn logic(&mut self, ctx: &eframe::egui::Context, _: &mut eframe::Frame) {
-            ctx.send_viewport_cmd(eframe::egui::ViewportCommand::Close);
-        }
-        fn ui(&mut self, _: &mut eframe::egui::Ui, _: &mut eframe::Frame) {}
-    }
-    let mut options = options(true, DEFAULT_SIZE, false);
-    options.viewport = options.viewport.with_visible(false);
-    eframe::run_native("PkgDeck", options, Box::new(|_| Ok(Box::new(Startup))))
-}
-
-/// exec discards the app's WindowServer registration on macOS, so the menu
-/// bar icon must stay in the process that launched AppKit.
-fn restart_in_tray(smoke_test: bool) -> bool {
-    cfg!(target_os = "linux") && !smoke_test
 }
 
 /// Set on the copy [`start_fresh`] runs, so it carries the last check over.
@@ -268,62 +196,14 @@ fn main() {
             app.c().resume_checks(last.max(0) as u64);
         }
     }
-    // An open window adds the menu bar or tray icon once it shows: making
-    // it first only delays the window.
     if start_hidden {
-        #[cfg(target_os = "macos")]
-        {
-            app.platform.set_dock_visible(false);
-            if let Err(error) = start_macos_background() {
-                eprintln!("pkgdeck: {error}");
-                std::process::exit(1);
-            }
-        }
+        app.platform.set_dock_visible(false);
         app.c().set_window_open(false);
+        #[cfg(target_os = "linux")]
         app.sync_tray();
         pkgdeck::memory::release();
     }
-    let mut show = !start_hidden;
-    // Once a window has closed, start fresh when the tray is idle.
-    let mut fresh_due = false;
-    loop {
-        if show {
-            app.platform.watch_reopen(false);
-            app.platform.set_dock_visible(true);
-            let media = media.clone();
-            let result = eframe::run_native(
-                "PkgDeck",
-                options(
-                    pkgdeck::ui::system_frame(app.settings.style, pkgdeck::ui::desktop()),
-                    last_size(&app.settings),
-                    app.settings.window_maximized,
-                ),
-                Box::new(|cc| {
-                    pkgdeck::setup(&cc.egui_ctx, std::path::Path::new("/"), media);
-                    Ok(Box::new(Window::new(&cc.egui_ctx, &mut app)))
-                }),
-            );
-            if let Err(error) = result {
-                eprintln!("pkgdeck: {error}");
-                std::process::exit(1);
-            }
-        }
-        if !app.stays_in_tray() {
-            app.save_settings();
-            return;
-        }
-        // In the tray: keep checking, wait for the window to be asked back.
-        app.platform.set_dock_visible(false);
-        app.platform.watch_reopen(true);
-        if show {
-            fresh_due = restart_in_tray(app.launch.smoke_test);
-            pkgdeck::memory::release();
-        }
-        show = match app.wait_in_tray(fresh_due, |_| start_fresh(&args)) {
-            app::TrayExit::Show => true,
-            app::TrayExit::Quit => return,
-        };
-    }
+    pkgdeck::ui::window::run(app, media, start_hidden, move || start_fresh(&args));
 }
 
 #[cfg(test)]
@@ -441,23 +321,6 @@ mod tests {
     }
 
     #[test]
-    fn the_dock_keeps_the_bundled_icon() {
-        let window = options(true, DEFAULT_SIZE, false);
-        assert!(window.run_and_return);
-        let icon = window.viewport.icon.unwrap();
-        assert_eq!(
-            *icon == eframe::egui::IconData::default(),
-            cfg!(target_os = "macos")
-        );
-    }
-
-    #[test]
-    fn only_linux_restarts_after_closing_the_window() {
-        assert!(!restart_in_tray(true));
-        assert_eq!(restart_in_tray(false), cfg!(target_os = "linux"));
-    }
-
-    #[test]
     fn only_a_background_launch_with_nothing_to_open_is_quiet() {
         let launch = |args: &[&str]| {
             let mut args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
@@ -501,37 +364,5 @@ mod tests {
         )));
         // The program's own name doesn't count as something to open.
         assert_eq!(fresh_args(&[]), ["--background"]);
-    }
-
-    #[test]
-    fn the_window_opens_at_4_by_3() {
-        let size = last_size(&settings::Settings::default());
-        assert_eq!(size, DEFAULT_SIZE);
-        assert_eq!(size[0] * 3.0, size[1] * 4.0);
-    }
-
-    #[test]
-    fn the_window_opens_at_the_size_it_last_had() {
-        let mut saved = settings::Settings {
-            window_width: 1500.0,
-            window_height: 900.0,
-            window_maximized: true,
-            ..Default::default()
-        };
-        let size = last_size(&saved);
-        assert_eq!(size, [1500.0, 900.0]);
-        let viewport = options(true, size, saved.window_maximized).viewport;
-        assert_eq!(viewport.inner_size, Some(size.into()));
-        assert_eq!(viewport.maximized, Some(true));
-        // Never smaller than the window can be.
-        saved.window_width = 100.0;
-        saved.window_height = 50.0;
-        assert_eq!(last_size(&saved), MIN_SIZE);
-        // Only one side, or nonsense, reads as the default.
-        for (width, height) in [(0.0, 900.0), (1500.0, -1.0), (f32::INFINITY, 900.0)] {
-            saved.window_width = width;
-            saved.window_height = height;
-            assert_eq!(last_size(&saved), DEFAULT_SIZE);
-        }
     }
 }

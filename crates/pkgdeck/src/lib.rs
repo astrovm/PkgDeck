@@ -1,4 +1,4 @@
-//! PkgDeck's window, drawn with egui. [`app`] holds the state and talks to
+//! PkgDeck's window, drawn with GPUI. [`app`] holds the state and talks to
 //! the controller in `pkgdeck-app`; [`ui`] draws it; [`platform`] is the
 //! tray, notifications and Dock badge; [`opening`] keeps one PkgDeck per
 //! person; [`settings`] remembers choices; [`media`] fetches images;

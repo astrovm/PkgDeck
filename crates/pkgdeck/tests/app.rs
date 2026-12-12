@@ -618,7 +618,7 @@ fn a_change_for_the_selection_needs_one() {
 #[test]
 fn a_window_asks_the_desktop_about_blur() {
     assert!(pkgdeck::backdrop::probe_needed());
-    pkgdeck::platform::probe_blur(&eframe::egui::Context::default());
+    pkgdeck::platform::probe_blur();
     let deadline = Instant::now() + Duration::from_secs(10);
     while pkgdeck::backdrop::probe_needed() {
         assert!(Instant::now() < deadline, "the desktop was never asked");

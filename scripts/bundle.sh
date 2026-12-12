@@ -23,18 +23,13 @@ for pair in desktop:applications metainfo.xml:metainfo svg:icons/hicolor/scalabl
     cp "assets/$name" "$out/usr/share/$directory/"
     if [[ $suffix != metainfo.xml ]]; then cp "assets/$name" "$out/"; fi
 done
-# The window draws with OpenGL and talks to X11 or Wayland through the
-# system's own libraries, which it loads at run time. The X11 keyboard and
-# cursor libraries are not on every system, so the AppImage brings them, from
-# the Ubuntu 22.04 build when CI made one. Everything the binaries link
-# directly is bundled too.
+# The portable build already resolved the full library tree on Ubuntu 22.04.
+# Only a native build should collect libraries from this system.
 if [[ -d $release/runtime-libs ]]; then
-    mkdir -p "$out/usr/lib"
     cp -a "$release/runtime-libs/." "$out/usr/lib/"
 else
-    scripts/bundle-libs.sh "$out/usr/lib" window
+    scripts/bundle-libs.sh "$out/usr/lib" window "$out/usr/bin/pkd" "$out/usr/bin/pkgdeck" "$out/usr/libexec/pkgdeck-host-runner"
 fi
-scripts/bundle-libs.sh "$out/usr/lib" "$out/usr/bin/pkd" "$out/usr/bin/pkgdeck" "$out/usr/libexec/pkgdeck-host-runner"
 # File managers and the AppImage catalog show .DirIcon as the thumbnail, and
 # the catalog wants a PNG. appimagetool links it to the SVG, unless it exists.
 icon=usr/share/icons/hicolor/256x256/apps/io.github.astrovm.PkgDeck.png
@@ -43,6 +38,7 @@ rsvg-convert -w 256 -h 256 -o "$out/$icon" assets/io.github.astrovm.PkgDeck.svg
 ln -sfn "$icon" "$out/.DirIcon"
 mkdir -p "$out/usr/share/licenses/pkgdeck"
 cp LICENSE "$out/usr/share/licenses/pkgdeck/"
+cp crates/pkgdeck/GPUI-LICENSE "$out/usr/share/licenses/pkgdeck/GPUI-APACHE-2.0"
 cp crates/pkgdeck/assets/fonts/Inter-LICENSE.txt "$out/usr/share/licenses/pkgdeck/INTER-OFL"
 cp crates/pkgdeck/assets/fonts/Selawik-LICENSE.txt "$out/usr/share/licenses/pkgdeck/SELAWIK-OFL"
 cp crates/pkgdeck/assets/fonts/W95FA-LICENSE.txt "$out/usr/share/licenses/pkgdeck/W95FA-OFL"

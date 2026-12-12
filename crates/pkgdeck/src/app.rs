@@ -98,6 +98,24 @@ fn went_idle(idle: bool, was_idle: bool) -> bool {
     idle && !was_idle
 }
 
+/// State kept across wakeups while the window is closed. Both the light
+/// Linux startup path and the running GPUI event loop use the same rules.
+pub struct Tray {
+    idle_since: Option<Instant>,
+    was_idle: bool,
+    fresh_due: bool,
+}
+
+impl Tray {
+    pub fn new(fresh_due: bool) -> Self {
+        Self {
+            idle_since: None,
+            was_idle: true,
+            fresh_due,
+        }
+    }
+}
+
 pub struct App {
     pub ctl: UniquePtr<PackageController>,
     changed: Changed,
@@ -564,7 +582,11 @@ impl App {
         if self.hover_warm.is_some() {
             wait = wait.min(WARM_AFTER);
         }
-        wait.min(self.next_check.saturating_duration_since(now))
+        if self.settings.background_mode {
+            wait.min(self.next_check.saturating_duration_since(now))
+        } else {
+            wait
+        }
     }
 
     pub fn confirmation_text(&self) -> String {
@@ -2012,43 +2034,59 @@ impl App {
     /// [`SETTLE`]. `start_fresh` returns only if that failed.
     pub fn wait_in_tray(
         &mut self,
-        mut fresh_due: bool,
+        fresh_due: bool,
         mut start_fresh: impl FnMut(&mut App) -> std::io::Error,
     ) -> TrayExit {
-        let mut idle_since: Option<Instant> = None;
-        let mut was_idle = true;
+        let mut tray = Tray::new(fresh_due);
         loop {
-            let now = Instant::now();
-            let wait = self.tick(now).min(Duration::from_millis(500));
-            let mut show = self.take_inputs();
-            match std::mem::take(&mut self.window_request) {
-                WindowRequest::Show => show = true,
-                WindowRequest::Quit => {
-                    self.save_settings();
-                    return TrayExit::Quit;
-                }
-                WindowRequest::None | WindowRequest::Hide => {}
-            }
-            self.sync_tray();
-            let idle = self.idle();
-            if went_idle(idle, was_idle) {
-                crate::memory::release();
-            }
-            was_idle = idle;
-            if show {
-                return TrayExit::Show;
-            }
-            idle_since = if idle { idle_since.or(Some(now)) } else { None };
-            if fresh_due && idle_since.is_some_and(|at| now - at >= SETTLE) {
-                self.save_settings();
-                let error = start_fresh(self);
-                eprintln!("pkgdeck: cannot start fresh in the tray: {error}");
-                fresh_due = false;
-            }
+            let wait = match self.tray_step(&mut tray, &mut start_fresh) {
+                Ok(wait) => wait,
+                Err(exit) => return exit,
+            };
             for event in self.platform.wait(wait) {
                 self.handle(event);
             }
         }
+    }
+
+    /// Advances the tray without blocking the platform's event loop.
+    pub fn tray_step(
+        &mut self,
+        tray: &mut Tray,
+        mut start_fresh: impl FnMut(&mut App) -> std::io::Error,
+    ) -> Result<Duration, TrayExit> {
+        let now = Instant::now();
+        let wait = self.tick(now).min(Duration::from_millis(500));
+        let mut show = self.take_inputs();
+        match std::mem::take(&mut self.window_request) {
+            WindowRequest::Show => show = true,
+            WindowRequest::Quit => {
+                self.save_settings();
+                return Err(TrayExit::Quit);
+            }
+            WindowRequest::None | WindowRequest::Hide => {}
+        }
+        self.sync_tray();
+        let idle = self.idle();
+        if went_idle(idle, tray.was_idle) {
+            crate::memory::release();
+        }
+        tray.was_idle = idle;
+        if show {
+            return Err(TrayExit::Show);
+        }
+        tray.idle_since = if idle {
+            tray.idle_since.or(Some(now))
+        } else {
+            None
+        };
+        if tray.fresh_due && tray.idle_since.is_some_and(|at| now - at >= SETTLE) {
+            self.save_settings();
+            let error = start_fresh(self);
+            eprintln!("pkgdeck: cannot start fresh in the tray: {error}");
+            tray.fresh_due = false;
+        }
+        Ok(wait)
     }
 
     pub fn quit(&mut self) {

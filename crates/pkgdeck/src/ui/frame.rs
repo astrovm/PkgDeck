@@ -2,13 +2,17 @@
 //! and the border, drawn the way each desktop drew its windows. Modern
 //! keeps the system's frame, and so does a style on the desktop it copies.
 
-use super::skin::{faded, gradient, gray, ink_on, lerp, retro_edge, rgb};
+use super::shade::{self, art, frame, rect, Rect};
+use super::skin::{gray, ink_on, lerp, retro_edge, rgb, Skin};
 use super::theme::{self, Palette};
 use crate::settings::{Family, Style};
-use eframe::egui::{
-    self, pos2, vec2, viewport::ResizeDirection, Color32, CornerRadius, CursorIcon, Id, Painter,
-    Rect, Sense, Stroke, StrokeKind, Ui, ViewportCommand,
+use gpui::{
+    canvas, div, fill, point, px, size, AnyElement, BoxShadow, Corners, CursorStyle, Div,
+    FontWeight, HitboxBehavior, Hsla, InteractiveElement, MouseButton, MouseDownEvent,
+    MouseUpEvent, ParentElement, Pixels, ResizeEdge, Role, StatefulInteractiveElement, Styled,
+    Window, WindowControlArea,
 };
+use std::{cell::Cell, rc::Rc};
 
 /// A button in the title bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -25,13 +29,6 @@ impl Caption {
             Self::Maximize if maximized => "Restore window",
             Self::Maximize => "Maximize window",
             Self::Close => "Close window",
-        }
-    }
-    fn command(self, maximized: bool) -> ViewportCommand {
-        match self {
-            Self::Minimize => ViewportCommand::Minimized(true),
-            Self::Maximize => ViewportCommand::Maximized(!maximized),
-            Self::Close => ViewportCommand::Close,
         }
     }
 }
@@ -134,8 +131,8 @@ pub fn system_frame(style: Style, desktop: Desktop) -> bool {
 
 /// Whether `style`'s title bar is one with the window, with no colour or
 /// line of its own between it and the page: macOS 27, Windows 11 and
-/// GNOME 51. The sidebar's border then runs up through it, and drags there
-/// resize the sidebar.
+/// GNOME 51. The sidebar's border then runs up through it, keeping the
+/// same colour from top to bottom.
 pub fn seamless_title_bar(style: Style) -> bool {
     matches!(
         style.family(),
@@ -185,311 +182,10 @@ pub fn metrics(style: Style) -> Option<Metrics> {
     })
 }
 
-/// The radius the window's own corners take, as on its desktop: Tiger
-/// rounds the title bar only, Windows 11 all four, macOS 27 more. Square
-/// maximized, and in the styles that draw their corners some other way.
-pub fn window_corners(maximized: bool) -> CornerRadius {
-    if maximized {
-        return CornerRadius::ZERO;
-    }
-    // The desktop's own radius, in pixels, times the person's roundness.
-    let skin = theme::skin();
-    let scaled =
-        |radius: f32| CornerRadius::same((radius * skin.roundness.clamp(0.0, 2.0)).round() as u8);
-    match skin.family() {
-        Family::Gel => super::skin::top_corners(scaled(5.0)),
-        Family::Fluent => scaled(8.0),
-        Family::Liquid => scaled(26.0),
-        Family::Breeze => scaled(4.0),
-        Family::Adwaita => scaled(15.0),
-        _ => CornerRadius::ZERO,
-    }
-}
-
-/// Tells the app's own painting where the window's corners are.
-fn publish_corners(ctx: &egui::Context, full: Rect, maximized: bool) {
-    let corners = window_corners(maximized);
-    ctx.data_mut(|data| data.insert_temp(Id::unique("window-corners"), (full, corners)));
-}
-
-/// The corners a rectangle of the app's own painting must take where it
-/// reaches a corner of the window, so it doesn't poke out of the rounded
-/// frame.
-pub fn fit(ctx: &egui::Context, rect: Rect) -> CornerRadius {
-    let Some((full, corners)) =
-        ctx.data(|data| data.get_temp::<(Rect, CornerRadius)>(Id::unique("window-corners")))
-    else {
-        return CornerRadius::ZERO;
-    };
-    // A corner of `rect` at (x, y) from the window's, inside the same corner.
-    let corner = |radius: u8, dx: f32, dy: f32| {
-        if dx.abs() <= 1.5 && dy.abs() <= 1.5 {
-            radius.saturating_sub(dx.abs().max(dy.abs()).round() as u8)
-        } else {
-            0
-        }
-    };
-    CornerRadius {
-        nw: corner(
-            corners.nw,
-            rect.left() - full.left(),
-            rect.top() - full.top(),
-        ),
-        ne: corner(
-            corners.ne,
-            full.right() - rect.right(),
-            rect.top() - full.top(),
-        ),
-        sw: corner(
-            corners.sw,
-            rect.left() - full.left(),
-            full.bottom() - rect.bottom(),
-        ),
-        se: corner(
-            corners.se,
-            full.right() - rect.right(),
-            full.bottom() - rect.bottom(),
-        ),
-    }
-}
-
-/// Whether the window is maximized and whether it's the one in front.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct WindowState {
-    pub maximized: bool,
+#[derive(Clone, Copy, Debug)]
+pub(super) struct WindowState {
     pub active: bool,
-}
-
-impl WindowState {
-    fn of(ctx: &egui::Context) -> Self {
-        ctx.input(|i| {
-            let viewport = i.viewport();
-            Self {
-                maximized: viewport.maximized.unwrap_or(false)
-                    || viewport.fullscreen.unwrap_or(false),
-                active: viewport.focused.unwrap_or(true),
-            }
-        })
-    }
-}
-
-/// The title bar inside `full`, and what's left for the app under it.
-pub fn layout(metrics: Metrics, full: Rect, maximized: bool) -> (Rect, Rect) {
-    let (side, top) = if maximized {
-        (0.0, 0.0)
-    } else {
-        (metrics.side, metrics.top)
-    };
-    let bar = Rect::from_min_max(
-        pos2(full.left() + side, full.top() + top),
-        pos2(full.right() - side, full.top() + top + metrics.title),
-    );
-    let inner = Rect::from_min_max(
-        pos2(full.left() + side, bar.bottom() + metrics.below),
-        pos2(full.right() - side, full.bottom() - side),
-    );
-    (bar, inner)
-}
-
-/// Draws the frame around `full` and handles its buttons, dragging and
-/// double clicks. Returns where the app goes.
-pub fn show(ui: &mut Ui, full: Rect, title: &str, palette: &Palette) -> Rect {
-    show_on(ui, full, title, palette, desktop())
-}
-
-fn show_on(ui: &mut Ui, full: Rect, title: &str, palette: &Palette, desktop: Desktop) -> Rect {
-    let ctx = ui.ctx().clone();
-    let style = theme::skin().style;
-    let system = system_frame(style, desktop);
-    decorate(&ctx, system);
-    let Some(metrics) = drawn(style, desktop) else {
-        publish_corners(&ctx, full, true);
-        return full;
-    };
-    let state = WindowState::of(&ctx);
-    publish_corners(&ctx, full, state.maximized);
-    let (bar, inner) = layout(metrics, full, state.maximized);
-    let painter = ui.painter().clone();
-    paint_frame(&painter, full, bar, inner, palette, state);
-    // Dragging the title bar moves the window; a double click maximizes.
-    let id = Id::unique("window-frame");
-    let drag = ui.interact(bar, id.with("title"), Sense::click_and_drag());
-    if drag.drag_started_by(egui::PointerButton::Primary) {
-        ctx.send_viewport_cmd(ViewportCommand::StartDrag);
-    }
-    if drag.double_clicked() {
-        ctx.send_viewport_cmd(ViewportCommand::Maximized(!state.maximized));
-    }
-    // Under the system's frame its own buttons stand in.
-    let buttons = if system { vec![] } else { captions(style, bar) };
-    let hovered_group = buttons
-        .iter()
-        .any(|(_, rect)| ui.rect_contains_pointer(rect.expand(2.0)));
-    for (caption, rect) in buttons {
-        let response = ui.interact(rect, id.with(caption), Sense::click());
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, true, caption.label(state.maximized))
-        });
-        let look = Press {
-            hovered: response.hovered(),
-            pressed: response.is_pointer_button_down_on(),
-            group: hovered_group,
-        };
-        paint_caption(&painter, rect, caption, look, palette, state);
-        if response.clicked() {
-            ctx.send_viewport_cmd(caption.command(state.maximized));
-        }
-    }
-    paint_title(ui, bar, title, palette, state);
-    inner
-}
-
-/// Lets the frame's edges resize the window. Called after the app has
-/// drawn. It reads the pointer itself rather than adding widgets, so the
-/// title bar and its buttons next to the edge don't take the press.
-pub fn edges(ui: &mut Ui, full: Rect, resizing_sidebar: bool) {
-    edges_on(ui, full, resizing_sidebar, desktop());
-}
-
-fn edges_on(ui: &mut Ui, full: Rect, resizing_sidebar: bool, desktop: Desktop) {
-    let ctx = ui.ctx().clone();
-    let style = theme::skin().style;
-    let state = WindowState::of(&ctx);
-    if system_frame(style, desktop) || state.maximized {
-        return;
-    }
-    if style.family() == Family::Liquid {
-        // The sidebar and page reach the edge, so the hairline goes on top.
-        let palette = Palette::current(&ctx);
-        let edge = if state.active {
-            palette.strong_line
-        } else {
-            palette.line
-        };
-        ui.painter().rect_stroke(
-            full,
-            window_corners(false),
-            Stroke::new(1.0, edge),
-            StrokeKind::Inside,
-        );
-    }
-    // At the divider's endpoints the sidebar owns the drag, even where
-    // its handle overlaps the window's outer resize edge.
-    if resizing_sidebar {
-        return;
-    }
-    let Some(direction) = ctx
-        .pointer_hover_pos()
-        .and_then(|pointer| edge_at(style, full, pointer))
-    else {
-        return;
-    };
-    ctx.set_cursor_icon(cursor(direction));
-    if ctx.input(|i| i.pointer.primary_pressed()) {
-        ctx.send_viewport_cmd(ViewportCommand::BeginResize(direction));
-    }
-}
-
-/// Which way the window resizes from `pointer`: anywhere near the edge,
-/// and diagonally near a corner, but not on a title bar button that
-/// reaches into the edge.
-pub fn edge_at(style: Style, full: Rect, pointer: egui::Pos2) -> Option<ResizeDirection> {
-    let metrics = metrics(style)?;
-    if !full.contains(pointer) {
-        return None;
-    }
-    let (bar, _) = layout(metrics, full, false);
-    if captions(style, bar)
-        .iter()
-        .any(|(_, rect)| rect.contains(pointer))
-    {
-        return None;
-    }
-    let reach = metrics.side.max(5.0);
-    let corner = reach * 3.0;
-    let (x, y) = (pointer.x, pointer.y);
-    let left = x < full.left() + reach;
-    let right = x > full.right() - reach;
-    let top = y < full.top() + reach;
-    let bottom = y > full.bottom() - reach;
-    if !(left || right || top || bottom) {
-        return None;
-    }
-    let near_left = x < full.left() + corner;
-    let near_right = x > full.right() - corner;
-    let near_top = y < full.top() + corner;
-    let near_bottom = y > full.bottom() - corner;
-    Some(match () {
-        _ if near_top && near_left => ResizeDirection::NorthWest,
-        _ if near_top && near_right => ResizeDirection::NorthEast,
-        _ if near_bottom && near_left => ResizeDirection::SouthWest,
-        _ if near_bottom && near_right => ResizeDirection::SouthEast,
-        _ if top => ResizeDirection::North,
-        _ if bottom => ResizeDirection::South,
-        _ if left => ResizeDirection::West,
-        _ => ResizeDirection::East,
-    })
-}
-
-fn cursor(direction: ResizeDirection) -> CursorIcon {
-    match direction {
-        ResizeDirection::North => CursorIcon::ResizeNorth,
-        ResizeDirection::South => CursorIcon::ResizeSouth,
-        ResizeDirection::East => CursorIcon::ResizeEast,
-        ResizeDirection::West => CursorIcon::ResizeWest,
-        ResizeDirection::NorthEast => CursorIcon::ResizeNorthEast,
-        ResizeDirection::NorthWest => CursorIcon::ResizeNorthWest,
-        ResizeDirection::SouthEast => CursorIcon::ResizeSouthEast,
-        ResizeDirection::SouthWest => CursorIcon::ResizeSouthWest,
-    }
-}
-
-/// Turns the system's frame on or off when the style asks for the other.
-fn decorate(ctx: &egui::Context, on: bool) {
-    let id = Id::unique("window-decorated");
-    if ctx.data(|data| data.get_temp::<bool>(id)) != Some(on) {
-        ctx.data_mut(|data| data.insert_temp(id, on));
-        ctx.send_viewport_cmd(ViewportCommand::Decorations(on));
-    }
-}
-
-/// Where each button of `style`'s title bar `bar` sits, left to right.
-pub fn captions(style: Style, bar: Rect) -> Vec<(Caption, Rect)> {
-    let square = |center: egui::Pos2, size: egui::Vec2| Rect::from_center_size(center, size);
-    let y = bar.center().y;
-    match style.family() {
-        Family::Modern => vec![],
-        Family::Fluent => super::fluent::captions(bar),
-        Family::Liquid => super::liquid::captions(bar),
-        Family::Retro => {
-            // 16 by 14, 2 in from the bar: minimize and maximize side by
-            // side, close 2 apart.
-            let size = vec2(16.0, 14.0);
-            let close =
-                Rect::from_min_size(pos2(bar.right() - 2.0 - size.x, bar.top() + 2.0), size);
-            let maximize = close.translate(vec2(-size.x - 2.0, 0.0));
-            let minimize = maximize.translate(vec2(-size.x, 0.0));
-            vec![
-                (Caption::Minimize, minimize),
-                (Caption::Maximize, maximize),
-                (Caption::Close, close),
-            ]
-        }
-        Family::Luna => super::luna::captions(bar),
-        Family::Glass => super::aero::captions(bar),
-        Family::Gel => {
-            // Close, minimize and zoom at the left.
-            let (size, left, pitch) = (vec2(14.0, 14.0), 8.0, 21.0);
-            let at = |i: f32| square(pos2(bar.left() + left + size.x / 2.0 + i * pitch, y), size);
-            vec![
-                (Caption::Close, at(0.0)),
-                (Caption::Minimize, at(1.0)),
-                (Caption::Maximize, at(2.0)),
-            ]
-        }
-        Family::Breeze => super::breeze::captions(bar),
-        Family::Adwaita => super::adwaita::captions(bar),
-    }
+    pub maximized: bool,
 }
 
 /// How a caption button is being touched: itself, or the group it's in,
@@ -501,1070 +197,705 @@ pub struct Press {
     pub group: bool,
 }
 
-/// The title bar's colour where the style takes it from the accent, or a
-/// neutral grey when the window bar is not tinted.
-pub(super) fn title_colors(palette: &Palette, active: bool) -> (Color32, Color32) {
+pub(super) fn content_radius(skin: Skin, window: &Window) -> Pixels {
+    if drawn(skin.scheme.style, desktop()).is_none() {
+        return px(0.);
+    }
+    corners(skin, WindowState::of(window)).bottom_left
+}
+
+impl WindowState {
+    fn of(window: &Window) -> Self {
+        Self {
+            active: window.is_window_active(),
+            maximized: window.is_maximized() || window.is_fullscreen(),
+        }
+    }
+}
+
+pub(super) fn corners(skin: Skin, state: WindowState) -> Corners<Pixels> {
+    if state.maximized {
+        return Corners::default();
+    }
+    let family = skin.scheme.style.family();
+    let scale = skin.scheme.roundness.clamp(0., 2.);
+    let radius = match family {
+        Family::Modern | Family::Retro => 0.,
+        Family::Gel => 5.,
+        Family::Luna | Family::Fluent => 8.,
+        Family::Glass => 6.,
+        Family::Liquid => 26.,
+        Family::Adwaita => 15.,
+        Family::Breeze => 4.,
+    };
+    let top = px((radius * scale).round());
+    let bottom = if matches!(family, Family::Gel | Family::Luna | Family::Glass) {
+        px(0.)
+    } else {
+        top
+    };
+    Corners {
+        top_left: top,
+        top_right: top,
+        bottom_left: bottom,
+        bottom_right: bottom,
+    }
+}
+
+/// The title and content use the same coordinates as the resize handles.
+fn layout(metrics: Metrics, full: Rect, maximized: bool) -> (Rect, Rect) {
+    let (side, top) = if maximized {
+        (px(0.), px(0.))
+    } else {
+        (px(metrics.side), px(metrics.top))
+    };
+    let bar = Rect::new(
+        full.origin + point(side, top),
+        size(full.size.width - side * 2., px(metrics.title)),
+    );
+    let inner = Rect::from_corners(
+        point(bar.left(), bar.bottom() + px(metrics.below)),
+        full.bottom_right() - point(side, side),
+    );
+    (bar, inner)
+}
+
+fn captions(family: Family, bar: Rect) -> Vec<(Caption, Rect)> {
+    use Caption::{Close, Maximize, Minimize};
+    let left = f32::from(bar.left());
+    let right = f32::from(bar.right());
+    let top = f32::from(bar.top());
+    let middle = f32::from(bar.center().y);
+    let right_buttons = [Minimize, Maximize, Close];
+    let spaced = |order: [Caption; 3], x: f32, y: f32, width: f32, height: f32, pitch: f32| {
+        order
+            .into_iter()
+            .enumerate()
+            .map(|(i, c)| (c, rect(x + i as f32 * pitch, y, width, height)))
+            .collect()
+    };
+    match family {
+        Family::Modern => Vec::new(),
+        Family::Retro => vec![
+            (Minimize, rect(right - 52., top + 2., 16., 14.)),
+            (Maximize, rect(right - 36., top + 2., 16., 14.)),
+            (Close, rect(right - 18., top + 2., 16., 14.)),
+        ],
+        Family::Luna => spaced(right_buttons, right - 69., top + 6., 21., 21., 23.),
+        Family::Glass => {
+            let edge = if left < 0.5 { right - 3. } else { right };
+            vec![
+                (Minimize, rect(edge - 101., top + 1., 27., 18.)),
+                (Maximize, rect(edge - 73., top + 1., 26., 18.)),
+                (Close, rect(edge - 46., top + 1., 46., 18.)),
+            ]
+        }
+        Family::Gel => spaced(
+            [Close, Minimize, Maximize],
+            left + 8.,
+            middle - 7.,
+            14.,
+            14.,
+            21.,
+        ),
+        Family::Liquid => spaced(
+            [Close, Minimize, Maximize],
+            left + 17.,
+            middle - 9.,
+            18.,
+            18.,
+            23.,
+        ),
+        Family::Fluent => spaced(right_buttons, right - 138., top, 46., 32., 46.),
+        Family::Breeze => spaced(right_buttons, right - 74., middle - 11., 22., 22., 24.),
+        Family::Adwaita => vec![(Close, rect(right - 35., middle - 12., 24., 24.))],
+    }
+}
+
+fn retro_title(palette: Palette, active: bool) -> (Hsla, Hsla) {
     let bar = palette.bar;
-    match theme::skin().family() {
-        Family::Retro if active => {
-            // Windows 98's navy fades to its light blue; another colour
-            // fades to a lighter self.
-            let end = if bar == rgb(0x000080) {
-                rgb(0x1084d0)
-            } else {
-                lerp(bar, Color32::WHITE, 0.45)
-            };
-            (bar, end)
-        }
-        Family::Retro => {
-            let dim = lerp(palette.canvas, palette.ink, 0.35);
-            (dim, lerp(dim, palette.canvas, 0.6))
-        }
-        _ if active => (bar, bar),
-        _ => {
-            let washed = lerp(bar, Color32::WHITE, if palette.dark { 0.25 } else { 0.45 });
-            (washed, washed)
-        }
+    if active {
+        // Windows 98's navy fades to its light blue; another colour
+        // fades to a lighter self.
+        let end = if bar == rgb(0x000080) {
+            rgb(0x1084d0)
+        } else {
+            lerp(bar, Hsla::white(), 0.45)
+        };
+        (bar, end)
+    } else {
+        let dim = lerp(palette.canvas, palette.ink, 0.35);
+        (dim, lerp(dim, palette.canvas, 0.6))
     }
 }
 
-/// The border and title bar's background.
-pub fn paint_frame(
-    painter: &Painter,
-    full: Rect,
-    bar: Rect,
-    inner: Rect,
-    palette: &Palette,
-    state: WindowState,
-) {
-    let dark = palette.dark;
-    let open = !state.maximized;
-    match theme::skin().family() {
-        Family::Modern => {}
-        Family::Fluent => super::fluent::paint_frame(painter, full, palette, state),
-        Family::Liquid => {
-            painter.rect_filled(full, window_corners(state.maximized), palette.canvas);
-            // The sidebar runs up behind the lights, as far as the page.
-            let sidebar = painter.ctx().data(|data| {
-                data.get_temp::<f32>(Id::unique("sidebar-extent"))
-                    .unwrap_or(0.0)
-            });
-            let behind = Rect::from_min_max(
-                full.min,
-                pos2((full.left() + sidebar).min(full.right()), bar.bottom()),
-            );
-            painter.rect_filled(
-                behind,
-                fit(painter.ctx(), behind),
-                super::skin::sidebar_color(palette),
-            );
-            // The sidebar's divider runs up behind the lights too, so the
-            // border has no gap between the title bar and the sidebar.
-            painter.vline(
-                behind.right() - 0.5,
-                full.top()..=bar.bottom(),
-                Stroke::new(1.0, palette.line),
-            );
-        }
-        Family::Retro => {
-            painter.rect_filled(full, CornerRadius::ZERO, palette.canvas);
-            if open {
-                retro_edge(painter, full, palette.canvas, false, 1.0);
+/// The app owns the contents. Only the glass frame leaves the enclosing
+/// desktop visible behind it. The sidebar continues into unified headers.
+pub fn wrap(body: AnyElement, skin: Skin, sidebar_width: f32, window: &mut Window) -> Div {
+    let style = skin.scheme.style;
+    let desktop = desktop();
+    let family = style.family();
+    let p = skin.palette;
+    let mut outer = div()
+        .relative()
+        .size_full()
+        .overflow_hidden()
+        .font_family(theme::font_family(skin.scheme))
+        .text_color(p.ink);
+    let Some(metrics) = drawn(style, desktop) else {
+        window.set_client_corner_radii(Corners::default());
+        return outer.bg(p.canvas).child(body);
+    };
+    let system = system_frame(style, desktop);
+    let state = WindowState::of(window);
+    let full = Rect::new(point(px(0.), px(0.)), window.viewport_size());
+    let (bar, inner) = layout(metrics, full, state.maximized);
+    let radius = corners(skin, state);
+    window.set_client_corner_radii(radius);
+
+    outer = outer.child(art(move |bounds, w| {
+        let (bar, inner) = layout(metrics, bounds, state.maximized);
+        match family {
+            Family::Glass => super::aero::paint_frame(w, bounds, inner, p.glass, state, radius),
+            Family::Luna => super::luna::paint_frame(w, bounds, bar, skin, state, radius),
+            Family::Retro => {
+                w.paint_quad(fill(bounds, p.canvas));
+                if !state.maximized {
+                    retro_edge(w, bounds, p.canvas, false);
+                }
+                let (from, to) = retro_title(p, state.active);
+                w.paint_quad(fill(bar, shade::across(from, to)));
             }
-            let (from, to) = title_colors(palette, state.active);
-            gradient(painter, bar, CornerRadius::ZERO, from, to, true);
-        }
-        Family::Luna => super::luna::paint_frame(painter, full, bar, palette.bar, state, dark),
-        Family::Glass => super::aero::paint_frame(painter, full, inner, palette, state),
-        Family::Gel => {
-            // A plain grey title bar, lit along its top edge.
-            let (top, bottom, line) = match (dark, state.active) {
-                (true, _) => (gray(0x4a), gray(0x2e), Color32::BLACK),
-                (false, true) => (gray(0xe8), gray(0xca), gray(0x8c)),
-                (false, false) => (gray(0xf2), gray(0xe0), gray(0xa8)),
-            };
-            let corners = window_corners(state.maximized);
-            painter.rect_filled(full, corners, palette.canvas);
-            gradient(painter, bar, corners, top, bottom, false);
-            // The highlight stops where the corners turn.
-            let lit = bar.x_range().shrink(f32::from(corners.nw));
-            painter.hline(
-                lit,
-                bar.top() + 0.5,
-                Stroke::new(1.0, Color32::from_white_alpha(if dark { 30 } else { 200 })),
-            );
-            painter.hline(bar.x_range(), bar.bottom() - 0.5, Stroke::new(1.0, line));
-            if open {
-                painter.rect_stroke(
-                    full,
-                    corners,
-                    Stroke::new(1.0, if dark { Color32::BLACK } else { gray(0x7c) }),
-                    StrokeKind::Inside,
-                );
+            Family::Gel => {
+                let (top, bottom, line) = match (p.dark, state.active) {
+                    (true, _) => (gray(0x4a), gray(0x2e), Hsla::black()),
+                    (false, true) => (gray(0xe8), gray(0xca), gray(0x8c)),
+                    (false, false) => (gray(0xf2), gray(0xe0), gray(0xa8)),
+                };
+                w.paint_quad(fill(bounds, p.canvas).corner_radii(radius));
+                w.paint_quad(fill(bar, shade::gradient(top, bottom)).corner_radii(radius));
+                let mut strip = bar;
+                strip.size.height = px(1.);
+                strip.origin.x += radius.top_left;
+                strip.size.width -= radius.top_left * 2.;
+                w.paint_quad(fill(
+                    strip,
+                    Hsla::white().opacity(if p.dark { 0.12 } else { 0.78 }),
+                ));
+                strip.origin.y = bar.bottom() - px(1.);
+                w.paint_quad(fill(strip, line));
             }
+            Family::Breeze => {
+                let color = super::breeze::header(&p, state.active);
+                let corners = Corners {
+                    top_left: radius.top_left,
+                    top_right: radius.top_right,
+                    ..Default::default()
+                };
+                w.paint_quad(fill(bounds, p.canvas).corner_radii(radius));
+                let mut band = bounds;
+                band.size.height = bar.size.height;
+                w.paint_quad(fill(band, color).corner_radii(corners));
+                band.origin.y = bar.bottom() - px(1.);
+                band.size.height = px(1.);
+                w.paint_quad(fill(band, lerp(color, p.ink, 0.12)));
+            }
+            _ => w.paint_quad(fill(bounds, p.canvas).corner_radii(radius)),
         }
-        Family::Breeze => super::breeze::paint_frame(painter, full, bar, palette, state),
-        Family::Adwaita => super::adwaita::paint_frame(painter, full, bar, palette, state),
-    }
-}
+    }));
 
-/// One caption button.
-pub fn paint_caption(
-    painter: &Painter,
-    rect: Rect,
-    caption: Caption,
-    press: Press,
-    palette: &Palette,
-    state: WindowState,
-) {
-    let dark = palette.dark;
-    match theme::skin().family() {
-        Family::Modern => {}
-        Family::Fluent => {
-            super::fluent::paint_caption(painter, rect, caption, press, palette, state)
-        }
-        Family::Liquid => super::liquid::paint_light(painter, rect, caption, press, dark, state),
-        Family::Retro => {
-            let face = palette.canvas;
-            painter.rect_filled(rect, CornerRadius::ZERO, face);
-            retro_edge(painter, rect, face, press.pressed, 1.0);
-            let shift = if press.pressed {
-                vec2(1.0, 1.0)
-            } else {
-                vec2(0.0, 0.0)
-            };
-            retro_glyph(
-                painter,
-                rect.min + shift,
-                caption,
-                state.maximized,
-                palette.ink,
-                face,
-            );
-        }
-        Family::Luna => {
-            super::luna::paint_caption(painter, rect, caption, press, state, palette.deep, dark)
-        }
-        Family::Glass => super::aero::paint_caption(painter, rect, caption, press, state),
-        Family::Gel => {
-            let look = if !state.active && !press.group {
-                super::gel::Look::Asleep
-            } else if press.pressed {
-                super::gel::Look::Pressed
-            } else {
-                super::gel::Look::Lit
-            };
-            super::gel::paint_light(painter, rect, caption, look, press.group);
-        }
-        Family::Breeze => {
-            super::breeze::paint_caption(painter, rect, caption, press, palette, state)
-        }
-        Family::Adwaita => {
-            super::adwaita::paint_caption(painter, rect, caption, press, palette, state)
-        }
-    }
-}
-
-/// The caption symbols most desktops share, `half` from the middle to
-/// their edge: a bar low down, a window, two windows, and a cross.
-pub(super) fn plain_glyph(
-    painter: &Painter,
-    center: egui::Pos2,
-    caption: Caption,
-    maximized: bool,
-    half: f32,
-    stroke: Stroke,
-) {
-    match caption {
-        Caption::Minimize => {
-            painter.hline(
-                center.x - half..=center.x + half,
-                center.y + half - stroke.width / 2.0,
-                stroke,
-            );
-        }
-        Caption::Maximize if maximized => {
-            // Two windows, the front one a corner lower.
-            let side = half * 1.5;
-            let front = Rect::from_min_size(
-                pos2(center.x - half, center.y + half - side),
-                vec2(side, side),
-            );
-            let back = front.translate(vec2(half * 2.0 - side, side - half * 2.0));
-            painter.rect_stroke(back, CornerRadius::ZERO, stroke, StrokeKind::Inside);
-            painter.rect_stroke(front, CornerRadius::ZERO, stroke, StrokeKind::Inside);
-        }
-        Caption::Maximize => {
-            painter.rect_stroke(
-                Rect::from_center_size(center, vec2(half * 2.0, half * 2.0)),
-                CornerRadius::ZERO,
-                stroke,
-                StrokeKind::Inside,
-            );
-        }
-        Caption::Close => {
-            painter.line_segment(
-                [center + vec2(-half, -half), center + vec2(half, half)],
-                stroke,
-            );
-            painter.line_segment(
-                [center + vec2(-half, half), center + vec2(half, -half)],
-                stroke,
-            );
-        }
-    }
-}
-
-/// KDE's caption symbols, `half` from the middle to their
-/// edge: a chevron down, a chevron up, a diamond to restore, and a cross.
-pub(super) fn chevron_glyph(
-    painter: &Painter,
-    center: egui::Pos2,
-    caption: Caption,
-    maximized: bool,
-    half: f32,
-    stroke: Stroke,
-) {
-    let at = |x: f32, y: f32| center + vec2(x * half, y * half);
-    match caption {
-        Caption::Minimize => {
-            painter.add(egui::Shape::line(
-                vec![at(-1.0, -0.5), at(0.0, 0.5), at(1.0, -0.5)],
-                stroke,
-            ));
-        }
-        Caption::Maximize if maximized => {
-            painter.add(egui::Shape::closed_line(
-                vec![at(0.0, -1.0), at(1.0, 0.0), at(0.0, 1.0), at(-1.0, 0.0)],
-                stroke,
-            ));
-        }
-        Caption::Maximize => {
-            painter.add(egui::Shape::line(
-                vec![at(-1.0, 0.5), at(0.0, -0.5), at(1.0, 0.5)],
-                stroke,
-            ));
-        }
-        Caption::Close => plain_glyph(painter, center, caption, maximized, half, stroke),
-    }
-}
-
-/// Windows 98's caption symbols, pixel for pixel, in a 16 by
-/// 14 button whose top left is `at`.
-fn retro_glyph(
-    painter: &Painter,
-    at: egui::Pos2,
-    caption: Caption,
-    maximized: bool,
-    ink: Color32,
-    face: Color32,
-) {
-    let px = |x: f32, y: f32, w: f32, h: f32| {
-        painter.rect_filled(
-            Rect::from_min_size(at + vec2(x, y), vec2(w, h)),
-            CornerRadius::ZERO,
-            ink,
+    if seamless_title_bar(style) && sidebar_width > 0. {
+        outer = outer.child(
+            skin.sidebar()
+                .absolute()
+                .left(bar.left())
+                .top(bar.top())
+                .w(px(sidebar_width).min(bar.size.width))
+                .h(bar.size.height)
+                .rounded_tl(radius.top_left),
         );
+    }
+    let mut content = placed(inner)
+        .overflow_hidden()
+        .rounded_bl(radius.bottom_left)
+        .rounded_br(radius.bottom_right);
+    content = if family == Family::Glass && p.dark {
+        content.bg(shade::gradient(p.tone(rgb(0x26292d)), p.canvas))
+    } else {
+        content.bg(p.canvas)
     };
-    // A window: its outline and a thick top.
-    let window = |x: f32, y: f32, w: f32, h: f32, top: f32| {
-        px(x, y, w, top);
-        px(x, y + h - 1.0, w, 1.0);
-        px(x, y, 1.0, h);
-        px(x + w - 1.0, y, 1.0, h);
-    };
-    match caption {
-        Caption::Minimize => px(4.0, 9.0, 6.0, 2.0),
-        Caption::Maximize if maximized => {
-            window(5.0, 2.0, 6.0, 6.0, 2.0);
-            // The front window hides the back one's corner.
-            painter.rect_filled(
-                Rect::from_min_size(at + vec2(3.0, 5.0), vec2(6.0, 6.0)),
-                CornerRadius::ZERO,
-                face,
-            );
-            window(3.0, 5.0, 6.0, 6.0, 2.0);
+    outer = outer
+        .child(content.child(body))
+        .child(title_bar(bar, skin, state));
+    if system {
+        return outer;
+    }
+    if !state.maximized {
+        let edge = match family {
+            Family::Gel => Some(if p.dark { Hsla::black() } else { gray(0x7c) }),
+            Family::Breeze => Some(lerp(p.canvas, p.ink, if p.dark { 0.2 } else { 0.3 })),
+            Family::Adwaita => Some(if p.dark {
+                Hsla::white().opacity(0.07)
+            } else {
+                Hsla::black().opacity(0.16)
+            }),
+            Family::Fluent if state.active => Some(p.strong_line),
+            Family::Fluent | Family::Liquid => Some(p.line),
+            _ => None,
+        };
+        if let Some(edge) = edge {
+            outer = outer.child(art(move |b, w| frame(w, b, radius, 1., edge)));
         }
-        Caption::Maximize => window(3.0, 2.0, 9.0, 9.0, 2.0),
+        for (edge, area) in handles(full, metrics.side.max(5.)) {
+            outer = outer.child(placed(area).occlude().cursor(cursor(edge)).on_mouse_down(
+                MouseButton::Left,
+                move |_, window, cx| {
+                    cx.stop_propagation();
+                    window.start_window_resize(edge);
+                },
+            ));
+        }
+    }
+    // Caption hitboxes come last, so their outer pixels win over the
+    // resize strip even on the edge-to-edge Windows 11 buttons.
+    let buttons = captions(family, bar);
+    let group = buttons
+        .iter()
+        .map(|(_, b)| *b)
+        .reduce(|a, b| a.union(&b))
+        .unwrap_or_default();
+    for (caption, bounds) in buttons {
+        let label = caption.label(state.maximized);
+        outer = outer.child(
+            placed(bounds)
+                .id(("window-control", caption as usize))
+                .role(Role::Button)
+                .debug_selector(|| label.to_owned())
+                .aria_label(label)
+                .occlude()
+                .on_hover(|_, w, _| w.refresh())
+                .child(caption_art(caption, group, skin, state))
+                .on_click(move |event, w, cx| {
+                    if !event.standard_click() {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    match caption {
+                        Caption::Minimize => w.dispatch_action(Box::new(super::MinimizeWindow), cx),
+                        Caption::Maximize => zoom(w, cx),
+                        Caption::Close => crate::ui::request_close(w, cx),
+                    }
+                }),
+        );
+    }
+    outer
+}
+
+fn placed(b: Rect) -> Div {
+    div()
+        .absolute()
+        .left(b.left())
+        .top(b.top())
+        .w(b.size.width)
+        .h(b.size.height)
+}
+
+fn zoom(w: &mut Window, cx: &mut gpui::App) {
+    if w.is_fullscreen() {
+        w.toggle_fullscreen();
+    } else {
+        w.dispatch_action(Box::new(super::MaximizeWindow), cx);
+    }
+}
+
+fn title_bar(bar: Rect, skin: Skin, state: WindowState) -> Div {
+    let p = skin.palette;
+    let family = skin.scheme.style.family();
+    let mut title = placed(bar)
+        .flex()
+        .items_center()
+        .whitespace_nowrap()
+        .window_control_area(WindowControlArea::Drag)
+        .on_mouse_down(MouseButton::Left, |event, w, cx| {
+            cx.stop_propagation();
+            if event.click_count == 2 {
+                zoom(w, cx);
+            } else {
+                w.start_window_move();
+            }
+        })
+        .on_mouse_down(MouseButton::Right, |event, w, cx| {
+            cx.stop_propagation();
+            w.show_window_menu(event.position);
+        });
+    let ink = if state.active { p.ink } else { p.muted };
+    let (font_size, color, bold, centered, icon) = match family {
+        Family::Modern | Family::Liquid => return title,
+        Family::Retro => (
+            12.,
+            if state.active {
+                ink_on(p.bar)
+            } else {
+                lerp(p.canvas, Hsla::white(), 0.6)
+            },
+            true,
+            false,
+            true,
+        ),
+        Family::Luna => (15., Hsla::white(), true, false, true),
+        Family::Glass => (
+            12.5,
+            if p.dark { Hsla::white() } else { Hsla::black() },
+            false,
+            false,
+            true,
+        ),
+        Family::Fluent => (12., ink, false, false, true),
+        Family::Breeze => (12.5, ink, false, true, true),
+        Family::Gel => (13., ink, false, true, false),
+        Family::Adwaita => (14., ink, true, true, false),
+    };
+    if centered {
+        title = title.justify_center();
+    }
+    if bold {
+        title = title.font_weight(FontWeight::BOLD);
+    }
+    if family == Family::Luna
+        && skin.scheme.typeface == crate::settings::Typeface::Style
+        && trebuchet_installed()
+    {
+        title = title.font_family("Trebuchet MS");
+    }
+    if icon {
+        let inset = match family {
+            Family::Fluent => 12.,
+            Family::Breeze => 6.,
+            Family::Glass if !state.maximized => -2.,
+            _ => 4.,
+        };
+        let hue = if p.dark && p.tint != rgb(0x2f68d8) {
+            p.bright
+        } else {
+            p.tint
+        };
+        let logo = theme::logo(hue, 16.);
+        title = if centered {
+            title.child(
+                logo.absolute()
+                    .left(px(inset))
+                    .top((bar.size.height - px(16.)) * 0.5),
+            )
+        } else {
+            title.child(logo.ml(px(inset)).mr(px(5.)))
+        };
+    }
+    let mut text = div()
+        .relative()
+        .text_size(px(font_size))
+        .line_height(px(font_size + 3.))
+        .text_color(color);
+    if family == Family::Glass {
+        let glow = if p.dark {
+            Hsla::black().opacity(0.6)
+        } else {
+            Hsla::white().opacity(0.9)
+        };
+        text = text
+            .rounded_full()
+            .bg(glow.opacity(0.55))
+            .shadow(vec![BoxShadow::new(px(0.), px(0.), glow)
+                .spread_radius(px(3.))
+                .blur_radius(px(12.))]);
+    }
+    if family == Family::Luna || (family == Family::Gel && !p.dark) {
+        let (dx, shadow) = if family == Family::Luna {
+            (1., rgb(0x0f1089).opacity(0.85))
+        } else {
+            (0., Hsla::white().opacity(0.63))
+        };
+        text = text.child(
+            div()
+                .absolute()
+                .left(px(dx))
+                .top(px(1.))
+                .text_color(shadow)
+                .child("PkgDeck"),
+        );
+    }
+    title.child(text.child("PkgDeck"))
+}
+
+fn trebuchet_installed() -> bool {
+    [
+        "/usr/share/fonts/truetype/msttcorefonts/trebucbd.ttf",
+        "/usr/share/fonts/truetype/msttcorefonts/Trebuchet_MS_Bold.ttf",
+        "/usr/share/fonts/msttcore/trebucbd.ttf",
+        "/System/Library/Fonts/Supplemental/Trebuchet MS Bold.ttf",
+    ]
+    .iter()
+    .any(|p| std::path::Path::new(p).is_file())
+}
+
+/// A GPUI button handles clicks, including keyboard activation. Only
+/// the painted face needs to track a press that leaves the hitbox.
+fn caption_art(
+    caption: Caption,
+    group: Rect,
+    skin: Skin,
+    state: WindowState,
+) -> impl gpui::IntoElement {
+    canvas(
+        |b, w, _| w.insert_hitbox(b, HitboxBehavior::Normal),
+        move |b, hitbox, w, _| {
+            let hovered = hitbox.is_hovered(w);
+            let held = w.with_global_id("caption-press".into(), |id, w| {
+                w.with_element_state(id, |previous: Option<Rc<Cell<bool>>>, _| {
+                    let held = previous.unwrap_or_default();
+                    (held.clone(), held)
+                })
+            });
+            let press = Press {
+                hovered,
+                pressed: hovered && held.get(),
+                group: group.contains(&w.mouse_position()),
+            };
+            let down = held.clone();
+            w.on_mouse_event(move |event: &MouseDownEvent, phase, w, _| {
+                if phase.bubble() && event.button == MouseButton::Left && hitbox.is_hovered(w) {
+                    down.set(true);
+                    w.refresh();
+                }
+            });
+            w.on_mouse_event(move |event: &MouseUpEvent, phase, w, _| {
+                if phase.capture() && event.button == MouseButton::Left && held.replace(false) {
+                    w.refresh();
+                }
+            });
+            let p = skin.palette;
+            match skin.scheme.style.family() {
+                Family::Modern => {}
+                Family::Adwaita => super::adwaita::paint(w, b, press, p, state.active),
+                Family::Breeze => super::breeze::paint(w, b, caption, press, state, p),
+                Family::Fluent => super::fluent::paint(w, b, caption, press, state, skin),
+                Family::Gel => super::gel::paint(w, b, caption, press, state),
+                Family::Liquid => super::liquid::paint(w, b, caption, press, state, p.dark),
+                Family::Glass => super::aero::paint(w, b, caption, press, state),
+                Family::Luna => super::luna::paint(w, b, caption, press, state, skin),
+                Family::Retro => {
+                    w.paint_quad(fill(b, p.canvas));
+                    retro_edge(w, b, p.canvas, press.pressed);
+                    let mut face = b;
+                    if press.pressed {
+                        face.origin += point(px(1.), px(1.));
+                    }
+                    windows_glyph(w, face, caption, state.maximized, p.ink, false);
+                }
+            }
+        },
+    )
+    .size_full()
+}
+
+pub(super) fn windows_glyph(
+    w: &mut Window,
+    b: Rect,
+    c: Caption,
+    maximized: bool,
+    ink: Hsla,
+    xp: bool,
+) {
+    let at = |x, y, width, height| {
+        rect(
+            f32::from(b.left()) + x,
+            f32::from(b.top()) + y,
+            width,
+            height,
+        )
+    };
+    let draw_box = |w: &mut Window, area: Rect, thick: f32| {
+        frame(w, area, px(0.), 1., ink);
+        let mut top = area;
+        top.size.height = px(thick);
+        w.paint_quad(fill(top, ink));
+    };
+    match c {
+        Caption::Minimize => w.paint_quad(fill(
+            if xp {
+                at(5., 13., 7., 3.)
+            } else {
+                at(4., 9., 6., 2.)
+            },
+            ink,
+        )),
+        Caption::Maximize if maximized => {
+            let (back, front) = if xp {
+                (at(8., 4., 8., 8.), at(5., 8., 8., 8.))
+            } else {
+                (at(5., 2., 6., 6.), at(3., 5., 6., 6.))
+            };
+            let mut top = back;
+            top.size.height = front.top() - back.top();
+            let mut right = back;
+            right.origin.x = front.right();
+            right.size.width = back.right() - front.right();
+            for bounds in [top, right] {
+                w.with_content_mask(Some(gpui::ContentMask { bounds }), |w| {
+                    draw_box(w, back, 2.)
+                });
+            }
+            draw_box(w, front, 2.);
+        }
+        Caption::Maximize if xp => draw_box(w, at(5., 5., 11., 11.), 3.),
+        Caption::Maximize => draw_box(w, at(3., 2., 9., 9.), 2.),
+        Caption::Close if xp => shade::cross(w, b, 4.9, 2.4, ink),
         Caption::Close => {
-            // Two pixels wide, crossing in the middle.
-            let rows: [&[(f32, f32)]; 7] = [
-                &[(0.0, 2.0), (6.0, 2.0)],
-                &[(1.0, 2.0), (5.0, 2.0)],
-                &[(2.0, 4.0)],
-                &[(3.0, 2.0)],
-                &[(2.0, 4.0)],
-                &[(1.0, 2.0), (5.0, 2.0)],
-                &[(0.0, 2.0), (6.0, 2.0)],
-            ];
-            for (y, spans) in rows.iter().enumerate() {
-                for &(x, w) in *spans {
-                    px(4.0 + x, 3.0 + y as f32, w, 1.0);
+            for y in 0..7 {
+                let x = y.min(6 - y);
+                for x in [x, 6 - x] {
+                    w.paint_quad(fill(at(4. + x as f32, 3. + y as f32, 2., 1.), ink));
                 }
             }
         }
     }
 }
 
-/// The window's icon and title in the title bar.
-fn paint_title(ui: &Ui, bar: Rect, title: &str, palette: &Palette, state: WindowState) {
-    let painter = ui.painter();
-    let style = theme::skin().family();
-    let (from, _) = title_colors(palette, state.active);
-    // The title's face and colour, whether it's centred, and whether the
-    // window's icon sits at the bar's left.
-    let (font, ink, centered, icon) = match style {
-        Family::Modern | Family::Liquid => return,
-        Family::Fluent => (
-            theme::font(12.0),
-            if state.active {
-                palette.ink
-            } else {
-                palette.muted
-            },
-            false,
-            true,
-        ),
-        Family::Retro => (
-            theme::bold(12.0),
-            if state.active {
-                ink_on(from)
-            } else {
-                lerp(palette.canvas, Color32::WHITE, 0.6)
-            },
-            false,
-            true,
-        ),
-        Family::Luna => (theme::title(15.0), Color32::WHITE, false, true),
-        Family::Glass => (
-            theme::font(12.5),
-            if palette.dark {
-                Color32::WHITE
-            } else {
-                Color32::BLACK
-            },
-            false,
-            true,
-        ),
-        Family::Gel => (
-            theme::font(13.0),
-            if state.active {
-                palette.ink
-            } else {
-                palette.muted
-            },
-            true,
-            false,
-        ),
-        Family::Breeze => (
-            theme::font(12.5),
-            if state.active {
-                palette.ink
-            } else {
-                palette.muted
-            },
-            true,
-            true,
-        ),
-        Family::Adwaita => (
-            theme::bold(14.0),
-            if state.active {
-                palette.ink
-            } else {
-                lerp(palette.ink, palette.canvas, 0.45)
-            },
-            true,
-            false,
-        ),
-    };
-    let galley = painter.layout_no_wrap(title.to_owned(), font, ink);
-    let size = 16.0;
-    // Windows 7's icon sits 8 pixels in from the window's edge, or the
-    // screen's when maximized.
-    let glass = style == Family::Glass && bar.left() > 0.5;
-    let left = bar.left()
-        + match style {
-            _ if glass => -2.0,
-            Family::Fluent => 12.0,
-            Family::Breeze => 6.0,
-            _ => 4.0,
-        };
-    let icon_at = icon
-        .then(|| Rect::from_center_size(pos2(left + size / 2.0, bar.center().y), vec2(size, size)));
-    let y = bar.center().y - galley.size().y / 2.0;
-    let text_at = match icon_at {
-        _ if centered => pos2(bar.center().x - galley.size().x / 2.0, y),
-        Some(icon_rect) => pos2(icon_rect.right() + 5.0, y),
-        None => pos2(left, y),
-    };
-    let area = Rect::from_min_size(text_at, galley.size());
-    match style {
-        Family::Luna => {
-            painter.galley_with_override_text_color(
-                text_at + vec2(1.0, 1.0),
-                galley.clone(),
-                if palette.dark {
-                    Color32::BLACK
-                } else {
-                    faded(rgb(0x0f1089), 0.85)
-                },
-            );
-        }
-        Family::Glass => super::aero::paint_title_glow(painter, area, palette.dark),
-        // Aqua presses its title into the bar: a light line under the
-        // letters.
-        Family::Gel if !palette.dark => {
-            painter.galley_with_override_text_color(
-                text_at + vec2(0.0, 1.0),
-                galley.clone(),
-                Color32::from_white_alpha(160),
-            );
-        }
-        _ => {}
+/// The L-shaped corners extend along both edges without taking a
+/// square out of the app. Caption hitboxes are above all these strips.
+fn handles(full: Rect, reach: f32) -> Vec<(ResizeEdge, Rect)> {
+    use ResizeEdge::*;
+    let (x, y) = (f32::from(full.left()), f32::from(full.top()));
+    let (width, height) = (f32::from(full.size.width), f32::from(full.size.height));
+    let r = reach.min(width / 6.).min(height / 6.);
+    let c = r * 3.;
+    let (end, bottom) = (x + width, y + height);
+    vec![
+        (Top, rect(x + c, y, width - 2. * c, r)),
+        (Bottom, rect(x + c, bottom - r, width - 2. * c, r)),
+        (Left, rect(x, y + c, r, height - 2. * c)),
+        (Right, rect(end - r, y + c, r, height - 2. * c)),
+        (TopLeft, rect(x, y, c, r)),
+        (TopLeft, rect(x, y + r, r, c - r)),
+        (TopRight, rect(end - c, y, c, r)),
+        (TopRight, rect(end - r, y + r, r, c - r)),
+        (BottomLeft, rect(x, bottom - r, c, r)),
+        (BottomLeft, rect(x, bottom - c, r, c - r)),
+        (BottomRight, rect(end - c, bottom - r, c, r)),
+        (BottomRight, rect(end - r, bottom - c, r, c - r)),
+    ]
+}
+
+fn cursor(edge: ResizeEdge) -> CursorStyle {
+    use ResizeEdge::*;
+    match edge {
+        Top | Bottom => CursorStyle::ResizeUpDown,
+        Left | Right => CursorStyle::ResizeLeftRight,
+        TopLeft | BottomRight => CursorStyle::ResizeUpLeftDownRight,
+        TopRight | BottomLeft => CursorStyle::ResizeUpRightDownLeft,
     }
-    if let Some(icon_rect) = icon_at {
-        theme::paint_logo(painter, icon_rect, palette);
-    }
-    painter.galley_with_override_text_color(text_at, galley, ink);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::Accent;
+    use gpui::{IntoElement, Modifiers, TestAppContext};
 
-    use eframe::egui::Shape;
+    struct Sample(Skin);
 
-    /// Every style but Modern draws its frame.
-    fn framed() -> impl Iterator<Item = Style> {
-        Style::ALL
-            .into_iter()
-            .filter(|style| *style != Style::Modern)
+    impl gpui::Render for Sample {
+        fn render(&mut self, window: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let skin = self.0;
+            let p = skin.palette;
+            let mut body = div().size_full().flex().flex_col();
+            for element in [
+                skin.header(),
+                skin.panel(),
+                skin.button(false),
+                skin.button(true),
+                skin.field(false),
+                skin.field(true),
+                skin.sidebar(),
+                skin.selection(),
+            ] {
+                body = body.child(element.w(px(170.)).h(px(30.)));
+            }
+            let icons = super::super::icons::NAMES
+                .iter()
+                .map(|name| theme::icon(name, 18., p.ink, skin.scheme.style));
+            body = body.child(div().flex().flex_wrap().children(icons));
+            wrap(body.into_any_element(), skin, 170., window)
+        }
     }
 
-    fn in_style<R>(style: Style, run: impl FnOnce() -> R) -> R {
-        let skin = theme::Skin {
-            style,
-            ..theme::Skin::default()
-        };
-        theme::with_skin(skin, run)
-    }
-
-    fn palette(style: Style, dark: bool) -> Palette {
+    fn sample(style: Style, dark: bool) -> Sample {
         let scheme = theme::Scheme {
             style,
-            accent: Accent::Blue,
-            ..theme::Scheme::default()
-        };
-        Palette::of(scheme, dark)
-    }
-
-    fn window() -> Rect {
-        Rect::from_min_size(pos2(0.0, 0.0), vec2(640.0, 400.0))
-    }
-
-    fn states() -> [WindowState; 4] {
-        [
-            WindowState {
-                maximized: false,
-                active: true,
-            },
-            WindowState {
-                maximized: false,
-                active: false,
-            },
-            WindowState {
-                maximized: true,
-                active: true,
-            },
-            WindowState {
-                maximized: true,
-                active: false,
-            },
-        ]
-    }
-
-    /// Everything a shape could touch, blur included.
-    fn reach(shape: &Shape) -> Rect {
-        match shape {
-            Shape::Rect(rect) => rect.rect.expand(rect.blur_width),
-            shape => shape.visual_bounding_rect(),
-        }
-    }
-
-    #[test]
-    fn modern_keeps_the_system_frame_and_the_rest_draw_their_own() {
-        assert_eq!(metrics(Style::Modern), None);
-        assert!(captions(Style::Modern, window()).is_empty());
-        for style in framed() {
-            let metrics = metrics(style).unwrap();
-            // Windows 98's 18 is the shortest.
-            assert!(metrics.title >= 18.0, "{style:?}");
-            // macOS 27 has no border: its sidebar runs to the edge.
-            let border = if style.family() == Family::Liquid {
-                0.0
-            } else {
-                1.0
-            };
-            assert!(metrics.side >= border, "{style:?}");
-        }
-    }
-
-    #[test]
-    fn the_title_bar_sits_on_top_and_the_app_under_it() {
-        for style in framed() {
-            let metrics = metrics(style).unwrap();
-            let (bar, inner) = layout(metrics, window(), false);
-            assert_eq!(bar.height(), metrics.title, "{style:?}");
-            assert_eq!(bar.top(), metrics.top, "{style:?}");
-            assert_eq!(inner.top(), bar.bottom() + metrics.below, "{style:?}");
-            assert_eq!(inner.left(), metrics.side, "{style:?}");
-            assert_eq!(inner.right(), window().right() - metrics.side, "{style:?}");
-            assert_eq!(
-                inner.bottom(),
-                window().bottom() - metrics.side,
-                "{style:?}"
-            );
-            // Maximized, the borders go and the bar reaches the screen's top.
-            let (bar, inner) = layout(metrics, window(), true);
-            assert_eq!(bar.top(), 0.0, "{style:?}");
-            assert_eq!((bar.left(), bar.right()), (0.0, 640.0), "{style:?}");
-            assert_eq!((inner.left(), inner.right()), (0.0, 640.0), "{style:?}");
-            assert_eq!(inner.bottom(), 400.0, "{style:?}");
-        }
-    }
-
-    #[test]
-    fn every_frame_has_its_three_buttons_where_its_desktop_put_them() {
-        for style in framed() {
-            let (bar, _) = layout(metrics(style).unwrap(), window(), false);
-            let buttons = captions(style, bar);
-            let mut kinds: Vec<_> = buttons.iter().map(|(caption, _)| *caption).collect();
-            kinds.sort_by_key(|caption| *caption as u8);
-            // GNOME offers close alone.
-            let expected: &[Caption] = if style.family() == Family::Adwaita {
-                &[Caption::Close]
-            } else {
-                &[Caption::Minimize, Caption::Maximize, Caption::Close]
-            };
-            assert_eq!(kinds, expected, "{style:?}");
-            for (i, (caption, rect)) in buttons.iter().enumerate() {
-                assert!(bar.contains_rect(*rect), "{style:?} {caption:?}");
-                assert!(rect.width() >= 11.0, "{style:?} {caption:?}");
-                // Left to right, without overlapping.
-                if let Some((_, next)) = buttons.get(i + 1) {
-                    assert!(rect.right() <= next.left(), "{style:?} {caption:?}");
-                }
-            }
-            let at = |kind| buttons.iter().find(|(c, _)| *c == kind).unwrap().1;
-            let close = at(Caption::Close);
-            match style.family() {
-                // The Mac closes at the left.
-                Family::Gel | Family::Liquid => {
-                    assert!(close.left() < bar.left() + 20.0, "{style:?}")
-                }
-                // Windows, KDE and GNOME close at the right, Windows at the
-                // very edge.
-                family => {
-                    let edge = match family {
-                        Family::Retro | Family::Luna | Family::Glass | Family::Fluent => 8.0,
-                        _ => 24.0,
-                    };
-                    assert!(close.right() > bar.right() - edge, "{style:?}");
-                    if family != Family::Adwaita {
-                        assert!(close.left() > at(Caption::Maximize).right() - 0.5);
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn buttons_say_and_do_what_they_are() {
-        assert_eq!(Caption::Minimize.label(false), "Minimize window");
-        assert_eq!(Caption::Maximize.label(false), "Maximize window");
-        assert_eq!(Caption::Maximize.label(true), "Restore window");
-        assert_eq!(Caption::Close.label(true), "Close window");
-        assert_eq!(
-            Caption::Minimize.command(false),
-            ViewportCommand::Minimized(true)
-        );
-        assert_eq!(
-            Caption::Maximize.command(false),
-            ViewportCommand::Maximized(true)
-        );
-        assert_eq!(
-            Caption::Maximize.command(true),
-            ViewportCommand::Maximized(false)
-        );
-        assert_eq!(Caption::Close.command(false), ViewportCommand::Close);
-    }
-
-    #[test]
-    fn title_bars_take_the_accent_and_dim_when_the_window_is_behind() {
-        // Windows 98's own navy fades to its own light blue.
-        let navy_scheme = theme::Scheme {
-            style: Style::Retro,
-            accent: Accent::Navy,
-            ..theme::Scheme::default()
-        };
-        let navy = Palette::of(navy_scheme, false);
-        assert_eq!(navy.deep, rgb(0x000080));
-        let (from, to) = in_style(Style::Retro, || title_colors(&navy, true));
-        assert_eq!((from, to), (rgb(0x000080), rgb(0x1084d0)));
-        // Any other accent fades from itself to a lighter shade.
-        let blue = palette(Style::Retro, false);
-        let (from, to) = in_style(Style::Retro, || title_colors(&blue, true));
-        assert_eq!(from, blue.deep);
-        assert_ne!(to, from);
-        for style in framed() {
-            for dark in [false, true] {
-                let palette = palette(style, dark);
-                in_style(style, || {
-                    let active = title_colors(&palette, true);
-                    let behind = title_colors(&palette, false);
-                    assert_eq!(active.0, palette.deep, "{style:?}");
-                    assert_ne!(active, behind, "{style:?} dark={dark}");
-                });
-            }
-        }
-        // Another accent fades to a lighter self.
-        let mut green = palette(Style::Retro, false);
-        green.deep = rgb(0x006000);
-        green.bar = green.deep;
-        let (from, to) = in_style(Style::Retro, || title_colors(&green, true));
-        assert_eq!(from, green.deep);
-        assert_eq!(to, lerp(green.deep, Color32::WHITE, 0.45));
-    }
-
-    #[test]
-    fn untinted_title_bars_are_grey_in_every_state() {
-        for style in framed() {
-            for dark in [false, true] {
-                let scheme = theme::Scheme {
-                    style,
-                    accent: crate::settings::Accent::Red,
-                    tint_window_bar: false,
-                    ..theme::Scheme::default()
-                };
-                let palette = Palette::of(scheme, dark);
-                in_style(style, || {
-                    for active in [true, false] {
-                        let (from, to) = title_colors(&palette, active);
-                        for color in [from, to] {
-                            let context = format!("{style:?} dark={dark} active={active}");
-                            assert_eq!(color.r(), color.g(), "{context}");
-                            assert_eq!(color.g(), color.b(), "{context}");
-                        }
-                    }
-                });
-            }
-        }
-    }
-
-    #[test]
-    fn every_frame_draws_inside_the_window_in_every_state() {
-        for style in framed() {
-            for dark in [false, true] {
-                let palette = palette(style, dark);
-                for state in states() {
-                    let at = format!("{style:?} dark={dark} {state:?}");
-                    let metrics = metrics(style).unwrap();
-                    let (bar, inner) = layout(metrics, window(), state.maximized);
-                    let shapes = in_style(style, || {
-                        theme::painted(|ui| {
-                            let painter = ui.painter().clone();
-                            paint_frame(&painter, window(), bar, inner, &palette, state);
-                            for (caption, rect) in captions(style, bar) {
-                                for press in [
-                                    Press::default(),
-                                    Press {
-                                        hovered: true,
-                                        pressed: true,
-                                        group: true,
-                                    },
-                                ] {
-                                    paint_caption(&painter, rect, caption, press, &palette, state);
-                                }
-                            }
-                            paint_title(ui, bar, "PkgDeck", &palette, state);
-                        })
-                    });
-                    assert!(shapes.len() >= 2, "{at}");
-                    for shape in &shapes {
-                        // Glows may spill out; they're clipped by the window.
-                        if matches!(shape, Shape::Rect(rect) if rect.blur_width > 0.0) {
-                            continue;
-                        }
-                        let bounds = reach(shape);
-                        assert!(
-                            window().expand(1.0).contains_rect(bounds) || !bounds.is_positive(),
-                            "{at}: {shape:?}"
-                        );
-                    }
-                    // Windows 98 is square through and through.
-                    if style.family() == Family::Retro {
-                        assert!(
-                            shapes.iter().all(|shape| !matches!(shape,
-                                Shape::Rect(rect) if rect.corner_radius != CornerRadius::ZERO)),
-                            "{at}"
-                        );
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn the_edges_resize_and_the_corners_resize_both_ways() {
-        let at = |x, y| edge_at(Style::Retro, window(), pos2(x, y));
-        assert_eq!(at(320.0, 1.0), Some(ResizeDirection::North));
-        assert_eq!(at(320.0, 399.0), Some(ResizeDirection::South));
-        assert_eq!(at(1.0, 200.0), Some(ResizeDirection::West));
-        assert_eq!(at(639.0, 200.0), Some(ResizeDirection::East));
-        assert_eq!(at(1.0, 1.0), Some(ResizeDirection::NorthWest));
-        assert_eq!(at(639.0, 1.0), Some(ResizeDirection::NorthEast));
-        assert_eq!(at(1.0, 399.0), Some(ResizeDirection::SouthWest));
-        assert_eq!(at(639.0, 399.0), Some(ResizeDirection::SouthEast));
-        // A corner reaches a little along each edge.
-        assert_eq!(at(12.0, 1.0), Some(ResizeDirection::NorthWest));
-        assert_eq!(at(639.0, 388.0), Some(ResizeDirection::SouthEast));
-        assert_eq!(at(16.0, 1.0), Some(ResizeDirection::North));
-        assert_eq!(at(639.0, 384.0), Some(ResizeDirection::East));
-        // Just inside the edge, and outside the window, nothing.
-        assert_eq!(at(5.0, 200.0), None);
-        assert_eq!(at(320.0, 5.0), None);
-        assert_eq!(at(320.0, 200.0), None);
-        assert_eq!(at(-1.0, 200.0), None);
-        assert_eq!(at(641.0, 1.0), None);
-        // Glass's thick border reaches further in.
-        assert_eq!(
-            edge_at(Style::Glass, window(), pos2(6.0, 200.0)),
-            Some(ResizeDirection::West)
-        );
-        assert_eq!(
-            edge_at(Style::Glass, window(), pos2(18.0, 1.0)),
-            Some(ResizeDirection::NorthWest)
-        );
-        assert_eq!(edge_at(Style::Modern, window(), pos2(1.0, 1.0)), None);
-    }
-
-    #[test]
-    fn an_edge_stops_where_its_reach_ends() {
-        // Retro reaches 5 points in from each side, 15 along from a corner.
-        let at = |x, y| edge_at(Style::Retro, window(), pos2(x, y));
-        assert_eq!(at(635.0, 200.0), None);
-        assert_eq!(at(320.0, 395.0), None);
-        assert_eq!(at(15.0, 1.0), Some(ResizeDirection::North));
-        assert_eq!(at(625.0, 399.0), Some(ResizeDirection::South));
-        assert_eq!(at(1.0, 15.0), Some(ResizeDirection::West));
-        assert_eq!(at(1.0, 385.0), Some(ResizeDirection::West));
-    }
-
-    /// One frame of the edges with the pointer at `pointer`, and the
-    /// pointer it shows.
-    fn edge_cursor(pointer: egui::Pos2) -> CursorIcon {
-        let ctx = egui::Context::default();
-        let input = egui::RawInput {
-            events: vec![egui::Event::PointerMoved(pointer)],
             ..Default::default()
         };
-        let mut output = in_style(Style::Retro, || {
-            ctx.run_ui(input, |ui| edges_on(ui, window(), false, Desktop::Other))
-        });
-        output.textures_delta.clear();
-        output.platform_output.cursor_icon
+        Sample(Skin {
+            scheme,
+            palette: Palette::of(scheme, dark),
+        })
     }
 
-    #[test]
-    fn the_pointer_shows_which_way_an_edge_resizes() {
-        let cases = [
-            ((320.0, 1.0), CursorIcon::ResizeNorth),
-            ((320.0, 399.0), CursorIcon::ResizeSouth),
-            ((639.0, 200.0), CursorIcon::ResizeEast),
-            ((1.0, 200.0), CursorIcon::ResizeWest),
-            ((639.0, 1.0), CursorIcon::ResizeNorthEast),
-            ((1.0, 1.0), CursorIcon::ResizeNorthWest),
-            ((639.0, 399.0), CursorIcon::ResizeSouthEast),
-            ((1.0, 399.0), CursorIcon::ResizeSouthWest),
-            ((320.0, 200.0), CursorIcon::Default),
-        ];
-        for ((x, y), icon) in cases {
-            assert_eq!(edge_cursor(pos2(x, y)), icon, "{x} {y}");
-        }
-    }
-
-    #[test]
-    fn full_screen_counts_as_maximized() {
-        let state = |maximized: Option<bool>, fullscreen: Option<bool>| {
-            let ctx = egui::Context::default();
-            let mut input = egui::RawInput::default();
-            let viewport = input.viewports.entry(egui::ViewportId::ROOT).or_default();
-            viewport.maximized = maximized;
-            viewport.fullscreen = fullscreen;
-            let mut state = None;
-            ctx.run_ui(input, |ui| state = Some(WindowState::of(ui.ctx())))
-                .textures_delta
-                .clear();
-            state.unwrap().maximized
-        };
-        assert!(!state(None, None));
-        assert!(!state(Some(false), Some(false)));
-        assert!(state(Some(true), Some(false)));
-        assert!(state(Some(false), Some(true)));
-    }
-
-    /// The window commands a double click on the title bar sends.
-    fn double_click_title(maximized: bool) -> Vec<ViewportCommand> {
-        let palette = palette(Style::Retro, false);
-        let ctx = egui::Context::default();
-        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-        crate::setup(&ctx, &fixtures, None);
-        let metrics = metrics(Style::Retro).unwrap();
-        let point = layout(metrics, window(), maximized).0.center();
-        let button = |pressed| egui::Event::PointerButton {
-            pos: point,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        let frames = [
-            vec![egui::Event::PointerMoved(point)],
-            vec![button(true)],
-            vec![button(false)],
-            vec![button(true)],
-            vec![button(false)],
-            vec![],
-        ];
-        let mut commands = Vec::new();
-        for (frame, events) in frames.into_iter().enumerate() {
-            let mut input = egui::RawInput {
-                time: Some(frame as f64 * 0.05),
-                events,
-                ..Default::default()
-            };
-            let viewport = input.viewports.entry(egui::ViewportId::ROOT).or_default();
-            viewport.maximized = Some(maximized);
-            let mut output = in_style(Style::Retro, || {
-                ctx.run_ui(input, |ui| {
-                    show_on(ui, window(), "PkgDeck", &palette, Desktop::Other);
-                })
-            });
-            output.textures_delta.clear();
-            commands.extend(
-                output
-                    .viewport_output
-                    .into_values()
-                    .flat_map(|viewport| viewport.commands)
-                    .filter(|command| matches!(command, ViewportCommand::Maximized(_))),
-            );
-        }
-        commands
-    }
-
-    #[test]
-    fn a_double_click_on_the_title_bar_maximizes_or_restores() {
-        assert_eq!(
-            double_click_title(false),
-            [ViewportCommand::Maximized(true)]
-        );
-        assert_eq!(
-            double_click_title(true),
-            [ViewportCommand::Maximized(false)]
-        );
-    }
-
-    #[test]
-    fn title_bar_buttons_in_the_edge_still_click() {
-        // Windows 7 hangs its from the top, inside the resize border.
+    #[gpui::test]
+    fn all_styles_paint_in_the_same_native_window(cx: &mut TestAppContext) {
+        cx.update(theme::init);
+        let (view, cx) = cx.add_window_view(|_, _| sample(Style::Modern, false));
         for style in Style::ALL {
-            let Some(metrics) = metrics(style) else {
-                continue;
-            };
-            let (bar, _) = layout(metrics, window(), false);
-            for (caption, rect) in captions(style, bar) {
-                for point in [rect.center(), rect.center_top() + vec2(0.0, 0.5)] {
-                    assert_eq!(
-                        edge_at(style, window(), point),
-                        None,
-                        "{style:?} {caption:?}"
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn windows_round_the_corners_their_desktop_does() {
-        let corners = |style, maximized| in_style(style, || window_corners(maximized));
-        // Tiger rounds the title bar and keeps the bottom square.
-        let tiger = corners(Style::Aqua, false);
-        assert_eq!((tiger.nw, tiger.ne), (5, 5));
-        assert_eq!((tiger.sw, tiger.se), (0, 0));
-        assert_eq!(corners(Style::Fluent, false), CornerRadius::same(8));
-        assert_eq!(corners(Style::Liquid, false), CornerRadius::same(26));
-        // Maximized, or with no rounded corners to speak of, they're square.
-        for style in Style::ALL {
-            assert_eq!(corners(style, true), CornerRadius::ZERO, "{style:?}");
-        }
-        for style in [Style::Modern, Style::Retro] {
-            assert_eq!(corners(style, false), CornerRadius::ZERO, "{style:?}");
-        }
-        // The person's roundness reaches them: none is none.
-        let flat = theme::Skin {
-            style: Style::Liquid,
-            roundness: 0.0,
-            ..theme::Skin::default()
-        };
-        assert_eq!(
-            theme::with_skin(flat, || window_corners(false)),
-            CornerRadius::ZERO
-        );
-    }
-
-    #[test]
-    fn the_app_follows_the_window_into_its_corners_and_only_there() {
-        for (style, radius) in [(Style::Fluent, 8), (Style::Liquid, 26)] {
-            let palette = palette(style, false);
-            in_style(style, || {
-                theme::painted(|ui| {
-                    // Nothing published yet: nothing is rounded.
-                    let ctx = ui.ctx().clone();
-                    assert_eq!(fit(&ctx, window()), CornerRadius::ZERO);
-                    show(ui, window(), "PkgDeck", &palette);
-                    let whole = fit(&ctx, window());
-                    assert_eq!(whole, CornerRadius::same(radius), "{style:?}");
-                    // One pixel in, as under Windows 11's edge, a pixel less.
-                    let inset = fit(&ctx, window().shrink(1.0));
-                    assert_eq!(inset, CornerRadius::same(radius - 1), "{style:?}");
-                    // The bottom-left of the window only: its sidebar.
-                    let sidebar =
-                        Rect::from_min_max(pos2(0.0, 100.0), pos2(200.0, window().bottom()));
-                    let sidebar = fit(&ctx, sidebar);
-                    assert_eq!((sidebar.sw, sidebar.nw), (radius, 0), "{style:?}");
-                    assert_eq!((sidebar.se, sidebar.ne), (0, 0), "{style:?}");
-                    // Away from every corner there is nothing to follow.
-                    let middle = Rect::from_min_max(pos2(100.0, 100.0), pos2(300.0, 300.0));
-                    assert_eq!(fit(&ctx, middle), CornerRadius::ZERO, "{style:?}");
-                })
-            });
-        }
-    }
-
-    #[test]
-    fn only_what_meets_a_window_corner_follows_it() {
-        let palette = palette(Style::Liquid, false);
-        in_style(Style::Liquid, || {
-            theme::painted(|ui| {
-                let ctx = ui.ctx().clone();
-                // A window away from the screen's corner.
-                let full = window().translate(vec2(10.0, 20.0));
-                show(ui, full, "PkgDeck", &palette);
-                assert_eq!(fit(&ctx, full), CornerRadius::same(26));
-                // Along the left side but 5 points down: below the curve.
-                let lower = Rect::from_min_max(full.min + vec2(0.0, 5.0), full.max);
-                assert_eq!((fit(&ctx, lower).nw, fit(&ctx, lower).ne), (0, 0));
-            })
-        });
-    }
-
-    #[test]
-    fn the_mac_hairline_goes_on_top_of_the_edge_to_edge_sidebar() {
-        let palette = palette(Style::Liquid, false);
-        let shapes = in_style(Style::Liquid, || {
-            theme::painted(|ui| {
-                show(ui, window(), "PkgDeck", &palette);
-                // The app fills the room under the bar.
-                ui.painter()
-                    .rect_filled(window(), CornerRadius::ZERO, Color32::RED);
-                edges(ui, window(), false);
-            })
-        });
-        match shapes.last() {
-            Some(Shape::Rect(outline)) => {
-                assert_eq!(outline.rect, window());
-                assert!(outline.fill.a() == 0 && outline.stroke.width == 1.0);
-            }
-            other => panic!("the outline should come last, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn under_the_system_frame_the_system_draws_the_edge() {
-        let palette = palette(Style::Liquid, false);
-        let shapes = in_style(Style::Liquid, || {
-            theme::painted(|ui| {
-                show_on(ui, window(), "PkgDeck", &palette, Desktop::Mac);
-                ui.painter()
-                    .rect_filled(window(), CornerRadius::ZERO, Color32::RED);
-                edges_on(ui, window(), false, Desktop::Mac);
-            })
-        });
-        match shapes.last() {
-            Some(Shape::Rect(app)) => assert_eq!(app.fill, Color32::RED),
-            other => panic!("the app should come last, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn the_desktop_set_is_the_one_read_back() {
-        for desktop in [Desktop::Other, Desktop::Kde, Desktop::Mac] {
-            assert_eq!(Desktop::from_code(desktop as u8), desktop);
-        }
-        assert_eq!(Desktop::from_code(9), Desktop::Other);
-    }
-
-    #[test]
-    fn the_mac_sidebar_divider_runs_up_through_the_title_bar() {
-        let palette = palette(Style::Liquid, false);
-        let metrics = metrics(Style::Liquid).expect("Liquid draws a frame");
-        let (bar, _) = layout(metrics, window(), false);
-        let shapes = in_style(Style::Liquid, || {
-            theme::painted(|ui| {
-                ui.ctx()
-                    .data_mut(|data| data.insert_temp(Id::unique("sidebar-extent"), 200.0_f32));
-                show(ui, window(), "PkgDeck", &palette);
-            })
-        });
-        let divider = shapes.iter().any(|shape| match shape {
-            Shape::LineSegment { points, .. } => {
-                (points[0].x - 199.5).abs() < 0.01
-                    && (points[1].x - 199.5).abs() < 0.01
-                    && points[0].y == window().top()
-                    && points[1].y == bar.bottom()
-            }
-            _ => false,
-        });
-        assert!(divider, "no divider through the title bar: {shapes:?}");
-    }
-
-    #[test]
-    fn gnome_51s_header_is_flat_over_the_page() {
-        for dark in [false, true] {
-            let palette = palette(Style::Adwaita, dark);
-            let metrics = metrics(Style::Adwaita).expect("GNOME 51 draws a frame");
-            let (bar, _) = layout(metrics, window(), false);
-            let shapes = in_style(Style::Adwaita, || {
-                theme::painted(|ui| {
-                    ui.ctx()
-                        .data_mut(|data| data.insert_temp(Id::unique("sidebar-extent"), 200.0_f32));
-                    show(ui, window(), "PkgDeck", &palette);
-                })
-            });
-            for shape in &shapes {
-                match shape {
-                    // No line under the header, over the sidebar or the page.
-                    Shape::LineSegment { points, .. } => assert!(
-                        points[0].y != points[1].y || (points[0].y - bar.bottom()).abs() > 1.0,
-                        "a line under the header: {shape:?}"
-                    ),
-                    // Beside the sidebar the header is the page's colour.
-                    Shape::Rect(rect) if rect.rect.right() > 202.0 && rect.fill.a() > 0 => {
-                        assert_eq!(rect.fill, palette.canvas, "dark {dark}: {shape:?}");
+            for dark in [false, true] {
+                let sample = sample(style, dark);
+                let p = sample.0.palette;
+                view.write(cx, sample);
+                cx.run_until_parked();
+                cx.update(|w, _| {
+                    let quads = w.painted_quads();
+                    let has_fill =
+                        |color| quads.iter().any(|q| q.background.as_solid() == Some(color));
+                    assert!(has_fill(p.surface), "{style:?}, dark={dark}");
+                    if style == Style::Glass {
+                        assert!(has_fill(super::super::aero::mix(
+                            p.glass,
+                            w.is_window_active()
+                        )));
                     }
-                    _ => {}
-                }
+                    if matches!(
+                        style,
+                        Style::Luna | Style::Aqua | Style::Glass | Style::Retro
+                    ) {
+                        assert!(
+                            quads.iter().any(|q| q.background.as_solid().is_none()),
+                            "{style:?}"
+                        );
+                    }
+                });
             }
+        }
+    }
+
+    #[gpui::test]
+    fn double_click_and_restore_button_both_leave_fullscreen(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| sample(Style::Fluent, false));
+        for button in [true, false] {
+            cx.update(|w, _| {
+                w.toggle_fullscreen();
+                w.refresh();
+            });
+            cx.run_until_parked();
+            let width = cx.update(|w, _| w.viewport_size().width);
+            if button {
+                // The second button, inside the usual resize strip.
+                cx.simulate_click(point(width - px(69.), px(3.)), Modifiers::default());
+            } else {
+                cx.simulate_event(MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: point(width * 0.5, px(16.)),
+                    click_count: 2,
+                    modifiers: Modifiers::default(),
+                    first_mouse: false,
+                });
+            }
+            assert!(!cx.update(|w, _| w.is_fullscreen()));
         }
     }
 
@@ -1656,68 +987,113 @@ mod tests {
     }
 
     #[test]
-    fn under_the_system_frame_no_window_buttons_are_drawn() {
-        let cases = [
-            (Style::Breeze, Desktop::Kde, true),
-            (Style::Liquid, Desktop::Mac, true),
-            (Style::Breeze, Desktop::Other, false),
-            (Style::Liquid, Desktop::Other, false),
-        ];
-        for (style, desktop, system) in cases {
-            let palette = palette(style, false);
-            let ctx = egui::Context::default();
-            let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-            crate::setup(&ctx, &fixtures, None);
-            ctx.run_ui(egui::RawInput::default(), |_| {})
-                .textures_delta
-                .clear();
-            let mut room = Rect::NOTHING;
-            let mut output = in_style(style, || {
-                ctx.run_ui(egui::RawInput::default(), |ui| {
-                    room = show_on(ui, window(), "PkgDeck", &palette, desktop);
-                })
-            });
-            output.textures_delta.clear();
-            let decorations: Vec<bool> = output
-                .viewport_output
-                .values()
-                .flat_map(|viewport| &viewport.commands)
-                .filter_map(|command| match command {
-                    ViewportCommand::Decorations(on) => Some(*on),
-                    _ => None,
-                })
-                .collect();
-            assert_eq!(decorations, [system], "{style:?} {desktop:?}");
-            let close = Id::unique("window-frame").with(Caption::Close);
-            assert_eq!(
-                ctx.read_response(close).is_some(),
-                !system,
-                "{style:?} {desktop:?}"
-            );
-            match drawn(style, desktop) {
-                None => assert_eq!(room, window(), "{style:?}"),
-                Some(metrics) => {
-                    assert_eq!(room, layout(metrics, window(), false).1, "{style:?}");
+    fn title_and_buttons_stay_above_the_app() {
+        for style in Style::ALL {
+            let Some(metrics) = drawn(style, Desktop::Other) else {
+                assert_eq!(style, Style::Modern);
+                continue;
+            };
+            for maximized in [true, false] {
+                let full = rect(0., 0., 800., 600.);
+                let (bar, inner) = layout(metrics, full, maximized);
+                assert_eq!(inner.top(), bar.bottom() + px(metrics.below));
+                assert_eq!(inner.left(), px(if maximized { 0. } else { metrics.side }));
+                assert_eq!(inner.right(), full.right() - inner.left());
+                let buttons = captions(style.family(), bar);
+                assert_eq!(buttons.len(), if style == Style::Adwaita { 1 } else { 3 });
+                for (i, (caption, b)) in buttons.iter().enumerate() {
+                    assert_eq!(bar.intersect(b), *b, "{style:?} {caption:?}");
+                    assert!(!b.intersects(&inner));
+                    if i > 0 {
+                        assert!(buttons[i - 1].1.right() <= b.left());
+                    }
                 }
+                let close = buttons
+                    .iter()
+                    .find(|(c, _)| *c == Caption::Close)
+                    .expect("close");
+                assert_eq!(
+                    close.1.center().x < bar.center().x,
+                    matches!(style, Style::Aqua | Style::Liquid)
+                );
             }
         }
-        assert_eq!(drawn(Style::Breeze, Desktop::Kde), None);
     }
 
     #[test]
-    fn showing_the_frame_hands_the_app_the_room_under_the_bar() {
+    fn caption_buttons_match_their_desktops() {
+        let bar = rect(4., 0., 777., 30.);
+        let xp = captions(Family::Luna, bar);
+        assert_eq!(xp[2].1, rect(758., 6., 21., 21.));
+        assert_eq!(xp[0].1.left(), px(712.));
+        let glass = captions(Family::Glass, bar);
+        assert_eq!(glass[2].1.size.width, px(46.));
+        assert_eq!(glass[2].1.right(), bar.right());
+        assert_eq!(glass[1].1.left() - glass[0].1.right(), px(1.));
+        let fluent = captions(Family::Fluent, rect(0., 0., 800., 32.));
+        assert_eq!(fluent[2].1, rect(754., 0., 46., 32.));
+        assert_eq!(fluent[1].1.right(), fluent[2].1.left());
+        let mac = captions(Family::Liquid, rect(0., 0., 800., 52.));
+        assert_eq!(mac[0].1.center(), point(px(26.), px(26.)));
+        assert_eq!(mac[2].1.center().x, px(72.));
+        assert_eq!(Caption::Maximize.label(true), "Restore window");
+        assert_eq!(Caption::Maximize.label(false), "Maximize window");
+    }
+
+    #[test]
+    fn handles_cover_only_the_outer_strips_and_all_eight_directions() {
+        use ResizeEdge::*;
+        let areas = handles(rect(0., 0., 800., 600.), 5.);
+        let edge = |x, y| {
+            areas
+                .iter()
+                .find(|(_, b)| b.contains(&point(px(x), px(y))))
+                .map(|(edge, _)| *edge)
+        };
+        for (x, y, want) in [
+            (1., 1., TopLeft),
+            (798., 6., TopRight),
+            (2., 598., BottomLeft),
+            (790., 598., BottomRight),
+            (400., 2., Top),
+            (400., 598., Bottom),
+            (2., 300., Left),
+            (798., 300., Right),
+        ] {
+            assert_eq!(edge(x, y), Some(want));
+        }
+        for (x, y) in [(6., 6.), (794., 594.), (400., 300.)] {
+            assert_eq!(edge(x, y), None);
+        }
+        assert_ne!(cursor(TopLeft), cursor(TopRight));
+    }
+
+    #[test]
+    fn maximized_windows_are_square_and_tiger_only_rounds_the_top() {
         for style in Style::ALL {
-            let palette = palette(style, false);
-            let mut room = Rect::NOTHING;
-            in_style(style, || {
-                theme::painted(|ui| {
-                    room = show(ui, window(), "PkgDeck", &palette);
-                    edges(ui, window(), false);
-                })
-            });
-            match metrics(style) {
-                None => assert_eq!(room, window()),
-                Some(metrics) => assert_eq!(room, layout(metrics, window(), false).1),
+            let scheme = theme::Scheme {
+                style,
+                ..Default::default()
+            };
+            let skin = Skin {
+                scheme,
+                palette: Palette::of(scheme, false),
+            };
+            let state = WindowState {
+                active: true,
+                maximized: true,
+            };
+            assert_eq!(corners(skin, state), Corners::default());
+            let normal = corners(
+                skin,
+                WindowState {
+                    maximized: false,
+                    ..state
+                },
+            );
+            if style == Style::Aqua {
+                assert_eq!(normal.top_left, px(5.));
+                assert_eq!(normal.bottom_left, px(0.));
             }
         }
     }

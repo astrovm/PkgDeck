@@ -1,13 +1,10 @@
 #!/usr/bin/env bash
 # Copy the shared libraries that programs need into a folder, and the
-# libraries those need in turn. The word `window` stands for the X11
-# libraries that the window (winit) opens at run time: ldd can't see them,
-# and minimal systems, such as the Ubuntu 22.04 the AppImage catalog tests
-# on, don't have them.
+# libraries those need in turn. The word `window` includes the X11 keyboard
+# and cursor libraries even if they are loaded indirectly on the build host.
 #
-# Libraries on the AppImage exclude list stay out: every system has them, and
-# glibc, OpenGL, libX11 and libxcb must match the system's own glibc, graphics
-# drivers and display server. The AppImage catalog warns about bundled ones.
+# Keep the system's graphics stack and libraries on the AppImage exclude list.
+# GPUI's wgpu renderer loads Vulkan or EGL from the desktop.
 #
 # Usage: scripts/bundle-libs.sh <folder> (window | <program or library>)...
 set -euo pipefail
@@ -18,9 +15,9 @@ shift
 window_libraries=(libxkbcommon.so.0 libxkbcommon-x11.so.0 libXcursor.so.1 libXi.so.6)
 # The exclude list the AppImage catalog checks, from
 # https://github.com/AppImage/AppImages/blob/master/excludelist (53 names,
-# November 2026), plus the aarch64 loader, which the list does not name.
+# November 2026), plus the aarch64 loader and the system Vulkan loader.
 excluded_names=(
-    ld-linux.so.2 ld-linux-x86-64.so.2 ld-linux-aarch64.so.1
+    ld-linux.so.2 ld-linux-x86-64.so.2 ld-linux-aarch64.so.1 libvulkan.so.1
     libanl.so.1 libBrokenLocale.so.1 libcidn.so.1 libc.so.6 libdl.so.2 libm.so.6
     libmvec.so.1 libnss_compat.so.2 libnss_dns.so.2 libnss_files.so.2
     libnss_hesiod.so.2 libnss_nisplus.so.2 libnss_nis.so.2 libpthread.so.0
@@ -33,7 +30,7 @@ excluded_names=(
     libuuid.so.1 libz.so.1 libjack.so.0 libpipewire-0.3.so.0 libxcb-dri3.so.0
     libxcb-dri2.so.0 libfribidi.so.0 libgmp.so.10
 )
-declare -A excluded
+declare -A excluded direct
 for name in "${excluded_names[@]}"; do
     excluded[$name]=1
 done
@@ -76,9 +73,16 @@ for ((i = 0; i < ${#queue[@]}; i++)); do
         echo "Unresolved dependency in $path: $links" >&2
         exit 1
     fi
+    # ldd also reports indirect dependencies. Follow only direct links at
+    # each step so host libraries such as FreeType keep their own dependencies.
+    headers=$(LC_ALL=C objdump -p "$path")
+    direct=()
+    while read -r key name rest; do
+        if [[ $key == NEEDED ]]; then direct[$name]=1; fi
+    done <<<"$headers"
     while read -r name arrow source rest; do
         [[ $arrow == '=>' && $source == /* ]] || continue
-        [[ -n ${excluded[$name]:-} ]] && continue
+        [[ -n ${direct[$name]:-} && -z ${excluded[$name]:-} ]] || continue
         if [[ ! -e $dest/$name ]]; then
             cp -L "$source" "$dest/$name"
             queue+=("$dest/$name")

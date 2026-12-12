@@ -2902,3 +2902,13 @@ fn updates_are_not_checked_again_while_a_review_waits() {
     assert!(!app.checking_updates);
     assert!(!app.busy);
 }
+
+#[test]
+fn disabling_background_checks_does_not_leave_an_expired_wakeup() {
+    let mut app = app();
+    app.settings.background_mode = false;
+    app.c().set_needs_poll(false);
+    let now = Instant::now();
+    app.next_check = now;
+    assert_eq!(app.tick(now), SLEEP);
+}

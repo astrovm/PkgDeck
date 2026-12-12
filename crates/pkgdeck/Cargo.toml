@@ -14,14 +14,16 @@ pkgdeck-app = { path = "../pkgdeck-app" }
 serde.workspace = true
 serde_json.workspace = true
 rustix.workspace = true
-eframe = { version = "=0.38.0", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "wayland", "x11"] }
-egui_extras = { version = "=0.38.0", default-features = false, features = ["file", "image", "svg"] }
+gpui = { version = "=0.3.0", default-features = false }
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "wayland", "x11"] }
+async-channel = "=2.5.0"
+futures-lite = "=2.7.0"
+unicode-segmentation = "=1.14.0"
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 sha2.workspace = true
 hex.workspace = true
 jiff.workspace = true
 rfd = "=0.18.0"
-memmap2 = "=0.9.12"
 # The window's handle, to ask the desktop to blur behind glass styles.
 raw-window-handle = "=0.6.2"
 
@@ -32,7 +34,7 @@ notify-rust = "=4.19.0"
 zbus = { version = "=6.6.0", default-features = false, features = ["default-rt"] }
 # Waits for the portal's signals on one thread.
 futures-util = { version = "=0.3.34", default-features = false }
-# Asks KWin on X11 to blur behind glass styles; winit only does it on Wayland.
+# Asks KWin on X11 to blur behind glass styles.
 x11rb = { version = "=0.14.0", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
@@ -43,7 +45,8 @@ zbus = { version = "=6.6.0", default-features = false, features = ["default-rt",
 cc = "=1.12.0"
 
 [dev-dependencies]
-egui_kittest = { version = "=0.38.0", features = ["wgpu", "snapshot"] }
+gpui = { version = "=0.3.0", default-features = false, features = ["test-support"] }
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["test-support"] }
 pkgdeck-core = { workspace = true, features = ["test-support"] }
 
 [lints]

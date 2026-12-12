@@ -5,11 +5,11 @@
 //! windows behind fade to slate rather than XP's pale lilac.
 
 use super::frame::{Caption, Press, WindowState};
+use super::shade::{self, Rect};
+use super::skin::{channels, Skin};
 use super::skin::{lerp, rgb};
-use eframe::egui::{
-    pos2, vec2, Color32, ColorImage, CornerRadius, Id, Painter, Rect, Stroke, StrokeKind,
-    TextureHandle, TextureOptions,
-};
+use gpui::{fill, px, Corners, Hsla, Pixels, Window};
+use image::{Rgba, RgbaImage};
 
 /// Luna Blue's title bar, one colour per row from the window's top.
 const TITLE: [u32; 30] = [
@@ -85,12 +85,13 @@ const CLOSE: [[u32; 7]; 8] = [
 const ROWS: [f32; 8] = [0.0, 2.0, 5.0, 9.0, 13.0, 16.0, 17.0, 18.0];
 const COLS: [f32; 7] = [0.0, 2.0, 5.0, 9.0, 13.0, 16.0, 18.0];
 
-fn luma(color: Color32) -> f32 {
-    (0.299 * color.r() as f32 + 0.587 * color.g() as f32 + 0.114 * color.b() as f32) / 255.0
+fn luma(color: Hsla) -> f32 {
+    let c = color.to_rgb();
+    0.299 * c.r + 0.587 * c.g + 0.114 * c.b
 }
 
 /// `color`, a shade of Luna's blue, as the same shade of `base`.
-pub fn recolor(color: u32, base: Option<Color32>) -> Color32 {
+pub fn recolor(color: u32, base: Option<Hsla>) -> Hsla {
     let color = rgb(color);
     let Some(base) = base else {
         return color;
@@ -99,17 +100,17 @@ pub fn recolor(color: u32, base: Option<Color32>) -> Color32 {
     if shift >= 0.0 {
         lerp(
             base,
-            Color32::WHITE,
+            Hsla::white(),
             (shift / (1.0 - luma(rgb(BLUE)))).min(1.0),
         )
     } else {
-        lerp(base, Color32::BLACK, (-shift / luma(rgb(BLUE))).min(1.0))
+        lerp(base, Hsla::black(), (-shift / luma(rgb(BLUE))).min(1.0))
     }
 }
 
 /// The title bar's colours top to bottom, as gradient stops; each
 /// measured row keeps its own band.
-fn title_stops(base: Option<Color32>, active: bool, dark: bool) -> Vec<(f32, Color32)> {
+fn title_stops(base: Option<Hsla>, active: bool, dark: bool) -> Vec<(f32, Hsla)> {
     let rows = TITLE.len() as f32;
     TITLE
         .iter()
@@ -121,10 +122,10 @@ fn title_stops(base: Option<Color32>, active: bool, dark: bool) -> Vec<(f32, Col
             let mut color = color;
             if base.is_some() && (4..28).contains(&row) {
                 for _ in 0..20 {
-                    if super::theme::contrast(Color32::WHITE, color) >= 4.5 {
+                    if super::theme::contrast(Hsla::white(), color) >= 4.5 {
                         break;
                     }
-                    color = lerp(color, Color32::BLACK, 0.06);
+                    color = lerp(color, Hsla::black(), 0.06);
                 }
             }
             // Away from the front, the blue washes out.
@@ -140,7 +141,7 @@ fn title_stops(base: Option<Color32>, active: bool, dark: bool) -> Vec<(f32, Col
 
 /// What windows behind wash toward: Luna's pale lilac, or slate in the
 /// dark.
-fn away(dark: bool) -> Color32 {
+fn away(dark: bool) -> Hsla {
     if dark {
         rgb(0x3c4250)
     } else {
@@ -149,77 +150,36 @@ fn away(dark: bool) -> Color32 {
 }
 
 /// The accent to shade with, or `None` for Luna's own blue.
-pub fn base(deep: Color32) -> Option<Color32> {
+pub fn base(deep: Hsla) -> Option<Hsla> {
     (deep != rgb(0x2f68d8)).then_some(deep)
 }
 
 /// The frame, the title bar and their rounded top corners.
-pub fn paint_frame(
-    painter: &Painter,
+pub(super) fn paint_frame(
+    w: &mut Window,
     full: Rect,
     bar: Rect,
-    palette_deep: Color32,
+    skin: Skin,
     state: WindowState,
-    dark: bool,
+    corners: Corners<Pixels>,
 ) {
-    let base = base(palette_deep);
-    let open = !state.maximized;
-    let wash = |color: Color32| {
-        if state.active {
-            color
-        } else {
-            lerp(color, away(dark), 0.6)
+    let p = skin.palette;
+    let hue = base(p.bar);
+    if !state.maximized {
+        for (i, &value) in FRAME.iter().enumerate() {
+            let color = recolor(value, hue);
+            let color = if state.active {
+                color
+            } else {
+                lerp(color, away(p.dark), 0.6)
+            };
+            w.paint_quad(fill(full.inset(px(i as f32)), color).corner_radii(corners));
         }
-    };
-    let radius = if open {
-        CornerRadius {
-            nw: 8,
-            ne: 8,
-            ..CornerRadius::ZERO
-        }
-    } else {
-        CornerRadius::ZERO
-    };
-    if open {
-        // Four lines round the sides and bottom, darkest outside.
-        for (i, &line) in FRAME.iter().enumerate() {
-            let edge = Rect::from_min_max(
-                full.min + vec2(i as f32, 0.0),
-                full.max - vec2(i as f32, i as f32),
-            );
-            painter.rect_filled(edge, radius, wash(recolor(line, base)));
-        }
-    } else {
-        painter.rect_filled(full, CornerRadius::ZERO, wash(recolor(FRAME[3], base)));
     }
-    let strip = if open {
-        Rect::from_x_y_ranges(full.x_range(), bar.y_range())
-    } else {
-        bar
-    };
-    super::shade::gradient(
-        painter,
-        strip,
-        radius,
-        super::shade::Axis::Down,
-        &title_stops(base, state.active, dark),
-    );
+    let mut strip = full;
+    strip.size.height = bar.size.height;
+    shade::bands(w, strip, corners, &title_stops(hue, state.active, p.dark));
 }
-
-/// Where the three buttons sit: 21 pixels square, 2 apart, 2 in from
-/// the frame and 6 down from the top.
-pub fn captions(bar: Rect) -> Vec<(Caption, Rect)> {
-    let size = vec2(21.0, 21.0);
-    let close = Rect::from_min_size(pos2(bar.right() - 2.0 - size.x, bar.top() + 6.0), size);
-    let maximize = close.translate(vec2(-size.x - 2.0, 0.0));
-    let minimize = maximize.translate(vec2(-size.x - 2.0, 0.0));
-    vec![
-        (Caption::Minimize, minimize),
-        (Caption::Maximize, maximize),
-        (Caption::Close, close),
-    ]
-}
-
 /// How a button shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Light {
@@ -254,184 +214,70 @@ fn sample(face: &[[u32; 7]; 8], x: f32, y: f32) -> [f32; 3] {
     )
 }
 
-/// A button's face at `size` pixels for `scale` pixels a point.
-fn image(
-    close: bool,
-    light: Light,
-    base: Option<Color32>,
-    dark: bool,
-    size: [usize; 2],
-    scale: f32,
-) -> ColorImage {
+fn image(close: bool, light: Light, base: Option<Hsla>, dark: bool, side: u32) -> RgbaImage {
     let face = if close { &CLOSE } else { &FACE };
-    let [w, h] = size;
-    let mut pixels = Vec::with_capacity(w * h);
-    for y in 0..h {
-        for x in 0..w {
-            // Points across the 19-point face.
-            let fx = (x as f32 + 0.5) / scale - 0.5;
-            let fy = (y as f32 + 0.5) / scale - 0.5;
-            let [r, g, b] = sample(face, fx, fy);
-            let mut color = Color32::from_rgb(r as u8, g as u8, b as u8);
-            if !close {
-                let packed = u32::from_be_bytes([0, color.r(), color.g(), color.b()]);
-                color = recolor(packed, base);
-            }
-            color = match light {
-                Light::Rest => color,
-                Light::Hover => lerp(color, Color32::WHITE, 0.2),
-                Light::Down => lerp(color, Color32::BLACK, 0.22),
-                Light::Away => lerp(color, away(dark), 0.55),
-            };
-            pixels.push(color);
-        }
-    }
-    ColorImage::new(size, pixels)
+    let scale = side as f32 / 19.;
+    RgbaImage::from_fn(side, side, |x, y| {
+        let [r, g, b] = sample(
+            face,
+            (x as f32 + 0.5) / scale - 0.5,
+            (y as f32 + 0.5) / scale - 0.5,
+        );
+        let packed = u32::from_be_bytes([0, r as u8, g as u8, b as u8]);
+        let color = if close {
+            rgb(packed)
+        } else {
+            recolor(packed, base)
+        };
+        let color = match light {
+            Light::Rest => color,
+            Light::Hover => lerp(color, Hsla::white(), 0.2),
+            Light::Down => lerp(color, Hsla::black(), 0.22),
+            Light::Away => lerp(color, away(dark), 0.55),
+        };
+        Rgba(channels(color))
+    })
 }
 
-/// One caption button: its face, white border and white symbol.
-pub fn paint_caption(
-    painter: &Painter,
-    rect: Rect,
+pub(super) fn paint(
+    w: &mut Window,
+    b: Rect,
     caption: Caption,
     press: Press,
     state: WindowState,
-    deep: Color32,
-    dark: bool,
+    skin: Skin,
 ) {
+    let p = skin.palette;
     let light = if press.pressed {
         Light::Down
     } else if press.hovered {
         Light::Hover
-    } else if !state.active {
-        Light::Away
-    } else {
+    } else if state.active {
         Light::Rest
+    } else {
+        Light::Away
     };
     let close = caption == Caption::Close;
-    let base = base(deep);
-    let face = rect.shrink(1.0);
-    let scale = painter.ctx().pixels_per_point();
-    let size = [
-        (face.width() * scale).round().max(1.0) as usize,
-        (face.height() * scale).round().max(1.0) as usize,
-    ];
-    // One slot per face and light, so a colour being dragged replaces its
-    // texture rather than piling up new ones. Close is red whatever the
-    // accent.
-    let base = if close { None } else { base };
-    let slot = Id::unique(("pkgdeck-luna-caption", close, light));
-    let key = Id::unique((base, dark, size));
-    let cached = painter
-        .ctx()
-        .data(|data| data.get_temp::<(Id, TextureHandle)>(slot))
-        .filter(|(held, _)| *held == key);
-    let texture = match cached {
-        Some((_, texture)) => texture,
-        None => {
-            let texture = painter.ctx().load_texture(
-                "luna-caption",
-                image(close, light, base, dark, size, scale),
-                TextureOptions::LINEAR,
-            );
-            painter
-                .ctx()
-                .data_mut(|data| data.insert_temp(slot, (key, texture.clone())));
-            texture
-        }
-    };
-    let round = CornerRadius::same(3);
-    painter.add(
-        eframe::egui::epaint::RectShape::filled(face, CornerRadius::same(2), Color32::WHITE)
-            .with_texture(
-                texture.id(),
-                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-            ),
+    let hue = if close { None } else { base(p.bar) };
+    shade::face(
+        w,
+        b.inset(px(1.)),
+        2.,
+        (close, light, hue, p.dark),
+        |side| image(close, light, hue, p.dark, side),
     );
-    let border = if state.active || press.hovered {
-        Color32::WHITE
+    let border = Hsla::white().opacity(if state.active || press.hovered {
+        1.
     } else {
-        Color32::from_white_alpha(200)
-    };
-    painter.rect_stroke(rect, round, Stroke::new(1.0, border), StrokeKind::Inside);
-    symbol(painter, rect, caption, state.maximized);
-}
-
-/// The white symbols, on whole pixels as XP drew them.
-fn symbol(painter: &Painter, rect: Rect, caption: Caption, maximized: bool) {
-    let white = Color32::WHITE;
-    let at =
-        |x: f32, y: f32, w: f32, h: f32| Rect::from_min_size(rect.min + vec2(x, y), vec2(w, h));
-    let frame = |painter: &Painter, outer: Rect, top: f32| {
-        painter.rect_filled(
-            Rect::from_min_size(outer.min, vec2(outer.width(), top)),
-            CornerRadius::ZERO,
-            white,
-        );
-        painter.rect_stroke(
-            outer,
-            CornerRadius::ZERO,
-            Stroke::new(1.0, white),
-            StrokeKind::Inside,
-        );
-    };
-    match caption {
-        Caption::Minimize => {
-            painter.rect_filled(at(5.0, 13.0, 7.0, 3.0), CornerRadius::ZERO, white);
-        }
-        Caption::Maximize if maximized => {
-            // Two windows, the front one lower left.
-            frame(painter, at(8.0, 4.0, 8.0, 8.0), 2.0);
-            let front = at(5.0, 8.0, 8.0, 8.0);
-            frame(painter, front, 2.0);
-        }
-        Caption::Maximize => frame(painter, at(5.0, 5.0, 11.0, 11.0), 3.0),
-        Caption::Close => {
-            let stroke = Stroke::new(2.4, white);
-            let (a, b) = (rect.min + vec2(5.6, 5.6), rect.min + vec2(15.4, 15.4));
-            painter.line_segment([a, b], stroke);
-            painter.line_segment([pos2(a.x, b.y), pos2(b.x, a.y)], stroke);
-        }
-    }
+        0.78
+    });
+    shade::frame(w, b, px(3.), 1., border);
+    super::frame::windows_glyph(w, b, caption, state.maximized, Hsla::white(), true);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn dragging_a_colour_keeps_one_texture_per_button() {
-        let ctx = eframe::egui::Context::default();
-        let textures = || ctx.tex_manager().read().num_allocated();
-        let mut counts = Vec::new();
-        for hue in 0..40u8 {
-            let mut output = ctx.run_ui(Default::default(), |ui| {
-                let painter = ui.painter().clone();
-                let bar = Rect::from_min_size(pos2(0.0, 0.0), eframe::egui::vec2(800.0, 30.0));
-                for (caption, rect) in captions(bar) {
-                    paint_caption(
-                        &painter,
-                        rect,
-                        caption,
-                        Press::default(),
-                        WindowState {
-                            maximized: false,
-                            active: true,
-                        },
-                        Color32::from_rgb(hue.wrapping_mul(6), 0x60, 0x30),
-                        false,
-                    );
-                }
-            });
-            output.textures_delta.clear();
-            counts.push(textures());
-        }
-        // The first frame loads the faces; new colours replace them.
-        assert!(
-            counts.windows(2).all(|pair| pair[1] == pair[0]),
-            "{counts:?}"
-        );
-    }
 
     #[test]
     fn blue_keeps_its_measured_colours_and_others_follow_its_shading() {
@@ -461,7 +307,7 @@ mod tests {
             );
             // The rows the title's letters sit on.
             for (_, color) in &title_stops(base(palette.deep), true, false)[14..44] {
-                let ratio = contrast(Color32::WHITE, *color);
+                let ratio = contrast(Hsla::white(), *color);
                 assert!(ratio >= 4.5, "{accent:?} {color:?} {ratio}");
             }
         }
@@ -472,7 +318,7 @@ mod tests {
         let stops = title_stops(None, true, false);
         assert_eq!(stops.len(), 60);
         assert_eq!(stops[2], (1.0 / 30.0, rgb(0x3f97ff)));
-        assert_eq!(stops.last().unwrap().1, rgb(0x0043cf));
+        assert_eq!(stops.last().expect("last row").1, rgb(0x0043cf));
         // Behind, it pales; in the dark it fades to slate instead. In
         // front it's Luna's blue either way.
         let away = title_stops(None, false, false);
@@ -480,19 +326,6 @@ mod tests {
         assert_eq!(title_stops(None, true, true), stops);
         let slate = title_stops(None, false, true);
         assert!(luma(slate[14].1) < luma(away[14].1));
-    }
-
-    #[test]
-    fn buttons_sit_where_xp_put_them() {
-        let bar = Rect::from_min_max(pos2(4.0, 0.0), pos2(781.0, 30.0));
-        let rects: Vec<Rect> = captions(bar).into_iter().map(|(_, r)| r).collect();
-        // Measured: 758..778, 735..755, 712..732 across, 6..26 down.
-        assert_eq!(
-            rects[2],
-            Rect::from_min_size(pos2(758.0, 6.0), vec2(21.0, 21.0))
-        );
-        assert_eq!(rects[1].left(), 735.0);
-        assert_eq!(rects[0].left(), 712.0);
     }
 
     #[test]
@@ -506,11 +339,12 @@ mod tests {
             let want = face[7][6];
             assert_eq!(corner[0] as u32, want >> 16);
         }
-        let rest = image(false, Light::Rest, None, false, [19, 19], 1.0);
-        let hover = image(false, Light::Hover, None, false, [19, 19], 1.0);
-        let down = image(false, Light::Down, None, false, [19, 19], 1.0);
-        let middle = (9, 9);
-        assert!(luma(hover[middle]) > luma(rest[middle]));
-        assert!(luma(down[middle]) < luma(rest[middle]));
+
+        let middle = |light| {
+            let pixel = image(false, light, None, false, 19)[(9, 9)];
+            luma(gpui::rgba(u32::from_be_bytes(pixel.0)).into())
+        };
+        assert!(middle(Light::Hover) > middle(Light::Rest));
+        assert!(middle(Light::Down) < middle(Light::Rest));
     }
 }

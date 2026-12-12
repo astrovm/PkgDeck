@@ -216,7 +216,7 @@ pub fn strokes(name: &str) -> &'static [&'static [f32]] {
             &[12.0, 13.0, 12.0, 7.0],
             &[9.5, 9.5, 12.0, 7.0, 14.5, 9.5],
         ],
-        // Arcs only; see `theme::paint_icon`.
+        // Arcs only; see `theme::icon`.
         "system-image" => &[],
         "rustup" => &[
             &[19.5, 12.0, 22.0, 12.0],
@@ -514,7 +514,7 @@ mod tests {
 
     #[test]
     fn every_named_icon_has_a_drawing_of_its_own() {
-        // The heart is filled, not stroked; see `theme::paint_icon`.
+        // The heart is filled, not stroked; see `theme::icon`.
         for name in NAMES
             .iter()
             .filter(|name| !matches!(**name, "package" | "heart"))

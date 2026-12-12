@@ -280,7 +280,7 @@ pub enum TextSize {
 }
 
 impl TextSize {
-    /// egui's zoom for this size.
+    /// Scale factor for text and controls.
     pub fn zoom(self) -> f32 {
         match self {
             Self::Small => 0.9,
