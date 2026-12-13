@@ -917,23 +917,29 @@ impl App {
             && self.platform.notifications_available()
     }
 
-    /// A finished Updates list is the newest count there is, so the badge
-    /// follows it instead of waiting for the next background check. Not a
-    /// list narrowed to some sources, a snapshot still reloading, or rows
-    /// kept on screen while they load.
+    /// Only a complete Updates list can replace the saved count. Opening a
+    /// cached section must not advance the background check schedule.
     fn count_shown_updates(&mut self) {
         if self.page != Page::Updates
             || self.busy
             || self.refreshing
-            || matches!(
-                self.report.phase.as_str(),
-                "loading" | "stale" | "cancelled"
-            )
+            || !self.report.failures.is_empty()
             || self.retained.is_some()
             || self.page_sources.contains_key(&Page::Updates)
         {
             return;
         }
+        let checked_at = match self.report.phase.as_str() {
+            "complete" => model::now(),
+            "cached" => {
+                let read = self.report.checked_at.unwrap_or_default();
+                if read <= self.background.last_check.unwrap_or_default() {
+                    return;
+                }
+                read
+            }
+            _ => return,
+        };
         let count = self
             .rows
             .iter()
@@ -953,10 +959,7 @@ impl App {
             .map(|f| serde_json::json!({"source": f.source, "kind": f.kind}))
             .collect();
         state["available"] = count.into();
-        state["last_check"] = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |since| since.as_secs())
-            .into();
+        state["last_check"] = checked_at.into();
         state["notify"] = false.into();
         self.c().set_background_state(state.to_string().into());
     }

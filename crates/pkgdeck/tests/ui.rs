@@ -1947,6 +1947,12 @@ fn an_empty_list_still_reloading_never_says_up_to_date() {
     h.read(|app| assert_eq!(app.background.available, 3));
     // The reload landed, and there really is nothing.
     h.update(|app| {
+        let checked_at = app.report.checked_at;
+        app.c().set_report_state(
+            json!({"phase":"complete","checked_at":checked_at})
+                .to_string()
+                .into(),
+        );
         app.c().set_refreshing(false);
         app.react();
     });

@@ -32,6 +32,8 @@ pub(super) fn app_with(page: Page, style: Style, appearance: Appearance, rows: V
     app.settings.style = style;
     app.settings.appearance = appearance;
     app.page = page;
+    app.c()
+        .set_report_state(json!({"phase":"complete"}).to_string().into());
     app.c().set_rows(rows.to_string().into());
     app.react();
     app.page = page;
