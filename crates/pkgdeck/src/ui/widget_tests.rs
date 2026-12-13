@@ -11,6 +11,9 @@ use crate::{
 use gpui::{px, Focusable, Modifiers, MouseButton};
 use serde_json::json;
 
+mod pointer;
+mod shortcuts;
+
 fn installed(count: usize) -> crate::App {
     let rows = (0..count)
         .map(|index| {
@@ -748,4 +751,105 @@ fn tab_reveals_settings_below_the_fold_without_locking_manual_scroll() {
     scroll.set_offset(gpui::point(px(0.), px(0.)));
     f.draw();
     assert_eq!(scroll.offset().y, px(0.), "do not undo a manual scroll");
+}
+
+#[test]
+fn details_replace_the_list_only_below_600_pixels_of_content() {
+    let mut f = Fixture::new(installed(1), [880., 700.]);
+    f.keys("ctrl-l home space");
+    for (width, content, split) in [(880., 600., true), (879., 599., false), (880., 600., true)] {
+        f.cx.simulate_resize(gpui::size(px(width), px(700.)));
+        f.draw();
+        f.root
+            .read_with(&f.cx, |view, _| {
+                assert!(view.showing_details());
+                assert_eq!(view.content_width(), content);
+                assert_eq!(view.list_visible(), split);
+            })
+            .expect("package details");
+        assert_eq!(f.aria("List", "Packages").is_some(), split);
+        assert_eq!(f.cx.debug_bounds("Resize details").is_some(), split);
+    }
+}
+
+#[test]
+fn glass_replaces_the_sky_with_wallpaper_and_uses_translucent_content_over_blur() {
+    use super::{shade::gradient, skin::rgb};
+
+    // Blur support is process-wide. Keep it out of other tests and snapshots.
+    const CHILD: &str = "PKGDECK_TEST_GLASS";
+    if std::env::var_os(CHILD).is_none() {
+        let module = module_path!().split_once("::").expect("unit test module").1;
+        let test = format!("{module}::glass_replaces_the_sky_with_wallpaper_and_uses_translucent_content_over_blur");
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args(["--exact", &test, "--format=pretty"])
+            .env(CHILD, "1")
+            .output()
+            .expect("run the isolated glass test");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains(&test),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+
+    let mut app = installed(1);
+    app.settings.style = Style::Glass;
+    let mut f = Fixture::new(app, [1000., 700.]);
+    let sky = gradient(rgb(0x1c2c40), rgb(0x0a1018));
+    for (wallpaper, blur) in [(false, false), (true, false), (true, true)] {
+        crate::backdrop::set_can_blur(blur);
+        let canvas = f
+            .root
+            .update(&mut f.cx, |view, _, cx| {
+                view.wallpaper = wallpaper.then(|| {
+                    let frame = image::Frame::new(image::RgbaImage::new(2, 2));
+                    std::sync::Arc::new(gpui::RenderImage::new([frame]))
+                });
+                cx.notify();
+                view.skin.palette.canvas
+            })
+            .expect("set the desktop backdrop");
+        f.draw();
+        f.cx.update(|window, _| {
+            let quads = window.painted_quads();
+            assert_eq!(
+                quads.iter().any(|q| q.background == sky),
+                !wallpaper && !blur
+            );
+            assert_eq!(
+                quads
+                    .iter()
+                    .any(|q| q.background.as_solid() == Some(canvas.opacity(0.74))),
+                blur
+            );
+        });
+    }
+}
+
+#[test]
+fn content_margins_and_sidebar_follow_the_exact_width_breakpoints() {
+    let mut f = Fixture::new(installed(1), [820., 620.]);
+    for (width, sidebar, margin, content) in [
+        (367., 68., 10., 279.),
+        (368., 68., 14., 272.),
+        (663., 68., 14., 567.),
+        (664., 68., 28., 540.),
+        (819., 68., 28., 695.),
+        (820., 224., 28., 540.),
+    ] {
+        f.cx.simulate_resize(gpui::size(px(width), px(620.)));
+        f.draw();
+        f.root
+            .read_with(&f.cx, |view, _| {
+                assert_eq!(view.sidebar_width, sidebar, "{width}");
+                assert_eq!(view.margin(), margin, "{width}");
+                assert_eq!(view.list_width, content, "{width}");
+            })
+            .expect("list layout");
+        assert_eq!(f.cx.debug_bounds("Resize sidebar").is_some(), width >= 820.);
+        assert_eq!(f.read_app(|app| app.settings.sidebar_width), 224.);
+    }
 }

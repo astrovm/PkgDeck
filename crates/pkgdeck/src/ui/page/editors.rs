@@ -87,68 +87,67 @@ impl Window {
         } else if self.app.launch_settings.editable {
             let settings = &self.app.launch_settings;
             let ui = &mut self.app.ui;
-            if ui
+            let draft = ui
                 .launch_draft
-                .as_ref()
-                .is_none_or(|draft| !draft.current(identity, settings))
-            {
-                ui.launch_draft = Some(LaunchDraft::new(identity, settings));
-                ui.launch_save_error.clear();
+                .take()
+                .filter(|draft| draft.current(identity, settings))
+                .unwrap_or_else(|| {
+                    ui.launch_save_error.clear();
+                    LaunchDraft::new(identity, settings)
+                });
+            parts.push(
+                gpui::div().mt(unit(6.)).child(
+                    title("Launch settings")
+                        .id("editor-title")
+                        .role(Role::Heading)
+                        .aria_label("Launch settings"),
+                ),
+            );
+            parts.push(self.muted("Command line arguments"));
+            parts.push(
+                line().child(
+                    self.field(
+                        Field::Arguments,
+                        "Command line arguments",
+                        "--example",
+                        &draft.arguments,
+                        window,
+                        cx,
+                    )
+                    .font_family("monospace"),
+                ),
+            );
+            parts.push(self.muted("Environment variables"));
+            for (index, variable) in draft.environment.iter().enumerate() {
+                parts.push(self.variable_editor(index, variable, width, window, cx));
             }
-            if let Some(draft) = ui.launch_draft.clone() {
-                parts.push(
-                    gpui::div().mt(unit(6.)).child(
-                        title("Launch settings")
-                            .id("editor-title")
-                            .role(Role::Heading)
-                            .aria_label("Launch settings"),
+            parts.push(
+                controls()
+                    .child(Button::new("Add variable").compact(true).icon("add").on(
+                        self,
+                        cx,
+                        |view, _, _| {
+                            if let Some(draft) = &mut view.app.ui.launch_draft {
+                                view.focused_field =
+                                    Some(Field::VariableName(draft.environment.len()));
+                                draft.environment.push(Variable::default());
+                            }
+                        },
+                    ))
+                    .child(
+                        Button::new("Save")
+                            .id("save-launch")
+                            .compact(true)
+                            .primary(true)
+                            .enabled(draft.edited())
+                            .for_package(self, cx, move |app| save_launch(app, raw))
+                            .aria_description("Save launch settings"),
                     ),
-                );
-                parts.push(self.muted("Command line arguments"));
-                parts.push(
-                    line().child(
-                        self.field(
-                            Field::Arguments,
-                            "Command line arguments",
-                            "--example",
-                            &draft.arguments,
-                            window,
-                            cx,
-                        )
-                        .font_family("monospace"),
-                    ),
-                );
-                parts.push(self.muted("Environment variables"));
-                for (index, variable) in draft.environment.iter().enumerate() {
-                    parts.push(self.variable_editor(index, variable, width, window, cx));
-                }
-                parts.push(
-                    controls()
-                        .child(Button::new("Add variable").compact(true).icon("add").on(
-                            self,
-                            cx,
-                            |view, _, _| {
-                                if let Some(draft) = &mut view.app.ui.launch_draft {
-                                    view.focused_field =
-                                        Some(Field::VariableName(draft.environment.len()));
-                                    draft.environment.push(Variable::default());
-                                }
-                            },
-                        ))
-                        .child(
-                            Button::new("Save")
-                                .id("save-launch")
-                                .compact(true)
-                                .primary(true)
-                                .enabled(draft.edited())
-                                .show(self, cx, move |app| save_launch(app, raw))
-                                .aria_description("Save launch settings"),
-                        ),
-                );
-                if !self.app.ui.launch_save_error.is_empty() {
-                    parts.push(self.page_error(&self.app.ui.launch_save_error));
-                }
+            );
+            if !self.app.ui.launch_save_error.is_empty() {
+                parts.push(self.page_error(&self.app.ui.launch_save_error));
             }
+            self.app.ui.launch_draft = Some(draft);
         }
         let source = &self.app.update_source;
         if let Some(error) = &source.error {
@@ -156,58 +155,58 @@ impl Window {
         } else if source.editable {
             let saved = source.github.as_deref().unwrap_or_default();
             let ui = &mut self.app.ui;
-            if ui
+            let draft = ui
                 .source_draft
-                .as_ref()
-                .is_none_or(|(id, _)| id != identity)
-            {
-                ui.source_draft = Some((identity.to_owned(), saved.to_owned()));
-                ui.source_save_error.clear();
+                .take()
+                .filter(|(id, _)| id == identity)
+                .unwrap_or_else(|| {
+                    ui.source_save_error.clear();
+                    (identity.to_owned(), saved.to_owned())
+                });
+            let edited = draft.1 != saved;
+            let submit = super::package_action(&self.app, move |app| save_source(app, raw));
+            let field = self
+                .field(
+                    Field::UpdateSource,
+                    "Updates from GitHub",
+                    "owner/name",
+                    &draft.1,
+                    window,
+                    cx,
+                )
+                .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "enter"
+                        && !event.keystroke.modifiers.modified()
+                        && !event.is_held
+                    {
+                        submit(&mut view.app);
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        view.changed(cx);
+                    }
+                }));
+            let save = Button::new("Save")
+                .id("save-update-source")
+                .compact(true)
+                .primary(true)
+                .enabled(edited)
+                .for_package(self, cx, move |app| save_source(app, raw))
+                .aria_description("Save update source");
+            parts.push(
+                gpui::div().mt(unit(6.)).child(
+                    title("Updates from GitHub")
+                        .id("editor-title")
+                        .role(Role::Heading)
+                        .aria_label("Updates from GitHub"),
+                ),
+            );
+            if width < 230. {
+                parts.push(line().child(field));
+                parts.push(line().child(save));
+            } else {
+                parts.push(line().gap(unit(8.)).child(field).child(save));
             }
-            if let Some((_, text)) = ui.source_draft.clone() {
-                let edited = text != saved;
-                let field = self
-                    .field(
-                        Field::UpdateSource,
-                        "Updates from GitHub",
-                        "owner/name",
-                        text,
-                        window,
-                        cx,
-                    )
-                    .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
-                        if event.keystroke.key == "enter"
-                            && !event.keystroke.modifiers.modified()
-                            && !event.is_held
-                        {
-                            save_source(&mut view.app, raw);
-                            window.prevent_default();
-                            cx.stop_propagation();
-                            view.changed(cx);
-                        }
-                    }));
-                let save = Button::new("Save")
-                    .id("save-update-source")
-                    .compact(true)
-                    .primary(true)
-                    .enabled(edited)
-                    .show(self, cx, move |app| save_source(app, raw))
-                    .aria_description("Save update source");
-                parts.push(
-                    gpui::div().mt(unit(6.)).child(
-                        title("Updates from GitHub")
-                            .id("editor-title")
-                            .role(Role::Heading)
-                            .aria_label("Updates from GitHub"),
-                    ),
-                );
-                if width < 230. {
-                    parts.push(line().child(field));
-                    parts.push(line().child(save));
-                } else {
-                    parts.push(line().gap(unit(8.)).child(field).child(save));
-                }
-            }
+            self.app.ui.source_draft = Some(draft);
             if !self.app.ui.source_save_error.is_empty() {
                 parts.push(self.page_error(&self.app.ui.source_save_error));
             }

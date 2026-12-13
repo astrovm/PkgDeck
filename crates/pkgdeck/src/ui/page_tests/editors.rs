@@ -422,3 +422,68 @@ fn successful_saves_reload_the_menu_entry_and_update_source() {
     assert!(!pane.save_enabled("Save update source"));
     assert!(pane.has("Label", "From GitHub, owner/demo"));
 }
+
+#[test]
+fn launch_save_cannot_write_the_old_row_after_selection_is_lost() {
+    let mut app = editable();
+    app.update_source.editable = false;
+    let mut pane = Pane::new(app);
+    pane.replace("Command line arguments", "--different");
+    pane.focus("Save");
+    pane.activate_after(App::deselect);
+    pane.read(|app| {
+        assert!(app.selected.is_none());
+        assert!(
+            app.ui.launch_save_error.is_empty(),
+            "{}",
+            app.ui.launch_save_error
+        );
+        assert_eq!(
+            app.ui.launch_draft.as_ref().expect("draft").arguments,
+            "--different"
+        );
+    });
+}
+
+#[test]
+fn source_save_cannot_write_the_old_row_after_selection_is_lost() {
+    let mut app = editable();
+    app.launch_settings.editable = false;
+    let mut pane = Pane::new(app);
+    pane.replace("Updates from GitHub", "new/project");
+    pane.focus("Save");
+    pane.activate_after(App::deselect);
+    pane.read(|app| {
+        assert!(app.selected.is_none());
+        assert!(
+            app.ui.source_save_error.is_empty(),
+            "{}",
+            app.ui.source_save_error
+        );
+        assert_eq!(
+            app.ui.source_draft.as_ref().expect("draft").1,
+            "new/project"
+        );
+    });
+}
+
+#[test]
+fn source_return_key_rechecks_the_selected_appimage_before_saving() {
+    let mut pane = Pane::new(editable());
+    pane.replace("Updates from GitHub", "new/project");
+    pane.view
+        .update(&mut pane.cx, |view, _| view.app.deselect());
+    pane.key("enter");
+    pane.read(|app| {
+        assert!(app.selected.is_none());
+        assert!(
+            app.ui.source_save_error.is_empty(),
+            "{}",
+            app.ui.source_save_error
+        );
+        assert_eq!(
+            app.ui.source_draft.as_ref().expect("draft").1,
+            "new/project"
+        );
+    });
+}

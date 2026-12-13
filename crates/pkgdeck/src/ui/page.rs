@@ -154,13 +154,24 @@ impl PackageTarget {
                 scope: data.flatpak_scope.clone(),
             });
         }
-        let row = app.selected_row()?;
+        let raw = app.selected_item()?.raw;
+        let row = &app.shown_rows()[raw];
         Some(Self::Selected {
             identity: row.identity(),
-            raw: app.selected_item()?.raw,
+            raw,
             action: model::row_action(row, app.page, &app.catalog),
             update: row.has_update(),
         })
+    }
+}
+
+fn package_action(app: &App, action: impl Fn(&mut App) + 'static) -> impl Fn(&mut App) + 'static {
+    let target = PackageTarget::of(app);
+    move |app| {
+        app.refresh_items();
+        if PackageTarget::of(app) == target {
+            action(app);
+        }
     }
 }
 
@@ -171,13 +182,7 @@ impl Button {
         cx: &mut Context<Window>,
         action: impl Fn(&mut App) + 'static,
     ) -> Stateful<Div> {
-        let target = PackageTarget::of(&view.app);
-        self.show(view, cx, move |app| {
-            app.refresh_items();
-            if PackageTarget::of(app) == target {
-                action(app);
-            }
-        })
+        self.show(view, cx, package_action(&view.app, action))
     }
 }
 

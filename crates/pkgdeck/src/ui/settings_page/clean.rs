@@ -91,12 +91,14 @@ impl Window {
                         app.open_page(model::Page::Clean);
                     }),
             );
-        let protection = self.app.ui.settings.projects().worktree_protection;
+        let projects = self.app.ui.settings.projects();
+        let protection = projects.worktree_protection;
+        let folders = projects.folders.clone();
         let old = self
             .settings_section("Old projects")
             .child(self.duration_row(DurationSetting::Projects, window, cx))
             .child(self.protection_choices(protection, cx))
-            .child(self.project_folders(cx));
+            .child(self.project_folders(folders, cx));
         column().child(automatic.child(actions)).child(old)
     }
 
@@ -161,32 +163,32 @@ impl Window {
         column().gap(unit(4.)).child(label(heading)).child(choices)
     }
 
-    fn project_folders(&self, cx: &mut Context<Self>) -> Div {
+    fn project_folders(&self, paths: Vec<PathBuf>, cx: &mut Context<Self>) -> Div {
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let mut folders = column().gap(unit(6.)).child(label("Folders"));
-        if let Some(projects) = &self.app.ui.settings.projects {
-            for (index, path) in projects.folders.iter().enumerate() {
-                let shown = shown_folder(path, home.as_deref());
-                let remove = Button::new(format!("Remove folder {shown}"))
-                    .id(("remove-folder", index))
-                    .icon("remove")
-                    .icon_only(true)
-                    .plain(true)
-                    .compact(true)
-                    .tooltip("Remove folder")
-                    .show(self, cx, move |app| {
-                        app.ui.settings.edit_projects(|projects| {
+        for (index, path) in paths.into_iter().enumerate() {
+            let shown = shown_folder(&path, home.as_deref());
+            let remove = Button::new(format!("Remove folder {shown}"))
+                .id(("remove-folder", index))
+                .icon("remove")
+                .icon_only(true)
+                .plain(true)
+                .compact(true)
+                .tooltip("Remove folder")
+                .show(self, cx, move |app| {
+                    app.ui.settings.edit_projects(|projects| {
+                        if projects.folders.get(index) == Some(&path) {
                             projects.folders.remove(index);
-                        })
-                    });
-                folders = folders.child(
-                    row()
-                        .id(("folder", index))
-                        .gap(unit(6.))
-                        .child(label(shown).flex_1())
-                        .child(remove),
-                );
-            }
+                        }
+                    })
+                });
+            folders = folders.child(
+                row()
+                    .id(("folder", index))
+                    .gap(unit(6.))
+                    .child(label(shown).flex_1())
+                    .child(remove),
+            );
         }
         folders
             .child(

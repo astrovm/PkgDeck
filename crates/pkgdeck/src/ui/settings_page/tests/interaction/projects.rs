@@ -129,6 +129,26 @@ fn project_edits_survive_reopening_and_recover_from_a_failed_write() {
         ProjectSettings::load(&host).folders,
         [home.clone(), code, other.clone()]
     );
+    // Keep the window's listener from the pressed frame while the folder
+    // order changes. A release must never remove the replacement path.
+    let at = bounds(&mut f, "Remove folder ~/code").center();
+    f.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    f.root
+        .update(&mut f.cx, |view, _, _| {
+            view.app
+                .ui
+                .settings
+                .projects
+                .as_mut()
+                .expect("projects")
+                .folders
+                .swap(1, 2);
+        })
+        .expect("reorder folders");
+    f.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    f.draw();
+    assert!(ProjectSettings::load(&host).folders.contains(&other));
+    update(&mut f, |app| app.ui.settings.projects = None);
     click(&mut f, "Remove folder ~/code");
     assert_eq!(
         ProjectSettings::load(&host).folders,

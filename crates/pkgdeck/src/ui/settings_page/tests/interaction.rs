@@ -1,5 +1,5 @@
 use super::*;
-use crate::ui::scene::Fixture;
+use crate::ui::scene::{Fixture, Scratch};
 use gpui::{point, px, Bounds, Modifiers, MouseButton, Pixels};
 use serde_json::{json, Value};
 
@@ -210,27 +210,4 @@ fn interval_editor_displays_the_selected_unit_and_restores_invalid_drafts() {
             assert_eq!(view.app.ui.settings.units, [Some(1), None, None]);
         })
         .expect("unknown setting");
-}
-
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(name: &str) -> Self {
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("clock")
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "pkgdeck-settings-{name}-{}-{nonce}",
-            std::process::id()
-        ));
-        std::fs::create_dir(&dir).expect("new settings directory");
-        Self(dir)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.0).expect("remove temporary settings");
-    }
 }

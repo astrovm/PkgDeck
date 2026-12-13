@@ -604,6 +604,9 @@ impl App {
     pub fn take_inputs(&mut self) -> bool {
         let mut asked = false;
         while let Some(input) = self.next_input() {
+            if self.window_request == WindowRequest::Quit {
+                continue;
+            }
             if !input.is_empty() {
                 self.open_input(&input);
             }
@@ -617,6 +620,10 @@ impl App {
     }
 
     fn platform_event(&mut self, event: Event) {
+        // A queued Open or notification cannot undo an explicit Quit.
+        if self.window_request == WindowRequest::Quit {
+            return;
+        }
         match event {
             Event::Open => self.window_request = WindowRequest::Show,
             Event::Toggle => {

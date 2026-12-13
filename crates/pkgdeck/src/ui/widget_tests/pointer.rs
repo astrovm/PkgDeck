@@ -1,0 +1,270 @@
+//! Pointer input shared by the title bar, sidebar and package list.
+use super::{installed, px, Fixture, Modifiers, MouseButton, Style, TextSize};
+use crate::model::{Column, Confirmation};
+use gpui::{
+    point, ExternalPaths, FileDropEvent, MouseDownEvent, NavigationDirection, Pixels, Point,
+};
+
+const SIZE: [f32; 2] = [1280., 800.];
+
+fn press_divider(f: &mut Fixture, name: &'static str, click_count: usize) -> Point<Pixels> {
+    let position = f.control(name).center();
+    f.cx.simulate_mouse_move(position, None, Modifiers::default());
+    f.cx.simulate_event(MouseDownEvent {
+        position,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+        click_count,
+        first_mouse: false,
+    });
+    position
+}
+
+fn release(f: &mut Fixture, at: Point<Pixels>) {
+    f.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    f.draw();
+    f.root
+        .read_with(&f.cx, |view, _| {
+            assert!(!view.app.dragging && view.drag.is_none());
+        })
+        .expect("drag finished");
+}
+
+fn reset_divider(f: &mut Fixture, name: &'static str) {
+    let at = press_divider(f, name, 2);
+    assert!(!f.read_app(|app| app.dragging), "{name}");
+    release(f, at);
+}
+
+#[test]
+fn double_click_resets_only_the_chosen_divider_and_saves_immediately() {
+    let mut app = installed(3);
+    app.settings.sidebar_width = 300.;
+    app.settings.name_column = 0.4;
+    app.settings.version_column = 0.25;
+    app.settings.details_width = 0.5;
+    let mut f = Fixture::new(app, SIZE);
+    for (name, expected) in [
+        ("Resize version", (300., 0.4, 0., 0.5)),
+        ("Resize name", (300., 0., 0., 0.5)),
+        ("Resize sidebar", (224., 0., 0., 0.5)),
+        ("Resize details", (224., 0., 0., 0.)),
+    ] {
+        if name == "Resize details" {
+            f.keys("ctrl-l home space");
+            f.draw();
+        }
+        // The in-memory store has no file. Saving copies the current sort
+        // into Settings, so a reset that forgets to save is still visible.
+        f.change_app(|app| {
+            app.sort = Some((Column::Version, false));
+            app.settings.sort_column.clear();
+        });
+        reset_divider(&mut f, name);
+        f.read_app(|app| {
+            let s = &app.settings;
+            assert_eq!(
+                (
+                    s.sidebar_width,
+                    s.name_column,
+                    s.version_column,
+                    s.details_width
+                ),
+                expected,
+                "{name}"
+            );
+            assert_eq!(s.sort_column, "version");
+            assert!(!s.sort_ascending);
+        });
+    }
+    f.root
+        .read_with(&f.cx, |view, _| assert_eq!(view.list_width, 546.))
+        .expect("default details use 44 percent of the 1000 pixel content");
+}
+
+#[test]
+fn dragging_details_uses_scaled_content_and_saves_on_release_outside_the_window() {
+    let mut app = installed(3);
+    app.settings.text_size = TextSize::Larger;
+    app.sort = Some((Column::Name, false));
+    let mut f = Fixture::new(app, [1600., 1000.]);
+    f.keys("ctrl-l home space");
+    f.draw();
+    let at = press_divider(&mut f, "Resize details", 1);
+    // The right content edge is at 1565 physical pixels. The content spans
+    // 1250 physical pixels, or 1000 at the window's 1.25 text scale.
+    for (x, share, list) in [(1500., 0.3, 686.), (300., 0.65, 336.), (940., 0.5, 486.)] {
+        f.cx.simulate_mouse_move(
+            point(px(x), at.y),
+            Some(MouseButton::Left),
+            Modifiers::default(),
+        );
+        f.draw();
+        f.root
+            .read_with(&f.cx, |view, _| {
+                assert!(view.app.dragging);
+                assert_eq!(view.app.settings.details_width, share);
+                assert_eq!(view.list_width, list);
+                assert!(view.app.settings.sort_column.is_empty());
+            })
+            .expect("live resize");
+    }
+    release(&mut f, point(px(-5.), at.y));
+    f.cx.simulate_mouse_move(at, None, Modifiers::default());
+    f.read_app(|app| {
+        assert_eq!(app.settings.details_width, 0.5);
+        assert_eq!(app.settings.sort_column, "name");
+    });
+}
+
+#[test]
+fn sidebar_snaps_to_the_rail_below_120_and_expands_to_at_least_168() {
+    for (style, rail) in [(Style::Modern, 68.), (Style::Fluent, 96.)] {
+        let mut app = installed(1);
+        app.settings.style = style;
+        let mut f = Fixture::new(app, SIZE);
+        let at = press_divider(&mut f, "Resize sidebar", 1);
+        for (x, stored, visible) in [
+            (20., rail, rail),
+            (119., 119., rail),
+            (120., 120., 168.),
+            (169., 169., 169.),
+            (480., 360., 360.),
+        ] {
+            f.cx.simulate_mouse_move(
+                point(px(x), at.y),
+                Some(MouseButton::Left),
+                Modifiers::default(),
+            );
+            f.draw();
+            f.root
+                .read_with(&f.cx, |view, _| {
+                    assert!(view.app.dragging);
+                    assert_eq!(view.app.settings.sidebar_width, stored);
+                    assert_eq!(view.sidebar_width, visible);
+                })
+                .expect("stored and rendered widths");
+        }
+        release(&mut f, point(px(480.), at.y));
+    }
+}
+
+#[test]
+fn column_drags_clamp_at_both_limits_and_ignore_motion_after_release() {
+    for (name, min, max) in [("Resize name", 0.15, 0.8), ("Resize version", 0.1, 0.6)] {
+        let mut f = Fixture::new(installed(3), SIZE);
+        let share = |f: &Fixture| {
+            f.read_app(|app| {
+                if name == "Resize name" {
+                    app.settings.name_column
+                } else {
+                    app.settings.version_column
+                }
+            })
+        };
+        let at = press_divider(&mut f, name, 1);
+        for (x, expected) in [(30., min), (1260., max)] {
+            f.cx.simulate_mouse_move(
+                point(px(x), at.y),
+                Some(MouseButton::Left),
+                Modifiers::default(),
+            );
+            f.draw();
+            assert_eq!(share(&f), expected, "{name} at {x}");
+        }
+        release(&mut f, point(px(1260.), at.y));
+        f.cx.simulate_mouse_move(at, None, Modifiers::default());
+        assert_eq!(share(&f), max);
+    }
+}
+
+// The title bar remains hittable while a modal occludes the page.
+fn title_bar() -> Point<Pixels> {
+    point(px(480.), px(16.))
+}
+
+fn back(f: &mut Fixture) {
+    let at = title_bar();
+    let button = MouseButton::Navigate(NavigationDirection::Back);
+    f.cx.simulate_mouse_move(at, None, Modifiers::default());
+    f.cx.simulate_mouse_down(at, button, Modifiers::default());
+    f.cx.simulate_mouse_up(at, button, Modifiers::default());
+    f.draw();
+}
+
+#[test]
+fn mouse_back_respects_the_dialog_and_inline_review_then_returns_to_the_list() {
+    let mut app = installed(3);
+    app.settings.style = Style::Fluent;
+    let mut f = Fixture::new(app, SIZE);
+    f.keys("ctrl-l end space ctrl-f");
+    f.change_app(|app| app.ui.open_dialog = true);
+    back(&mut f);
+    assert!(f.read_app(|app| app.ui.open_dialog && app.page_open));
+    f.keys("escape");
+    f.change_app(|app| {
+        app.review_on_page = true;
+        app.active_rows.insert(app.rows[2].identity());
+        app.confirmation = Some(Confirmation {
+            action: "Remove tool-0002?".into(),
+            ..Default::default()
+        });
+    });
+    back(&mut f);
+    assert!(f.read_app(|app| app.page_open && app.review_on_page && !app.active_rows.is_empty()));
+    f.keys("escape");
+    f.draw();
+    assert!(f.read_app(|app| app.page_open && !app.review_on_page && app.active_rows.is_empty()));
+    back(&mut f);
+    f.root
+        .update(&mut f.cx, |view, window, _| {
+            assert!(!view.app.page_open);
+            assert_eq!(view.app.selected_index(), Some(2));
+            assert!(view.list_focus.is_focused(window));
+        })
+        .expect("selected package in the list");
+    f.keys("ctrl-f");
+    f.draw();
+    back(&mut f);
+    f.root
+        .update(&mut f.cx, |view, window, _| {
+            assert_eq!(view.app.selected_index(), Some(2));
+            assert!(!view.list_focus.is_focused(window));
+        })
+        .expect("no navigation from the list");
+}
+
+fn drop_files(f: &mut Fixture, files: &[&str]) {
+    let position = title_bar();
+    f.cx.simulate_mouse_move(position, None, Modifiers::default());
+    let paths = ExternalPaths(files.iter().map(std::path::PathBuf::from).collect());
+    f.cx.simulate_event(FileDropEvent::Entered { position, paths });
+    f.cx.simulate_event(FileDropEvent::Pending { position });
+    f.cx.simulate_event(FileDropEvent::Submit { position });
+    f.cx.simulate_event(FileDropEvent::Ended);
+    f.draw();
+}
+
+#[test]
+fn dropping_files_opens_only_one_nonempty_path_outside_a_dialog() {
+    const FILE: &str = "/nonexistent/pkgdeck/fixture package.deb";
+    let mut app = installed(1);
+    app.settings.style = Style::Fluent;
+    app.ui.open_dialog = true;
+    let mut f = Fixture::new(app, SIZE);
+    drop_files(&mut f, &[FILE]);
+    assert!(f.read_app(|app| app.ui.open_dialog && !app.opening && !app.busy));
+    f.keys("escape");
+    f.draw();
+    for files in [
+        &[][..],
+        &[""][..],
+        &[FILE, "/nonexistent/pkgdeck/second.deb"][..],
+    ] {
+        drop_files(&mut f, files);
+        assert!(f.read_app(|app| !app.opening && !app.busy), "{files:?}");
+    }
+    drop_files(&mut f, &[FILE]);
+    assert!(f.read_app(|app| app.opening && app.busy && !app.writing));
+    assert!(f.aria("Label", "Opening…").is_some());
+}

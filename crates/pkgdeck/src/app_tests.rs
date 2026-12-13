@@ -1780,9 +1780,12 @@ fn sources_can_be_checked_again() {
     assert!(*app.ctl.needs_poll());
 }
 
-#[test]
-fn the_tray_is_idle_only_with_nothing_running_or_waiting() {
-    let mut app = app();
+fn idle_tray_app() -> App {
+    let mut app = test_app(Launch {
+        background: true,
+        ..Launch::default()
+    });
+    app.platform.record_notifications();
     app.c().set_window_open(false);
     // The first check of the sources, from the start, runs even then.
     assert!(!app.idle());
@@ -1792,6 +1795,12 @@ fn the_tray_is_idle_only_with_nothing_running_or_waiting() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(app.idle());
+    app
+}
+
+#[test]
+fn the_tray_is_idle_only_with_nothing_running_or_waiting() {
+    let mut app = idle_tray_app();
     app.busy = true;
     assert!(!app.idle());
     app.busy = false;
@@ -2544,6 +2553,83 @@ fn memory_goes_back_only_when_work_has_just_ended() {
     assert!(!went_idle(false, true));
 }
 
+#[test]
+fn the_tray_restarts_once_after_continuous_idle_time() {
+    // Another test's menu events must not interrupt this sequence of tray steps.
+    const TEST: &str = "app::tests::the_tray_restarts_once_after_continuous_idle_time";
+    if std::env::var_os("PKGDECK_TRAY_RESTART_TEST").is_none() {
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args(["--exact", TEST, "--nocapture", "--format=pretty"])
+            .env("PKGDECK_TRAY_RESTART_TEST", "1")
+            .output()
+            .expect("run with a private tray event queue");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains(TEST),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    let mut app = idle_tray_app();
+    let mut tray = Tray::new(true);
+    let step =
+        |app: &mut App, tray: &mut Tray| app.tray_step(tray, |_| panic!("unexpected restart"));
+    let period = Ok(Duration::from_millis(500));
+    app.window_request = WindowRequest::Hide;
+    assert_eq!(step(&mut app, &mut tray), period);
+    assert_eq!(app.window_request, WindowRequest::None);
+    assert!(tray.was_idle && tray.idle_since.is_some());
+
+    // Even when the old deadline has passed, a new review blocks restart.
+    let old = Instant::now() - SETTLE;
+    tray.idle_since = Some(old);
+    app.c().set_confirmation("Review the update".into());
+    assert_eq!(step(&mut app, &mut tray), period);
+    assert!(app.confirm_open && !tray.was_idle);
+    assert_eq!(tray.idle_since, None);
+    assert!(tray.fresh_due);
+    app.c().set_confirmation(QString::default());
+    let resumed = Instant::now();
+    assert_eq!(step(&mut app, &mut tray), period);
+    assert!(tray.was_idle && !app.confirm_open);
+    assert!(tray.idle_since.is_some_and(|at| at >= resumed));
+
+    // An Open already waiting in the queue wins over a due restart.
+    tray.idle_since = Some(old);
+    crate::platform::send(Event::Open);
+    assert_eq!(step(&mut app, &mut tray), Err(TrayExit::Show));
+    assert!(tray.fresh_due);
+    assert_eq!(app.window_request, WindowRequest::None);
+
+    // A failed replacement leaves this process answering the tray. Saving
+    // is required even during a drag, when tick would normally skip it.
+    app.dragging = true;
+    app.sort = Some((Column::Version, false));
+    let mut attempts = 0;
+    assert_eq!(
+        app.tray_step(&mut tray, |app| {
+            attempts += 1;
+            assert_eq!(app.settings.sort_column, "version");
+            assert!(!app.settings.sort_ascending);
+            std::io::Error::other("test restart failed")
+        }),
+        period
+    );
+    assert_eq!(attempts, 1);
+    assert!(!tray.fresh_due);
+    assert_eq!(tray.idle_since, Some(old));
+    assert_eq!(step(&mut app, &mut tray), period);
+    crate::platform::send(Event::Open);
+    assert_eq!(step(&mut app, &mut tray), Err(TrayExit::Show));
+    assert_eq!(app.window_request, WindowRequest::None);
+    app.sort = Some((Column::Summary, true));
+    crate::platform::send(Event::Quit);
+    assert_eq!(step(&mut app, &mut tray), Err(TrayExit::Quit));
+    assert!(app.force_quit && app.settings.sort_ascending);
+    assert_eq!(app.settings.sort_column, "summary");
+}
+
 // The tray loop shows the menu bar icon and waits on the NSApplication,
 // which tests don't have: these run on Linux.
 
@@ -2911,4 +2997,21 @@ fn disabling_background_checks_does_not_leave_an_expired_wakeup() {
     let now = Instant::now();
     app.next_check = now;
     assert_eq!(app.tick(now), SLEEP);
+}
+
+#[test]
+fn quit_wins_over_later_tray_commands_in_the_same_batch() {
+    for later in [Event::Open, Event::Toggle, Event::NotificationClicked] {
+        let mut app = idle_tray_app();
+        let mut tray = Tray::new(false);
+        let page = app.page;
+        app.handle(Event::Quit);
+        app.handle(later);
+        assert_eq!(
+            app.tray_step(&mut tray, |_| panic!("not restarting")),
+            Err(TrayExit::Quit)
+        );
+        assert!(app.force_quit);
+        assert_eq!(app.page, page);
+    }
 }

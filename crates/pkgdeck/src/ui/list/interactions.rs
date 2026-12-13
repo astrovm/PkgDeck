@@ -6,71 +6,12 @@ use crate::{
     settings::{Appearance, Style},
     ui::scene::{app_with, Fixture},
 };
-use gpui::{point, px, Bounds, Modifiers, MouseButton, MouseUpEvent, Pixels};
+use gpui::{point, px, Modifiers, MouseButton, MouseUpEvent};
 use serde_json::{json, Value};
 use std::{
     collections::HashSet,
     time::{Duration, Instant},
 };
-
-// The list and the page header share the same window and accessibility tree.
-impl Fixture {
-    pub(in crate::ui) fn read_app<R>(&self, read: impl FnOnce(&App) -> R) -> R {
-        self.root
-            .read_with(&self.cx, |view, _| read(&view.app))
-            .expect("open window")
-    }
-
-    pub(in crate::ui) fn change_app(&mut self, change: impl FnOnce(&mut App)) {
-        self.root
-            .update(&mut self.cx, |view, _, cx| {
-                change(&mut view.app);
-                cx.notify();
-            })
-            .expect("update window");
-        self.draw();
-    }
-
-    #[track_caller]
-    pub(in crate::ui) fn control(&mut self, name: &'static str) -> Bounds<Pixels> {
-        self.cx
-            .debug_bounds(name)
-            .unwrap_or_else(|| panic!("missing {name}"))
-    }
-
-    pub(in crate::ui) fn click(&mut self, name: &'static str) {
-        let position = self.control(name).center();
-        self.cx
-            .simulate_mouse_move(position, None, Modifiers::default());
-        self.cx.simulate_click(position, Modifiers::default());
-        self.draw();
-    }
-
-    pub(in crate::ui) fn aria(&mut self, role: &str, name: &str) -> Option<Value> {
-        let tree = self
-            .cx
-            .update(|window, _| window.debug_a11y_tree_json())
-            .expect("accessibility active");
-        let tree: Value = serde_json::from_str(&tree).expect("GPUI frame");
-        tree["nodes"]
-            .as_object()
-            .expect("nodes")
-            .values()
-            .map(|node| &node["aria"])
-            .find(|node| node["role"] == role && (node["label"] == name || node["value"] == name))
-            .cloned()
-    }
-
-    #[track_caller]
-    pub(in crate::ui) fn button_enabled(&mut self, name: &str) -> bool {
-        let node = self
-            .aria("Button", name)
-            .unwrap_or_else(|| panic!("missing button {name}"));
-        node["on_action"]
-            .as_array()
-            .is_some_and(|actions| actions.iter().any(|a| a == "Click"))
-    }
-}
 
 const WIDE: [f32; 2] = [1200., 800.];
 

@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     app::{test_app, App, Launch, Tray, TrayExit, WindowRequest},
-    model::Page,
+    model::{Column, Page},
     opening,
     platform::Event,
     settings::{Accent, Appearance, Settings, Style, TextSize},
@@ -109,6 +109,9 @@ fn run_isolated(cx: &TestAppContext) -> Option<String> {
         .env(CHILD, name)
         .env("PKGDECK_NO_BLUR", "1")
         .env("PKGDECK_NO_CACHE", "1")
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("WAYLAND_SOCKET")
         .output()
         .expect("run the isolated window test");
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -176,6 +179,16 @@ fn native_options_keep_the_restore_bounds_and_the_platform_icon(cx: &mut TestApp
             options(&app, cx).window_bounds,
             Some(WindowBounds::Windowed(Bounds::maximized(None, cx)))
         );
+        crate::ui::set_desktop(crate::ui::Desktop::Mac);
+        app.settings.style = Style::Liquid;
+        let liquid = options(&app, cx);
+        assert_eq!(liquid.window_decorations, Some(WindowDecorations::Server));
+        assert!(
+            liquid
+                .titlebar
+                .expect("unified title bar")
+                .appears_transparent
+        );
     });
 }
 
@@ -194,6 +207,93 @@ async fn open(view: &Entity<Window>, cx: &TestAppContext) -> VisualTestContext {
 }
 
 #[gpui::test]
+async fn glass_uses_the_loaded_pixels_once_and_drops_them_with_the_dialog(cx: &mut TestAppContext) {
+    if run_isolated(cx).is_some() {
+        return;
+    }
+    use crate::backdrop;
+    use futures_lite::future::poll_once;
+
+    // The test supplies the pixels. Never start the desktop wallpaper reader.
+    crate::platform::WALLPAPER_LOAD.call_once(|| {});
+    backdrop::set_can_blur(true);
+    cx.update(|cx| {
+        cx.set_quit_mode(QuitMode::Explicit);
+        setup(cx);
+    });
+    let mut app = test_app(Launch::default());
+    app.settings.style = Style::Glass;
+    app.settings.accent = Accent::Green;
+    let green = crate::ui::theme::logo_tint(Accent::Green, None);
+    app.settings.appearance = Appearance::Light;
+    app.settings.reduce_motion = true;
+    let view = cx.new(|cx| Window::new(app, cx));
+    let mut window = open(&view, cx).await;
+    view.read_with(cx, |view, _| {
+        assert!(matches!(view.appearance, Some((Style::Glass, true, ..))));
+        assert_ne!(view.app.platform.icon(), green);
+        assert!(!view.skin.palette.dark);
+        assert!(view.wallpaper.is_none());
+    });
+
+    backdrop::set_can_blur(false);
+    window.update(|window, cx| window.simulate_next_frame(cx));
+    view.read_with(cx, |view, _| {
+        assert!(matches!(view.appearance, Some((Style::Glass, false, ..))));
+        assert_eq!(view.app.platform.icon(), green);
+        assert!(view.wallpaper.is_none());
+        assert_eq!(view.modal, Some(Dialog::Setup));
+        assert!(view.previous_focus.is_some() && view.last_focus.is_some());
+        assert!(view.focus_watch.is_some());
+    });
+    let context = cx.to_async();
+    let wake = || poll_once(wait(&context, Duration::from_secs(1)));
+    assert_eq!(wake().await, Some(()), "first frame");
+    assert_eq!(wake().await, None);
+    backdrop::wallpaper_loaded(backdrop::Wallpaper {
+        size: [2, 2],
+        pixels: vec![
+            [1, 2, 3, 255],
+            [4, 5, 6, 255],
+            [7, 8, 9, 255],
+            [10, 11, 12, 255],
+        ],
+    });
+    assert_eq!(wake().await, Some(()), "wallpaper ready");
+    window.update(|window, _| window.refresh());
+    let image = view.read_with(cx, |view, _| {
+        let frame = view.wallpaper.as_ref().expect("fallback wallpaper");
+        assert_eq!(
+            frame.as_bytes(0).expect("BGRA frame"),
+            &[3, 2, 1, 255, 6, 5, 4, 255, 9, 8, 7, 255, 12, 11, 10, 255]
+        );
+        frame.clone()
+    });
+    window.simulate_resize(size(px(842.), px(610.)));
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.wallpaper.as_ref(), Some(&image));
+    });
+    assert!(!window.simulate_close());
+    assert_eq!(wake().await, Some(()), "close veto");
+    view.update_in(&mut window, |view, window, _| {
+        assert_eq!(view.app.window_request, WindowRequest::Hide);
+        // A close can arrive before the last resize has been rendered.
+        view.app.settings.window_width = 700.;
+        view.app.sort = Some((Column::Summary, false));
+        view.detach(window);
+    });
+    assert!(cx.windows().is_empty());
+    view.read_with(cx, |view, _| {
+        assert!(view.wallpaper.is_none() && view.modal.is_none());
+        assert!(view.previous_focus.is_none() && view.last_focus.is_none());
+        assert!(view.focus_watch.is_none());
+        assert_eq!(window_size(&view.app.settings), [842., 610.]);
+        assert_eq!(view.app.settings.sort_column, "summary");
+        assert!(!view.app.settings.sort_ascending);
+    });
+}
+
+#[gpui::test]
 async fn closing_to_the_tray_releases_the_window_and_reopens_the_same_search(
     cx: &mut TestAppContext,
 ) {
@@ -204,6 +304,22 @@ async fn closing_to_the_tray_releases_the_window_and_reopens_the_same_search(
         cx.set_quit_mode(QuitMode::Explicit);
         setup(cx);
     });
+    use futures_lite::future::poll_once;
+    use std::sync::{mpsc, OnceLock};
+
+    // The synthetic source check uses a real worker thread. Wait for its
+    // callback before polling, without advancing GPUI's virtual clock.
+    static READY: OnceLock<mpsc::Sender<()>> = OnceLock::new();
+    let (sent, received) = mpsc::channel();
+    READY.set(sent).expect("isolated worker");
+    pkgdeck_app::wake::set_waker(|| {
+        super::wake();
+        let _ = READY.get().expect("worker callback").send(());
+    });
+    let context = cx.to_async();
+    // A real worker cannot wake GPUI's single-threaded test scheduler.
+    // Check the queued signal on the test thread after the worker sends it.
+    assert!(super::WAKE.1.is_empty());
     let mut app = test_app(Launch {
         background: true,
         ..Launch::default()
@@ -212,12 +328,22 @@ async fn closing_to_the_tray_releases_the_window_and_reopens_the_same_search(
     app.settings.text_size = TextSize::Larger;
     app.settings.appearance = Appearance::Dark;
     app.c().set_window_open(false);
+    received
+        .recv_timeout(Duration::from_secs(10))
+        .expect("source check");
+    assert_eq!(
+        poll_once(wait(&context, Duration::from_secs(1))).await,
+        Some(())
+    );
+    assert!(*app.ctl.needs_poll());
+    assert_eq!(tray_step(&mut app), Ok(Duration::from_millis(500)));
+    assert!(app.idle(), "the hidden controller completed discovery");
     let view = cx.new(|cx| Window::new(app, cx));
     view.update(cx, |view, _| {
         assert!(!view.app.window_visible);
         assert!(view.media.is_none() && view.inputs.is_empty());
         assert!(!view.app.settings.setup_asked);
-        view.app.handle(Event::Toggle);
+        crate::platform::send(Event::Toggle);
         assert_eq!(tray_step(&mut view.app), Err(TrayExit::Show));
         assert_eq!(view.app.window_request, WindowRequest::None);
     });
@@ -226,6 +352,10 @@ async fn closing_to_the_tray_releases_the_window_and_reopens_the_same_search(
     assert_eq!(first.window_title().as_deref(), Some("PkgDeck"));
     view.update_in(&mut first, |view, window, cx| {
         assert!(view.app.window_visible && view.app.ui.started);
+        assert!(
+            *view.app.ctl.needs_poll(),
+            "opening queues section preloads"
+        );
         assert!(view.media.is_some() && view.skin.palette.dark);
         assert!(!view.app.settings.setup_asked);
         assert!(view.inputs[&Field::Search]
@@ -280,10 +410,11 @@ async fn closing_to_the_tray_releases_the_window_and_reopens_the_same_search(
     assert!(cx.windows().is_empty());
     view.update(cx, |view, _| {
         assert!(!view.app.window_visible && !view.app.dragging);
+        assert!(!*view.app.ctl.needs_poll(), "closing drops queued preloads");
         assert!(view.drag.is_none() && view.appearance.is_none());
         assert!(view.inputs.is_empty() && view.media.is_none());
         assert_eq!(window_size(&view.app.settings), [900., 650.]);
-        view.app.handle(Event::Open);
+        crate::platform::send(Event::Open);
         assert_eq!(tray_step(&mut view.app), Err(TrayExit::Show));
     });
     let mut second = open(&view, cx).await;
@@ -307,7 +438,7 @@ async fn closing_to_the_tray_releases_the_window_and_reopens_the_same_search(
         assert_eq!(view.app.window_request, WindowRequest::None);
         assert!(view.app.window_visible);
         view.app.c().set_busy(false);
-        view.app.react();
+        view.app.tick(std::time::Instant::now());
         assert_eq!(view.app.window_request, WindowRequest::Quit);
         assert!(!view.app.stays_in_tray());
     });
@@ -315,6 +446,36 @@ async fn closing_to_the_tray_releases_the_window_and_reopens_the_same_search(
 
 fn tray_step(app: &mut App) -> Result<Duration, TrayExit> {
     app.tray_step(&mut Tray::new(false), |_| panic!("unexpected restart"))
+}
+
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn a_hidden_launch_can_quit_from_the_tray_before_connecting_to_a_display(cx: &mut TestAppContext) {
+    if run_isolated(cx).is_some() {
+        return;
+    }
+    use std::{cell::Cell, rc::Rc};
+
+    let mut app = test_app(Launch {
+        background: true,
+        ..Launch::default()
+    });
+    app.c().set_window_open(false);
+    assert!(*app.ctl.needs_poll());
+    let finished = Rc::new(Cell::new(false));
+    let observed = finished.clone();
+    // Post Quit during the poll, after tick drained the previous events.
+    // The blocking tray loop has to pick it up through Platform::wait.
+    app.c()
+        .on_needs_poll_changed(move |controller| {
+            if !*controller.needs_poll() {
+                observed.set(true);
+                crate::platform::send(Event::Quit);
+            }
+        })
+        .release();
+    super::run(app, None, true, || panic!("no relaunch at login"));
+    assert!(finished.get());
 }
 
 #[gpui::test]
@@ -341,6 +502,7 @@ fn a_second_launch_shows_the_window_but_only_a_file_starts_opening(cx: &mut Test
     app.c().set_window_open(false);
     let (sent, received) = mpsc::channel();
     app.listener = opening::claim(&path, "", false, move || {
+        super::wake();
         let _ = sent.send(());
     })
     .expect("listen for a second launch");
@@ -351,6 +513,7 @@ fn a_second_launch_shows_the_window_but_only_a_file_starts_opening(cx: &mut Test
         received
             .recv_timeout(Duration::from_secs(10))
             .expect("listener wake");
+        assert_eq!(super::WAKE.1.try_recv(), Ok(()));
     };
     forward("");
     assert_eq!(tray_step(&mut app), Err(TrayExit::Show));
@@ -361,6 +524,11 @@ fn a_second_launch_shows_the_window_but_only_a_file_starts_opening(cx: &mut Test
     assert_eq!(tray_step(&mut app), Err(TrayExit::Show));
     assert!(app.opening);
     assert!(!app.take_inputs());
+    forward("");
+    crate::platform::send(Event::Quit);
+    assert_eq!(tray_step(&mut app), Err(TrayExit::Quit));
+    assert!(app.force_quit && !app.take_inputs());
+    assert_eq!(app.window_request, WindowRequest::None);
 }
 
 #[gpui::test]
@@ -382,9 +550,33 @@ async fn edits_repaint_the_search_and_share_one_controller_wakeup(cx: &mut TestA
     window.simulate_keystrokes("a b c");
     assert_eq!(pending().await, Some(()));
     assert_eq!(pending().await, None, "one wake covers all three edits");
-    view.read_with(window, |view, _| {
+    let due = view.read_with(window, |view, _| {
         assert_eq!(view.app.query, "abc");
-        assert!(view.app.search_due.is_some());
+        view.app.search_due.expect("debounce deadline")
+    });
+    let delay = view.update(window, |view, _| {
+        let wait = view.app.tick(due - Duration::from_millis(20));
+        assert!(view.app.result_query.is_empty());
+        assert_eq!(view.app.search_due, Some(due));
+        wait
+    });
+    assert_eq!(delay, Duration::from_millis(20));
+    let mut timer = std::pin::pin!(wait(&app, delay));
+    assert_eq!(poll_once(timer.as_mut()).await, None);
+    window.run_until_parked();
+    window
+        .cx
+        .executor()
+        .advance_clock(Duration::from_millis(19));
+    window.run_until_parked();
+    assert_eq!(poll_once(timer.as_mut()).await, None);
+    window.cx.executor().advance_clock(Duration::from_millis(1));
+    window.run_until_parked();
+    assert_eq!(poll_once(timer.as_mut()).await, Some(()));
+    view.update(window, |view, _| {
+        view.app.tick(due);
+        assert_eq!(view.app.result_query, "abc");
+        assert_eq!(view.app.search_due, None);
     });
     window.simulate_keystrokes("escape");
     assert_eq!(pending().await, Some(()));
@@ -395,23 +587,34 @@ async fn edits_repaint_the_search_and_share_one_controller_wakeup(cx: &mut TestA
 }
 
 #[gpui::test]
-fn a_background_notification_shows_updates_and_quit_leaves_the_tray(cx: &mut TestAppContext) {
+async fn a_background_notification_shows_updates_and_quit_leaves_the_tray(cx: &mut TestAppContext) {
     if run_isolated(cx).is_some() {
         return;
     }
+    use futures_lite::future::poll_once;
+
     let mut app = test_app(Launch {
         background: true,
         ..Launch::default()
     });
+    app.platform = crate::platform::Platform::start(super::wake);
+    app.platform.record_notifications();
     app.c().set_window_open(false);
-    assert!(tray_step(&mut app).is_ok());
+    let delay = tray_step(&mut app).expect("keep waiting in the tray");
+    assert_eq!(delay, Duration::from_millis(500));
     assert!(!app.window_visible && !app.ui.started);
+    let context = cx.to_async();
+    let mut sleeping = std::pin::pin!(wait(&context, delay));
+    assert_eq!(poll_once(sleeping.as_mut()).await, None);
     crate::platform::send(Event::NotificationClicked);
+    assert_eq!(poll_once(sleeping.as_mut()).await, Some(()));
     assert_eq!(tray_step(&mut app), Err(TrayExit::Show));
     assert_eq!(app.page, Page::Updates);
     assert_eq!(app.window_request, WindowRequest::None);
     assert!(tray_step(&mut app).is_ok(), "show is consumed once");
     crate::platform::send(Event::Quit);
+    crate::platform::send(Event::Open);
+    assert_eq!(poll_once(wait(&context, delay)).await, Some(()));
     assert_eq!(tray_step(&mut app), Err(TrayExit::Quit));
     assert!(app.force_quit && !app.stays_in_tray());
     assert!(cx.windows().is_empty());
@@ -441,6 +644,7 @@ fn a_smoke_launch_reports_ready_and_quits_only_on_frame_three(cx: &mut TestAppCo
         window.refresh();
     });
     for count in [1, 2] {
+        assert!(super::WAKE.1.is_empty());
         view.read_with(cx, |view, _| {
             assert_eq!(view.smoke_frames, Some(count));
             assert!(!view.app.force_quit);
@@ -448,12 +652,14 @@ fn a_smoke_launch_reports_ready_and_quits_only_on_frame_three(cx: &mut TestAppCo
         });
         cx.update(|window, cx| window.simulate_next_frame(cx));
     }
+    assert_eq!(super::WAKE.1.try_recv(), Ok(()));
     view.read_with(cx, |view, _| {
         assert!(view.smoke_frames.is_none());
         assert!(view.app.force_quit);
         assert_eq!(view.app.window_request, WindowRequest::Quit);
     });
     cx.update(|window, _| window.refresh());
+    assert!(super::WAKE.1.is_empty());
 }
 
 #[cfg(target_os = "linux")]

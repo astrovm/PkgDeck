@@ -565,7 +565,6 @@ pub fn wrap(
                 .debug_selector(|| label.to_owned())
                 .aria_label(label)
                 .occlude()
-                .on_hover(|_, w, _| w.refresh())
                 .child(caption_art(caption, group, skin, state))
                 .on_click(move |event, w, cx| {
                     if !event.standard_click() {
@@ -815,6 +814,17 @@ fn caption_art(
                 pressed: hovered && held.get(),
                 group: group.contains(&w.mouse_position()),
             };
+            // GPUI suspends on_hover during a press. Track boundary crossings
+            // even while dragging, including the shared Aqua button group.
+            let face = hitbox.clone();
+            w.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, w, _| {
+                if phase.capture()
+                    && (face.is_hovered(w) != hovered
+                        || group.contains(&event.position) != press.group)
+                {
+                    w.refresh();
+                }
+            });
             let down = held.clone();
             w.on_mouse_event(move |event: &MouseDownEvent, phase, w, _| {
                 if phase.bubble() && event.button == MouseButton::Left && hitbox.is_hovered(w) {
@@ -975,7 +985,7 @@ fn cursor(edge: ResizeEdge) -> CursorStyle {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{IntoElement, Modifiers, TestAppContext};
+    use gpui::{AppContext, IntoElement, Modifiers, TestAppContext, VisualTestContext};
 
     struct Sample(Skin);
 
@@ -1083,6 +1093,12 @@ mod tests {
         let at = |x| point(px(x), px(16.));
         let left = MouseButton::Left;
         let keys = Modifiers::default();
+        cx.simulate_mouse_down(at(50.), MouseButton::Right, keys);
+        cx.simulate_mouse_move(at(60.), MouseButton::Right, keys);
+        cx.simulate_mouse_up(at(60.), MouseButton::Right, keys);
+        cx.simulate_mouse_down(at(50.), left, keys);
+        cx.simulate_mouse_move(at(60.), None, keys);
+        cx.simulate_mouse_up(at(60.), left, keys);
         cx.simulate_mouse_down(at(160.), left, keys);
         cx.simulate_mouse_move(at(50.), left, keys);
         cx.simulate_mouse_up(at(50.), left, keys);
@@ -1106,6 +1122,23 @@ mod tests {
         assert_eq!(grabs.get(), 1);
     }
 
+    #[gpui::test]
+    fn preview_content_follows_the_bottom_corners_until_fullscreen(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        cx.update(|w, _| {
+            // The test window reports server decorations but has no native handle.
+            assert!(!native_linux(w));
+            let mut skin = sample(Style::Adwaita, false).0;
+            for (roundness, radius) in [(-1., 0.), (0.5, 8.), (1.5, 23.), (3., 30.)] {
+                skin.scheme.roundness = roundness;
+                assert_eq!(content_radius(skin, w), px(radius));
+            }
+            assert_eq!(content_radius(sample(Style::Aqua, false).0, w), px(0.));
+            w.toggle_fullscreen();
+            assert_eq!(content_radius(skin, w), px(0.));
+        });
+    }
+
     struct LinuxWindow(Style);
 
     impl gpui::Render for LinuxWindow {
@@ -1113,6 +1146,137 @@ mod tests {
             let body = div().size_full().bg(rgb(0x123456)).into_any_element();
             wrap(body, sample(self.0, false).0, 0., w, true, None, None)
         }
+    }
+
+    fn client_frame(cx: &mut VisualTestContext, tiling: Tiling) {
+        let handle = cx.update(|w, _| w.window_handle());
+        cx.simulate_window_decorations_change(handle, Decorations::Client { tiling });
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+    }
+
+    fn captures_press(cx: &mut VisualTestContext, x: f32, y: f32, button: MouseButton) -> bool {
+        let position = point(px(x), px(y));
+        let down = MouseDownEvent {
+            position,
+            button,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        };
+        let result =
+            cx.update(|w, app| w.dispatch_event(gpui::PlatformInput::MouseDown(down), app));
+        cx.simulate_mouse_up(position, button, Modifiers::default());
+        !result.propagate
+    }
+
+    // GPUI's test platform does not resize. A resize press must still stop
+    // before it reaches the application. Test the side away from the title.
+    fn captures_left_edge(cx: &mut VisualTestContext, x: f32) -> bool {
+        captures_press(cx, x, 100., MouseButton::Left)
+    }
+
+    #[gpui::test]
+    fn luna_respects_the_selected_font_and_a_disabled_window_menu(cx: &mut TestAppContext) {
+        struct Title;
+        impl gpui::Render for Title {
+            fn render(&mut self, w: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let mut skin = sample(Style::Luna, false).0;
+                skin.scheme.typeface = crate::settings::Typeface::Inter;
+                let controls = WindowControls {
+                    window_menu: false,
+                    ..Default::default()
+                };
+                let mut title = title_bar(
+                    rect(0., 0., 400., 30.),
+                    skin,
+                    WindowState::of(w, Tiling::default()),
+                    controls,
+                    true,
+                );
+                // The title must inherit Inter even on a machine with Trebuchet.
+                assert!(title.text_style().font_family.is_none());
+                div().size_full().font_family("Inter").child(title)
+            }
+        }
+        let (_, cx) = cx.add_window_view(|_, _| Title);
+        assert!(captures_press(cx, 100., 16., MouseButton::Left));
+        assert!(!captures_press(cx, 100., 16., MouseButton::Right));
+    }
+
+    #[gpui::test]
+    fn resize_stops_at_the_content_and_yields_to_tiling_and_fullscreen(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, _| LinuxWindow(Style::Fluent));
+        client_frame(cx, Tiling::default());
+        assert!(captures_left_edge(cx, 4.));
+        assert!(!captures_left_edge(cx, 5.));
+        view.write(cx, LinuxWindow(Style::Glass));
+        cx.run_until_parked();
+        assert!(captures_left_edge(cx, 9.));
+        assert!(!captures_left_edge(cx, 10.));
+        client_frame(
+            cx,
+            Tiling {
+                left: true,
+                ..Default::default()
+            },
+        );
+        assert!(!captures_left_edge(cx, 0.));
+        client_frame(cx, Tiling::default());
+        cx.update(|w, _| {
+            w.toggle_fullscreen();
+            w.refresh();
+        });
+        cx.run_until_parked();
+        assert!(!captures_left_edge(cx, 0.));
+    }
+
+    #[gpui::test]
+    async fn fixed_window_omits_resize_and_zoom_but_can_leave_fullscreen(cx: &mut TestAppContext) {
+        let options = gpui::WindowOptions {
+            is_resizable: false,
+            is_minimizable: false,
+            ..Default::default()
+        };
+        let handle = cx
+            .to_async()
+            .open_window(options, |_, app| app.new(|_| LinuxWindow(Style::Modern)))
+            .await
+            .expect("fixed window");
+        let mut cx = VisualTestContext::from_window(handle.into(), cx);
+        cx.simulate_accessibility_activation();
+        client_frame(&mut cx, Tiling::default());
+        let tree = cx.update(|w, _| w.debug_a11y_tree_json().expect("window controls"));
+        assert!(tree.contains("Close window"));
+        assert!(!tree.contains("Minimize window"));
+        assert!(!tree.contains("Maximize window"));
+        assert!(!captures_left_edge(&mut cx, 1.));
+        let zoomed = Rc::new(Cell::new(false));
+        let called = zoomed.clone();
+        cx.update(|_, app| {
+            app.on_action(move |_: &super::super::MaximizeWindow, _| called.set(true));
+        });
+        let position = point(px(100.), px(16.));
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position,
+            click_count: 2,
+            modifiers: Modifiers::default(),
+            first_mouse: false,
+        });
+        cx.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+        assert!(!zoomed.get());
+        let width = cx.update(|w, _| {
+            w.toggle_fullscreen();
+            w.refresh();
+            w.viewport_size().width
+        });
+        cx.run_until_parked();
+        let tree = cx.update(|w, _| w.debug_a11y_tree_json().expect("fullscreen controls"));
+        assert!(tree.contains("Restore window"));
+        assert!(!tree.contains("Minimize window"));
+        cx.simulate_click(point(width - px(69.), px(16.)), Modifiers::default());
+        assert!(!cx.update(|w, _| w.is_fullscreen()));
     }
 
     #[gpui::test]
@@ -1123,12 +1287,7 @@ mod tests {
         let (view, cx) = cx.add_window_view(|_, _| LinuxWindow(Style::Modern));
         cx.simulate_accessibility_activation();
         let (handle, width) = cx.update(|w, _| (w.window_handle(), w.viewport_size().width));
-        let client = Decorations::Client {
-            tiling: Tiling::default(),
-        };
-        cx.simulate_window_decorations_change(handle, client);
-        cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
+        client_frame(cx, Tiling::default());
         cx.update(|w, _| {
             let tree = w.debug_a11y_tree_json().expect("accessibility tree");
             for label in ["Minimize window", "Maximize window", "Close window"] {
@@ -1198,6 +1357,215 @@ mod tests {
                 Rect::new(Default::default(), w.viewport_size()).scale(w.scale_factor())
             );
         });
+    }
+
+    #[gpui::test]
+    fn retro_minimize_tracks_a_held_press_across_the_button_boundary(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| LinuxWindow(Style::Retro));
+        client_frame(cx, Tiling::default());
+        let calls = Rc::new(Cell::new(0));
+        let count = calls.clone();
+        let width = cx.update(|w, app| {
+            app.on_action(move |_: &super::super::MinimizeWindow, _| count.set(count.get() + 1));
+            f32::from(w.viewport_size().width)
+        });
+        let button = point(px(width - 48.), px(13.));
+        let outside = point(px(width - 60.), px(13.));
+        let keys = Modifiers::default();
+        let left = MouseButton::Left;
+        let right = MouseButton::Right;
+        // A sunken button shifts the black minimize stroke one pixel down and right.
+        let stroke = |cx: &mut VisualTestContext, offset: f32| {
+            cx.update(|w, _| {
+                let bounds =
+                    rect(width - 52. + offset, 15. + offset, 6., 2.).scale(w.scale_factor());
+                assert!(
+                    w.painted_quads().iter().any(|q| {
+                        q.bounds == bounds && q.background.as_solid() == Some(Hsla::black())
+                    }),
+                    "missing minimize stroke at {bounds:?}"
+                );
+            });
+        };
+        cx.simulate_mouse_move(button, None, keys);
+        stroke(cx, 0.);
+        cx.simulate_mouse_down(button, right, keys);
+        stroke(cx, 0.);
+        cx.simulate_mouse_up(button, right, keys);
+        cx.simulate_mouse_down(button, left, keys);
+        stroke(cx, 1.);
+        cx.simulate_mouse_move(outside, left, keys);
+        stroke(cx, 0.);
+        cx.simulate_mouse_up(outside, left, keys);
+        cx.simulate_mouse_move(button, None, keys);
+        stroke(cx, 0.);
+        assert_eq!(calls.get(), 0);
+
+        // Releasing another button must neither activate nor lift the face.
+        cx.simulate_mouse_down(button, left, keys);
+        cx.simulate_mouse_down(button, right, keys);
+        cx.simulate_mouse_up(button, right, keys);
+        stroke(cx, 1.);
+        assert_eq!(calls.get(), 0);
+        cx.simulate_mouse_up(outside, left, keys);
+        stroke(cx, 0.);
+        cx.simulate_click(button, keys);
+        assert_eq!(calls.get(), 1);
+        stroke(cx, 0.);
+
+        // Re-entry must repaint even if nothing else in the window changes.
+        cx.simulate_mouse_move(button, None, keys);
+        cx.simulate_mouse_down(button, left, keys);
+        cx.simulate_mouse_move(outside, left, keys);
+        stroke(cx, 0.);
+        cx.simulate_mouse_move(button, left, keys);
+        stroke(cx, 1.);
+        cx.simulate_mouse_up(button, left, keys);
+        assert_eq!(calls.get(), 2);
+    }
+
+    #[gpui::test]
+    fn restore_shows_two_windows_with_no_strokes_bleeding_through_the_front(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, cx) = cx.add_window_view(|_, _| LinuxWindow(Style::Retro));
+        client_frame(cx, Tiling::default());
+        cx.update(|w, _| {
+            w.toggle_fullscreen();
+            w.refresh();
+        });
+        cx.run_until_parked();
+        for (style, ink, front, back) in [
+            (
+                Style::Retro,
+                Hsla::black(),
+                rect(3., 5., 6., 6.),
+                rect(5., 2., 6., 6.),
+            ),
+            (
+                Style::Luna,
+                Hsla::white(),
+                rect(5., 8., 8., 8.),
+                rect(8., 4., 8., 8.),
+            ),
+        ] {
+            view.write(cx, LinuxWindow(style));
+            cx.run_until_parked();
+            cx.update(|w, _| {
+                let full = Rect::new(Default::default(), w.viewport_size());
+                let (bar, _) = layout(client_metrics(style), full, true);
+                let button = captions(style.family(), bar)[1].1;
+                let quads = w.painted_quads();
+                let painted = |x, y| {
+                    let p = (button.origin + point(x, y)).scale(w.scale_factor());
+                    quads.iter().any(|q| {
+                        q.background.as_solid() == Some(ink)
+                            && q.bounds.contains(&p)
+                            && q.content_mask.bounds.contains(&p)
+                    })
+                };
+                let overlap = back.bottom() - px(0.5);
+                assert!(painted(back.center().x, back.top() + px(0.5)));
+                assert!(painted(back.left() + px(0.5), front.top() - px(0.5)));
+                assert!(painted(front.right() + px(0.5), overlap));
+                assert!(!painted(back.left() + px(0.5), overlap), "{style:?}");
+                assert!(painted(front.center().x, front.bottom() - px(0.5)));
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn activating_the_window_lights_the_title_and_strengthens_the_fluent_border(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, cx) = cx.add_window_view(|_, _| sample(Style::Fluent, false));
+        let palette = sample(Style::Fluent, false).0.palette;
+        let border = |cx: &mut VisualTestContext, color| {
+            cx.update(|w, _| {
+                let full = Rect::new(Default::default(), w.viewport_size()).scale(w.scale_factor());
+                assert!(w.painted_quads().iter().any(|q| {
+                    q.bounds == full && q.border_color == color && q.border_widths.top.0 > 0.
+                }));
+            });
+        };
+        cx.update(|w, _| w.activate_window());
+        cx.run_until_parked();
+        border(cx, palette.strong_line);
+        for (start, end) in [(0x000080, 0x1084d0), (0x204060, 0x8496a8)] {
+            let mut retro = sample(Style::Retro, false);
+            retro.0.palette.bar = rgb(start);
+            view.write(cx, retro);
+            cx.run_until_parked();
+            cx.update(|w, _| {
+                let gradient = shade::across(rgb(start), rgb(end));
+                assert!(w.painted_quads().iter().any(|q| q.background == gradient));
+            });
+        }
+        view.write(cx, sample(Style::Aqua, false));
+        cx.run_until_parked();
+        cx.update(|w, _| {
+            let line =
+                rect(6., 22., f32::from(w.viewport_size().width) - 12., 1.).scale(w.scale_factor());
+            assert!(w
+                .painted_quads()
+                .iter()
+                .any(|q| q.bounds == line && q.background.as_solid() == Some(gray(0x8c))));
+        });
+        cx.deactivate_window();
+        view.write(cx, sample(Style::Fluent, false));
+        cx.run_until_parked();
+        border(cx, palette.line);
+    }
+
+    #[gpui::test]
+    fn only_dark_glass_shades_the_page_over_the_backdrop(cx: &mut TestAppContext) {
+        struct Page(Style, bool);
+        impl gpui::Render for Page {
+            fn render(&mut self, w: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let wallpaper = art(|b, w| w.paint_quad(fill(b, rgb(0x123456))));
+                wrap(
+                    div().into_any_element(),
+                    sample(self.0, self.1).0,
+                    0.,
+                    w,
+                    false,
+                    Some(wallpaper.into_any_element()),
+                    None,
+                )
+            }
+        }
+        let (view, cx) = cx.add_window_view(|_, _| Page(Style::Glass, false));
+        for (style, dark) in [
+            (Style::Glass, false),
+            (Style::Glass, true),
+            (Style::Fluent, true),
+        ] {
+            view.write(cx, Page(style, dark));
+            cx.run_until_parked();
+            cx.update(|w, _| {
+                let p = sample(style, dark).0.palette;
+                let full = Rect::new(Default::default(), w.viewport_size());
+                let (_, page) = layout(client_metrics(style), full, false);
+                let quads = w.painted_quads();
+                let background = quads
+                    .iter()
+                    .find(|q| q.bounds == page.scale(w.scale_factor()))
+                    .expect("page background")
+                    .background;
+                if style == Style::Glass && dark {
+                    assert_eq!(background, shade::gradient(rgb(0x26292d), p.canvas));
+                } else {
+                    assert_eq!(background.as_solid(), Some(p.canvas));
+                }
+                let wallpaper = quads
+                    .iter()
+                    .find(|q| q.background.as_solid() == Some(rgb(0x123456)));
+                if let Some(wallpaper) = wallpaper {
+                    assert_eq!(style, Style::Glass);
+                    assert_eq!(wallpaper.bounds, full.scale(w.scale_factor()));
+                }
+            });
+        }
     }
 
     #[gpui::test]
@@ -1356,11 +1724,20 @@ mod tests {
                 continue;
             };
             for maximized in [true, false] {
-                let full = rect(0., 0., 800., 600.);
+                let full = rect(11., 7., 800., 600.);
                 let (bar, inner) = layout(metrics, full, maximized);
+                let side = px(if maximized { 0. } else { metrics.side });
+                assert_eq!(bar.left(), full.left() + side);
+                assert_eq!(bar.right(), full.right() - side);
+                assert_eq!(
+                    bar.top(),
+                    full.top() + px(if maximized { 0. } else { metrics.top })
+                );
+                assert_eq!(bar.size.height, px(metrics.title));
                 assert_eq!(inner.top(), bar.bottom() + px(metrics.below));
-                assert_eq!(inner.left(), px(if maximized { 0. } else { metrics.side }));
-                assert_eq!(inner.right(), full.right() - inner.left());
+                assert_eq!(inner.left(), bar.left());
+                assert_eq!(inner.right(), bar.right());
+                assert_eq!(inner.bottom(), full.bottom() - side);
                 let buttons = captions(style.family(), bar);
                 assert_eq!(buttons.len(), if style == Style::Adwaita { 1 } else { 3 });
                 for (i, (caption, b)) in buttons.iter().enumerate() {
@@ -1392,6 +1769,16 @@ mod tests {
         assert_eq!(glass[2].1.size.width, px(46.));
         assert_eq!(glass[2].1.right(), bar.right());
         assert_eq!(glass[1].1.left() - glass[0].1.right(), px(1.));
+        // A flush glass title keeps three pixels clear at the outside edge.
+        for (left, gap) in [(0., 3.), (0.25, 3.), (0.5, 0.)] {
+            let bar = rect(left, 0., 800., 30.);
+            let close = captions(Family::Glass, bar)[2].1;
+            assert_eq!(bar.right() - close.right(), px(gap));
+        }
+        let aqua = captions(Family::Gel, rect(1., 1., 800., 22.));
+        assert_eq!(aqua[0], (Caption::Close, rect(9., 5., 14., 14.)));
+        let breeze = captions(Family::Breeze, bar);
+        assert_eq!(breeze[2], (Caption::Close, rect(755., 4., 22., 22.)));
         let fluent = captions(Family::Fluent, rect(0., 0., 800., 32.));
         assert_eq!(fluent[2].1, rect(754., 0., 46., 32.));
         assert_eq!(fluent[1].1.right(), fluent[2].1.left());
@@ -1428,6 +1815,31 @@ mod tests {
             assert_eq!(edge(x, y), None);
         }
         assert_ne!(cursor(TopLeft), cursor(TopRight));
+    }
+
+    #[test]
+    fn small_windows_keep_one_resize_target_per_border_pixel() {
+        // On the short axis the corners meet in the middle. Even there,
+        // the strips must leave the centre of the window to the app.
+        for (width, height, inset) in [(24., 60., 4.), (72., 18., 3.), (36., 36., 5.)] {
+            let full = rect(11., 7., width, height);
+            let content = full.inset(px(inset));
+            let areas = handles(full, 5., Tiling::default());
+            for (_, area) in &areas {
+                assert_eq!(area.intersect(&full), *area);
+            }
+            for y in 0..height as usize {
+                for x in 0..width as usize {
+                    let p = full.origin + point(px(x as f32), px(y as f32));
+                    let hits = areas.iter().filter(|(_, b)| b.contains(&p)).count();
+                    assert_eq!(
+                        hits,
+                        usize::from(!content.contains(&p)),
+                        "{full:?} at {p:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

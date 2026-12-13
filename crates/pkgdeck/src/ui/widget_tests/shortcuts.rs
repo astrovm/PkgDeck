@@ -1,0 +1,456 @@
+//! Keyboard routing at the root of the window.
+use super::{app_with, installed, Appearance, Field, Fixture, Focusable, Page, Style};
+use crate::{app::WindowRequest, model::Column};
+use gpui::{KeyDownEvent, Keystroke, PlatformInput};
+use serde_json::json;
+use std::collections::HashSet;
+
+const SIZE: [f32; 2] = [1100., 700.];
+
+// A key can leave the UI unchanged either because we consumed it or because
+// the focused control may still handle it. Check both parts of GPUI's reply.
+#[track_caller]
+fn press(f: &mut Fixture, key: &str, consumed: bool) {
+    let result = f.cx.update(|window, cx| {
+        let keystroke = Keystroke::parse_with_os(key, cx.platform_info().os).expect("shortcut");
+        window.dispatch_event(
+            PlatformInput::KeyDown(KeyDownEvent {
+                keystroke,
+                is_held: false,
+                prefer_character_input: false,
+            }),
+            cx,
+        )
+    });
+    assert_eq!(result.default_prevented, consumed, "{key}");
+    assert_eq!(result.propagate, !consumed, "{key}");
+    f.draw();
+}
+
+#[track_caller]
+fn assert_field(f: &mut Fixture, field: Field) {
+    f.root
+        .update(&mut f.cx, |view, window, cx| {
+            assert!(view.inputs[&field].focus_handle(cx).is_focused(window));
+        })
+        .expect("field focus");
+}
+
+#[test]
+fn finding_from_settings_starts_a_search_and_return_submits_without_waiting() {
+    let mut f = Fixture::new(installed(2), SIZE);
+    f.keys("ctrl-,");
+    f.draw();
+    assert_eq!(f.read_app(|app| app.page), Page::Settings);
+    press(&mut f, "secondary-r", false);
+    f.keys("ctrl-f");
+    f.draw();
+    assert_eq!(f.read_app(|app| app.page), Page::Search);
+    assert_field(&mut f, Field::Search);
+    press(&mut f, "secondary-l", false);
+    assert_field(&mut f, Field::Search);
+
+    f.cx.simulate_input("tool");
+    f.read_app(|app| {
+        assert!(app.search_due.is_some());
+        assert!(app.result_query.is_empty());
+    });
+    f.change_app(|app| app.sort = Some((Column::Name, false)));
+    press(&mut f, "enter", true);
+    f.read_app(|app| {
+        assert!(app.search_due.is_none());
+        assert_eq!(app.result_query, "tool");
+        assert!(app.sort.is_none());
+    });
+    press(&mut f, "escape", true);
+    f.read_app(|app| {
+        assert!(app.query.is_empty() && app.result_query.is_empty());
+        assert!(app.items.is_empty());
+    });
+    press(&mut f, "escape", true);
+    assert_field(&mut f, Field::Search);
+}
+
+#[test]
+fn find_on_updates_and_clean_focuses_the_source_picker() {
+    for page in [Page::Updates, Page::Clean] {
+        let mut app = app_with(page, Style::Modern, Appearance::Dark, json!([]));
+        app.ui.picker_search = "old filter".into();
+        let mut f = Fixture::new(app, SIZE);
+        f.keys("ctrl-f");
+        f.draw();
+        assert_field(&mut f, Field::Picker);
+        f.read_app(|app| {
+            assert_eq!(app.page, page);
+            assert!(app.ui.picker_open && app.ui.picker_search.is_empty());
+        });
+    }
+}
+
+#[test]
+fn return_with_no_filter_results_never_inserts_a_line_break() {
+    let mut f = Fixture::new(installed(3), SIZE);
+    f.keys("ctrl-f");
+    f.cx.simulate_input("missing");
+    press(&mut f, "enter", true);
+    assert_field(&mut f, Field::Filter);
+    assert_eq!(f.read_app(|app| app.filter.clone()), "missing");
+    press(&mut f, "down", false);
+    press(&mut f, "escape", true);
+    assert!(f.read_app(|app| app.filter == "missing" && app.selected.is_none()));
+    assert_field(&mut f, Field::Filter);
+}
+
+#[test]
+fn a_field_can_move_the_selection_from_the_last_result_to_the_first() {
+    for (page, field, key) in [
+        (Page::Installed, Field::Filter, "down"),
+        (Page::Installed, Field::Filter, "enter"),
+        (Page::Search, Field::Search, "down"),
+    ] {
+        let mut app = installed(60);
+        app.page = page;
+        app.query = "tool".into();
+        app.result_query = app.query.clone();
+        app.invalidate();
+        let mut f = Fixture::new(app, SIZE);
+        f.change_app(|app| {
+            app.choose(59, false);
+            app.ui.reveal_selection = true;
+        });
+        f.keys("ctrl-f");
+        f.draw();
+        assert_field(&mut f, field);
+        f.root
+            .read_with(&f.cx, |view, _| {
+                assert!(!view.app.ui.keyboard_nav);
+                assert!(view.list.logical_scroll_top().item_ix > 0);
+            })
+            .expect("last result selected without the keyboard");
+        assert_eq!(f.read_app(|app| app.selected_index()), Some(59));
+        press(&mut f, key, true);
+        f.root
+            .update(&mut f.cx, |view, window, _| {
+                assert!(view.list_focus.is_focused(window));
+                assert!(view.app.ui.keyboard_nav);
+                assert_eq!(view.app.selected_index(), Some(0));
+                assert!(!view.app.page_open);
+                assert_eq!(view.list.logical_scroll_top().item_ix, 0);
+            })
+            .expect("focus and reveal the first result");
+    }
+}
+
+#[test]
+fn list_activation_needs_a_selection_and_escape_deselects_before_clearing_search() {
+    let mut app = installed(3);
+    app.page = Page::Search;
+    app.query = "tool".into();
+    app.result_query = app.query.clone();
+    app.invalidate();
+    let mut f = Fixture::new(app, SIZE);
+    f.keys("ctrl-l");
+    for key in ["space", "enter"] {
+        press(&mut f, key, true);
+        f.read_app(|app| {
+            assert!(app.active_rows.is_empty() && app.selected.is_none() && !app.page_open);
+        });
+    }
+    press(&mut f, "f8", false);
+    for (key, index) in [("down", 0), ("down", 1), ("pagedown", 2), ("up", 1)] {
+        press(&mut f, key, true);
+        assert_eq!(f.read_app(|app| app.selected_index()), Some(index));
+    }
+    press(&mut f, "enter", true);
+    f.read_app(|app| {
+        assert!(!app.page_open);
+        assert_eq!(app.active_rows, HashSet::from([app.rows[1].identity()]));
+    });
+    press(&mut f, "escape", true);
+    f.read_app(|app| {
+        assert!(app.selected.is_none());
+        assert_eq!(app.query, "tool");
+    });
+    press(&mut f, "escape", true);
+    assert!(f.read_app(|app| app.query.is_empty()));
+}
+
+#[test]
+fn reading_blocks_package_shortcuts_but_writing_allows_queueing() {
+    for key in [
+        "secondary-i",
+        "secondary-d",
+        "secondary-u",
+        "secondary-shift-u",
+    ] {
+        let mut app = app_with(
+            Page::Updates,
+            Style::Modern,
+            Appearance::Dark,
+            json!([
+                {"kind":"package","name":"alpha","source":"apt","installed":"1","candidate":"2","update":"available"},
+                {"kind":"package","name":"beta","source":"apt","installed":"1","candidate":"2","update":"available"},
+                {"kind":"package","name":"held","source":"apt","installed":"1","candidate":"2","update":"kept_back"}
+            ]),
+        );
+        app.unchecked.insert(app.rows[0].identity());
+        let mut f = Fixture::new(app, SIZE);
+        f.keys("ctrl-l home");
+        f.change_app(|app| {
+            app.c().set_busy(true);
+            app.react();
+        });
+        press(&mut f, key, false);
+        assert!(f.read_app(|app| app.active_rows.is_empty()));
+        f.change_app(|app| {
+            app.c().set_writing(true);
+            app.react();
+        });
+        press(&mut f, key, true);
+        let target = usize::from(key == "secondary-shift-u");
+        f.read_app(|app| {
+            assert_eq!(
+                app.active_rows,
+                HashSet::from([app.rows[target].identity()]),
+                "{key}"
+            );
+        });
+    }
+}
+
+#[test]
+fn remove_needs_an_installed_row_and_update_all_needs_the_updates_page() {
+    let mut app = installed(2);
+    app.page = Page::Search;
+    app.rows[0].installed = None;
+    app.rows[0].candidate = Some("1".into());
+    app.invalidate();
+    let mut f = Fixture::new(app, SIZE);
+    f.keys("ctrl-l");
+    press(&mut f, "secondary-d", false);
+    f.keys("home");
+    press(&mut f, "secondary-d", false);
+    press(&mut f, "secondary-shift-u", false);
+    assert!(f.read_app(|app| app.active_rows.is_empty()));
+    press(&mut f, "secondary-i", true);
+    f.read_app(|app| assert_eq!(app.active_rows, HashSet::from([app.rows[0].identity()])));
+    f.change_app(|app| app.active_rows.clear());
+    f.keys("end");
+    press(&mut f, "secondary-d", true);
+    f.read_app(|app| assert_eq!(app.active_rows, HashSet::from([app.rows[1].identity()])));
+}
+
+#[test]
+fn refresh_keeps_the_open_package_while_the_controller_reads() {
+    let mut f = Fixture::new(installed(3), SIZE);
+    f.keys("ctrl-l end space");
+    press(&mut f, "secondary-r", true);
+    f.read_app(|app| {
+        assert!(app.busy && app.page_open);
+        assert_eq!(app.selected_index(), Some(2));
+        assert_eq!(app.shown_rows()[2].title(), "tool-0002");
+    });
+}
+
+#[test]
+fn modified_shortcuts_do_not_cycle_focus_or_quit_the_app() {
+    let mut f = Fixture::new(installed(1), SIZE);
+    f.keys("ctrl-f");
+    for key in [
+        "secondary-tab",
+        "alt-tab",
+        "secondary-shift-q",
+        "secondary-alt-q",
+    ] {
+        press(&mut f, key, false);
+        assert_field(&mut f, Field::Filter);
+        assert_eq!(f.read_app(|app| app.window_request), WindowRequest::None);
+    }
+    press(&mut f, "secondary-q", true);
+    f.read_app(|app| {
+        assert!(app.force_quit);
+        assert_eq!(app.window_request, WindowRequest::Quit);
+    });
+}
+
+#[test]
+fn close_window_shortcut_is_specific_to_macos_and_does_not_force_quit() {
+    let mut app = installed(1);
+    app.settings.background_mode = false;
+    let mut f = Fixture::new(app, SIZE);
+    let mac = cfg!(target_os = "macos");
+    press(&mut f, "secondary-w", mac);
+    f.read_app(|app| {
+        assert!(!app.force_quit);
+        assert_eq!(
+            app.window_request,
+            if mac {
+                WindowRequest::Quit
+            } else {
+                WindowRequest::None
+            }
+        );
+    });
+}
+
+#[test]
+fn tab_and_escape_still_work_after_a_late_focus_request_behind_a_dialog() {
+    let mut app = installed(2);
+    app.ui.open_dialog = true;
+    let mut f = Fixture::new(app, SIZE);
+    for key in ["tab", "escape"] {
+        f.root
+            .update(&mut f.cx, |view, window, cx| {
+                view.list_focus.focus(window, cx)
+            })
+            .expect("late focus request");
+        press(&mut f, key, true);
+        if key == "tab" {
+            f.root
+                .update(&mut f.cx, |view, window, cx| {
+                    assert!(view.modal_focus.contains_focused(window, cx));
+                    assert!(!view.modal_focus.is_focused(window));
+                })
+                .expect("tab reaches a dialog control");
+        }
+    }
+    f.root
+        .update(&mut f.cx, |view, window, _| {
+            assert!(view.modal.is_none());
+            assert!(view.focus.is_focused(window));
+        })
+        .expect("return to the page");
+}
+
+#[test]
+fn back_shortcuts_only_leave_details_with_the_platform_modifiers() {
+    let mut f = Fixture::new(installed(3), SIZE);
+    f.keys("ctrl-l home space");
+    for key in ["alt-shift-left", "alt-right", "left", "["] {
+        press(&mut f, key, false);
+        assert!(f.read_app(|app| app.page_open));
+    }
+    let mac = cfg!(target_os = "macos");
+    press(&mut f, "secondary-[", mac);
+    assert_eq!(f.read_app(|app| app.page_open), !mac);
+    if mac {
+        f.keys("space");
+    }
+    press(&mut f, "alt-left", true);
+    f.read_app(|app| {
+        assert!(!app.page_open);
+        assert_eq!(app.selected_index(), Some(0));
+    });
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn option_left_in_the_filter_moves_one_word_instead_of_closing_details() {
+    let mut f = Fixture::new(installed(3), SIZE);
+    f.keys("ctrl-l home space ctrl-f");
+    f.cx.simulate_input("tool");
+    // Command-Option-Left has no editor binding, so it also reaches the
+    // window's raw key listener. Neither combination should navigate back.
+    press(&mut f, "secondary-alt-left", false);
+    f.keys("alt-left");
+    f.cx.simulate_input("x");
+    f.read_app(|app| {
+        assert_eq!(app.filter, "xtool");
+        assert!(app.page_open);
+    });
+}
+
+#[test]
+fn leaving_a_file_preview_restores_list_focus_even_without_a_selected_package() {
+    let mut f = Fixture::new(installed(2), SIZE);
+    for key in ["alt-left", "escape"] {
+        f.change_app(|app| {
+            app.c().set_opened(
+                json!({
+                    "package":{"kind":"package","source":"apt","name":"preview","candidate":"1"},
+                    "action":"Install","description":"Package preview"
+                })
+                .to_string()
+                .into(),
+            );
+            app.react();
+            app.ui.focus_list = true;
+        });
+        f.root
+            .update(&mut f.cx, |view, window, _| {
+                assert!(view.app.opened.is_some());
+                assert!(!view.list_visible() && !view.list_focus.is_focused(window));
+            })
+            .expect("the hidden list must not take focus");
+        press(&mut f, key, true);
+        f.root
+            .update(&mut f.cx, |view, window, _| {
+                assert!(view.app.opened.is_none() && view.app.ctl.opened().is_empty());
+                assert!(view.app.selected.is_none());
+                assert!(view.list_focus.is_focused(window));
+            })
+            .expect("return from preview");
+    }
+}
+
+#[test]
+fn focus_without_a_surviving_ancestor_returns_to_the_root() {
+    let mut f = Fixture::new(installed(2), SIZE);
+    // A late accessibility request may refer to a handle that still lives
+    // even though no element in the current frame tracks it.
+    let stale = f.cx.update(|window, cx| {
+        let handle = cx.focus_handle();
+        handle.focus(window, cx);
+        handle
+    });
+    f.draw();
+    f.root
+        .update(&mut f.cx, |view, window, _| {
+            assert!(!stale.is_focused(window));
+            assert!(view.focus.is_focused(window));
+        })
+        .expect("fallback after focus loss");
+    f.keys("ctrl-f");
+    f.draw();
+    assert_field(&mut f, Field::Filter);
+}
+
+#[test]
+fn the_picker_keeps_focus_until_the_first_source_check_provides_a_tab_stop() {
+    let mut app = installed(1);
+    let catalog = std::mem::take(&mut app.catalog);
+    app.ui.picker_open = true;
+    app.ui.picker_focus = true;
+    let mut f = Fixture::new(app, SIZE);
+    assert!(f.aria("Label", "Checking sources…").is_some());
+    for key in ["tab", "shift-tab"] {
+        press(&mut f, key, true);
+        f.root
+            .update(&mut f.cx, |view, window, _| {
+                assert!(view.modal_focus.is_focused(window));
+                assert!(!view.inputs.contains_key(&Field::Picker));
+            })
+            .expect("no page control should receive focus");
+    }
+    f.change_app(|app| app.catalog = catalog);
+    assert_field(&mut f, Field::Picker);
+}
+
+#[test]
+fn only_a_visible_window_exposes_minimize_and_maximize() {
+    use crate::ui::{CloseWindow, MaximizeWindow, MinimizeWindow};
+
+    let mut app = installed(1);
+    app.settings.background_mode = false;
+    let mut f = Fixture::new(app, SIZE);
+    for visible in [false, true, false] {
+        f.change_app(|app| app.window_visible = visible);
+        f.cx.update(|window, cx| {
+            assert_eq!(window.is_action_available(&MinimizeWindow, cx), visible);
+            assert_eq!(window.is_action_available(&MaximizeWindow, cx), visible);
+            assert!(window.is_action_available(&CloseWindow, cx));
+        });
+    }
+    f.cx.dispatch_action(CloseWindow);
+    assert_eq!(f.read_app(|app| app.window_request), WindowRequest::Quit);
+}

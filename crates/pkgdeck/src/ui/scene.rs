@@ -9,7 +9,8 @@ use crate::{
     App,
 };
 use gpui::{
-    px, size, Bounds, Hsla, Pixels, ScaledPixels, TestAppContext, VisualTestContext, WindowHandle,
+    px, size, Bounds, Hsla, Modifiers, Pixels, ScaledPixels, TestAppContext, VisualTestContext,
+    WindowHandle,
 };
 use pkgdeck_app::controller::ffi::create_synthetic_controller;
 use serde_json::{json, Value};
@@ -109,6 +110,87 @@ impl Fixture {
         } else {
             self.cx.simulate_keystrokes(keys);
         }
+    }
+}
+
+pub(super) struct Scratch(pub(super) std::path::PathBuf);
+
+impl Scratch {
+    pub(super) fn new(name: &str) -> Self {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "pkgdeck-settings-{name}-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&dir).expect("new settings directory");
+        Self(dir)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.0).expect("remove temporary settings");
+    }
+}
+
+impl Fixture {
+    pub(super) fn read_app<R>(&self, read: impl FnOnce(&App) -> R) -> R {
+        self.root
+            .read_with(&self.cx, |view, _| read(&view.app))
+            .expect("open window")
+    }
+
+    pub(super) fn change_app(&mut self, change: impl FnOnce(&mut App)) {
+        self.root
+            .update(&mut self.cx, |view, _, cx| {
+                change(&mut view.app);
+                cx.notify();
+            })
+            .expect("update window");
+        self.draw();
+    }
+
+    #[track_caller]
+    pub(super) fn control(&mut self, name: &'static str) -> Bounds<Pixels> {
+        self.cx
+            .debug_bounds(name)
+            .unwrap_or_else(|| panic!("missing {name}"))
+    }
+
+    pub(super) fn click(&mut self, name: &'static str) {
+        let position = self.control(name).center();
+        self.cx
+            .simulate_mouse_move(position, None, Modifiers::default());
+        self.cx.simulate_click(position, Modifiers::default());
+        self.draw();
+    }
+
+    pub(super) fn aria(&mut self, role: &str, name: &str) -> Option<Value> {
+        let tree = self
+            .cx
+            .update(|window, _| window.debug_a11y_tree_json())
+            .expect("accessibility active");
+        let tree: Value = serde_json::from_str(&tree).expect("GPUI frame");
+        tree["nodes"]
+            .as_object()
+            .expect("nodes")
+            .values()
+            .map(|node| &node["aria"])
+            .find(|node| node["role"] == role && (node["label"] == name || node["value"] == name))
+            .cloned()
+    }
+
+    #[track_caller]
+    pub(super) fn button_enabled(&mut self, name: &str) -> bool {
+        let node = self
+            .aria("Button", name)
+            .unwrap_or_else(|| panic!("missing button {name}"));
+        node["on_action"]
+            .as_array()
+            .is_some_and(|actions| actions.iter().any(|a| a == "Click"))
     }
 }
 
