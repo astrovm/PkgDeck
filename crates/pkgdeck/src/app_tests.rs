@@ -3567,3 +3567,25 @@ fn narrowing_sources_removes_retained_rows_before_the_reload_finishes() {
     assert_eq!(retained.len(), 1);
     assert_eq!(retained[0].name, "keep");
 }
+
+#[test]
+fn package_commands_refuse_a_selected_cleanup_task() {
+    let mut app = app();
+    app.page = Page::Clean;
+    rows(
+        &mut app,
+        json!([{
+            "kind": "cleanup", "name": "build files", "source": "projects",
+            "cleanup_key": "/project/target", "cleanup_kind": "build"
+        }]),
+    );
+    app.choose(0, true);
+    assert!(app.selected_row().is_some_and(|row| !row.is_package()));
+    assert!(app.can_propose());
+    for action in ["install", "remove", "upgrade"] {
+        app.propose(action);
+        assert_eq!(app.review_on, ReviewOn::Dialog, "{action}");
+        assert!(app.active_rows.is_empty(), "{action}");
+        assert!(app.confirmation.is_none() && !app.busy, "{action}");
+    }
+}

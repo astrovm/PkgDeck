@@ -232,6 +232,40 @@ async fn open(view: &Entity<Window>, cx: &TestAppContext) -> VisualTestContext {
 }
 
 #[gpui::test]
+async fn a_unified_mac_title_bar_leaves_the_caption_buttons_to_appkit(cx: &mut TestAppContext) {
+    if run_isolated(cx).is_some() {
+        return;
+    }
+    crate::ui::set_desktop(crate::ui::Desktop::Mac);
+    cx.update(|cx| {
+        cx.set_quit_mode(QuitMode::Explicit);
+        setup(cx);
+    });
+    let mut app = test_app(Launch::default());
+    app.settings.style = Style::Liquid;
+    app.settings.reduce_motion = true;
+    let view = cx.new(|cx| Window::new(app, cx));
+    let mut window = open(&view, cx).await;
+    window.simulate_accessibility_activation();
+    for style in [Style::Liquid, Style::Aqua, Style::Liquid] {
+        view.update(cx, |view, cx| {
+            view.app.settings.style = style;
+            cx.notify();
+        });
+        window.run_until_parked();
+        let tree = window.update(|w, _| w.debug_a11y_tree_json().expect("window controls"));
+        for label in ["Close window", "Minimize window", "Maximize window"] {
+            assert_eq!(
+                tree.contains(label),
+                style == Style::Aqua,
+                "{style:?} {label}"
+            );
+        }
+    }
+    view.update_in(&mut window, |view, window, _| view.detach(window));
+}
+
+#[gpui::test]
 fn detaching_releases_local_and_downloaded_pictures_and_reopening_paints_both(
     cx: &mut TestAppContext,
 ) {
