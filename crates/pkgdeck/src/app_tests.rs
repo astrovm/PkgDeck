@@ -1505,6 +1505,8 @@ fn a_reload_that_ends_empty_clears_the_list() {
 fn a_finished_updates_list_keeps_what_is_waiting() {
     let mut app = app();
     app.page = Page::Updates;
+    app.c()
+        .set_report_state(json!({"phase":"complete"}).to_string().into());
     app.c().set_background_state(
         json!({"last_check": 100, "available": 3, "failures": [{"source": "snap", "kind": "unavailable"}],
                "notify": false, "manual": 1, "waiting": "battery", "driver_in_use": true})
@@ -1529,6 +1531,8 @@ fn what_is_still_waiting_stays_out_of_the_count_and_update_all() {
     let far = u64::MAX / 2;
     let mut app = app();
     app.page = Page::Updates;
+    app.c()
+        .set_report_state(json!({"phase":"complete"}).to_string().into());
     let ready = row("a", json!({"candidate": "2", "update": "available"}));
     let waiting = row(
         "b",
@@ -1573,6 +1577,8 @@ fn what_is_still_waiting_stays_out_of_the_count_and_update_all() {
     // With only that left, Update all has nothing to run and starts nothing.
     let mut app = self::app();
     app.page = Page::Updates;
+    app.c()
+        .set_report_state(json!({"phase":"complete"}).to_string().into());
     rows(&mut app, json!([waiting]));
     assert_eq!(app.background.available, 0);
     assert_eq!(app.updates_to_run(), 0);
@@ -1609,6 +1615,8 @@ fn a_finished_updates_list_sets_the_badge() {
     app.react();
     assert_eq!(app.background.available, 1);
     // The finished list does, quietly.
+    app.c()
+        .set_report_state(json!({"phase":"complete"}).to_string().into());
     app.c().set_rows(updates.to_string().into());
     app.react();
     assert_eq!(app.background.available, 2);
@@ -3436,7 +3444,7 @@ fn an_unfinished_updates_load_keeps_the_saved_badge_and_check_time() {
     );
     app.react();
     app.page = Page::Updates;
-    for phase in ["loading", "stale", "cancelled"] {
+    for phase in ["", "loading", "stale", "cancelled"] {
         app.c().set_busy(true);
         app.c()
             .set_report_state(json!({"phase":phase}).to_string().into());
@@ -3453,6 +3461,72 @@ fn an_unfinished_updates_load_keeps_the_saved_badge_and_check_time() {
     app.c().set_busy(false);
     app.react();
     assert_eq!(app.background.available, 0);
+}
+
+#[test]
+fn failed_and_incomplete_sources_cannot_replace_a_full_update_count() {
+    for phase in ["failed", "partial", "cached", "unsupported"] {
+        let mut app = app();
+        app.c().set_background_state(
+            json!({"last_check":100,"available":4,"failures":[],"notify":false})
+                .to_string()
+                .into(),
+        );
+        app.react();
+        let saved = app.settings.last_background_state.clone();
+        app.page = Page::Updates;
+        app.c().set_busy(true);
+        app.react();
+        let mut report = json!({"phase":phase,"checked_at":200});
+        if phase != "unsupported" {
+            report["failures"] = json!([{"source":"flatpak","kind":"failed","detail":"offline"}]);
+        }
+        if matches!(phase, "partial" | "cached") {
+            report["successful_sources"] = json!(["apt"]);
+            app.c().set_rows(
+                json!([row("a", json!({"candidate":"2","update":"available"}))])
+                    .to_string()
+                    .into(),
+            );
+        }
+        app.c().set_report_state(report.to_string().into());
+        app.c().set_busy(false);
+        app.react();
+        assert_eq!(app.background.available, 4, "{phase}");
+        assert_eq!(app.background.last_check, Some(100), "{phase}");
+        assert_eq!(app.settings.last_background_state, saved, "{phase}");
+    }
+}
+
+#[test]
+fn an_update_snapshot_counts_only_when_newer_and_keeps_its_read_time() {
+    for (read, available, last) in [
+        (None, 4, 100),
+        (Some(-1), 4, 100),
+        (Some(99), 4, 100),
+        (Some(100), 4, 100),
+        (Some(101), 1, 101),
+    ] {
+        let mut app = app();
+        app.c().set_background_state(
+            json!({"last_check":100,"available":4,"failures":[],"notify":false})
+                .to_string()
+                .into(),
+        );
+        app.react();
+        app.page = Page::Updates;
+        app.c().set_report_state(
+            json!({"phase":"cached","checked_at":read})
+                .to_string()
+                .into(),
+        );
+        rows(
+            &mut app,
+            json!([row("a", json!({"candidate":"2","update":"available"}))]),
+        );
+        assert_eq!(app.background.available, available, "{read:?}");
+        assert_eq!(app.background.last_check, Some(last), "{read:?}");
+    }
 }
 
 #[test]
