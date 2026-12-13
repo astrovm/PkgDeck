@@ -248,7 +248,8 @@ pub(super) fn snap_desktop_ids(sysroot: &std::path::Path, name: &str) -> Vec<Str
     ids
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
+#[cfg(target_os = "linux")]
 mod tests {
     use super::*;
     use rustix::fs::{Mode, OFlags};

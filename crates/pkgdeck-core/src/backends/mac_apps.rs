@@ -34,12 +34,13 @@ trait AppIo: Send {
     ) -> Result<BTreeMap<PathBuf, Vec<String>>, EngineError>;
 }
 
-/// plutil, pkgutil and Homebrew's Caskroom.
-#[cfg(target_os = "macos")]
+/// plutil, pkgutil and Homebrew's Caskroom. Only a Mac has them. Tests
+/// build this everywhere and answer its commands.
+#[cfg(any(target_os = "macos", test))]
 struct NativeApps<R = Host>(R);
 
 /// The commands [`NativeApps`] runs; tests answer them instead.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 trait Commands: Send {
     fn read(
         &self,
@@ -51,7 +52,7 @@ trait Commands: Send {
     fn brew(&self, args: &[OsString], cancel: &Cancellation) -> Result<Completion, ExecutionError>;
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 impl Commands for Host {
     fn read(
         &self,
@@ -69,10 +70,10 @@ impl Commands for Host {
 
 /// Elsewhere there are no app bundles to read and no casks that own them.
 #[cfg(not(target_os = "macos"))]
-struct NativeApps;
+struct NoApps;
 
 #[cfg(not(target_os = "macos"))]
-impl AppIo for NativeApps {
+impl AppIo for NoApps {
     fn plist(&self, _: &Path, _: &Cancellation) -> Result<Value, EngineError> {
         Err(macos_only())
     }
@@ -103,7 +104,7 @@ pub(super) fn app_icon(_: &Path, _: &Cancellation) -> Option<PathBuf> {
     None
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 impl<R: Commands> AppIo for NativeApps<R> {
     fn plist(&self, path: &Path, cancel: &Cancellation) -> Result<Value, EngineError> {
         let metadata = fs::metadata(path).map_err(ExecutionError::from)?;
@@ -177,7 +178,7 @@ impl<R: Commands> AppIo for NativeApps<R> {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 impl<R: Commands> NativeApps<R> {
     fn pkgutil(&self, args: &[&str], cancel: &Cancellation) -> Result<Completion, EngineError> {
         Ok(self.0.read(
@@ -451,11 +452,16 @@ pub(super) fn part_of_macos(path: &Path) -> bool {
     canonical.starts_with("/System") || restricted(&canonical)
 }
 
+/// Whether a file's flags have `SF_RESTRICTED` of `<sys/stat.h>`.
+#[cfg(any(target_os = "macos", test))]
+fn sip_restricted(flags: u32) -> bool {
+    flags & 0x0008_0000 != 0
+}
+
 #[cfg(target_os = "macos")]
 fn restricted(path: &Path) -> bool {
     use std::os::macos::fs::MetadataExt;
-    // SF_RESTRICTED in <sys/stat.h>.
-    fs::symlink_metadata(path).is_ok_and(|m| m.st_flags() & 0x0008_0000 != 0)
+    fs::symlink_metadata(path).is_ok_and(|m| sip_restricted(m.st_flags()))
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -677,7 +683,7 @@ impl MacApps {
             #[cfg(target_os = "macos")]
             io: Box::new(NativeApps(host)),
             #[cfg(not(target_os = "macos"))]
-            io: Box::new(NativeApps),
+            io: Box::new(NoApps),
             snapshot: None,
             scan_errors: vec![],
             exact_query: false,
@@ -2316,22 +2322,24 @@ mod tests {
         );
     }
 
-    /// Answers Homebrew and pkgutil from fixtures; plutil runs for real on
-    /// the fixture's own files.
-    #[cfg(target_os = "macos")]
+    /// Answers Homebrew and pkgutil from fixtures. plutil runs for real on
+    /// the fixture's own files, or `printed` answers it too.
     struct Scripted {
         host: Host,
+        /// plutil prints the file as it is: the fixture is already the JSON
+        /// that plutil would make of it. This works where there is no plutil.
+        printed: bool,
         caskroom: Vec<u8>,
         casks: Value,
         /// `pkgutil` arguments joined by spaces → its output.
         pkgutil: BTreeMap<String, String>,
         calls: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     }
-    #[cfg(target_os = "macos")]
     impl Scripted {
         fn new(caskroom: &Path, casks: Value) -> Self {
             Self {
                 host: Host::current(),
+                printed: false,
                 caskroom: format!("{}\n", caskroom.display()).into_bytes(),
                 casks,
                 pkgutil: BTreeMap::new(),
@@ -2339,7 +2347,6 @@ mod tests {
             }
         }
     }
-    #[cfg(target_os = "macos")]
     fn completion(code: i32, stdout: impl Into<Vec<u8>>) -> Completion {
         Completion {
             code: Some(code),
@@ -2350,14 +2357,19 @@ mod tests {
             cancellation_deferred: false,
         }
     }
-    #[cfg(target_os = "macos")]
     fn incomplete(stdout: impl Into<Vec<u8>>) -> Completion {
         Completion {
             truncated: true,
             ..completion(0, stdout)
         }
     }
-    #[cfg(target_os = "macos")]
+    /// What a command that printed `out` gives back under `limits`.
+    fn cut(out: &[u8], limits: Limits) -> Completion {
+        let kept = out.len().min(limits.output_bytes);
+        let mut result = completion(0, &out[..kept]);
+        result.truncated = kept < out.len();
+        result
+    }
     impl Commands for Scripted {
         fn read(
             &self,
@@ -2366,15 +2378,24 @@ mod tests {
             limits: Limits,
             cancel: &Cancellation,
         ) -> Result<Completion, ExecutionError> {
-            if executable == Path::new("/usr/bin/plutil") {
-                return self.host.read(executable, args, limits, cancel);
-            }
-            assert_eq!(executable, Path::new("/usr/sbin/pkgutil"));
             let line = args
                 .iter()
                 .map(|arg| arg.to_string_lossy())
                 .collect::<Vec<_>>()
                 .join(" ");
+            if executable == Path::new("/usr/bin/plutil") {
+                if !self.printed {
+                    return self.host.read(executable, args, limits, cancel);
+                }
+                self.calls.lock().unwrap().push(format!(
+                    "plutil {line} ({} s, {} bytes)",
+                    limits.timeout.as_secs(),
+                    limits.output_bytes
+                ));
+                let file = args.last().expect("plutil is given a file");
+                return Ok(cut(&fs::read(file)?, limits));
+            }
+            assert_eq!(executable, Path::new("/usr/sbin/pkgutil"));
             self.calls.lock().unwrap().push(format!("pkgutil {line}"));
             match line.as_str() {
                 "--pkg-info com.example.broken" => Err(ExecutionError::TimedOut),
@@ -2388,15 +2409,10 @@ mod tests {
                 }
                 "--files com.example.failed-files" => Ok(completion(1, "Fixture.app\n")),
                 "--files com.example.truncated" => Ok(incomplete("VPN.app\n")),
-                _ => Ok(self.pkgutil.get(&line).map_or_else(
-                    || completion(1, ""),
-                    |out| {
-                        let kept = out.len().min(limits.output_bytes);
-                        let mut result = completion(0, &out.as_bytes()[..kept]);
-                        result.truncated = kept < out.len();
-                        result
-                    },
-                )),
+                _ => Ok(self
+                    .pkgutil
+                    .get(&line)
+                    .map_or_else(|| completion(1, ""), |out| cut(out.as_bytes(), limits))),
             }
         }
         fn brew(&self, args: &[OsString], _: &Cancellation) -> Result<Completion, ExecutionError> {
@@ -2422,7 +2438,6 @@ mod tests {
     /// Homebrew's records come from `brew --caskroom` and the installed
     /// listing; a cask that ran an installer package is matched through
     /// the pkgutil receipts its uninstall step names.
-    #[cfg(target_os = "macos")]
     #[test]
     fn native_ownership_reads_caskroom_links_and_installer_receipts() {
         let f = Fixture::new();
@@ -2528,7 +2543,6 @@ mod tests {
         ));
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn partial_receipt_lists_do_not_claim_app_ownership() {
         let fixture = Fixture::new();
@@ -2589,7 +2603,6 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn native_ownership_rejects_a_bad_caskroom_and_brew_failures() {
         let cancel = Cancellation::default();
@@ -2621,6 +2634,67 @@ mod tests {
             NativeApps(host).ownership(&cancel),
             Err(EngineError::Execution(ExecutionError::Disabled(_)))
         ));
+    }
+
+    /// The checks before and after plutil, on every system: plutil's answer
+    /// is the file itself.
+    #[test]
+    fn a_plist_is_a_small_regular_file_that_plutil_turns_into_json() {
+        let f = Fixture::new();
+        let mut commands = Scripted::new(&f.0, json!([]));
+        commands.printed = true;
+        let calls = commands.calls.clone();
+        let native = NativeApps(commands);
+        let cancel = Cancellation::default();
+        assert!(matches!(
+            native.plist(&f.0.join("missing.plist"), &cancel),
+            Err(EngineError::Execution(ExecutionError::Io(_)))
+        ));
+        let padded = |bytes: usize| {
+            let mut json = br#"{"CFBundleIdentifier": "com.example.Boundary"}"#.to_vec();
+            json.resize(bytes, b' ');
+            json
+        };
+        let big = f.0.join("big.plist");
+        fs::write(&big, padded(1024 * 1024 + 1)).unwrap();
+        for refused in [&f.0, &big] {
+            assert!(native
+                .plist(refused, &cancel)
+                .unwrap_err()
+                .to_string()
+                .contains("bounded regular file"));
+        }
+        // None of them reached plutil.
+        assert!(calls.lock().unwrap().is_empty());
+        let boundary = f.0.join("boundary.plist");
+        fs::write(&boundary, padded(1024 * 1024)).unwrap();
+        assert_eq!(
+            native.plist(&boundary, &cancel).unwrap(),
+            json!({"CFBundleIdentifier": "com.example.Boundary"})
+        );
+        assert_eq!(
+            *calls.lock().unwrap(),
+            [format!(
+                "plutil -convert json -o - -- {} (5 s, 1048576 bytes)",
+                boundary.display()
+            )]
+        );
+        let bad = f.0.join("bad.plist");
+        fs::write(&bad, "not a plist").unwrap();
+        assert!(matches!(
+            native.plist(&bad, &cancel),
+            Err(EngineError::InvalidResponse { .. })
+        ));
+    }
+
+    #[test]
+    fn only_the_restricted_flag_marks_a_protected_item() {
+        assert!(sip_restricted(0x0008_0000));
+        assert!(sip_restricted(0x0008_0020));
+        // Other flags, such as hidden or compressed, protect nothing.
+        for flags in [0, 0x0000_8000, 0x0000_0020, 0x0004_0000, !0x0008_0000] {
+            assert!(!sip_restricted(flags), "{flags:#x}");
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -2687,7 +2761,7 @@ mod tests {
         let f = Fixture::new();
         let bundle = f.bundle("Native.app", "md.obsidian");
         let mut backend = f.backend(Ok(BTreeMap::new()));
-        backend.io = Box::new(NativeApps);
+        backend.io = Box::new(NoApps);
         let cancel = Cancellation::default();
         assert!(matches!(
             backend.io.ownership(&cancel),
@@ -2701,6 +2775,11 @@ mod tests {
         ));
         let rows = backend.installed(&cancel).unwrap();
         assert_eq!(rows.len(), 1);
+        // No icon is read either.
+        assert_eq!(app_icon(&bundle, &cancel), None);
+        // The rows carry the name the backend is registered under.
+        assert_eq!(backend.id(), "macos-apps");
+        assert_eq!(rows[0].id.backend, backend.id());
         assert_eq!(rows[0].installed_version.as_deref(), Some("unknown"));
         assert!(rows[0]
             .summary

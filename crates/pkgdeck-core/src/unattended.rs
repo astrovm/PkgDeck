@@ -467,7 +467,6 @@ pub mod macos {
 
     /// Whether the entry is in place. `sudo -n -l` lists the user's rules
     /// without asking once one of them needs no password.
-    #[cfg(target_os = "macos")]
     pub fn approved() -> bool {
         let mut command = std::process::Command::new("/usr/bin/sudo");
         command
@@ -479,7 +478,6 @@ pub mod macos {
             .is_ok_and(|output| output.status.success() && lists_entry(&output.stdout))
     }
 
-    #[cfg(target_os = "macos")]
     fn approval_listing(command: &mut std::process::Command) -> io::Result<std::process::Output> {
         #[cfg(test)]
         if let Some(output) = LISTING_FIXTURE.with(|fixture| fixture.borrow_mut().take()) {
@@ -490,30 +488,34 @@ pub mod macos {
         command.output()
     }
 
-    #[cfg(all(target_os = "macos", test))]
+    #[cfg(test)]
     thread_local! {
         static LISTING_FIXTURE: std::cell::RefCell<Option<io::Result<std::process::Output>>> =
             const { std::cell::RefCell::new(None) };
     }
 
-    #[cfg(all(target_os = "macos", test))]
+    /// The listing is a fixture, so this runs on every system and never
+    /// starts sudo.
     #[test]
     fn approval_requires_both_a_successful_listing_and_the_confirmed_rule() {
         use std::os::unix::process::ExitStatusExt;
         let trusted = b"(root) NOPASSWD: /usr/sbin/softwareupdate --download --all --no-scan\n";
         let other = b"(ALL) ALL\n";
-        for (code, stdout, expected) in [
-            (0, trusted.as_slice(), true),
-            (0, other.as_slice(), false),
-            (1, trusted.as_slice(), false),
+        let listing = |code: i32, stdout: &[u8]| {
+            Ok(std::process::Output {
+                status: std::process::ExitStatus::from_raw(code << 8),
+                stdout: stdout.to_vec(),
+                stderr: Vec::new(),
+            })
+        };
+        for (reply, expected) in [
+            (listing(0, trusted), true),
+            (listing(0, other), false),
+            (listing(1, trusted), false),
+            // sudo itself could not start.
+            (Err(io::ErrorKind::NotFound.into()), false),
         ] {
-            LISTING_FIXTURE.with(|fixture| {
-                *fixture.borrow_mut() = Some(Ok(std::process::Output {
-                    status: std::process::ExitStatus::from_raw(code << 8),
-                    stdout: stdout.to_vec(),
-                    stderr: Vec::new(),
-                }));
-            });
+            LISTING_FIXTURE.with(|fixture| *fixture.borrow_mut() = Some(reply));
             assert_eq!(approved(), expected);
         }
     }

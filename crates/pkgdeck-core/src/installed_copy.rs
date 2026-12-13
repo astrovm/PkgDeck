@@ -448,6 +448,25 @@ mod tests {
             );
             assert_eq!(found.scope, expected);
         }
+        // And this one only has a user copy.
+        crate::test_support::write_executable(
+            base.join("flatpak"),
+            "#!/bin/sh\n[ \"$1\" = --user ] && printf 'tool\\t3.4\\n'\nexit 0\n",
+        )
+        .unwrap();
+        for from in [Scope::System, user.clone()] {
+            let mut found = id("flatpak", "tool", from);
+            assert_eq!(
+                locate_with_host(&mut found, &cancel, &host).as_deref(),
+                Some("3.4")
+            );
+            assert_eq!(found.scope, user);
+        }
+        crate::test_support::write_executable(
+            base.join("flatpak"),
+            "#!/bin/sh\n[ \"$1\" = --system ] && printf 'tool\\t1.2.2\\n'\nexit 0\n",
+        )
+        .unwrap();
         // Nothing moves when neither has it, or for other managers.
         for (backend, name, scope) in [
             ("flatpak", "other", user.clone()),

@@ -730,6 +730,106 @@ mod tests {
         assert!(error.to_string().contains("incomplete removal action"));
     }
 
+    const UPGRADE: &str = "Inst tool [1.0] (2.0 Synthetic [amd64])\n";
+
+    #[test]
+    fn only_a_plan_that_downgrades_something_has_downgrades() {
+        for (summary, downgrades) in [
+            (
+                "1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.",
+                false,
+            ),
+            // A count of none is no downgrade.
+            (
+                "1 upgraded, 0 newly installed, 0 downgraded, 0 to remove and 0 not upgraded.",
+                false,
+            ),
+            (
+                "0 upgraded, 0 newly installed, 1 downgraded, 0 to remove and 0 not upgraded.",
+                true,
+            ),
+        ] {
+            let plan = parse_apt_upgrade_plan(format!("{summary}\n{UPGRADE}").as_bytes())
+                .expect("a plan whose actions match its summary");
+            assert_eq!(plan.has_downgrades(), downgrades, "{summary}");
+            assert_eq!(plan.check_no_downgrades().is_err(), downgrades, "{summary}");
+        }
+    }
+
+    #[test]
+    fn a_plan_lists_each_upgrade_with_both_versions_and_nothing_else() {
+        let plan = parse_apt_upgrade_plan(
+            concat!(
+                "2 upgraded, 1 newly installed, 1 to remove and 0 not upgraded.\n",
+                "Inst tool [1.0] (2.0 Synthetic [amd64])\n",
+                "Inst library:arm64 [3.1-1] (3.2-1 Synthetic [arm64])\n",
+                "Inst helper (0.5 Synthetic [all])\n",
+                "Remv retired [1.0]\n",
+            )
+            .as_bytes(),
+        )
+        .expect("a plan whose actions match its summary");
+        let upgrade = |name: &str, installed: &str, candidate: &str| PlannedChange {
+            action: PlannedAction::Upgrade,
+            name: name.into(),
+            installed_version: Some(installed.into()),
+            candidate_version: Some(candidate.into()),
+        };
+        assert_eq!(
+            plan.upgrade_changes().collect::<Vec<_>>(),
+            [
+                upgrade("tool", "1.0", "2.0"),
+                upgrade("library:arm64", "3.1-1", "3.2-1"),
+            ]
+        );
+    }
+
+    #[test]
+    fn each_kind_of_action_must_match_its_own_count() {
+        let install = "Inst helper (0.5 Synthetic [all])\n";
+        let removal = "Remv retired [1.0]\n";
+        for (summary, actions) in [
+            // One upgrade promised, none listed.
+            ("1 upgraded, 0 newly installed, 0 to remove", ""),
+            // One install promised, none listed.
+            ("0 upgraded, 1 newly installed, 0 to remove", ""),
+            // One removal promised, none listed.
+            ("0 upgraded, 0 newly installed, 1 to remove", ""),
+            // An upgrade listed in place of the promised install.
+            ("0 upgraded, 1 newly installed, 0 to remove", UPGRADE),
+            ("1 upgraded, 0 newly installed, 0 to remove", install),
+            ("1 upgraded, 0 newly installed, 0 to remove", removal),
+        ] {
+            let error = parse_apt_upgrade_plan(
+                format!("{summary} and 0 not upgraded.\n{actions}").as_bytes(),
+            )
+            .expect_err("actions that do not match the summary");
+            assert!(
+                error.to_string().contains("did not match its summary"),
+                "{summary} with {actions:?}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_line_with_all_three_counts_is_the_summary() {
+        // These lines each name two of the three counts.
+        for advisory in [
+            "1 package was not upgraded, use 'apt autoremove' to remove old ones.",
+            "1 package was newly installed, use 'apt autoremove' to remove old ones.",
+            "1 upgraded, 0 newly installed, see the log.",
+        ] {
+            let plan = parse_apt_upgrade_plan(
+                format!(
+                    "{advisory}\n1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n{UPGRADE}"
+                )
+                .as_bytes(),
+            )
+            .expect(advisory);
+            assert_eq!(plan.upgrades, ["tool"], "{advisory}");
+        }
+    }
+
     #[test]
     fn disarming_the_update_check_keeps_the_lists_in_use() {
         let mut apt = Apt::new(Installed(vec![]));

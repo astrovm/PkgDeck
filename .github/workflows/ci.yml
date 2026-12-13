@@ -501,7 +501,11 @@ jobs:
         run: bash scripts/tests/macos-iconservices.sh start
       - name: Install build dependencies
         run: |
-          brew install coreutils jq pkgconf openssl@3
+          # Only what the image does not have. Homebrew has no new bottles
+          # for Intel Macs, so there an upgrade is a build from source.
+          for formula in coreutils jq pkgconf openssl@3; do
+            brew list --versions "$formula" >/dev/null || brew install "$formula"
+          done
           # Xcode 26 ships the Metal shader compiler as a separate component.
           if ! xcrun -sdk macosx metal --version; then
             xcodebuild -downloadComponent MetalToolchain

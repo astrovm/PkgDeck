@@ -167,7 +167,8 @@ impl AppImage {
         self.caskrooms.push(caskroom);
         self
     }
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(test)]
+    #[cfg(target_os = "linux")]
     fn with_updater(mut self, updater: PathBuf) -> Self {
         self.updater = Some(updater);
         self
@@ -1558,16 +1559,9 @@ impl AppImage {
                 .args(["--connect-timeout", "5", "--max-time", "1800", "--output"])
                 .arg(&temporary)
                 .arg(url);
-            // Only the exit code is read.
-            let result = process::run(
-                command,
-                Limits {
-                    timeout: std::time::Duration::from_secs(1805),
-                    ..Limits::default()
-                },
-                cancel,
-                true,
-            )?;
+            // Only the exit code is read. A write is never timed out, so
+            // curl's own --max-time is what ends a download that stalls.
+            let result = process::run(command, Limits::default(), cancel, true)?;
             if result.code != Some(0) {
                 return Err(Self::invalid(format!("downloading {name} failed")));
             }

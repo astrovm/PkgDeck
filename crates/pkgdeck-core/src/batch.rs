@@ -1162,6 +1162,8 @@ fn start_session(
     };
     let start = Instant::now();
     crate::process::set_nonblocking(&output, true)?;
+    #[cfg(test)]
+    crate::process::check_nonblocking(&output)?;
     let ready = read_ready(&mut output, wait_readable, || {
         check_authorization(cancel, || start.elapsed(), timeout)?;
         if let Some(status) = session.child.lock().expect("runner").try_wait()? {
@@ -4146,6 +4148,53 @@ done"#,
         assert_eq!(result.code, Some(0));
         assert_eq!(result.stdout, format!("{SYSTEM_PATH}|C|/").as_bytes());
         assert_eq!(lines, [format!("{SYSTEM_PATH}|C|/")]);
+    }
+
+    #[test]
+    fn the_wait_for_the_ready_frame_sleeps_on_a_quiet_pipe_and_wakes_for_bytes() {
+        use std::io::Read;
+        let (reader, writer) = rustix::pipe::pipe().expect("create the private pipe");
+        let mut reader = std::fs::File::from(reader);
+        crate::process::set_nonblocking(&reader, true).expect("make the pipe nonblocking");
+        // Nothing to read until the byte arrives: each wait lasts its 20 ms,
+        // so the waits are about as many as the time allows. Counting them
+        // holds on a slow machine too, where a late byte only adds waits and
+        // time alike. The last wait ends with the byte, and two more allow
+        // for waits a signal cut short.
+        let start = Instant::now();
+        let late = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            rustix::io::write(&writer, b"x").expect("write to the private pipe");
+            writer
+        });
+        let mut waits = 0u128;
+        let mut byte = [0];
+        while reader
+            .read(&mut byte)
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::WouldBlock)
+        {
+            wait_readable(&reader).expect("wait on the open pipe");
+            waits += 1;
+        }
+        assert_eq!(byte, *b"x", "the byte arrives after the waits");
+        let allowed = start.elapsed().as_millis() / 20 + 3;
+        assert!(
+            waits <= allowed,
+            "{waits} waits in {:?}: an empty pipe is waited on, not polled in a loop",
+            start.elapsed()
+        );
+        let writer = late.join().expect("the writer thread ends");
+        // A byte is there: every wait returns at once.
+        rustix::io::write(&writer, b"x").expect("write to the private pipe");
+        let start = Instant::now();
+        for _ in 0..200 {
+            wait_readable(&reader).expect("wait on the readable pipe");
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "200 waits on a readable pipe took {:?}",
+            start.elapsed()
+        );
     }
 
     #[test]

@@ -26,6 +26,64 @@ unguarded=$(grep -rnE "trap [^-].* ERR" scripts | grep -v BASH_SUBSHELL || true)
 [[ -z $unguarded ]] || { printf 'Guard ERR traps with (( BASH_SUBSHELL )):\n%s\n' "$unguarded"; exit 1; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+# cargo-mutants leaves test code alone only under a plain #[cfg(test)]. It
+# does not read cfg(all(test, ...)), so test-only code under one is mutated
+# like app code and comes back as missed or timed out. The check finds
+# `test` as one of the conditions of an attribute's all(...), wherever it
+# stands, also in an attribute that rustfmt wrapped over several lines. A
+# comment may name the form.
+mixed_cfg() {
+    local nested='\(([^()]|\([^()]*\))*\)'
+    grep -rnE --include='*.rs' "#!?\[cfg\(all\((([^()]|$nested)*, *)?test *[,)]" "$@" \
+        | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true
+    # A wrapped attribute: `test,` on its own line before the attribute ends.
+    find "$@" -name '*.rs' -exec awk '
+        FNR == 1 { wrapped = 0 }
+        /#!?\[cfg\(all\($/ { wrapped = 1; next }
+        wrapped && /^[[:space:]]*\)\)\]/ { wrapped = 0 }
+        wrapped && /^[[:space:]]*test,?$/ { print FILENAME ":" FNR ":" $0 }
+    ' {} +
+}
+cfg_fixture="$work/cfg"
+mkdir -p "$cfg_fixture/stopped" "$cfg_fixture/allowed"
+cat >"$cfg_fixture/stopped/forms.rs" <<'RUST'
+#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(unix, test))]
+#[cfg(all(unix, test, debug_assertions))]
+#[cfg(all(any(a, b), test))]
+#[cfg(all(not(any(target_os = "linux", target_os = "macos")), test))]
+#![cfg(all(test, unix))]
+#[cfg(all(
+    target_os = "linux",
+    test,
+))]
+RUST
+cat >"$cfg_fixture/allowed/forms.rs" <<'RUST'
+#[cfg(test)]
+#[cfg(any(test, target_os = "macos"))]
+#[cfg(all(not(test), unix))]
+#[cfg(not(all(test, target_os = "linux")))]
+#[cfg(all(feature = "test", unix))]
+#[cfg(all(test_support, unix))]
+// Not #[cfg(all(test, unix))]: cargo-mutants would mutate it.
+#[cfg(all(
+    target_os = "linux",
+    not(test),
+))]
+fn f() {
+    let x = 1; // as cfg(all(test, unix)) would
+    Config {
+        name,
+        test,
+    }
+}
+RUST
+stopped=$(mixed_cfg "$cfg_fixture/stopped" | wc -l)
+(( stopped == 7 )) || { echo "The cfg(all(test)) check finds $stopped of 7 forms"; exit 1; }
+allowed=$(mixed_cfg "$cfg_fixture/allowed")
+[[ -z $allowed ]] || { printf 'The cfg(all(test)) check stops a form that is fine:\n%s\n' "$allowed"; exit 1; }
+mixed=$(mixed_cfg crates)
+[[ -z $mixed ]] || { printf 'Write #[cfg(test)] on its own line and the other condition on the next:\n%s\n' "$mixed"; exit 1; }
 expect_code() {
     local expected=$1
     shift
@@ -256,28 +314,76 @@ done
 # The stacked pull request is the one named, not the one below it.
 expect_code 0 env PATH="$work/bin:$PATH" GITHUB_REPOSITORY=o/r scripts/merged-pr.sh stacked
 grep -Fxq $'2\thead-stacked\to/r' "$work/output"
-# A test that allocates forever must abort, not take the runner down with it.
-if command -v prlimit >/dev/null; then
-    limit_repo="$work/mutants-limit"
-    mkdir -p "$limit_repo/scripts" "$work/limit-bin"
-    cp scripts/mutants.sh "$limit_repo/scripts/"
-    : >"$limit_repo/scripts/dev-env.sh"
-    # The exclusion check lists real mutants; this tree has none.
-    printf '#!/bin/bash\n' >"$limit_repo/scripts/check-mutant-exclusions.sh"
-    chmod +x "$limit_repo/scripts/check-mutant-exclusions.sh"
-    printf '[toolchain]\nchannel = "1.0.0"\n' >"$limit_repo/rust-toolchain.toml"
-    cat >"$work/limit-bin/cargo" <<'CARGO'
+# The mutation script against a cargo that only records how it was called.
+limit_repo="$work/mutants-limit"
+mkdir -p "$limit_repo/scripts" "$work/limit-bin"
+cp scripts/mutants.sh "$limit_repo/scripts/"
+: >"$limit_repo/scripts/dev-env.sh"
+# The exclusion check lists real mutants; this tree has none.
+printf '#!/bin/bash\n' >"$limit_repo/scripts/check-mutant-exclusions.sh"
+chmod +x "$limit_repo/scripts/check-mutant-exclusions.sh"
+printf '[toolchain]\nchannel = "1.0.0"\n' >"$limit_repo/rust-toolchain.toml"
+cat >"$work/limit-bin/cargo" <<'CARGO'
 #!/bin/bash
 if [[ $1 == +* && $2 == install && $3 == --list ]]; then
     echo "cargo-mutants v27.1.0 (https://github.com/sourcefrog/cargo-mutants?rev=6c720ae82a1784b84cfa06066f7b0d59ed1798d0#6c720ae8):"
     exit 0
 fi
+if [[ " $* " == *' --list '* ]]; then
+    cat "$RUNNER_LIST"
+    exit 0
+fi
 env | grep '_RUNNER=' >"$RUNNER_ENV"
+printf '%s\n' "$@" >"$RUNNER_ARGS"
 CARGO
-    chmod +x "$work/limit-bin/cargo"
-    env -u CI PATH="$work/limit-bin:$PATH" RUNNER_ENV="$work/runner-env" "$limit_repo/scripts/mutants.sh" shard 0/64
+chmod +x "$work/limit-bin/cargo"
+mutants() {
+    env -u CI PATH="$work/limit-bin:$PATH" RUNNER_ENV="$work/runner-env" RUNNER_ARGS="$work/runner-args" \
+        RUNNER_LIST="$work/runner-list" "$limit_repo/scripts/mutants.sh" "$@"
+}
+# A test that allocates forever must abort, not take the runner down with it.
+if command -v prlimit >/dev/null; then
+    mutants shard 0/64
     grep -q 'prlimit --as=8589934592$' "$work/runner-env"
 fi
+# A replay runs the named mutants and no others: each name becomes its file
+# and a pattern that matches that whole name alone.
+first='crates/a/src/b.rs:12:5: replace <impl T for S>::f -> Result<(), E> with Ok(())'
+second='crates/a/src/c.rs:3:9: replace || with && in g'
+# The list's last line has no line end, as a pasted list often has not.
+printf '%s\n\n%s' "$first" "$second" >"$work/replay-list"
+printf '%s\n' "$second" 'crates/a/src/d.rs:1:1: replace h with ()' "$first" >"$work/runner-list"
+mutants replay "$work/replay-list"
+[[ $(grep -Fxc -- --file "$work/runner-args") == 2 && $(grep -Fxc -- --re "$work/runner-args") == 2 ]]
+grep -Fxq 'crates/a/src/b.rs' "$work/runner-args"
+grep -Fxq 'crates/a/src/c.rs' "$work/runner-args"
+for name in "$first" "$second"; do
+    matched=0
+    while IFS= read -r pattern; do
+        if grep -qE -- "$pattern" <<<"$name"; then matched=$((matched + 1)); fi
+        # Nothing but the whole name: not one a line later, nor a longer one.
+        if grep -qE -- "$pattern" <<<"${name/:/:1}" || grep -qE -- "$pattern" <<<"$name::h"; then
+            echo "Too wide a replay pattern: $pattern"
+            exit 1
+        fi
+    done < <(grep -A1 -Fx -- --re "$work/runner-args" | grep '^\^')
+    [[ $matched == 1 ]] || { echo "$matched replay patterns match: $name"; exit 1; }
+done
+# A name that is no mutant now stops the replay, which would skip it and
+# report the others as if they were the whole list. Its line moved, or an
+# exclusion covers it.
+rm "$work/runner-args"
+printf '%s\n' "$first" >"$work/runner-list"
+expect_code 2 mutants replay "$work/replay-list"
+grep -Fxq "$second" "$work/output"
+if grep -Fxq "$first" "$work/output"; then
+    echo "The replay names a mutant that is in the tree as absent: $first"
+    exit 1
+fi
+[[ ! -e $work/runner-args ]]
+: >"$work/replay-list"
+expect_code 2 mutants replay "$work/replay-list"
+[[ ! -e $work/runner-args ]]
 # TOML literal and basic strings can both pin an exclusion to a line.
 checker="$work/exclusion-fixture"
 mkdir -p "$checker"/{scripts,.cargo,bin}

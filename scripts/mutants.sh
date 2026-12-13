@@ -7,13 +7,15 @@
 #                                           since BASE, or the Kth of N parts
 #        scripts/mutants.sh count BASE      how many mutants `diff BASE` has
 #        scripts/mutants.sh shard K/N       the Kth of N equal parts of every mutant
+#        scripts/mutants.sh replay LIST     only the mutants named in the file LIST,
+#                                           one a line, as a report prints them
 # K counts from 0.
 # Exits 2 when a mutant was missed and 3 when one timed out (cargo-mutants).
 # Results land in build/mutants/mutants.out, or PKGDECK_MUTANTS_OUTPUT.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 source scripts/dev-env.sh
-usage='Usage: scripts/mutants.sh diff BASE [K/N] | count BASE | shard K/N'
+usage='Usage: scripts/mutants.sh diff BASE [K/N] | count BASE | shard K/N | replay LIST'
 # Release 27.1.0 ignores exclude_re for mutants that delete a struct
 # literal's field. Upstream fixed it at this revision, not released yet.
 repository=https://github.com/sourcefrog/cargo-mutants
@@ -57,6 +59,31 @@ case "${1:-}" in
         ;;
     shard)
         args+=(--shard "${2:?$usage}")
+        ;;
+    replay)
+        # To check a fix for a missed mutant: the names from the report,
+        # with the line and column the code has now. cargo-mutants takes
+        # files and patterns, so each name becomes its file and a pattern
+        # that matches that name alone.
+        list=${2:?$usage}
+        named="$output/replay-named.txt"
+        : >"$named"
+        select=()
+        # The last line counts with or without its line end.
+        while IFS= read -r mutant || [[ -n $mutant ]]; do
+            [[ -n $mutant ]] || continue
+            select+=(--file "${mutant%%:*}" --re "^$(sed 's/[][\\.*+?(){}|^$]/\\&/g' <<<"$mutant")\$")
+            printf '%s\n' "$mutant" >>"$named"
+        done <"$list"
+        [[ -s $named ]] || { echo "No mutants named in $list." >&2; exit 2; }
+        # cargo-mutants skips a name that is no mutant without a word, and
+        # the run would look as if every listed mutant was caught.
+        absent=$(LC_ALL=C comm -23 <(LC_ALL=C sort -u "$named") <(cargo mutants --workspace --list "${select[@]}" | LC_ALL=C sort -u))
+        if [[ -n $absent ]]; then
+            printf 'Not a mutant now (its line moved, or .cargo/mutants.toml excludes it):\n%s\n' "$absent" >&2
+            exit 2
+        fi
+        args+=("${select[@]}")
         ;;
     *)
         echo "$usage" >&2

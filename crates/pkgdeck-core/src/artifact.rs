@@ -359,14 +359,17 @@ fn fields(text: &str, separator: char) -> Result<(&str, &str, &str, &str), Engin
 pub fn inspect(source: &str, cancel: &Cancellation) -> Result<Package, EngineError> {
     inspect_with_host(source, cancel, &Host::current())
 }
+/// An AppImage only runs on Linux.
+fn needs_linux(kind: Kind, linux: bool) -> bool {
+    !linux && kind == Kind::AppImage
+}
 fn inspect_with_host(
     source: &str,
     cancel: &Cancellation,
     host: &Host,
 ) -> Result<Package, EngineError> {
     let kind = kind(source).ok_or_else(|| invalid("unsupported package format"))?;
-    #[cfg(not(target_os = "linux"))]
-    if kind == Kind::AppImage {
+    if needs_linux(kind, cfg!(target_os = "linux")) {
         return Err(invalid("AppImage requires Linux"));
     }
     if source.starts_with("https://") && !https_source(source) {
@@ -689,6 +692,14 @@ mod tests {
         ));
         assert!(!https_source("https://example.invalid/package\x7f.rpm"));
         assert!(https_source("https://example.invalid/package%20name.rpm"));
+    }
+    #[test]
+    fn only_an_appimage_off_linux_needs_linux() {
+        assert!(needs_linux(Kind::AppImage, false));
+        assert!(!needs_linux(Kind::AppImage, true));
+        for linux in [false, true] {
+            assert!(!needs_linux(Kind::Deb, linux));
+        }
     }
     #[cfg(not(target_os = "linux"))]
     #[test]

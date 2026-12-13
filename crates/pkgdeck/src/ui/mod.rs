@@ -17,11 +17,13 @@ mod luna;
 mod page;
 #[cfg(test)]
 mod paint_tests;
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
+#[cfg(target_os = "linux")]
 mod picker_tests;
 #[cfg(test)]
 mod scene;
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
+#[cfg(target_os = "linux")]
 mod scene_tests;
 mod scrollbar;
 mod settings_page;
