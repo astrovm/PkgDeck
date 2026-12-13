@@ -293,3 +293,70 @@ fn interval_editor_displays_the_selected_unit_and_restores_invalid_drafts() {
         })
         .expect("unknown setting");
 }
+
+fn quit_before_repaint(f: &mut Fixture) {
+    f.root
+        .update(&mut f.cx, |view, _, _| view.app.quit())
+        .expect("quit before repaint");
+}
+
+#[test]
+fn settings_ignore_a_switch_release_after_quit() {
+    let mut f = fixture(settings(Tab::Updates));
+    let at = bounds(&mut f, "Background checks").center();
+    let original = read(&f, |app| app.settings.background_mode);
+    f.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    quit_before_repaint(&mut f);
+    f.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    assert_eq!(read(&f, |app| app.settings.background_mode), original);
+}
+
+#[test]
+fn settings_ignore_a_slider_press_after_quit() {
+    let mut f = fixture(settings(Tab::Appearance));
+    let slider = bounds(&mut f, "Roundness-slider");
+    let end = point(slider.right() - px(1.), slider.center().y);
+    let original = read(&f, |app| app.settings.roundness);
+    quit_before_repaint(&mut f);
+    f.cx.simulate_mouse_down(end, MouseButton::Left, Modifiers::none());
+    read(&f, |app| {
+        assert_eq!(app.settings.roundness, original);
+        assert!(!app.dragging);
+    });
+}
+
+#[test]
+fn settings_ignore_a_slider_drag_after_quit() {
+    let mut f = fixture(settings(Tab::Appearance));
+    let slider = bounds(&mut f, "Roundness-slider");
+    let start = slider.center();
+    let end = point(slider.right() - px(1.), start.y);
+    f.cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    let original = read(&f, |app| app.settings.roundness);
+    quit_before_repaint(&mut f);
+    f.cx.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
+    assert_eq!(read(&f, |app| app.settings.roundness), original);
+    f.cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+    assert_eq!(read(&f, |app| app.settings.roundness), original);
+}
+
+#[test]
+fn settings_ignore_a_switch_key_release_after_quit() {
+    for quit in [false, true] {
+        let mut f = fixture(settings(Tab::Updates));
+        click(&mut f, "Background checks");
+        let original = read(&f, |app| app.settings.background_mode);
+        f.keys("space");
+        assert_eq!(read(&f, |app| app.settings.background_mode), original);
+        if quit {
+            quit_before_repaint(&mut f);
+        }
+        f.cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse("space").expect("space"),
+        });
+        assert_eq!(
+            read(&f, |app| app.settings.background_mode),
+            if quit { original } else { !original }
+        );
+    }
+}

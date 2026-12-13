@@ -527,6 +527,11 @@ pub(super) fn slider_action(
             }
             _ => return,
         };
-        let _ = view.update(cx, |view, cx| change(view, next, cx));
+        let _ = view.update(cx, |view, cx| {
+            // Accessibility value changes bypass keyboard and mouse dispatch.
+            if !view.app.shutting_down() {
+                change(view, next, cx);
+            }
+        });
     }
 }

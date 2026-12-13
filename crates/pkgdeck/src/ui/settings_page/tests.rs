@@ -578,3 +578,24 @@ fn slider_accessibility_actions_apply_only_valid_stops(cx: &mut TestAppContext) 
         });
     }
 }
+
+#[gpui::test]
+fn settings_ignore_a_slider_accessibility_action_after_quit(cx: &mut TestAppContext) {
+    let (view, cx) = settings_window(Tab::Updates, cx);
+    let stops = model::INTERVALS;
+    let change = controls::slider_action(
+        gpui::AccessibleAction::Increment,
+        1,
+        stops.len() - 1,
+        view.downgrade(),
+        |view, next, _| DurationSetting::Interval.slide(&mut view.app, next),
+    );
+    view.update(cx, |view, _| {
+        view.app.settings.check_interval = stops[1] as i32;
+        view.app.quit();
+    });
+    cx.update(|window, cx| change(None, window, cx));
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.app.settings.check_interval, stops[1] as i32);
+    });
+}

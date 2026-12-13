@@ -314,6 +314,15 @@ impl Window {
         true
     }
 
+    // GPUI activates buttons on key release, which can arrive after Quit.
+    // Bound editing actions are dispatched before the raw key handler.
+    fn guard_input<E>(&mut self, _: &E, window: &mut NativeWindow, cx: &mut Context<Self>) {
+        if self.app.shutting_down() {
+            cx.stop_propagation();
+            window.prevent_default();
+        }
+    }
+
     fn key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -723,6 +732,31 @@ impl Window {
     }
 }
 
+// Mouse dispatch, including file drops and accessibility clicks, can use
+// the previous frame after Quit. Register before the page so pointer grabs
+// and overlays that hide the root hitbox cannot bypass this check.
+fn closing_guard(view: gpui::Entity<Window>) -> impl IntoElement {
+    fn capture<E: gpui::MouseEvent>(window: &mut NativeWindow, view: gpui::Entity<Window>) {
+        window.on_mouse_event(move |_: &E, phase, window, cx| {
+            if phase.capture() && view.read(cx).app.shutting_down() {
+                cx.stop_propagation();
+                window.prevent_default();
+            }
+        });
+    }
+
+    gpui::canvas(
+        |_, _, _| (),
+        move |_, _, window, _| {
+            capture::<MouseDownEvent>(window, view.clone());
+            capture::<MouseMoveEvent>(window, view.clone());
+            capture::<MouseUpEvent>(window, view);
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
 impl Render for Window {
     fn render(&mut self, window: &mut NativeWindow, cx: &mut Context<Self>) -> impl IntoElement {
         self.prepare(window);
@@ -860,15 +894,10 @@ impl Render for Window {
         self.inputs
             .retain(|key, _| self.fields_in_use.contains(key));
         self.smoke_frame(window);
-        root.capture_key_down(cx.listener(Self::key_down))
-            // GPUI dispatches bindings before the raw key handler. A final
-            // edit can otherwise run between Quit and the closing frame.
-            .capture_action(cx.listener(|view, _: &input::Edit, window, cx| {
-                if view.app.shutting_down() {
-                    cx.stop_propagation();
-                    window.prevent_default();
-                }
-            }))
+        root.child(closing_guard(cx.entity()))
+            .capture_key_down(cx.listener(Self::key_down))
+            .capture_key_up(cx.listener(Self::guard_input))
+            .capture_action(cx.listener(Self::guard_input::<input::Edit>))
             // Leave Return to the enclosing form first. GPUI sends any
             // remaining key to the input handler as a line break.
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
@@ -895,7 +924,7 @@ impl Render for Window {
                 }),
             )
             .on_drop(cx.listener(|view, paths: &ExternalPaths, _, cx| {
-                if !view.app.shutting_down() && view.modal.is_none() {
+                if view.modal.is_none() {
                     if let [path] = paths.0.as_slice() {
                         if !path.as_os_str().is_empty() {
                             view.app.open_file(path);
