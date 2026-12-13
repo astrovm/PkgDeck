@@ -839,6 +839,10 @@ fn start_controller(cx: &mut TestAppContext, hidden: bool) -> (Entity<Window>, g
     let view = cx.new(|cx| Window::new(app, cx));
     let root = view.clone();
     let task = cx.spawn(move |mut cx| async move {
+        // A wait that returns immediately while idle would spin inside
+        // run_windows and prevent even the test executor from advancing.
+        let idle = wait(&cx, Duration::from_secs(1));
+        assert_eq!(futures_lite::future::poll_once(idle).await, None);
         super::run_windows(&mut cx, root, None, hidden, || panic!("unexpected restart"))
             .await
             .expect("run GPUI controller");

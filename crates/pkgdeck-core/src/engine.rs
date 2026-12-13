@@ -3706,6 +3706,51 @@ mod update_check_tests {
     }
 
     #[test]
+    fn streamed_failures_are_sorted_even_when_the_last_source_answers_first() {
+        struct Unavailable(&'static str, Option<std::sync::mpsc::Receiver<()>>);
+        impl Backend for Unavailable {
+            fn id(&self) -> &str {
+                self.0
+            }
+            fn capabilities(&self) -> &[Capability] {
+                &[Capability::Installed]
+            }
+            fn detect(&mut self, _: &Cancellation) -> Result<Availability, EngineError> {
+                if let Some(wait) = self.1.take() {
+                    wait.recv_timeout(std::time::Duration::from_secs(5))
+                        .expect("the other source reported first");
+                }
+                Err(failed_read())
+            }
+        }
+
+        let mut engine = Engine::default();
+        let (release, wait) = std::sync::mpsc::channel();
+        engine
+            .register(Unavailable("apt", Some(wait)))
+            .expect("apt");
+        engine
+            .register(Unavailable("flatpak", None))
+            .expect("flatpak");
+        let sources = |report: &PackageReport| {
+            report
+                .failures
+                .iter()
+                .map(|failure| failure.backend.clone())
+                .collect::<Vec<_>>()
+        };
+        let mut partials = Vec::new();
+        let report = engine.installed_stream(&Cancellation::default(), &mut |partial| {
+            partials.push(sources(&partial));
+            if partials.len() == 1 {
+                release.send(()).expect("release apt");
+            }
+        });
+        assert_eq!(partials, [vec!["flatpak"], vec!["apt", "flatpak"]]);
+        assert_eq!(sources(&report), ["apt", "flatpak"]);
+    }
+
+    #[test]
     fn a_read_that_fails_once_is_tried_again() {
         for first in [
             failed_read(),

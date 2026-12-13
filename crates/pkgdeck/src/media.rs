@@ -311,13 +311,17 @@ mod tests {
     }
 
     fn wait_ready(loader: &WebLoader, url: &str) -> Result<Arc<Image>, String> {
-        for _ in 0..500 {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
             if let Some(image) = loader.load(url)? {
                 return Ok(image);
             }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "image did not finish loading: {url}"
+            );
             std::thread::sleep(Duration::from_millis(10));
         }
-        panic!("image did not finish loading")
     }
 
     #[test]
