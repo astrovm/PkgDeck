@@ -248,6 +248,36 @@ fn a_terminal_waiting_for_input_stops_at_its_deadline() {
 }
 
 #[test]
+fn a_terminal_drains_output_larger_than_its_buffer_from_both_streams() {
+    let fixture = Fixture::new();
+    let output = fixture.terminal("printf 'out%65536s' x; printf 'err' >&2", "", true);
+    assert!(output.status.success());
+    assert_eq!(output.stdout.len(), 3 + 65536 + 3);
+    assert!(output.stdout.starts_with(b"out "));
+    assert!(output.stdout.ends_with(b"xerr"));
+}
+
+#[test]
+fn a_terminal_command_ignoring_hangup_is_reaped_at_the_deadline() {
+    let fixture = Fixture::new();
+    let error = terminal::run_with_limit(
+        &fixture.0,
+        terminal::command(r#"trap '' HUP; echo $$ > "$HOME/pid"; exec /bin/sleep 5"#),
+        "",
+        std::time::Duration::from_secs(1),
+    )
+    .expect_err("sleep must time out");
+    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+    let pid = fs::read_to_string(fixture.0.join("pid")).expect("shell started");
+    let pid = rustix::process::Pid::from_raw(pid.trim().parse().expect("shell PID"))
+        .expect("positive shell PID");
+    assert_eq!(
+        rustix::process::test_kill_process(pid),
+        Err(rustix::io::Errno::SRCH)
+    );
+}
+
+#[test]
 fn terminal_confirmation_defaults_to_no_and_accepts_explicit_approval() {
     let fixture = Fixture::new();
     let declined = fixture.terminal_install("\n", false);
