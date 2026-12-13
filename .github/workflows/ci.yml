@@ -492,6 +492,9 @@ jobs:
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
       HOMEBREW_NO_ANALYTICS: '1'
+      # The image has pkgconf and openssl@3. Homebrew has no new bottles for
+      # Intel Macs, so an upgrade there is a build from source.
+      HOMEBREW_NO_INSTALL_UPGRADE: '1'
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -501,7 +504,7 @@ jobs:
         run: bash scripts/tests/macos-iconservices.sh start
       - name: Install build dependencies
         run: |
-          brew install librsvg coreutils jq pkgconf openssl@3
+          brew install coreutils jq pkgconf openssl@3
           rustup show
       - name: Cache Rust build outputs
         uses: ./.github/actions/rust-cache
