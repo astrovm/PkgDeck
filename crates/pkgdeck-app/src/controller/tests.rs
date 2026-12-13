@@ -18452,9 +18452,11 @@ fn invalidating_a_preload_keeps_active_and_queued_update_checks_busy() {
                 .load("Search".into(), "synthetic".into(), "".into(), false, false);
         }
         open_preloading_installed(&mut controller);
-        controller.as_mut().check_for_updates("apt".into());
         assert!(controller.rust().awaiting_prefetch);
+        controller.as_mut().check_for_updates("apt".into());
+        assert!(!controller.rust().awaiting_prefetch);
         controller.as_mut().set_window_open(false);
+        assert!(!controller.rust().resume_preload);
         assert!(*controller.busy());
         if queued {
             assert!(matches!(

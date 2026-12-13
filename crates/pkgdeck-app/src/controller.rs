@@ -6607,10 +6607,18 @@ impl ffi::PackageController {
                 backend: backend.clone(),
             })
             .collect();
-        self.as_mut().rust_mut().active_view = "Updates".into();
-        self.as_mut().rust_mut().resume_preload = false;
-        self.as_mut().rust_mut().source_filter = sources.clone();
-        self.as_mut().rust_mut().updates_view = true;
+        // An explicit check supersedes a preload, even while a cancelled
+        // search still owns the worker. Otherwise the preload can publish
+        // its old snapshot and remove the queued check.
+        if self.rust().awaiting_prefetch {
+            self.as_mut().set_refreshing(false);
+        }
+        let rust = self.as_mut().rust_mut();
+        rust.invalidate_prefetch();
+        rust.active_view = "Updates".into();
+        rust.resume_preload = false;
+        rust.source_filter = sources.clone();
+        rust.updates_view = true;
         self.as_mut().set_phase("loading");
         let job = Job::CheckUpdates(operations, sources);
         if job.operations().is_empty() {
@@ -8148,6 +8156,7 @@ impl ffi::PackageController {
         }
         self.as_mut().rewarm_if_due();
         let writing = self.rust().worker.as_ref().is_some_and(|w| w.job.writes())
+            || self.rust().queued.as_ref().is_some_and(Job::writes)
             || !self.rust().confirmed_queue.is_empty()
             || self.rust().pending.is_some();
         if writing {
