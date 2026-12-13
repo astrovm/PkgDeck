@@ -356,6 +356,19 @@ exclude_re = [
     # covers it there. The script, its quoting, approval_result, which reads
     # what the dialog reported, and approved are tested on every system.
     '^crates/pkgdeck-core/src/unattended\.rs:\d+:\d+: replace macos::set_approval -> Result<String, ExecutionError> with Ok\((?:String::new\(\)|"xyzzy"\.into\(\))\)$',
+    # The Mac's app_icon reads an app's Info.plist with plutil, and its
+    # restricted reads a file flag that only macOS has.
+    # the_installed_cask_publishes_the_icon_from_its_app_bundle,
+    # a_missing_bundle_has_no_icon_path and
+    # protected_macos_apps_are_listed_but_never_removed cover them there.
+    # The plist checks of NativeApps, sip_restricted, which reads the flag,
+    # and the bundle a cask's icon comes from are tested on every system.
+    '^crates/pkgdeck-core/src/backends/mac_apps\.rs:97:5: replace app_icon -> Option<PathBuf> with (?:None|Some\(Default::default\(\)\))$',
+    '^crates/pkgdeck-core/src/backends/mac_apps\.rs:463:5: replace restricted -> bool with (?:true|false)$',
+    # Only the Mac's with_adoption turns adoption on.
+    # enabling_native_adoption_checks_cask_metadata_before_offering_the_install
+    # covers it there. Adoption itself is tested on every system.
+    '^crates/pkgdeck-core/src/backends/homebrew\.rs:\d+:\d+: delete field adoption from struct Self expression in HomebrewCask<T>::with_adoption$',
     # Only a release build compiles this self_runner, and tests build debug,
     # where the self_runner above it is compiled and tested instead.
     '^crates/pkgdeck-core/src/batch\.rs:1022:5: replace self_runner -> Option<\(PathBuf, bool\)> with Some\(\(Default::default\(\), (?:true|false)\)\)$',

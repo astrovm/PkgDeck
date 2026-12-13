@@ -103,9 +103,13 @@ fn compare_versions(left: &str, right: &str) -> Ordering {
             .split('.')
             .map(|part| part.parse().unwrap_or(0))
             .collect();
-        while numbers.last() == Some(&0) {
-            numbers.pop();
-        }
+        // Zeros at the end say nothing: 1.0 is 1.
+        let zeros = numbers
+            .iter()
+            .rev()
+            .take_while(|&&number| number == 0)
+            .count();
+        numbers.truncate(numbers.len() - zeros);
         (numbers, pre)
     }
     let (left_numbers, left_pre) = split(left);

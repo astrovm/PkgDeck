@@ -19,6 +19,9 @@ pub struct HomebrewCask<T = NativeTransport> {
     update_check: Option<u64>,
     /// Search details already read, while this engine is reused.
     found: BrewFound,
+    /// Reads the icon of an installed app bundle. Only a Mac has them;
+    /// tests answer in its place.
+    icon: fn(&std::path::Path, &Cancellation) -> Option<PathBuf>,
 }
 
 /// One `brew update` at a time across checks. Callers that share a token
@@ -131,6 +134,7 @@ impl<T: Transport> HomebrewCask<T> {
             adoption: None,
             update_check: None,
             found: BrewFound::default(),
+            icon: super::mac_apps::app_icon,
         }
     }
     /// Casks can take over apps someone installed themselves (macOS only).
@@ -432,19 +436,18 @@ pub(super) fn cask_apps(artifacts: &[serde_json::Value], names: &[String]) -> Ve
         .map(|name| format!("{name}.app").into())
         .collect()
 }
-pub(super) fn cask_icon_in(
+/// The app bundle of a cask in the first of `folders` that holds one.
+pub(super) fn cask_bundle_in(
     artifacts: &[serde_json::Value],
     names: &[String],
     folders: &[PathBuf],
-    cancel: &Cancellation,
 ) -> Option<PathBuf> {
-    let bundle = cask_apps(artifacts, names).iter().find_map(|app| {
+    cask_apps(artifacts, names).iter().find_map(|app| {
         folders
             .iter()
             .map(|folder| folder.join(app))
             .find(|bundle| bundle.is_dir())
-    })?;
-    super::mac_apps::app_icon(&bundle, cancel)
+    })
 }
 pub(super) fn cask_installs_here(cask: &Cask) -> bool {
     cfg!(target_os = "macos")
@@ -796,7 +799,8 @@ impl<T: Transport> HomebrewCask<T> {
                 .env("HOME")
                 .map(|home| PathBuf::from(home).join("Applications")),
         );
-        cask_icon_in(&cask.artifacts, &cask.name, &folders, cancel)
+        let bundle = cask_bundle_in(&cask.artifacts, &cask.name, &folders)?;
+        (self.icon)(&bundle, cancel)
     }
     /// `installable_only` drops casks this system cannot install; searches use
     /// it on Linux, while installed casks always stay listed.
@@ -1445,9 +1449,20 @@ mod tests {
         std::fs::create_dir_all(home.join("Applications")).unwrap();
         let mut casks = HomebrewCask::new(InstalledCask {
             home: home.clone(),
-            report: br#"{"casks":[{"full_token":"firefox","name":["Firefox"],"desc":"Web browser","homepage":null,"version":"2.0","installed":"2.0","outdated":false}]}"#.to_vec(),
+            report: br#"{"casks":[{"full_token":"firefox","name":["Firefox"],"desc":"Web browser","homepage":null,"version":"2.0","installed":"2.0","outdated":false,"artifacts":[{"app":["Firefox.app"]}]}]}"#.to_vec(),
         });
         casks.prefix = Some(PREFIX.into());
+        // The reader of icons says which bundle it was given.
+        casks.icon = |bundle, _| Some(bundle.join("icon.png"));
+        // The folder holds no app yet: nothing is read.
+        let rows = casks.installed(&Cancellation::default()).unwrap();
+        assert_eq!(rows[0].icon, None);
+        let bundle = home.join("Applications/Firefox.app");
+        std::fs::create_dir(&bundle).unwrap();
+        let rows = casks.installed(&Cancellation::default()).unwrap();
+        assert_eq!(rows[0].icon, Some(bundle.join("icon.png")));
+        // An app whose icon can't be read has none.
+        casks.icon = |_, _| None;
         let rows = casks.installed(&Cancellation::default()).unwrap();
         assert_eq!(rows[0].icon, None);
         std::fs::remove_dir_all(home).unwrap();

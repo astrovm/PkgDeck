@@ -675,15 +675,15 @@ impl<T: Transport> DevContainers<T> {
     }
 }
 
-impl<T: Transport> Backend for DevContainers<T> {
-    fn id(&self) -> &str {
-        self.id_str()
-    }
-    fn capabilities(&self) -> &[Capability] {
-        CAPABILITIES
-    }
-    fn detect(&mut self, cancel: &Cancellation) -> Result<Availability, EngineError> {
-        if !cfg!(target_os = "linux") {
+impl<T: Transport> DevContainers<T> {
+    /// Whether the tool is there. Off Linux it is not probed: the
+    /// containers need a Linux kernel.
+    fn detect_on(
+        &mut self,
+        linux: bool,
+        cancel: &Cancellation,
+    ) -> Result<Availability, EngineError> {
+        if !linux {
             return Ok(Availability::Unavailable(format!(
                 "{} containers run on Linux",
                 self.kind.label()
@@ -698,6 +698,18 @@ impl<T: Transport> Backend for DevContainers<T> {
             Err(ExecutionError::Disabled(reason)) => Ok(Availability::Unavailable(reason)),
             Err(error) => Err(error.into()),
         }
+    }
+}
+
+impl<T: Transport> Backend for DevContainers<T> {
+    fn id(&self) -> &str {
+        self.id_str()
+    }
+    fn capabilities(&self) -> &[Capability] {
+        CAPABILITIES
+    }
+    fn detect(&mut self, cancel: &Cancellation) -> Result<Availability, EngineError> {
+        self.detect_on(cfg!(target_os = "linux"), cancel)
     }
     fn may_have(&self, name: &str) -> bool {
         valid_name(name)
@@ -1561,33 +1573,49 @@ nothexnothex | bad | Up | x\n\
     #[test]
     fn availability_follows_the_tool() {
         let cancel = Cancellation::default();
-        let available = DevContainers::toolbox(fake()).detect(&cancel).unwrap();
-        let present = DevContainers::distrobox(fake()).detect(&cancel).unwrap();
-        let missing = DevContainers::distrobox(Fake {
+        let gone = || Fake {
             missing: true,
             ..fake()
-        })
-        .detect(&cancel)
-        .unwrap();
-        if cfg!(target_os = "linux") {
-            assert_eq!(present, available);
-            assert_eq!(available, Availability::Available);
-            assert_eq!(
-                missing,
-                Availability::Unavailable("distrobox not found".into())
-            );
-        } else {
-            // Each tool names itself. Off Linux neither one is probed.
-            assert_eq!(
-                available,
-                Availability::Unavailable("Toolbx containers run on Linux".into())
-            );
-            assert_eq!(
-                present,
-                Availability::Unavailable("Distrobox containers run on Linux".into())
-            );
-            assert_eq!(missing, present);
-        }
+        };
+        let on = |linux: bool| {
+            (
+                DevContainers::toolbox(fake()).detect_on(linux, &cancel),
+                DevContainers::distrobox(fake()).detect_on(linux, &cancel),
+                DevContainers::distrobox(gone()).detect_on(linux, &cancel),
+            )
+        };
+        assert_eq!(
+            on(true),
+            (
+                Ok(Availability::Available),
+                Ok(Availability::Available),
+                Ok(Availability::Unavailable("distrobox not found".into()))
+            )
+        );
+        // Each tool names itself. Off Linux neither one is probed.
+        let off = Ok(Availability::Unavailable(
+            "Distrobox containers run on Linux".into(),
+        ));
+        assert_eq!(
+            on(false),
+            (
+                Ok(Availability::Unavailable(
+                    "Toolbx containers run on Linux".into()
+                )),
+                off.clone(),
+                off
+            )
+        );
+        // The backend asks for the system it runs on.
+        let here = cfg!(target_os = "linux");
+        assert_eq!(
+            (
+                DevContainers::toolbox(fake()).detect(&cancel),
+                DevContainers::distrobox(fake()).detect(&cancel),
+                DevContainers::distrobox(gone()).detect(&cancel),
+            ),
+            on(here)
+        );
     }
 
     fn sudo_failure(stderr: &str) -> ExecutionError {
@@ -1717,16 +1745,16 @@ nothexnothex | bad | Up | x\n\
             failure: Some(failure.clone()),
             ..fake()
         });
-        if cfg!(target_os = "linux") {
-            assert_eq!(broken.detect(&cancel), Err(EngineError::Execution(failure)));
-        } else {
-            assert_eq!(
-                broken.detect(&cancel),
-                Ok(Availability::Unavailable(
-                    "Toolbx containers run on Linux".into()
-                ))
-            );
-        }
+        assert_eq!(
+            broken.detect_on(true, &cancel),
+            Err(EngineError::Execution(failure))
+        );
+        assert_eq!(
+            broken.detect_on(false, &cancel),
+            Ok(Availability::Unavailable(
+                "Toolbx containers run on Linux".into()
+            ))
+        );
     }
 
     #[test]

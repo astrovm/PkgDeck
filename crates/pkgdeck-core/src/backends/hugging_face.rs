@@ -545,7 +545,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn files_that_vanish_while_the_hub_is_read_count_for_nothing() {
-        use std::io::Write;
+        use std::io::{Read, Write};
         let home = scratch("vanish");
         let hub = home.join("hub");
         let folder = "models--org--gone";
@@ -584,7 +584,18 @@ mod tests {
             |_| true,
         )
         .unwrap();
+        // The writer waits for a reader. If the look never read the list,
+        // this reader lets the writer end, so the test fails and does not hang.
+        let reader = rustix::fs::open(
+            &list,
+            rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NONBLOCK,
+            rustix::fs::Mode::empty(),
+        )
+        .unwrap();
         writer.join().unwrap();
+        // The look read the whole list, so nothing is left for this reader.
+        let mut left = [0u8; 1];
+        assert_eq!(fs::File::from(reader).read(&mut left).unwrap(), 0);
         assert_eq!(found.summary, "Not used for 4 weeks");
         assert!(found.bytes.unwrap() < 64 * 1024);
         fs::remove_dir_all(&home).unwrap();

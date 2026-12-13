@@ -3446,6 +3446,7 @@ fn npm_upgrade_skips_downgrades_in_single_and_bulk_updates() {
             "other-tool": {"version": "1.0.0"},
             "local-tool": {"version": "1.0.0", "resolved": "file:../local-tool"},
             "git-tool": {"version": "1.0.0", "resolved": "git+ssh://git@example.invalid/tool"},
+            "registry-tool": {"version": "1.0.0", "resolved": "https://registry.example.invalid/registry-tool/-/registry-tool-1.0.0.tgz"},
             "same-version": {"version": "1.0.0+old"},
             "unknown-version": {"version": "local"}
         }}"#
@@ -3456,6 +3457,7 @@ fn npm_upgrade_skips_downgrades_in_single_and_bulk_updates() {
             "other-tool": {"wanted": "1.1.0", "latest": "2.0.0"},
             "local-tool": {"wanted": "2.0.0"},
             "git-tool": {"wanted": "2.0.0"},
+            "registry-tool": {"wanted": "1.2.0"},
             "same-version": {"wanted": "1.0.0+new"},
             "unknown-version": {"wanted": "2.0.0"}
         }"#
@@ -3472,7 +3474,8 @@ fn npm_upgrade_skips_downgrades_in_single_and_bulk_updates() {
         .filter(|package| package.update == UpdateAvailability::Available)
         .map(|package| package.id.name.as_str())
         .collect();
-    assert_eq!(ready, ["other-tool"]);
+    // A package the registry sent is updated. One from a folder or git is not.
+    assert_eq!(ready, ["other-tool", "registry-tool"]);
     let cf = packages
         .iter()
         .find(|package| package.id.name == "cf")
@@ -3489,7 +3492,10 @@ fn npm_upgrade_skips_downgrades_in_single_and_bulk_updates() {
     backend.execute(&all, &cancel, &mut |_| {}).unwrap();
     assert_eq!(
         fixture.writes("npm"),
-        [["install", "--global", "other-tool@1.1.0"]]
+        [
+            ["install", "--global", "other-tool@1.1.0"],
+            ["install", "--global", "registry-tool@1.2.0"]
+        ]
     );
 
     let fixture = DevFixture {
@@ -4428,6 +4434,17 @@ fn bun_checks_the_registry_for_newer_versions() {
     backend.detect(&cancel).unwrap();
     assert!(backend.execute(&all, &cancel, &mut |_| {}).is_err());
     assert!(unrecognizable.writes("bun").is_empty());
+    // The registry has a newer release, but Bun would install the version
+    // that is there already (the newer one is too young): nothing to do.
+    let held = DevFixture {
+        bun_preview: Some("installed alpha@1.0.0\n".into()),
+        calls: Default::default(),
+        ..fixture.clone()
+    };
+    let mut backend = DevTool::bun(held.clone());
+    backend.detect(&cancel).unwrap();
+    backend.execute(&all, &cancel, &mut |_| {}).unwrap();
+    assert!(held.writes("bun").is_empty());
     let renamed = DevFixture {
         calls: Default::default(),
         ..fixture
