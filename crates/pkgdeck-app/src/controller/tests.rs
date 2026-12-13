@@ -18929,3 +18929,41 @@ fn cancelling_an_explicit_check_does_not_cancel_another_sections_report() {
         assert!(!c.report_state().as_str().contains("cancelled"));
     }
 }
+
+#[test]
+fn a_completed_explicit_check_survives_other_sections_with_different_filters() {
+    let mut app = ffi::create_synthetic_controller(fixture_engine);
+    let mut c = app.pin_mut();
+    c.as_mut().load(
+        "Updates".into(),
+        "".into(),
+        "apt,flatpak".into(),
+        false,
+        false,
+    );
+    settle(&mut c);
+    c.as_mut().check_for_updates("apt,flatpak".into());
+    c.as_mut()
+        .load("Clean".into(), "".into(), "".into(), false, false);
+    settle(&mut c);
+    assert_eq!(c.rust().active_view, "Clean");
+    c.as_mut()
+        .load("Installed".into(), "".into(), "npm".into(), false, false);
+    settle(&mut c);
+    assert_eq!(c.rust().source_filter, ["npm"]);
+    c.as_mut().load(
+        "Updates".into(),
+        "".into(),
+        "apt,flatpak".into(),
+        false,
+        false,
+    );
+    assert!(
+        c.rows().as_str().contains("synthetic"),
+        "lost the checked rows"
+    );
+    assert!(!*c.busy());
+    assert!(!*c.refreshing());
+    assert_eq!(c.rust().source_filter, ["apt", "flatpak"]);
+    assert_eq!(c.successful_sources(), ["fixture"]);
+}
