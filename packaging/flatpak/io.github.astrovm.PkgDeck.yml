@@ -105,9 +105,10 @@ modules:
       - install -Dm644 assets/io.github.astrovm.PkgDeck.desktop /app/share/applications/io.github.astrovm.PkgDeck.desktop
       - install -Dm644 assets/io.github.astrovm.PkgDeck.metainfo.xml /app/share/metainfo/io.github.astrovm.PkgDeck.metainfo.xml
       - install -Dm644 assets/io.github.astrovm.PkgDeck.svg /app/share/icons/hicolor/scalable/apps/io.github.astrovm.PkgDeck.svg
-      # GPUI and the embedded fonts carry their own licenses.
+      # Include the licenses for GPUI, AccessKit Unix and the embedded fonts.
       - install -Dm644 LICENSE /app/share/licenses/pkgdeck/LICENSE
       - install -Dm644 crates/pkgdeck/GPUI-LICENSE /app/share/licenses/pkgdeck/GPUI-APACHE-2.0
+      - install -Dm644 vendor/accesskit_unix/LICENSE-MIT /app/share/licenses/pkgdeck/ACCESSKIT-UNIX-MIT
       - install -Dm644 crates/pkgdeck/assets/fonts/Inter-LICENSE.txt /app/share/licenses/pkgdeck/INTER-OFL
       - install -Dm644 crates/pkgdeck/assets/fonts/Selawik-LICENSE.txt /app/share/licenses/pkgdeck/SELAWIK-OFL
       - install -Dm644 crates/pkgdeck/assets/fonts/W95FA-LICENSE.txt /app/share/licenses/pkgdeck/W95FA-OFL

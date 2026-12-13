@@ -72,6 +72,9 @@ a broken setup shows before the weekly run.
 - Unit tests in `crates/pkgdeck/src` cover the list rules, settings, opening
   files and links, and the media cache.
 - `crates/pkgdeck/tests/smoke.rs` opens the real window on Xvfb (Linux).
+- On Linux, `scripts/tests/atspi-cache.sh target/debug/pkgdeck` checks the
+  accessibility notifications on a private display and D-Bus session.
+  It needs Xvfb, xauth, xdotool, at-spi2-core, dbus-bin and dbus-daemon.
 - `scripts/tests/macos-gui.sh` runs `pkgdeck --smoke-test` on macOS and
   checks the menu bar menu.
 - `cargo run -p pkgdeck --example gallery` draws every page to

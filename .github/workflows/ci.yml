@@ -163,10 +163,10 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install authorization test dependencies
+      - name: Install authorization and accessibility test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libapt-pkg-dev jq pkexec polkitd
+          sudo apt-get install -y libapt-pkg-dev jq pkexec polkitd at-spi2-core dbus-bin dbus-daemon xauth
       - name: Cache Rust build outputs
         uses: ./.github/actions/rust-cache
         with:
@@ -180,6 +180,9 @@ jobs:
         if: needs.reviewed.outputs.tested != 'true'
         # The 100% gate applies to all platforms together (Coverage / Combined).
         run: scripts/verify.sh full --only ${{ matrix.suite }}
+      - name: Check native AT-SPI cache signals
+        if: matrix.authorization && needs.reviewed.outputs.tested != 'true'
+        run: scripts/tests/atspi-cache.sh "${CARGO_TARGET_DIR:-target}/debug/pkgdeck"
       # A verified passing PR needs only build outputs on main to refresh
       # caches: the same builds a pull request runs, so it compiles only what
       # changed. Test binaries only list their tests.

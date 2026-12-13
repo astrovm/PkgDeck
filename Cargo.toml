@@ -34,3 +34,8 @@ all = "warn"
 # decoding and rendering even in development builds.
 [profile.dev.package."*"]
 opt-level = 2
+
+# GPUI 0.3 needs AccessKit Unix 0.22. Keep AT-SPI cache items intact until
+# we can use the upstream fix. See vendor/accesskit_unix/PATCH.md.
+[patch.crates-io]
+accesskit_unix = { path = "vendor/accesskit_unix" }

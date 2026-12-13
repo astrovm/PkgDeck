@@ -60,6 +60,8 @@ touch "$work/release/"{pkd,pkgdeck,pkgdeck-host-runner} "$work/release/runtime-l
 touch "$work/packaging/appimage/AppRun" "$work/assets/io.github.astrovm.PkgDeck.metainfo.xml" "$work/LICENSE"
 touch "$work/crates/pkgdeck/assets/fonts/"{Inter,Selawik,W95FA}-LICENSE.txt
 printf "GPUI license\n" > "$work/crates/pkgdeck/GPUI-LICENSE"
+mkdir -p "$work/vendor/accesskit_unix"
+cp vendor/accesskit_unix/LICENSE-MIT "$work/vendor/accesskit_unix/"
 printf '#!/bin/sh\nexit 77\n' >"$work/scripts/bundle-libs.sh"
 for stub in scripts/appimage-updater.sh scripts/bundle-apt.sh bin/rsvg-convert; do
     printf '#!/bin/sh\nexit 0\n' >"$work/$stub"
@@ -68,6 +70,9 @@ chmod +x "$work/scripts/"*.sh "$work/bin/rsvg-convert"
 (cd "$work" && PATH="$work/bin:$PATH" PKGDECK_RELEASE_DIR=release scripts/bundle.sh)
 test -f "$work/build/AppDir/usr/lib/libxcb-xkb.so.1"
 cmp "$work/crates/pkgdeck/GPUI-LICENSE" "$work/build/AppDir/usr/share/licenses/pkgdeck/GPUI-APACHE-2.0"
+cmp vendor/accesskit_unix/LICENSE-MIT "$work/build/AppDir/usr/share/licenses/pkgdeck/ACCESSKIT-UNIX-MIT"
+grep -Fq 'install -Dm644 vendor/accesskit_unix/LICENSE-MIT /app/share/licenses/pkgdeck/ACCESSKIT-UNIX-MIT' \
+    "$work/packaging/flatpak/io.github.astrovm.PkgDeck.yml"
 
 for arch in x86_64 aarch64; do
     case "$arch" in x86_64) snap_arch=amd64 ;; aarch64) snap_arch=arm64 ;; esac
