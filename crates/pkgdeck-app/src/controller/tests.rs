@@ -14019,6 +14019,20 @@ fn refresh_failed_operations_do_not_claim_a_successful_check_and_keep_the_error_
 }
 
 #[test]
+fn a_visible_check_that_cannot_start_its_engine_is_not_cancelled() {
+    let mut controller = ffi::create_synthetic_controller(missing_engine);
+    let mut ctl = controller.pin_mut();
+    ctl.as_mut().check_for_updates("apt".into());
+    assert!(ctl.checking_updates());
+    settle(&mut ctl);
+    assert!(!ctl.checking_updates());
+    let state: Value = serde_json::from_str(ctl.report_state().as_str()).expect("report");
+    assert_ne!(state["phase"], "cancelled");
+    let notice: Value = serde_json::from_str(ctl.notice().as_str()).expect("notice");
+    assert_eq!(notice["kind"], "error");
+}
+
+#[test]
 fn refresh_a_failed_check_without_a_report_is_not_reported_as_cancelled() {
     let mut controller = synthetic_controller();
     let mut ctl = controller.pin_mut();
@@ -18865,6 +18879,29 @@ fn explicit_check_cancelled_while_queued_stops_reporting_loading() {
     let report: Value = serde_json::from_str(c.report_state().as_str()).expect("report");
     assert_eq!(report["phase"], "cancelled");
     assert!(!*c.busy());
+}
+
+#[test]
+fn the_same_sources_use_separate_snapshots_for_each_authorization_mode() {
+    static MODES: std::sync::Mutex<Vec<bool>> = std::sync::Mutex::new(Vec::new());
+    let mut controller = ffi::create_synthetic_controller(|sources, _, mode, _| {
+        assert_eq!(sources, &["apt"]);
+        MODES
+            .lock()
+            .expect("modes")
+            .push(matches!(mode, Authorization::SudoNonInteractive));
+        Ok(Engine::default())
+    });
+    let mut ctl = controller.pin_mut();
+    // Keep speculative section preloads out of the engine call count.
+    ctl.as_mut().set_window_open(false);
+    for (elevated, expected) in [(false, 1), (true, 2), (false, 2)] {
+        ctl.as_mut()
+            .load("Installed".into(), "".into(), "apt".into(), elevated, false);
+        settle(&mut ctl);
+        assert_eq!(MODES.lock().expect("modes").len(), expected);
+    }
+    assert_eq!(*MODES.lock().expect("modes"), [false, true]);
 }
 
 #[test]
