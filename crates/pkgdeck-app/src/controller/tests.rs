@@ -18947,8 +18947,14 @@ fn a_completed_explicit_check_survives_other_sections_with_different_filters() {
         .load("Clean".into(), "".into(), "".into(), false, false);
     settle(&mut c);
     assert_eq!(c.rust().active_view, "Clean");
+    let speculative = cache_key("Installed", "", &[], false);
+    c.as_mut().rust_mut().prefetched.insert(
+        speculative.clone(),
+        (Instant::now(), Payload::Packages(PackageReport::default())),
+    );
     c.as_mut()
         .load("Installed".into(), "".into(), "npm".into(), false, false);
+    assert!(!c.rust().prefetched.contains_key(&speculative));
     settle(&mut c);
     assert_eq!(c.rust().source_filter, ["npm"]);
     c.as_mut().load(
@@ -18966,4 +18972,24 @@ fn a_completed_explicit_check_survives_other_sections_with_different_filters() {
     assert!(!*c.refreshing());
     assert_eq!(c.rust().source_filter, ["apt", "flatpak"]);
     assert_eq!(c.successful_sources(), ["fixture"]);
+}
+
+#[test]
+fn forcing_a_read_discards_the_completed_check_even_on_another_page() {
+    let mut app = ffi::create_synthetic_controller(fixture_engine);
+    let mut c = app.pin_mut();
+    c.as_mut().check_for_updates("apt".into());
+    c.as_mut()
+        .load("Clean".into(), "".into(), "".into(), false, false);
+    settle(&mut c);
+    let key = cache_key("Updates", "", &["apt".into()], false);
+    assert!(c.rust().prefetched.contains_key(&key));
+    c.as_mut()
+        .load("Installed".into(), "".into(), "npm".into(), false, true);
+    assert!(!c.rust().prefetched.contains_key(&key));
+    settle(&mut c);
+    c.as_mut()
+        .load("Updates".into(), "".into(), "apt".into(), false, false);
+    assert!(*c.busy());
+    settle(&mut c);
 }

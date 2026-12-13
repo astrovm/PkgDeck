@@ -2395,6 +2395,13 @@ impl Controller {
     /// Forget preloaded sections and load them again from scratch.
     fn invalidate_prefetch(&mut self) {
         self.prefetched.clear();
+        self.retarget_prefetch();
+    }
+    /// Changing sections may change the set of sources to warm. An explicit
+    /// check owns its filter-specific key until it is read or invalidated.
+    fn retarget_prefetch(&mut self) {
+        self.prefetched
+            .retain(|_, (_, payload)| matches!(payload, Payload::CheckedUpdates(..)));
         self.prefetch = prefetch_views();
         self.awaiting_prefetch = false;
         if let Some(worker) = &mut self.prefetch_worker {
@@ -6422,14 +6429,11 @@ impl ffi::PackageController {
             self.as_mut().rust_mut().deferred_load = Some(Job::Load(view, query));
             return;
         }
-        let changed = self.rust().source_filter != sources || self.rust().sudo != sudo;
-        if force || changed {
-            self.as_mut().rust_mut().invalidate_prefetch();
-            if changed {
+        if !force {
+            if self.rust().source_filter != sources || self.rust().sudo != sudo {
+                self.as_mut().rust_mut().retarget_prefetch();
                 self.as_mut().rust_mut().engine_scope = None;
             }
-        }
-        if !force {
             // A preloaded section shows at once. An old one still shows at
             // once and is refreshed below, like any stale snapshot.
             if let Some((loaded, payload)) = self.as_mut().rust_mut().prefetched.remove(&key) {
@@ -8535,7 +8539,12 @@ impl ffi::PackageController {
                     Reply::Done(result) => {
                         let (result, checked) = match result {
                             Ok(Payload::CheckedUpdates(report, ran)) => {
-                                (Ok(Payload::Batch(ran)), Some(*report))
+                                // Settle the operation now, even if another page
+                                // has to keep the report for a later visit.
+                                (
+                                    Ok(Payload::Batch(ran.clone())),
+                                    Some(Payload::CheckedUpdates(report, ran)),
+                                )
                             }
                             result => (result, None),
                         };
@@ -8684,7 +8693,7 @@ impl ffi::PackageController {
                                     // postpones a read that this report satisfies.
                                     self.as_mut().rust_mut().deferred_load = None;
                                     self.as_mut().rust_mut().updates_view = true;
-                                    self.as_mut().apply(Ok(Payload::Packages(report)));
+                                    self.as_mut().apply(Ok(report));
                                     self.as_mut().stash_current(view_key.clone());
                                 } else {
                                     // The page the user picked owns the visible rows.
@@ -8692,10 +8701,8 @@ impl ffi::PackageController {
                                     let rust = self.as_mut().rust_mut();
                                     rust.view_cache.entries.retain(|(key, _)| key != view_key);
                                     if rust.window_open {
-                                        rust.prefetched.insert(
-                                            view_key.clone(),
-                                            (Instant::now(), Payload::Packages(report)),
-                                        );
+                                        rust.prefetched
+                                            .insert(view_key.clone(), (Instant::now(), report));
                                     }
                                 }
                             } else if visible && cancel.requested() {
