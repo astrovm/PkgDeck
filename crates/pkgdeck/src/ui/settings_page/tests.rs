@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::scene::Scratch;
 use clean::{save_changed, shown_folder};
 use durations::{duration_unit, HOUR_UNITS, MINUTE_UNITS, PROJECT_HOURS, PROJECT_RANGE};
 use gpui::{TestAppContext, VisualTestContext};
@@ -85,9 +86,8 @@ fn sources(json: serde_json::Value) -> Vec<model::Source> {
 
 #[test]
 fn background_checks_off_also_stop_starting_at_login() {
-    let folder = std::env::temp_dir().join(format!("pkgdeck-autostart-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).expect("test fixture");
-    let file = folder.join("pkgdeck.desktop");
+    let folder = Scratch::new("autostart");
+    let file = folder.0.join("pkgdeck.desktop");
     std::fs::write(&file, "[Desktop Entry]\n").expect("test fixture");
     let mut on = app();
     on.c().use_autostart_path(file.clone());
@@ -101,7 +101,7 @@ fn background_checks_off_also_stop_starting_at_login() {
     on.settings.autostart = true;
     assert!(set_background(&mut on, true));
     assert!(on.settings.background_mode && on.settings.autostart);
-    std::fs::remove_dir_all(&folder).expect("test fixture");
+    drop(folder);
     // Starting at login that can't be undone keeps the checks on.
     let mut stuck = app();
     stuck.settings.background_mode = true;
@@ -130,7 +130,8 @@ fn only_found_turned_on_sources_that_update_and_can_wait_are_listed_by_name() {
 fn project_settings_are_saved_only_when_changed_and_say_why_not() {
     use pkgdeck_core::host::Runtime;
     use std::collections::BTreeMap;
-    let config = std::env::temp_dir().join(format!("pkgdeck-clean-{}", std::process::id()));
+    let folder = Scratch::new("clean");
+    let config = folder.0.join("config");
     let host = Host::new(
         Runtime::Native,
         BTreeMap::from([("XDG_CONFIG_HOME".into(), config.clone().into_os_string())]),
@@ -142,7 +143,6 @@ fn project_settings_are_saved_only_when_changed_and_say_why_not() {
     changed.hours += 24;
     assert_eq!(save_changed(&host, &changed, &before), Some(None));
     assert_eq!(ProjectSettings::load(&host), changed);
-    std::fs::remove_dir_all(&config).expect("test fixture");
     // Without a home there is nowhere to keep them.
     let homeless = Host::new(Runtime::Native, BTreeMap::new());
     assert_eq!(
@@ -190,8 +190,8 @@ fn waits_installation_and_update_permission_are_independent() {
 
 #[test]
 fn start_at_login_requires_background_checks_and_a_successful_write() {
-    let folder = std::env::temp_dir().join(format!("pkgdeck-login-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).expect("create login fixture");
+    let scratch = Scratch::new("login");
+    let folder = &scratch.0;
     let blocked = folder.join("blocked");
     std::fs::write(&blocked, "").expect("block login directory");
     let mut app = app();
@@ -207,7 +207,6 @@ fn start_at_login_requires_background_checks_and_a_successful_write() {
         assert_eq!(app.settings.autostart, works, "{path:?}");
         assert_eq!(path.exists(), works);
     }
-    std::fs::remove_dir_all(folder).expect("remove login fixture");
 }
 
 #[test]
