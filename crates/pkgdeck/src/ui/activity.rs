@@ -40,6 +40,7 @@ impl Window {
                     .when(app.queued_count() > 0, |d| {
                         d.child(
                             Button::new("Cancel queued")
+                                .for_job(app, "cancel-queued")
                                 .compact(true)
                                 .show(self, cx, |app| {
                                     app.c().cancel_queued();
@@ -246,11 +247,13 @@ impl Window {
                         .child(self.muted(app.progress.label.clone()).flex_1().truncate())
                         .child(self.muted(app.progress.count()))
                         .when(app.writing, |d| {
-                            d.child(Button::new("Cancel").compact(true).plain(true).show(
-                                self,
-                                cx,
-                                App::cancel,
-                            ))
+                            d.child(
+                                Button::new("Cancel")
+                                    .for_job(app, "cancel-activity")
+                                    .compact(true)
+                                    .plain(true)
+                                    .show(self, cx, App::cancel),
+                            )
                         }),
                 );
             }

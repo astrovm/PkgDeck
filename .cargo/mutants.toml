@@ -34,9 +34,6 @@ exclude_re = [
     # Test machines have none, so the icon is never there to see. Tests cover
     # set_tray's visibility and the tray's menu items.
     '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace linux::spawn -> Option<Handle> with None$',
-    # Every system that builds the tests (Linux and macOS) has a tray, so
-    # tray_available is true there. Only other systems answer false.
-    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace Platform::tray_available -> bool with true$',
     # desktop_blurs and kwin_blur_loaded ask the real KWin over the session
     # bus whether its blur effect is on. backdrop::blurs_on, which decides
     # from the answer, is tested with fake answers. The third desktop_blurs
@@ -98,8 +95,8 @@ exclude_re = [
     '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace native::(?:start|request_permission|refresh_permission|open_notification_settings|notify|set_badge|set_tray|activate|pump|fill_window) with \(\)$',
     '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace native::tray_titles -> Vec<String> with vec!\[\]$',
     '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace native::bundled -> bool with false$',
-    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace Platform::(?:refresh_permission|activate|request_permission|open_notification_settings|set_badge) with \(\)$',
-    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: (?:delete ! in Platform::permission_needed|replace Platform::permission_needed -> bool with false)$',
+    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: replace Platform::(?:refresh_permission|activate|set_badge) with \(\)$',
+    '^crates/pkgdeck/src/platform\.rs:\d+:\d+: delete ! in Platform::permission_needed$',
     # The test Macs keep Reduce motion off, and a test cannot turn on an
     # accessibility setting. The test compares with the setting, which kills
     # the other answer and the inverted comparison.
@@ -126,9 +123,6 @@ exclude_re = [
     # The extra line is at most the next bracketed section header. It
     # cannot supply a URL or change the preceding section's signing checks.
     '^crates/pkgdeck-core/src/repository_input\.rs:230:39: replace - with / in validate$',
-    # Only installs and removals offer Undo, and they return Written. Batch
-    # results describe updates, refreshes or cleanup, which offer no Undo.
-    '^crates/pkgdeck-app/src/controller\.rs:3251:61: replace == with != in write_notice$',
     # A private index copy and its open lock have no default. These exact
     # replacements fail to compile because neither Copy nor File has Default.
     '^crates/pkgdeck-core/src/private_index\.rs:.*replace Copy::unlocked -> Self with Default::default\(\)$',

@@ -800,3 +800,39 @@ fn screen_reader_focus_tracks_the_selected_package_without_moving_keyboard_focus
         assert!(tree["active_descendant_focus"].is_null());
     });
 }
+
+#[test]
+fn refreshing_the_list_preserves_the_open_file_review_without_a_list_selection() {
+    let mut f = Fixture::new(installed(3), SIZE);
+    f.change_app(|app| {
+        app.c().set_opened(
+            json!({
+                "package":{"kind":"package","name":"archive","source":"apt","candidate":"1"},
+                "action":"Install","description":"Local file"
+            })
+            .to_string()
+            .into(),
+        );
+        app.react();
+        app.run_page_action();
+        app.c().set_confirmation_data(
+            json!({"action":"Install archive?","review":true})
+                .to_string()
+                .into(),
+        );
+        app.c().set_confirmation("Install archive?".into());
+        app.react();
+        assert!(app.review_on_page && app.selected.is_none());
+        app.filter = "no such package".into();
+        app.invalidate();
+        app.refresh_items();
+    });
+    f.read_app(|app| {
+        assert!(app.items.is_empty());
+        assert!(app.review_on_page);
+        assert_eq!(
+            app.confirmation.as_ref().expect("file review").action,
+            "Install archive?"
+        );
+    });
+}

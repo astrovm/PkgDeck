@@ -12973,6 +12973,19 @@ fn adoption_confirms_in_plain_words_and_offers_no_undo() {
         &controller.rust().names,
     );
     assert_eq!(plain["undo"], true);
+    // Reviewing a fresh install does not make it an adoption.
+    let fresh = TransactionPlan {
+        adopts: None,
+        native_preview: "Install Obsidian".into(),
+        ..plan.clone()
+    };
+    let reviewed = write_notice(
+        &Job::Write(operation.clone(), Some(Box::new(fresh)), None),
+        &Ok(Payload::Written(OperationOutcome::default())),
+        false,
+        &controller.rust().names,
+    );
+    assert_eq!(reviewed, plain);
     // A refused adoption explains itself before anything runs.
     let refusal = preflight_notice(
             &Job::PlanAdoption(Box::new(adoptable_app())),

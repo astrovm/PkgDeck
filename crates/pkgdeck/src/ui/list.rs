@@ -1,5 +1,5 @@
 //! The package card. GPUI only constructs rows in and near the viewport.
-use super::{widgets::*, window::Window, Drag, COMPACT_BELOW, MEDIUM_BELOW};
+use super::{widgets::*, window::Window, Splitter, COMPACT_BELOW, MEDIUM_BELOW};
 use crate::{
     app::App,
     model::{self, Column, Page, Row, RowState},
@@ -409,7 +409,7 @@ impl Window {
             header = header.child(
                 self.splitter(
                     caption,
-                    Drag::Column {
+                    Splitter::Column {
                         column: drag,
                         origin,
                         span,
@@ -1084,27 +1084,31 @@ impl Window {
                     .group_hover("package-row", |d| d.text_color(active))
             };
             actions = actions.child(
-                Button::new(tip)
-                    .icon_only(true)
-                    .compact(true)
-                    .plain(true)
-                    .enabled(enabled)
-                    .show(self, cx, move |app| {
-                        if !current(app, index, &identity) {
-                            return;
-                        }
-                        // The old listener can also run before the next repaint.
-                        let row = &app.rows[app.items[index].raw];
-                        if row_running(app, &identity, &row.source) != running {
-                            return;
-                        }
-                        if running {
-                            app.cancel();
-                        } else if model::row_action(row, app.page, &app.catalog) == Some(action) {
-                            app.run_row_action(index);
-                        }
-                    })
-                    .child(icon),
+                (if running {
+                    Button::new(tip).for_job(app, "cancel-row")
+                } else {
+                    Button::new(tip)
+                })
+                .icon_only(true)
+                .compact(true)
+                .plain(true)
+                .enabled(enabled)
+                .show(self, cx, move |app| {
+                    if !current(app, index, &identity) {
+                        return;
+                    }
+                    // The old listener can also run before the next repaint.
+                    let row = &app.rows[app.items[index].raw];
+                    if row_running(app, &identity, &row.source) != running {
+                        return;
+                    }
+                    if running {
+                        app.cancel();
+                    } else if model::row_action(row, app.page, &app.catalog) == Some(action) {
+                        app.run_row_action(index);
+                    }
+                })
+                .child(icon),
             );
         }
         column()

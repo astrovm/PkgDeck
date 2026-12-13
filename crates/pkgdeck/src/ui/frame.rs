@@ -672,10 +672,12 @@ fn title_bar(
     if native_linux {
         title = title.child(linux_drag(controls.maximize, Window::start_window_move));
     } else {
-        title = title.on_mouse_down(MouseButton::Left, |event, w, cx| {
+        title = title.on_mouse_down(MouseButton::Left, move |event, w, cx| {
             cx.stop_propagation();
             if event.click_count == 2 {
-                zoom(w, cx);
+                if controls.maximize {
+                    zoom(w, cx);
+                }
             } else {
                 w.start_window_move();
             }
@@ -988,6 +990,8 @@ mod tests {
     use super::*;
     use gpui::{AppContext, IntoElement, Modifiers, TestAppContext, VisualTestContext};
 
+    mod paint;
+
     struct Sample(Skin);
 
     impl gpui::Render for Sample {
@@ -1182,20 +1186,24 @@ mod tests {
         struct Title;
         impl gpui::Render for Title {
             fn render(&mut self, w: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-                let mut skin = sample(Style::Luna, false).0;
-                skin.scheme.typeface = crate::settings::Typeface::Inter;
                 let controls = WindowControls {
                     window_menu: false,
                     ..Default::default()
                 };
-                let mut title = title_bar(
-                    rect(0., 0., 400., 30.),
-                    skin,
-                    WindowState::of(w, Tiling::default()),
-                    controls,
-                    true,
+                let state = WindowState::of(w, Tiling::default());
+                let bar = |skin| title_bar(rect(0., 0., 400., 30.), skin, state, controls, true);
+                let mut skin = sample(Style::Luna, false).0;
+                assert_eq!(
+                    bar(skin).text_style().font_family,
+                    trebuchet_installed().then(|| gpui::SharedString::from("Trebuchet MS"))
                 );
+                assert!(bar(sample(Style::Breeze, false).0)
+                    .text_style()
+                    .font_family
+                    .is_none());
                 // The title must inherit Inter even on a machine with Trebuchet.
+                skin.scheme.typeface = crate::settings::Typeface::Inter;
+                let mut title = bar(skin);
                 assert!(title.text_style().font_family.is_none());
                 div().size_full().font_family("Inter").child(title)
             }
@@ -1230,6 +1238,37 @@ mod tests {
         });
         cx.run_until_parked();
         assert!(!captures_left_edge(cx, 0.));
+    }
+
+    #[gpui::test]
+    async fn custom_title_double_click_obeys_the_native_resize_capability(cx: &mut TestAppContext) {
+        for resizable in [false, true] {
+            let options = gpui::WindowOptions {
+                is_resizable: resizable,
+                ..Default::default()
+            };
+            let handle = cx
+                .to_async()
+                .open_window(options, |_, app| app.new(|_| sample(Style::Fluent, false)))
+                .await
+                .expect("custom frame");
+            let mut display = VisualTestContext::from_window(handle.into(), cx);
+            let zoomed = Rc::new(Cell::new(false));
+            let called = zoomed.clone();
+            let position = display.update(|window, app| {
+                app.on_action(move |_: &super::super::MaximizeWindow, _| called.set(true));
+                point(window.viewport_size().width * 0.5, px(16.))
+            });
+            display.simulate_event(MouseDownEvent {
+                position,
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 2,
+                first_mouse: false,
+            });
+            display.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+            assert_eq!(zoomed.get(), resizable);
+        }
     }
 
     #[gpui::test]
@@ -1313,6 +1352,7 @@ mod tests {
         // The test platform panics on start_window_move, so the first
         // click also verifies that movement waits for an actual drag.
         cx.simulate_click(position, Modifiers::default());
+        assert_eq!(zooms.get(), 1, "the first title click must not zoom");
         cx.simulate_event(MouseDownEvent {
             button: MouseButton::Left,
             position,

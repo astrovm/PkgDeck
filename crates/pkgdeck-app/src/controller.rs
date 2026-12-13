@@ -3132,11 +3132,11 @@ fn package_target(operation: &Operation) -> Option<&PackageId> {
 }
 /// What a notice says about the change itself, for a toast: the action,
 /// the package and source in people's words, and whether Undo is safe.
-fn notice_subject(operations: &[Operation], names: &Names, succeeded: bool) -> Value {
+fn notice_subject(operations: &[Operation], names: &Names, allow_undo: bool) -> Value {
     let [operation] = operations else {
         return json!({"operation": if operations.is_empty() { "" } else { "batch" }, "undo": false, "undo_action": ""});
     };
-    let undo = undo_action(operation).filter(|_| succeeded);
+    let undo = undo_action(operation).filter(|_| allow_undo);
     let mut subject = json!({
         "operation": operation_kind(operation),
         "source": operation.backend(),
@@ -3282,18 +3282,11 @@ fn write_notice(
         [] => "The change".to_owned(),
         many => format!("{} changes", many.len()),
     };
-    let succeeded = match result {
-        Ok(Payload::Batch(ran)) => ran.outcomes().all(|o| o == Outcome::Finished),
-        Ok(_) => true,
-        Err(_) => false,
-    };
-    let mut subject = notice_subject(&operations, names, succeeded);
-    // Removing an adopted cask would delete the app the user already had,
-    // so a finished adoption offers no Undo.
-    if matches!(job, Job::Write(_, Some(plan), _) if plan.adopts.is_some()) {
-        subject["undo"] = json!(false);
-        subject["undo_action"] = json!("");
-    }
+    // Only a completed single write can offer Undo. Removing an adopted
+    // cask would delete the app the user already had.
+    let allow_undo = matches!(result, Ok(Payload::Written(_)))
+        && !matches!(job, Job::Write(_, Some(plan), _) if plan.adopts.is_some());
+    let subject = notice_subject(&operations, names, allow_undo);
     let notice = match result {
         Err(
             EngineError::Cancelled

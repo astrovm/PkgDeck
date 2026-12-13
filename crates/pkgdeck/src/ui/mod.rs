@@ -70,6 +70,7 @@ pub struct State {
     pub confirm_details_flipped: bool,
     pub confirmation_id: usize,
     pub notice_id: usize,
+    pub job_id: usize,
     pub notice_output: bool,
     pub dependencies_open: bool,
     pub launch_draft: Option<page::LaunchDraft>,
@@ -102,8 +103,8 @@ pub(super) fn request_close(window: &mut NativeWindow, cx: &mut gpui::App) {
     window.dispatch_action(Box::new(CloseWindow), cx);
 }
 
-#[derive(Clone)]
-enum Drag {
+#[derive(Clone, Copy)]
+enum Splitter {
     Sidebar,
     Details,
     Column {
@@ -111,6 +112,10 @@ enum Drag {
         origin: f32,
         span: f32,
     },
+}
+
+enum Drag {
+    Resize(Splitter),
     Scroll(scrollbar::Thumb),
     Slider(settings_page::Slide),
 }
@@ -345,10 +350,10 @@ impl Window {
     fn splitter(
         &self,
         id: &'static str,
-        drag: Drag,
+        splitter: Splitter,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
-        self.resize_handle(id, drag, cx)
+        self.resize_handle(id, splitter, cx)
             .role(Role::Splitter)
             .aria_label(id)
     }
@@ -358,7 +363,7 @@ impl Window {
     fn resize_handle(
         &self,
         id: &'static str,
-        drag: Drag,
+        splitter: Splitter,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
         let accent = self.skin.palette.accent;
@@ -374,19 +379,18 @@ impl Window {
                     window.prevent_default();
                     cx.stop_propagation();
                     if event.click_count == 2 {
-                        match &drag {
-                            Drag::Sidebar => view.app.settings.sidebar_width = SIDEBAR_DEFAULT,
-                            Drag::Details => view.app.settings.details_width = 0.,
-                            Drag::Column {
+                        match splitter {
+                            Splitter::Sidebar => view.app.settings.sidebar_width = SIDEBAR_DEFAULT,
+                            Splitter::Details => view.app.settings.details_width = 0.,
+                            Splitter::Column {
                                 column: Column::Name,
                                 ..
                             } => view.app.settings.name_column = 0.,
-                            Drag::Column { .. } => view.app.settings.version_column = 0.,
-                            Drag::Scroll(_) | Drag::Slider(_) => {}
+                            Splitter::Column { .. } => view.app.settings.version_column = 0.,
                         }
                         view.app.save_settings();
                     } else {
-                        view.drag = Some(drag.clone());
+                        view.drag = Some(Drag::Resize(splitter));
                         view.app.dragging = true;
                     }
                     view.changed(cx);
@@ -400,25 +404,27 @@ impl Window {
         let Some(drag) = &self.drag else { return };
         let x = f32::from(event.position.x) / self.scale;
         match drag {
-            Drag::Sidebar => {
-                self.app.settings.sidebar_width = x.clamp(self.rail_width(), SIDEBAR_MAX)
-            }
-            Drag::Details => {
-                self.app.settings.details_width =
-                    ((self.width - self.margin() - x) / self.content_width()).clamp(0.3, 0.65)
-            }
-            Drag::Column {
-                column,
-                origin,
-                span,
-            } => {
-                let share = (x - origin) / span;
-                if *column == Column::Name {
-                    self.app.settings.name_column = share.clamp(0.15, 0.8);
-                } else {
-                    self.app.settings.version_column = share.clamp(0.1, 0.6);
+            Drag::Resize(splitter) => match splitter {
+                Splitter::Sidebar => {
+                    self.app.settings.sidebar_width = x.clamp(self.rail_width(), SIDEBAR_MAX)
                 }
-            }
+                Splitter::Details => {
+                    self.app.settings.details_width =
+                        ((self.width - self.margin() - x) / self.content_width()).clamp(0.3, 0.65)
+                }
+                Splitter::Column {
+                    column,
+                    origin,
+                    span,
+                } => {
+                    let share = (x - origin) / span;
+                    if *column == Column::Name {
+                        self.app.settings.name_column = share.clamp(0.15, 0.8);
+                    } else {
+                        self.app.settings.version_column = share.clamp(0.1, 0.6);
+                    }
+                }
+            },
             Drag::Scroll(thumb) => thumb.update(event.position.y),
             Drag::Slider(slide) => slide(&mut self.app, event.position.x),
         }
@@ -428,12 +434,12 @@ impl Window {
     fn mouse_up(&mut self, event: &MouseUpEvent, _: &mut NativeWindow, cx: &mut Context<Self>) {
         // A shortcut can remove a pressed slider from the tree. The window
         // still receives the release and wakes the controller to save it.
-        if std::mem::take(&mut self.app.dragging) {
-            match self.drag.take() {
-                Some(Drag::Scroll(thumb)) => thumb.end(),
-                Some(Drag::Slider(slide)) => slide(&mut self.app, event.position.x),
-                Some(_) => self.app.save_settings(),
-                None => {}
+        if let Some(drag) = self.drag.take() {
+            self.app.dragging = false;
+            match drag {
+                Drag::Scroll(thumb) => thumb.end(),
+                Drag::Slider(slide) => slide(&mut self.app, event.position.x),
+                Drag::Resize(_) => self.app.save_settings(),
             }
             self.changed(cx);
         }
@@ -529,7 +535,7 @@ impl Window {
         }
         if self.width >= RAIL_BELOW {
             bar = bar.child(
-                self.splitter("Resize sidebar", Drag::Sidebar, cx)
+                self.splitter("Resize sidebar", Splitter::Sidebar, cx)
                     .absolute()
                     .top_0()
                     .right(unit(-4.)),
@@ -596,7 +602,7 @@ impl Window {
                     .child(label("Opening…").flex_1())
                     .child(
                         Button::new("Cancel")
-                            .id("cancel-opening")
+                            .for_job(&self.app, "cancel-opening")
                             .tooltip("Cancel opening the file or link")
                             .compact(true)
                             .show(self, cx, App::cancel),
@@ -640,7 +646,7 @@ impl Window {
         if details {
             if !narrow {
                 body = body.child(
-                    self.splitter("Resize details", Drag::Details, cx)
+                    self.splitter("Resize details", Splitter::Details, cx)
                         .mx(unit(3.)),
                 );
             }
@@ -804,7 +810,7 @@ impl Render for Window {
         let title_splitter = (self.width >= RAIL_BELOW
             && self.modal.is_none()
             && frame::seamless_title_bar(self.skin.scheme.style))
-        .then(|| self.resize_handle("Resize sidebar in title bar", Drag::Sidebar, cx));
+        .then(|| self.resize_handle("Resize sidebar in title bar", Splitter::Sidebar, cx));
         self.inputs
             .retain(|key, _| self.fields_in_use.contains(key));
         self.smoke_frame(window);

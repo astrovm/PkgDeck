@@ -231,7 +231,48 @@ mod tests {
         assert!(lit.pixels().any(|p| (1..255).contains(&p[3])));
         assert!(down[(14, 14)][0] < lit[(14, 14)][0]);
         assert_eq!(down[(14, 14)][3], 255);
+
+        for y in 0..28 {
+            for x in 0..14 {
+                assert_eq!(lit[(x, y)][3], lit[(27 - x, y)][3], "x symmetry ({x},{y})");
+                assert_eq!(lit[(y, x)][3], lit[(y, 27 - x)][3], "y symmetry ({y},{x})");
+            }
+        }
+        let area: f32 = lit.pixels().map(|p| f32::from(p[3]) / 255.).sum();
+        assert!(
+            (area - std::f32::consts::PI * 14. * 14.).abs() < 2.,
+            "disc area {area}"
+        );
+
+        let center = lit[(14, 14)];
+        assert!(
+            near([center[0], center[1], center[2]], TIGER[0].column[7], 10),
+            "{center:?}"
+        );
+        for c in 0..3 {
+            let dimmed = (f32::from(center[c]) * 0.72).round() as u8;
+            assert!(
+                down[(14, 14)][c].abs_diff(dimmed) <= 2,
+                "channel {c}: {:?} vs {center:?}",
+                down[(14, 14)]
+            );
+        }
+
+        // Antialiased edge pixels keep straight-alpha rim colour rather than darkening.
+        let mut partial_bottom = 0;
+        for x in 0..28 {
+            let p = lit[(x, 27)];
+            if (1..255).contains(&p[3]) {
+                partial_bottom += 1;
+                assert!(
+                    near([p[0], p[1], p[2]], TIGER[0].column[13], 10),
+                    "bottom rim at x={x}: {p:?}"
+                );
+            }
+        }
+        assert!(partial_bottom > 0);
     }
+
     #[test]
     fn asleep_lights_are_grey_and_others_take_their_hue() {
         for caption in [Caption::Close, Caption::Minimize, Caption::Maximize] {
@@ -247,5 +288,300 @@ mod tests {
         assert!(lit(Caption::Close)[0] > lit(Caption::Close)[1]);
         assert!(lit(Caption::Minimize)[0] > 200 && lit(Caption::Minimize)[1] > 150);
         assert!(lit(Caption::Maximize)[1] > lit(Caption::Maximize)[0]);
+    }
+
+    #[derive(Clone)]
+    struct Surface {
+        width: u32,
+        height: u32,
+        bgra: Vec<u8>,
+    }
+
+    impl Surface {
+        fn rgba(&self, x: u32, y: u32) -> [u8; 4] {
+            let i = ((y * self.width + x) * 4) as usize;
+            [
+                self.bgra[i + 2],
+                self.bgra[i + 1],
+                self.bgra[i],
+                self.bgra[i + 3],
+            ]
+        }
+    }
+
+    #[derive(Default)]
+    struct CapturingAtlas {
+        inner: gpui::HeadlessAtlas,
+        surfaces: std::sync::Mutex<std::collections::HashMap<gpui::AtlasTextureId, Surface>>,
+    }
+
+    impl CapturingAtlas {
+        fn surface(&self, id: gpui::AtlasTextureId) -> Surface {
+            self.surfaces
+                .lock()
+                .expect("atlas lock")
+                .get(&id)
+                .cloned()
+                .expect("uploaded traffic light texture")
+        }
+    }
+
+    impl gpui::PlatformAtlas for CapturingAtlas {
+        fn get_or_insert_with<'a>(
+            &self,
+            key: gpui::AtlasKey,
+            build: &mut dyn FnMut() -> gpui::Result<
+                Option<(gpui::Size<gpui::DevicePixels>, std::borrow::Cow<'a, [u8]>)>,
+            >,
+        ) -> gpui::Result<Option<gpui::AtlasTile>> {
+            let mut captured = None;
+            let tile = gpui::PlatformAtlas::get_or_insert_with(&self.inner, key, &mut || {
+                let built = build()?;
+                if let Some((size, bytes)) = &built {
+                    captured = Some(Surface {
+                        width: size.width.0 as u32,
+                        height: size.height.0 as u32,
+                        bgra: bytes.to_vec(),
+                    });
+                }
+                Ok(built)
+            })?;
+            if let (Some(tile), Some(surface)) = (tile, captured) {
+                self.surfaces
+                    .lock()
+                    .expect("atlas lock")
+                    .insert(tile.texture_id, surface);
+            }
+            Ok(tile)
+        }
+
+        fn remove(&self, key: &gpui::AtlasKey) {
+            gpui::PlatformAtlas::remove(&self.inner, key);
+        }
+
+        fn remove_where(&self, predicate: &mut dyn FnMut(&gpui::AtlasKey) -> bool) {
+            gpui::PlatformAtlas::remove_where(&self.inner, predicate);
+        }
+
+        fn texture_bytes(&self, texture_id: gpui::AtlasTextureId) -> usize {
+            gpui::PlatformAtlas::texture_bytes(&self.inner, texture_id)
+        }
+
+        fn take_glyphs_invalidated(&self) -> bool {
+            gpui::PlatformAtlas::take_glyphs_invalidated(&self.inner)
+        }
+    }
+
+    struct AtlasRenderer(std::sync::Arc<CapturingAtlas>);
+
+    impl gpui::PlatformHeadlessRenderer for AtlasRenderer {
+        fn render_scene_to_image(
+            &mut self,
+            _scene: &gpui::Scene,
+            size: gpui::Size<gpui::DevicePixels>,
+        ) -> gpui::Result<RgbaImage> {
+            Ok(RgbaImage::new(
+                size.width.0.max(1) as u32,
+                size.height.0.max(1) as u32,
+            ))
+        }
+
+        fn render_scene(
+            &mut self,
+            _scene: &gpui::Scene,
+            _size: gpui::Size<gpui::DevicePixels>,
+        ) -> gpui::Result<()> {
+            Ok(())
+        }
+
+        fn sprite_atlas(&self) -> std::sync::Arc<dyn gpui::PlatformAtlas> {
+            self.0.clone()
+        }
+    }
+
+    fn render_light(
+        draw: impl Fn(&mut Window) + Copy + 'static,
+        check: impl FnOnce(&Window, &CapturingAtlas),
+    ) {
+        use gpui::{
+            div, px, size, AppContext as _, Context, HeadlessAppContext, IntoElement,
+            NoopTextSystem, ParentElement, PlatformHeadlessRenderer, Render, Styled,
+        };
+        use std::sync::Arc;
+
+        struct Control<F>(F);
+        impl<F: Fn(&mut Window) + Copy + 'static> Render for Control<F> {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let draw = self.0;
+                div().size_full().child(shade::art(move |_, w| draw(w)))
+            }
+        }
+
+        let atlas = Arc::new(CapturingAtlas::default());
+        let shared = atlas.clone();
+        let mut app = HeadlessAppContext::with_platform(
+            Arc::new(NoopTextSystem::new()),
+            Arc::new(()),
+            move || {
+                let renderer: Box<dyn PlatformHeadlessRenderer> =
+                    Box::new(AtlasRenderer(shared.clone()));
+                Ok(Some(renderer))
+            },
+        );
+        let root = app
+            .open_window(size(px(80.), px(24.)), |_, cx| cx.new(|_| Control(draw)))
+            .expect("open headless window");
+        app.update_window(root.into(), |_, w, _| check(w, &atlas))
+            .expect("inspect headless window");
+    }
+
+    fn assert_face_sprite(w: &Window, atlas: &CapturingAtlas, b: Rect) -> [u8; 4] {
+        let scale = w.scale_factor();
+        let scene = w.rendered_scene();
+        assert_eq!(scene.polychrome_sprites.len(), 1);
+        let sprite = scene.polychrome_sprites[0];
+        assert_eq!(sprite.bounds, b.scale(scale));
+        assert_eq!(sprite.corner_radii, gpui::Corners::default());
+        assert_eq!(sprite.tile.bounds.size, b.size.to_device_pixels(scale));
+        let surface = atlas.surface(sprite.tile.texture_id);
+        let side = sprite.tile.bounds.size.width.0 as u32;
+        assert_eq!((surface.width, surface.height), (side, side));
+        assert_eq!(surface.rgba(0, 0)[3], 0);
+        let center = surface.rgba(side / 2, side / 2);
+        assert_eq!(center[3], 255);
+        center
+    }
+
+    fn assert_symbol_above_disc(w: &Window) {
+        let batches: Vec<_> = w.rendered_scene().batches().collect();
+        let disc = batches
+            .iter()
+            .position(|batch| matches!(batch, gpui::PrimitiveBatch::PolychromeSprites { .. }))
+            .expect("traffic light disc batch");
+        let symbol = batches
+            .iter()
+            .position(|batch| matches!(batch, gpui::PrimitiveBatch::Paths(_)))
+            .expect("traffic light symbol batch");
+        assert!(disc < symbol, "symbol must paint over the traffic light");
+    }
+
+    fn assert_bars(w: &Window, expected: &[Rect], ink: gpui::Hsla) {
+        let scale = w.scale_factor();
+        let mut paints = Vec::new();
+        for path in &w.rendered_scene().paths {
+            path.append_to(&mut paints, &mut Vec::new(), &mut Vec::new());
+        }
+        assert_eq!(paints.len(), expected.len());
+        for (paint, bounds) in paints.iter().zip(expected) {
+            assert_eq!(paint.color.as_solid(), Some(ink));
+            let b = paint.bounds;
+            for (actual, want) in [
+                (b.left(), bounds.left()),
+                (b.right(), bounds.right()),
+                (b.top(), bounds.top()),
+                (b.bottom(), bounds.bottom()),
+            ] {
+                assert!(
+                    (actual.0 / scale - f32::from(want)).abs() < 0.17,
+                    "stroke {b:?}, expected {bounds:?} at {scale}x"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn traffic_lights_wake_on_focus_or_group_hover_and_dim_when_pressed() {
+        use crate::ui::adwaita::paint_tests::{assert_cross, state, REST};
+        use crate::ui::shade::rect;
+
+        let b = rect(8., 5., 14., 14.);
+        let group = Press {
+            group: true,
+            ..REST
+        };
+        let pressed = Press {
+            pressed: true,
+            ..group
+        };
+        let mut lit_center: Option<[u8; 3]> = None;
+        for (active, press, expect_symbol) in [
+            (false, REST, false),
+            (true, REST, false),
+            (false, group, true),
+            (true, pressed, true),
+        ] {
+            render_light(
+                move |w| paint(w, b, Caption::Close, press, state(active, false)),
+                |w, atlas| {
+                    let center = assert_face_sprite(w, atlas, b);
+                    let color = [center[0], center[1], center[2]];
+                    if press.pressed {
+                        let base = lit_center.expect("lit reference");
+                        for c in 0..3 {
+                            let dimmed = (f32::from(base[c]) * 0.72).round() as u8;
+                            assert!(
+                                color[c].abs_diff(dimmed) <= 2,
+                                "pressed channel {c}: {color:?} vs {base:?}"
+                            );
+                        }
+                    } else if active || press.group {
+                        assert!(near(color, TIGER[0].column[7], 10), "{color:?}");
+                        lit_center = Some(color);
+                    } else {
+                        assert!(near(color, ASLEEP.column[7], 10), "{color:?}");
+                        assert!(
+                            color[0].abs_diff(color[1]) <= 2 && color[1].abs_diff(color[2]) <= 2
+                        );
+                    }
+                    if expect_symbol {
+                        assert_symbol_above_disc(w);
+                        assert_eq!(w.rendered_scene().paths.len(), 2);
+                        assert_cross(w, b, rgb(0x4d0000), 5.2, 1.3);
+                    } else {
+                        assert!(w.rendered_scene().paths.is_empty());
+                    }
+                },
+            );
+        }
+    }
+
+    #[test]
+    fn group_hover_paints_each_traffic_lights_hue_and_symbol_above_its_disc() {
+        use crate::ui::adwaita::paint_tests::{assert_cross, state, REST};
+        use crate::ui::shade::rect;
+        use gpui::{px, size};
+
+        let b = rect(8., 5., 14., 14.);
+        let group = Press {
+            group: true,
+            ..REST
+        };
+        let horizontal = Rect::centered_at(b.center(), size(px(7.3), px(1.3)));
+        let vertical = Rect::centered_at(b.center(), size(px(1.3), px(7.3)));
+        for (caption, expected_hue) in [
+            (Caption::Close, TIGER[0].column[7]),
+            (Caption::Minimize, TIGER[1].column[7]),
+            (Caption::Maximize, TIGER[2].column[7]),
+        ] {
+            render_light(
+                move |w| paint(w, b, caption, group, state(false, false)),
+                |w, atlas| {
+                    let center = assert_face_sprite(w, atlas, b);
+                    assert!(
+                        near([center[0], center[1], center[2]], expected_hue, 10),
+                        "{caption:?}: {center:?}"
+                    );
+                    assert_symbol_above_disc(w);
+                    match caption {
+                        Caption::Close => {
+                            assert_eq!(w.rendered_scene().paths.len(), 2);
+                            assert_cross(w, b, rgb(0x4d0000), 5.2, 1.3);
+                        }
+                        Caption::Minimize => assert_bars(w, &[horizontal], rgb(0x995700)),
+                        Caption::Maximize => assert_bars(w, &[horizontal, vertical], rgb(0x006500)),
+                    }
+                },
+            );
+        }
     }
 }

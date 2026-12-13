@@ -9,7 +9,7 @@ use crate::{
     opening,
     platform::Event,
     settings::{Accent, Appearance, Settings, Style, TextSize},
-    ui::{dialogs::Dialog, widgets::Field, Drag},
+    ui::{dialogs::Dialog, widgets::Field, Drag, Splitter},
 };
 use gpui::{
     px, size, AppContext, Bounds, Entity, Focusable, QuitMode, TestAppContext, VisualTestContext,
@@ -482,7 +482,7 @@ async fn closing_to_the_tray_releases_the_window_and_reopens_the_same_search(
         );
         assert!(view.app.window_visible && view.app.stays_in_tray());
         let id = view.inputs[&Field::Search].entity_id();
-        view.drag = Some(Drag::Sidebar);
+        view.drag = Some(Drag::Resize(Splitter::Sidebar));
         view.app.dragging = true;
         view.detach(window);
         id
@@ -606,7 +606,7 @@ fn a_second_launch_shows_the_window_but_only_a_file_starts_opening(cx: &mut Test
     assert!(!app.take_inputs());
     forward("");
     crate::platform::send(Event::Quit);
-    assert_eq!(tray_step(&mut app), Err(TrayExit::Quit));
+    wait_for_tray_quit(&mut app);
     assert!(app.force_quit && !app.take_inputs());
     assert_eq!(app.window_request, WindowRequest::None);
 }
@@ -695,7 +695,7 @@ async fn a_background_notification_shows_updates_and_quit_leaves_the_tray(cx: &m
     crate::platform::send(Event::Quit);
     crate::platform::send(Event::Open);
     assert_eq!(poll_once(wait(&context, delay)).await, Some(()));
-    assert_eq!(tray_step(&mut app), Err(TrayExit::Quit));
+    wait_for_tray_quit(&mut app);
     assert!(app.force_quit && !app.stays_in_tray());
     assert!(cx.windows().is_empty());
 }
@@ -878,4 +878,112 @@ async fn quitting_with_a_visible_window_detaches_the_controller(cx: &mut TestApp
         assert!(view.app.force_quit && !view.app.window_visible);
         assert!(view.media.is_none() && view.inputs.is_empty());
     });
+}
+
+fn wait_for_tray_quit(app: &mut App) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let mut tray = Tray::new(false);
+    loop {
+        match app.tray_step(&mut tray, |_| panic!("unexpected restart")) {
+            Err(TrayExit::Quit) => break,
+            Err(TrayExit::Show) => panic!("reopened during shutdown"),
+            Ok(wait) => {
+                assert!(std::time::Instant::now() < deadline, "still shutting down");
+                std::thread::sleep(wait.min(Duration::from_millis(10)));
+            }
+        }
+    }
+    assert!(!app.busy && !app.writing && !app.reading);
+}
+
+#[gpui::test]
+async fn tray_quit_keeps_the_visible_window_until_the_last_write_update(cx: &mut TestAppContext) {
+    if run_isolated(cx).is_some() {
+        return;
+    }
+    let (view, mut task) = start_controller(cx, false);
+    let window = cx.windows()[0];
+    view.update(cx, |view, _| {
+        view.app.c().set_busy(true);
+        view.app.c().set_writing(true);
+        view.app.react();
+    });
+    crate::platform::send(Event::Toggle);
+    deliver(cx, Event::Quit);
+    assert_eq!(cx.windows(), [window]);
+    assert_eq!(futures_lite::future::poll_once(&mut task).await, None);
+    view.read_with(cx, |view, _| {
+        assert!(view.app.force_quit && view.app.window_visible);
+        assert!(!view.inputs.is_empty());
+    });
+    view.update(cx, |view, _| {
+        view.app.c().set_notification_history("last write".into());
+        view.app.c().set_writing(false);
+        view.app.c().set_busy(false);
+    });
+    deliver(cx, Event::Open);
+    assert_eq!(futures_lite::future::poll_once(&mut task).await, Some(()));
+    assert!(cx.windows().is_empty());
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.app.settings.notification_history, "last write");
+        assert!(!view.app.busy && !view.app.writing && !view.app.window_visible);
+        assert!(view.inputs.is_empty());
+    });
+}
+
+#[gpui::test]
+async fn tray_quit_discards_second_launches_before_and_during_shutdown(cx: &mut TestAppContext) {
+    if run_isolated(cx).is_some() {
+        return;
+    }
+    for hidden in [false, true] {
+        let (view, mut task) = start_controller(cx, hidden);
+        let windows = cx.windows();
+        let status = view.read_with(cx, |view, _| view.app.ctl.status().to_string());
+        let path = std::env::temp_dir().join(format!("pkq-{}-{hidden}", std::process::id()));
+        let (sent, received) = std::sync::mpsc::channel();
+        view.update(cx, |view, _| {
+            view.app.listener = opening::claim(&path, "", false, move || {
+                let _ = sent.send(());
+            })
+            .expect("private listener");
+            assert!(view.app.listener.is_some());
+            view.app.c().set_busy(true);
+            view.app.react();
+        });
+        let forward = |input| {
+            assert!(opening::forward(&path, input));
+            received
+                .recv_timeout(Duration::from_secs(10))
+                .expect("second launch");
+        };
+        // A file arriving on the same wake as Quit must not even start opening.
+        crate::platform::send(Event::Quit);
+        forward("/nonexistent/pkgdeck/queued.deb");
+        super::wake();
+        cx.run_until_parked();
+        assert_eq!(cx.windows(), windows);
+        view.update(cx, |view, _| {
+            assert!(view.app.force_quit && !view.app.opening);
+            assert_eq!(view.app.next_input(), None);
+            assert_eq!(view.app.ctl.status().as_str(), status);
+        });
+        forward("");
+        forward("/nonexistent/pkgdeck/later.deb");
+        deliver(cx, Event::Open);
+        assert_eq!(cx.windows(), windows);
+        assert_eq!(futures_lite::future::poll_once(&mut task).await, None);
+        view.update(cx, |view, _| {
+            assert!(!view.app.opening);
+            assert_eq!(view.app.next_input(), None);
+            view.app.c().set_busy(false);
+        });
+        deliver(cx, Event::NotificationClicked);
+        assert_eq!(futures_lite::future::poll_once(&mut task).await, Some(()));
+        assert!(cx.windows().is_empty());
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.app.page, Page::Search);
+            assert!(!view.app.busy && !view.app.window_visible);
+        });
+    }
 }

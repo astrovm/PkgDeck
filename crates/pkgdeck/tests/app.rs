@@ -444,7 +444,6 @@ fn background_checks_badge_and_tray_events() {
     for (event, request) in [
         (Event::Open, WindowRequest::Show),
         (Event::Toggle, WindowRequest::Hide),
-        (Event::Quit, WindowRequest::Quit),
     ] {
         app.handle(event);
         assert_eq!(std::mem::take(&mut app.window_request), request);
@@ -457,6 +456,11 @@ fn background_checks_badge_and_tray_events() {
     app.handle(Event::Check);
     app.handle(Event::Permission(true));
     idle(&mut app);
+    app.handle(Event::Quit);
+    assert_eq!(std::mem::take(&mut app.window_request), WindowRequest::Quit);
+    // A click already waiting in the platform queue cannot reopen a quitting app.
+    app.handle(Event::Toggle);
+    assert_eq!(app.window_request, WindowRequest::None);
 }
 
 #[test]

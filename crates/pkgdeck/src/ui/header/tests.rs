@@ -735,3 +735,66 @@ fn undo_waits_for_the_active_review_even_when_the_press_started_earlier() {
         f.read_app(|app| app.toast.is_none() && app.active_rows.contains(&app.rows[0].identity()))
     );
 }
+
+#[test]
+fn selecting_none_on_updates_never_switches_to_clean_or_selects_all() {
+    for switch_page in [true, false] {
+        for redraw in [true, false] {
+            let mut f = Fixture::new(updates(), WIDE);
+            let start = f.control("Select none").center();
+            let left = gpui::MouseButton::Left;
+            let mods = gpui::Modifiers::default();
+            f.cx.simulate_mouse_move(start, None, mods);
+            f.cx.simulate_mouse_down(start, left, mods);
+            f.root
+                .update(&mut f.cx, |view, _, _| {
+                    let app = &mut view.app;
+                    if switch_page {
+                        app.page = Page::Clean;
+                        app.c().set_rows(
+                            json!([
+                                {"kind":"cleanup","name":"cache","cleanup_key":"apt","source":"apt"}
+                            ])
+                            .to_string()
+                            .into(),
+                        );
+                        app.react();
+                        app.invalidate();
+                        app.refresh_items();
+                        assert!(app.row_checked(&app.rows[0]));
+                    } else {
+                        app.unchecked.insert(app.rows[0].identity());
+                    }
+                })
+                .expect("change the selection while the mouse is down");
+            let end = if redraw {
+                f.draw();
+                f.control(if switch_page {
+                    "Select none"
+                } else {
+                    "Select all"
+                })
+                .center()
+            } else {
+                start
+            };
+            f.cx.simulate_mouse_up(end, left, mods);
+            f.draw();
+            f.read_app(|app| {
+                if switch_page {
+                    assert!(
+                        app.row_checked(&app.rows[0]),
+                        "overwrote cleanup preferences, redraw {redraw}"
+                    );
+                    assert!(app.unchecked.is_empty(), "updates changed, redraw {redraw}");
+                } else {
+                    assert_eq!(
+                        app.unchecked,
+                        HashSet::from([app.rows[0].identity()]),
+                        "reversed the intent, redraw {redraw}"
+                    );
+                }
+            });
+        }
+    }
+}

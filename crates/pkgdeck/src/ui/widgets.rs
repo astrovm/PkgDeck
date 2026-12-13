@@ -78,6 +78,7 @@ impl Render for Tooltip {
 pub struct Button {
     text: SharedString,
     id: Option<ElementId>,
+    job: Option<usize>,
     icon: Option<SharedString>,
     compact: bool,
     enabled: bool,
@@ -94,6 +95,7 @@ impl Button {
         Self {
             text: text.into(),
             id: None,
+            job: None,
             icon: None,
             compact: false,
             enabled: true,
@@ -108,6 +110,12 @@ impl Button {
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = Some(id.into());
         self
+    }
+    // A cancel button belongs to one job, even if the next job has the
+    // same label. The id covers redraws and the click check covers old listeners.
+    pub(super) fn for_job(mut self, app: &App, key: &'static str) -> Self {
+        self.job = Some(app.ui.job_id);
+        self.id((key, app.ui.job_id))
     }
     pub fn icon(mut self, name: impl Into<SharedString>) -> Self {
         self.icon = Some(name.into());
@@ -242,8 +250,10 @@ impl Button {
                     .focus_visible(|d| d.border_2().border_color(p.accent))
                     .on_click(cx.listener(move |view, _, window, cx| {
                         cx.stop_propagation();
-                        action(view, window, cx);
-                        view.changed(cx);
+                        if self.job.is_none_or(|id| id == view.app.ui.job_id) {
+                            action(view, window, cx);
+                            view.changed(cx);
+                        }
                     }))
             })
             .when_some(tip, move |d, tip| {

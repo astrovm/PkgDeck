@@ -565,10 +565,10 @@ async fn run_windows(
             let (delay, request) = view.update(cx, |this, cx| {
                 this.hold_toasts(Instant::now());
                 let app = &mut this.app;
+                let wait = app.tick(Instant::now());
                 if app.take_inputs() {
                     app.window_request = WindowRequest::Show;
                 }
-                let wait = app.tick(Instant::now());
                 app.sync_tray();
                 cx.notify();
                 (wait, std::mem::take(&mut app.window_request))

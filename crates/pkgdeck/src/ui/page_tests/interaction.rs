@@ -732,11 +732,19 @@ fn releasing_an_old_package_action_cannot_change_a_different_package_or_operatio
 
 #[test]
 fn a_new_file_cannot_receive_the_old_files_install_press() {
-    for change in ["file", "operation", "closed"] {
+    for change in ["file", "operation", "reference", "closed"] {
+        let (mut row, location) = if change == "reference" {
+            (package("dnf"), "fixture")
+        } else {
+            (package("flatpak"), "/tmp/one.flatpakref")
+        };
+        if change == "reference" {
+            row.reference = Some("artifact:rpm:first-digest::/tmp/one.rpm".into());
+        }
         let mut pane = Pane::new(opened(Details {
-            package: Some(package("flatpak")),
+            package: Some(row),
             action: "Install".into(),
-            location: "/tmp/one.flatpakref".into(),
+            location: location.into(),
             ..Default::default()
         }));
         pane.focus("Install");
@@ -745,6 +753,11 @@ fn a_new_file_cannot_receive_the_old_files_install_press() {
             match change {
                 "file" => data.location = "/tmp/two.flatpakref".into(),
                 "operation" => data.action = "Reinstall".into(),
+                // Two native packages can show the same name as their location.
+                "reference" => {
+                    data.package.as_mut().expect("preview package").reference =
+                        Some("artifact:rpm:another-digest::/tmp/two.rpm".into())
+                }
                 _ => app.opened = None,
             }
         });

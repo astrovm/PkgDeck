@@ -452,15 +452,21 @@ fn a_close_while_busy_waits_for_the_job() {
     // Writing to a closing window doesn't reload it.
     let mut app = self::app();
     app.page = Page::Installed;
-    app.close_pending = true;
+    app.settings.background_mode = false;
+    app.c().set_busy(true);
     app.c().set_writing(true);
     app.react();
+    assert!(!app.close_requested());
     app.c().set_writing(false);
     app.react();
     assert!(!app.post_write_reload);
     // Only the job's end closes the window.
     assert!(app.close_pending);
     assert_eq!(app.window_request, WindowRequest::None);
+    app.c().set_busy(false);
+    app.react();
+    assert!(!app.close_pending);
+    assert_eq!(app.window_request, WindowRequest::Quit);
 }
 
 #[test]
@@ -3014,4 +3020,186 @@ fn quit_wins_over_later_tray_commands_in_the_same_batch() {
         assert!(app.force_quit);
         assert_eq!(app.page, page);
     }
+}
+
+#[test]
+fn tray_quit_cancels_the_queue_and_polls_the_running_write_to_completion() {
+    use pkgdeck_app::controller::ffi::create_synthetic_controller_with_activity;
+    use pkgdeck_core::{
+        activity::{History, State},
+        fake::Fake,
+        package::Capability,
+    };
+
+    fn engine(
+        _: &[String],
+        _: bool,
+        _: pkgdeck_core::host::Authorization,
+        _: &pkgdeck_core::process::Cancellation,
+    ) -> Result<Engine, pkgdeck_core::engine::EngineError> {
+        let packages = ["first", "second"].map(|name| {
+            serde_json::from_value(json!({
+                "id": {"backend":"flatpak","name":name,"architecture":"all","scope":"system"},
+                "display_name":name,"summary":"","installed_version":"1","update":"current"
+            }))
+            .expect("synthetic installed package")
+        });
+        let mut engine = Engine::default();
+        engine.register(
+            Fake::new("flatpak", &[Capability::Installed, Capability::Remove])
+                .listing(packages.into()),
+        )?;
+        Ok(engine)
+    }
+
+    struct ActivityDir(std::path::PathBuf);
+    impl Drop for ActivityDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let path = std::env::temp_dir().join(format!("pkgdeck-tray-quit-{}", std::process::id()));
+    std::fs::create_dir(&path).expect("private activity directory");
+    let dir = ActivityDir(path);
+    let path = dir.0.join("activity.json");
+    let history = History::new(path.clone());
+    let (store, mut settings) = Store::open(None, None);
+    settings.source_list = "flatpak".into();
+    settings.tray_icon = crate::settings::TrayIcon::Never;
+    let mut app = App::with_controller(
+        create_synthetic_controller_with_activity(engine, path),
+        settings,
+        store,
+        Platform::start(|| {}),
+        Launch::default(),
+    );
+    app.platform.record_notifications();
+    app.c().set_window_open(false);
+    app.open_page(Page::Installed);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !app.idle() {
+        assert!(
+            Instant::now() < deadline,
+            "installed packages never arrived"
+        );
+        app.c().poll();
+        app.react();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(app.rows.len(), 2);
+
+    // No poll between confirmations. Even a fast worker still owns the
+    // first change until the controller processes its final reply.
+    for index in [0, 1] {
+        app.c().propose("remove".into(), index);
+        app.c().confirm(true);
+        app.react();
+    }
+    assert!(app.busy && app.writing);
+    let entries = history.entries().expect("queued changes");
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].state, State::Running);
+    assert_eq!(entries[1].state, State::Queued);
+
+    app.handle(Event::Quit);
+    assert_eq!(app.window_request, WindowRequest::None);
+    assert!(app.force_quit && app.close_pending);
+    assert!(app.ctl.status().as_str().starts_with("Cancelling"));
+    let entries = history.entries().expect("cancelled queue");
+    assert_eq!(entries[0].state, State::Running);
+    assert_eq!(entries[1].state, State::Cancelled);
+
+    let mut tray = Tray::new(true);
+    loop {
+        app.last_poll = Instant::now() - POLL_BUSY;
+        match app.tray_step(&mut tray, |_| panic!("restarted during shutdown")) {
+            Err(TrayExit::Quit) => break,
+            Err(TrayExit::Show) => panic!("showed the window during shutdown"),
+            Ok(_) => {
+                assert!(Instant::now() < deadline, "the write did not settle");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+    assert!(!app.busy && !app.writing && !app.post_write_reload);
+    assert!(!app.notice.is_empty(), "the final reply must reach the app");
+    let entries = history.entries().expect("final activity");
+    assert!(entries[0].finished_at.is_some());
+    assert_eq!(entries[1].state, State::Cancelled);
+}
+
+#[test]
+fn tray_quit_cancels_a_read_and_ignores_commands_until_it_finishes() {
+    let mut app = idle_tray_app();
+    app.open_page(Page::Installed);
+    assert!(app.busy && app.reading && !app.writing);
+    app.handle(Event::Open);
+    app.handle(Event::Quit);
+    assert!(app.ctl.status().as_str().starts_with("Cancelling"));
+    for event in [
+        Event::Open,
+        Event::Toggle,
+        Event::NotificationClicked,
+        Event::Quit,
+    ] {
+        app.handle(event);
+        assert_eq!(app.window_request, WindowRequest::None);
+        assert_eq!(app.page, Page::Installed);
+    }
+    app.search_due = Some(Instant::now());
+    app.next_check = Instant::now();
+    let check = app.next_check;
+    app.last_poll = Instant::now();
+    assert_eq!(app.tick(app.last_poll), POLL_BUSY);
+    assert!(app.search_due.is_some());
+    assert_eq!(app.next_check, check);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while app.window_request == WindowRequest::None {
+        assert!(Instant::now() < deadline, "the read did not settle");
+        app.tick(app.last_poll + POLL_BUSY);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(!app.busy && !app.reading);
+    assert_eq!(app.window_request, WindowRequest::Quit);
+}
+
+#[test]
+fn tray_quit_waits_for_a_background_write_without_a_busy_transition() {
+    let mut app = idle_tray_app();
+    app.c().set_writing(true);
+    app.react();
+    assert!(app.writing && !app.busy);
+    app.handle(Event::Quit);
+    let mut tray = Tray::new(true);
+    assert!(app
+        .tray_step(&mut tray, |_| panic!("unexpected restart"))
+        .is_ok());
+    app.c().set_writing(false);
+    app.c().set_notification_history("final history".into());
+    assert_eq!(
+        app.tray_step(&mut tray, |_| panic!("unexpected restart")),
+        Err(TrayExit::Quit)
+    );
+    assert_eq!(app.settings.notification_history, "final history");
+}
+
+#[test]
+fn tray_quit_cancels_a_quiet_read_even_when_the_window_is_not_busy() {
+    let mut app = idle_tray_app();
+    app.open_page(Page::Installed);
+    // A quiet reload has a reader behind cached rows without a busy indicator.
+    app.c().set_busy(false);
+    app.react();
+    assert!(app.reading && !app.busy);
+    app.handle(Event::Quit);
+    assert!(app.ctl.status().as_str().starts_with("Cancelling"));
+    assert_eq!(app.window_request, WindowRequest::None);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while app.window_request == WindowRequest::None {
+        assert!(Instant::now() < deadline, "quiet read never ended");
+        app.tick(Instant::now());
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(!app.reading);
+    assert_eq!(app.window_request, WindowRequest::Quit);
 }

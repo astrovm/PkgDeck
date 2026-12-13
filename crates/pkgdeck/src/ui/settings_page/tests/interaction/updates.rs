@@ -408,3 +408,40 @@ fn permission_controls_send_the_requested_action_to_the_desktop() {
         assert_eq!(app.platform.recorded().len(), 2);
     });
 }
+
+#[test]
+fn leaving_the_updates_tab_disarms_a_pressed_wait_slider() {
+    let mut app = settings(Tab::Updates);
+    app.release_wait.enabled = true;
+    let mut f = fixture(app);
+    let track = bounds(&mut f, "Wait-slider");
+    let position = track.center();
+    let left = MouseButton::Left;
+    let mods = Modifiers::none();
+    f.cx.simulate_mouse_down(position, left, mods);
+    assert_eq!(read(&f, |app| app.release_wait.hours), 96);
+    update(&mut f, |app| app.ui.settings_tab = Tab::About);
+    let other = point(track.right(), position.y);
+    f.cx.simulate_mouse_move(other, left, mods);
+    f.cx.simulate_mouse_up(other, left, mods);
+    f.draw();
+    read(&f, |app| {
+        assert_eq!(app.ui.settings_tab, Tab::About);
+        assert!(!app.dragging);
+        assert_eq!(app.release_wait.hours, 96);
+    });
+}
+
+#[test]
+fn setup_without_a_tray_does_not_offer_an_unusable_login_switch() {
+    let mut f = notification_window(false, false, false);
+    update(&mut f, |app| {
+        app.ui.settings_tab = Tab::About;
+        app.ui.setup_open = true;
+    });
+    assert!(has(&mut f, "Button", "Done"));
+    assert!(!has(&mut f, "CheckBox", "Start at login"));
+    click(&mut f, "Done");
+    update(&mut f, |app| app.ui.settings_tab = Tab::Updates);
+    assert!(has(&mut f, "CheckBox", "Start at login"));
+}

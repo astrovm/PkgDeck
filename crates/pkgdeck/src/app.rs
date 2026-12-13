@@ -511,11 +511,16 @@ impl App {
         // that comes too soon after the last waits its turn. Otherwise a
         // worker's reply shows the frame it wakes the window.
         let deferred = self.busy && since_poll < POLL_BUSY;
-        if polling && !deferred {
+        if polling && !deferred && self.window_request != WindowRequest::Quit {
             self.last_poll = now;
             self.c().poll();
         }
         self.react();
+        // Keep collecting the worker's final replies, without starting
+        // another search, check, automatic confirmation or restart.
+        if self.shutting_down() {
+            return POLL_BUSY;
+        }
         if self.search_due.is_some_and(|due| now >= due) {
             self.submit_search();
         }
@@ -604,7 +609,7 @@ impl App {
     pub fn take_inputs(&mut self) -> bool {
         let mut asked = false;
         while let Some(input) = self.next_input() {
-            if self.window_request == WindowRequest::Quit {
+            if self.shutting_down() {
                 continue;
             }
             if !input.is_empty() {
@@ -621,7 +626,7 @@ impl App {
 
     fn platform_event(&mut self, event: Event) {
         // A queued Open or notification cannot undo an explicit Quit.
-        if self.window_request == WindowRequest::Quit {
+        if self.shutting_down() {
             return;
         }
         match event {
@@ -634,10 +639,7 @@ impl App {
                 }
             }
             Event::Check => self.check_updates(true),
-            Event::Quit => {
-                self.force_quit = true;
-                self.window_request = WindowRequest::Quit;
-            }
+            Event::Quit => self.quit(),
             Event::NotificationClicked => {
                 self.window_request = WindowRequest::Show;
                 self.open_page(Page::Updates);
@@ -654,6 +656,13 @@ impl App {
                 break;
             }
             self.react_to(&changed);
+        }
+        // A quiet read or background write can run without the busy
+        // indicator. Keep close_pending set through the last reply so
+        // finishing a write cannot trigger a reload.
+        if self.close_pending && !self.busy && !self.writing && !self.reading {
+            self.close_pending = false;
+            self.window_request = WindowRequest::Quit;
         }
     }
 
@@ -682,14 +691,36 @@ impl App {
         if has("pending_sources") {
             self.pending = model::parse(self.ctl.pending_sources().as_str());
         }
+        // A worker may finish and a second one start in the same poll.
+        // Keep the transition even when the final flags look unchanged.
+        let previous_activity = self.progress.activity_id;
         if has("progress") {
             self.progress = model::parse(self.ctl.progress().as_str());
+        }
+        if has("busy")
+            || has("reading")
+            || has("writing")
+            || previous_activity != self.progress.activity_id
+        {
+            self.ui.job_id = self.ui.job_id.wrapping_add(1);
         }
         if has("batch_finished") {
             self.batch = model::parse(self.ctl.batch_finished().as_str());
         }
         if has("activity") {
-            self.activity = model::parse(self.ctl.activity().as_str());
+            let activity: Vec<model::Activity> = model::parse(self.ctl.activity().as_str());
+            // Cancel also clears the queue. Protect work that arrived after the press.
+            let queued = |entry: &&model::Activity| entry.state == "queued";
+            if self
+                .activity
+                .iter()
+                .filter(queued)
+                .map(|entry| entry.id)
+                .ne(activity.iter().filter(queued).map(|entry| entry.id))
+            {
+                self.ui.job_id = self.ui.job_id.wrapping_add(1);
+            }
+            self.activity = activity;
         }
         if has("repositories") {
             self.repositories = model::parse(self.ctl.repositories().as_str());
@@ -761,10 +792,6 @@ impl App {
                 self.flash_changed_rows();
                 self.restore_selection();
                 self.done_rows.clear();
-                if self.close_pending {
-                    self.close_pending = false;
-                    self.window_request = WindowRequest::Quit;
-                }
             }
         }
         if self.writing != was_writing {
@@ -2042,13 +2069,8 @@ impl App {
             self.window_request = WindowRequest::Hide;
             return true;
         }
-        if self.busy {
-            self.close_pending = true;
-            self.cancel();
-            return false;
-        }
-        self.window_request = WindowRequest::Quit;
-        true
+        self.begin_shutdown();
+        !self.close_pending
     }
 
     /// Whether a closed window leaves PkgDeck running in the tray.
@@ -2087,6 +2109,9 @@ impl App {
         let now = Instant::now();
         let wait = self.tick(now).min(Duration::from_millis(500));
         let mut show = self.take_inputs();
+        if self.close_pending {
+            return Ok(wait);
+        }
         match std::mem::take(&mut self.window_request) {
             WindowRequest::Show => show = true,
             WindowRequest::Quit => {
@@ -2120,12 +2145,20 @@ impl App {
 
     pub fn quit(&mut self) {
         self.force_quit = true;
-        if self.busy {
-            self.close_pending = true;
-            self.cancel();
-        } else {
-            self.window_request = WindowRequest::Quit;
-        }
+        self.begin_shutdown();
+    }
+
+    fn shutting_down(&self) -> bool {
+        self.force_quit || self.close_pending || self.window_request == WindowRequest::Quit
+    }
+
+    fn begin_shutdown(&mut self) {
+        self.window_request = WindowRequest::None;
+        self.close_pending = true;
+        self.post_write_reload = false;
+        // Drop queued work before the next poll can start it. cancel()
+        // reacts immediately, so an idle app can exit in this same step.
+        self.cancel();
     }
 
     /// Nothing running, queued, or waiting for an answer.

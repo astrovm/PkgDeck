@@ -797,41 +797,47 @@ fn a_write_starting_before_release_blocks_a_second_remove_or_pull() {
 
 #[test]
 fn releasing_cancel_after_the_update_finishes_leaves_the_new_search_running() {
-    let result = |version: &str| {
-        json!([{"kind":"package","name":"alpha","source":"apt",
+    for control in ["Cancel updating alpha", "Cancel"] {
+        let result = |version: &str| {
+            json!([{"kind":"package","name":"alpha","source":"apt",
                 "installed":version,"candidate":"2"}])
-    };
-    let mut app = app(Page::Search, result("1"));
-    app.query = "alpha".into();
-    app.result_query = app.query.clone();
-    start_update(&mut app);
-    let mut f = Fixture::new(app, WIDE);
-    let at = f.control("Cancel updating alpha").center();
-    f.cx.simulate_mouse_move(at, None, Modifiers::default());
-    f.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
-    let status = f
-        .root
-        .update(&mut f.cx, |view, _, _| {
-            let app = &mut view.app;
-            app.c().set_writing(false);
-            app.c().set_busy(false);
-            app.c().set_progress("{}".into());
-            app.react();
-            // The automatic reload has already streamed the updated package
-            // back to the same position, but GPUI still has the old listener.
-            app.c().set_rows(result("2").to_string().into());
-            app.react();
-            assert!(app.reading);
-            assert!(app.retained.is_none());
-            app.ctl.status().to_string()
-        })
-        .expect("refresh search after a write");
-    f.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
-    assert_eq!(f.read_app(|app| app.ctl.status().to_string()), status);
-    f.draw();
-    assert!(f.button_enabled("Remove alpha from APT"));
-    f.click("Cancel");
-    assert_ne!(f.read_app(|app| app.ctl.status().to_string()), status);
+        };
+        let mut app = app(Page::Search, result("1"));
+        app.query = "alpha".into();
+        app.result_query = app.query.clone();
+        start_update(&mut app);
+        let mut f = Fixture::new(app, WIDE);
+        let at = f.control(control).center();
+        f.cx.simulate_mouse_move(at, None, Modifiers::default());
+        f.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        let status = f
+            .root
+            .update(&mut f.cx, |view, _, _| {
+                let app = &mut view.app;
+                app.c().set_writing(false);
+                app.c().set_busy(false);
+                app.c().set_progress("{}".into());
+                app.react();
+                // The automatic reload has already streamed the updated package
+                // back to the same position, but GPUI still has the old listener.
+                app.c().set_rows(result("2").to_string().into());
+                app.react();
+                assert!(app.reading);
+                assert!(app.retained.is_none());
+                app.ctl.status().to_string()
+            })
+            .expect("refresh search after a write");
+        f.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        assert_eq!(
+            f.read_app(|app| app.ctl.status().to_string()),
+            status,
+            "stale {control}"
+        );
+        f.draw();
+        assert!(f.button_enabled("Remove alpha from APT"));
+        f.click("Cancel");
+        assert_ne!(f.read_app(|app| app.ctl.status().to_string()), status);
+    }
 }
 
 #[test]

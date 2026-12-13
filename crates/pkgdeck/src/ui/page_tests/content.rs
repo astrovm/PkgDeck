@@ -1,6 +1,53 @@
 use super::*;
 use crate::model::{Cleanup, Screenshot};
 
+impl Pane {
+    fn fills(&mut self, height: f32) -> Vec<(Bounds<Pixels>, f32)> {
+        self.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let mut fills: Vec<_> = window
+                .painted_quads()
+                .into_iter()
+                .filter(|q| q.bounds.size.height.0 == height * scale)
+                .filter_map(|q| {
+                    let ink = q
+                        .background
+                        .as_solid()
+                        .filter(|ink| !ink.is_transparent())?;
+                    Some((q.bounds.map(|p| px(p.0 / scale)), ink.a))
+                })
+                .collect();
+            // GPUI can paint the center and edges of one rounded fill separately.
+            fills.sort_by_key(|(b, _)| (b.top(), b.left()));
+            fills.dedup();
+            fills
+        })
+    }
+
+    fn square(&mut self, edge: f32) -> Bounds<Pixels> {
+        self.fills(edge)
+            .into_iter()
+            .map(|(b, _)| b)
+            .find(|b| b.size.width == px(edge))
+            .expect("painted square")
+    }
+
+    fn icon_width(&mut self, area: Bounds<Pixels>) -> Pixels {
+        self.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let mut paints = Vec::new();
+            for path in &window.rendered_scene().paths {
+                path.append_to(&mut paints, &mut Vec::new(), &mut Vec::new());
+            }
+            let icon = paints
+                .iter()
+                .find(|p| area.scale(scale).contains(&p.bounds.center()))
+                .expect("painted icon");
+            px(icon.bounds.size.width.0 / scale)
+        })
+    }
+}
+
 #[test]
 fn only_the_selected_installed_copy_offers_file_and_data_actions() {
     let mut app = appimage();
@@ -176,6 +223,29 @@ fn cleanup_uses_loaded_preview_and_rejects_a_second_action_during_review() {
 }
 
 #[test]
+fn cleanup_in_a_single_pane_keeps_back_and_wraps_clean_only_below_the_limit() {
+    for (width, beside) in [(433., false), (434., true)] {
+        let app = selected(
+            Page::Clean,
+            json!([{"kind":"cleanup","name":"cache","source":"apt","cleanup_key":"cached"}]),
+        );
+        let mut pane = Pane::at(app, width, 800., true);
+        let back = pane.bounds("Back");
+        let clean = pane.bounds("Clean");
+        assert!(!pane.has("Button", "Close details"));
+        let icon = pane.square(44.);
+        assert!(back.right() < icon.left());
+        if beside {
+            assert_eq!(clean.center().y, back.center().y);
+            assert!(clean.left() > icon.right());
+        } else {
+            assert!(clean.top() > back.bottom());
+            assert_eq!(clean.left(), back.left());
+        }
+    }
+}
+
+#[test]
 fn wide_panel_places_the_action_beside_the_title_and_has_no_empty_preview() {
     let app = selected(
         Page::Clean,
@@ -205,6 +275,8 @@ fn source_and_failure_panels_copy_the_most_specific_available_explanation() {
     );
     app.details = Details::default();
     let mut pane = Pane::at(app, 700., 800., false);
+    let tile = pane.square(44.);
+    let apt = pane.icon_width(tile);
     pane.copy("Available locally");
     pane.change(|app| {
         app.details.source = Some("apt".into());
@@ -219,7 +291,48 @@ fn source_and_failure_panels_copy_the_most_specific_available_explanation() {
         app.details.hint = "Retry later".into();
     });
     pane.copy("Offline\nRetry later");
+    // The warning triangle spans more of the tile than the APT box.
+    assert!(pane.icon_width(tile) > apt);
     assert!(!pane.has("Button", "Clean"));
+}
+
+#[test]
+fn opened_update_uses_the_up_arrow_instead_of_the_wider_install_tray() {
+    let width = |action: &'static str| {
+        let mut pane = Pane::new(opened(Details {
+            package: Some(package("flatpak")),
+            action: action.into(),
+            ..Default::default()
+        }));
+        let button = pane.bounds(action);
+        pane.icon_width(button)
+    };
+    assert!(width("Update") < width("Install"));
+}
+
+#[test]
+fn source_badge_overlaps_the_lower_right_corner_at_each_picture_size() {
+    for (width, open, edge) in [
+        (307., false, 38.),
+        (308., false, 52.),
+        (613., true, 52.),
+        (614., true, 72.),
+    ] {
+        let mut app = installed("apt");
+        app.opened = open.then(|| app.details.clone());
+        let mut pane = Pane::at(app, width, 850., true);
+        let slot = pane.square(edge);
+        pane.change(|app| {
+            app.rows[0].icon = Some("https://example.invalid/icon.png".into());
+            if let Some(data) = &mut app.opened {
+                data.package = Some(app.rows[0].clone());
+            }
+        });
+        assert!(pane.has("Image", "fixture"));
+        let badge = pane.square(19.);
+        assert_eq!(badge.right(), slot.right() + px(4.), "width {width}");
+        assert_eq!(badge.bottom(), slot.bottom() + px(4.), "width {width}");
+    }
 }
 
 fn shot(url: &str, caption: &str) -> Screenshot {
@@ -389,6 +502,9 @@ fn headers_scroll_below_both_size_limits_and_stay_pinned_at_the_limits() {
         (337., 640., false),
         (338., 639., false),
         (338., 640., true),
+        // The larger side padding needs a wider pane for the same header.
+        (353., 640., false),
+        (354., 640., true),
         (480., 800., true),
     ] {
         let mut app = installed("apt");
@@ -401,6 +517,65 @@ fn headers_scroll_below_both_size_limits_and_stay_pinned_at_the_limits() {
         );
         assert_eq!(pane.scroll().bounds_for_item(1).is_none(), pinned);
     }
+}
+
+#[test]
+fn loading_bars_pulse_together_and_stay_solid_with_reduced_motion() {
+    let mut app = installed("apt");
+    app.details.more = true;
+    app.settings.reduce_motion = false;
+    app.platform.set_system_motion(false);
+    let mut pane = Pane::new(app);
+    let base = pane
+        .view
+        .read_with(&pane.cx, |view, _| view.skin.palette.hover.a);
+    let check = |pane: &mut Pane, opacity: f32| {
+        let bars = pane.fills(10.);
+        assert_eq!(bars.len(), 4);
+        for (_, alpha) in bars {
+            assert!(
+                (alpha / base - opacity).abs() < 0.001,
+                "expected {opacity}, saw {}",
+                alpha / base
+            );
+        }
+    };
+    check(&mut pane, 0.78);
+    for opacity in [1., 0.78, 0.56, 0.78] {
+        pane.cx.executor().advance_clock(Duration::from_millis(400));
+        pane.draw();
+        check(&mut pane, opacity);
+    }
+    pane.change(|app| app.platform.set_system_motion(true));
+    check(&mut pane, 1.);
+    pane.cx
+        .executor()
+        .advance_clock(Duration::from_millis(1200));
+    pane.draw();
+    check(&mut pane, 1.);
+}
+
+#[test]
+fn loaded_screenshots_fade_in_unless_motion_is_reduced() {
+    let mut app = installed("apt");
+    app.details.screenshots = Some(vec![shot("https://example.invalid/demo", "Demo")]);
+    app.platform.set_system_motion(false);
+    app.details_loaded = Instant::now() + Duration::from_secs(60);
+    let mut pane = Pane::new(app);
+    let alpha = |pane: &mut Pane| {
+        let fills = pane.fills(150.);
+        assert_eq!(fills.len(), 1);
+        fills[0].1
+    };
+    let full = alpha(&mut pane);
+    assert!(full > 0.);
+    pane.change(|app| app.settings.reduce_motion = false);
+    assert!((alpha(&mut pane) / full - 0.55).abs() < 0.001);
+    // The page uses Instant. A late frame can already be fully visible.
+    pane.change(|app| app.details_loaded = Instant::now() - Duration::from_millis(70));
+    assert!((0.774..=1.).contains(&(alpha(&mut pane) / full)));
+    pane.change(|app| app.details_loaded = Instant::now() - Duration::from_secs(1));
+    assert_eq!(alpha(&mut pane), full);
 }
 
 #[test]
@@ -425,13 +600,22 @@ fn opened_animation_advances_from_the_right_and_stops_at_the_static_position() {
     });
     pane.draw();
     let end = pane.scroll().bounds().left();
+    let slot = pane.square(52.);
+    // Halfway through the slide, at most four pixels of travel remain.
+    entered.update(&mut pane.cx, |start, _| {
+        *start = Instant::now() - Duration::from_millis(90)
+    });
+    pane.draw();
+    assert!((end..=end + px(4.)).contains(&pane.scroll().bounds().left()));
     entered.update(&mut pane.cx, |start, _| {
         *start = Instant::now() + Duration::from_secs(60)
     });
     pane.draw();
     assert_eq!(pane.scroll().bounds().left(), end + px(32.));
+    assert!(pane.fills(52.).is_empty(), "the icon starts transparent");
     pane.change(|app| app.settings.reduce_motion = true);
     assert_eq!(pane.scroll().bounds().left(), end);
+    assert_eq!(pane.square(52.), slot);
 }
 
 #[test]

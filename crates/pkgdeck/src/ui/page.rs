@@ -133,6 +133,7 @@ fn variant_for_scope(rows: &[Row], variants: &[usize], system: bool) -> Option<u
 #[derive(Debug, PartialEq)]
 enum PackageTarget {
     File {
+        package: Option<String>,
         location: String,
         action: String,
         scope: String,
@@ -149,6 +150,9 @@ impl PackageTarget {
     fn of(app: &App) -> Option<Self> {
         if let Some(data) = &app.opened {
             return Some(Self::File {
+                // A native package can use its display name as its location.
+                // The reference in its identity distinguishes the actual files.
+                package: data.package.as_ref().map(Row::identity),
                 location: data.location.clone(),
                 action: data.action.clone(),
                 scope: data.flatpak_scope.clone(),
@@ -708,6 +712,7 @@ impl Window {
                 .enabled(enabled)
                 .for_package(self, cx, |app| app.propose("upgrade")),
             PageAction::Cancel => Button::new("Cancel")
+                .for_job(&self.app, "cancel-page")
                 .id("cancel-page")
                 .icon("cancel")
                 .for_package(self, cx, App::cancel),

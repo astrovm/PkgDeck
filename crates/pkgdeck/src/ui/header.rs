@@ -19,6 +19,75 @@ fn notice_action(notice: Option<usize>, action: impl Fn(&mut App) + 'static) -> 
     }
 }
 
+// A press on a batch control is for the displayed rows and check marks.
+// The two pages can put the same toggle at the same coordinates.
+#[derive(Clone, Copy, Eq, PartialEq)]
+struct BatchSelection {
+    clean: bool,
+    total: usize,
+    selected: usize,
+    bytes: u64,
+    missing: bool,
+    key: u64,
+}
+
+impl BatchSelection {
+    fn of(app: &App) -> Option<Self> {
+        let clean = match app.page {
+            Page::Updates => false,
+            Page::Clean => true,
+            _ => return None,
+        };
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut target = DefaultHasher::new();
+        app.page.hash(&mut target);
+        let mut total = 0;
+        let mut selected = 0;
+        let mut missing = false;
+        let mut bytes = 0u64;
+        for row in app.items.iter().filter_map(|i| app.shown_rows().get(i.raw)) {
+            if !(if clean {
+                row.batch_cleanable()
+            } else {
+                row.selectable_update()
+            }) {
+                continue;
+            }
+            total += 1;
+            let checked = app.row_checked(row);
+            row.identity().hash(&mut target);
+            checked.hash(&mut target);
+            if checked {
+                selected += 1;
+                bytes = bytes.saturating_add(row.bytes.unwrap_or(0));
+            } else if !clean || app.select_all_checks(row) {
+                missing = true;
+            }
+        }
+        if total == 0 || (selected == 0 && !missing) {
+            return None;
+        }
+        missing.hash(&mut target);
+        Some(Self {
+            clean,
+            total,
+            selected,
+            bytes,
+            missing,
+            key: target.finish(),
+        })
+    }
+
+    fn guard(self, action: impl Fn(&mut App)) -> impl Fn(&mut App) {
+        move |app| {
+            app.refresh_items();
+            if Self::of(app) == Some(self) {
+                action(app);
+            }
+        }
+    }
+}
+
 impl Window {
     pub(super) fn badge(&self, text: String) -> Div {
         let p = self.skin.palette;
@@ -138,7 +207,7 @@ impl Window {
             let reading = app.busy && (!app.writing || app.checking_updates);
             let refresh = if reading {
                 Button::new("Cancel")
-                    .id("cancel-check")
+                    .for_job(app, "cancel-check")
                     .icon("cancel")
                     .tooltip(if app.opening {
                         "Cancel reading package data"
@@ -268,6 +337,7 @@ impl Window {
                     .when(!count.is_empty(), |d| d.child(self.muted(count)))
                     .child(
                         Button::new("Cancel")
+                            .for_job(&self.app, "cancel-progress")
                             .icon("cancel")
                             .compact(true)
                             .plain(true)
@@ -375,37 +445,18 @@ impl Window {
     pub(super) fn batch_actions(&self, cx: &mut Context<Self>) -> Option<Div> {
         let app = &self.app;
         let width = self.content_width();
-        let clean = match app.page {
-            Page::Updates => false,
-            Page::Clean => true,
-            _ => return None,
-        };
-        let mut total = 0;
-        let mut selected = 0;
-        let mut missing = false;
-        let mut bytes = 0u64;
-        for row in app.items.iter().filter_map(|i| app.shown_rows().get(i.raw)) {
-            if !(if clean {
-                row.batch_cleanable()
-            } else {
-                row.selectable_update()
-            }) {
-                continue;
-            }
-            total += 1;
-            if app.row_checked(row) {
-                selected += 1;
-                bytes = bytes.saturating_add(row.bytes.unwrap_or(0));
-            } else if !clean || app.select_all_checks(row) {
-                missing = true;
-            }
-        }
-        if total == 0 || (selected == 0 && !missing) {
-            return None;
-        }
+        let selection = BatchSelection::of(app)?;
+        let BatchSelection {
+            clean,
+            total,
+            selected,
+            bytes,
+            missing,
+            ..
+        } = selection;
         let mut buttons = row().justify_end().flex_shrink_0().gap(unit(8.));
         let toggle = Button::new(if missing { "Select all" } else { "Select none" })
-            .id("toggle-all")
+            .id(("toggle-all", selection.key))
             .icon(if missing { "installed" } else { "cancel" })
             .icon_only(width < 420.);
         let toggle = if clean && missing {
@@ -413,21 +464,25 @@ impl Window {
         } else {
             toggle
         };
-        buttons = buttons.child(toggle.show(self, cx, move |app| {
-            if clean {
-                app.set_all_checked(missing);
-            } else if missing {
-                app.unchecked.clear();
-            } else {
-                app.unchecked = app
-                    .items
-                    .iter()
-                    .filter_map(|i| app.shown_rows().get(i.raw))
-                    .filter(|row| row.selectable_update())
-                    .map(model::Row::identity)
-                    .collect();
-            }
-        }));
+        buttons = buttons.child(toggle.show(
+            self,
+            cx,
+            selection.guard(move |app| {
+                if clean {
+                    app.set_all_checked(missing);
+                } else if missing {
+                    app.unchecked.clear();
+                } else {
+                    app.unchecked = app
+                        .items
+                        .iter()
+                        .filter_map(|i| app.shown_rows().get(i.raw))
+                        .filter(|row| row.selectable_update())
+                        .map(model::Row::identity)
+                        .collect();
+                }
+            }),
+        ));
         if clean && selected > 0 {
             let action = if selected == total {
                 "Clean all"
@@ -450,7 +505,8 @@ impl Window {
                 .primary(true)
                 .danger(true)
                 .enabled(app.can_act() && app.retained.is_none())
-                .show(self, cx, App::clean_selected),
+                .id(("batch-clean", selection.key))
+                .show(self, cx, selection.guard(App::clean_selected)),
             );
         } else if !clean && app.updates_to_run() > 0 {
             let name = if !missing {
@@ -468,7 +524,8 @@ impl Window {
                     .enabled(
                         app.can_propose() && !app.checking_updates && (!app.busy || app.writing),
                     )
-                    .show(self, cx, App::upgrade_updates),
+                    .id(("batch-update", selection.key))
+                    .show(self, cx, selection.guard(App::upgrade_updates)),
             );
         }
         Some(buttons)
