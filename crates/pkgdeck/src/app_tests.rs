@@ -3425,3 +3425,53 @@ fn quitting_before_the_next_tick_saves_the_last_release_wait_without_rechecking(
     }
     std::fs::remove_dir_all(dir).expect("remove policy fixture");
 }
+
+#[test]
+fn an_unfinished_updates_load_keeps_the_saved_badge_and_check_time() {
+    let mut app = app();
+    app.c().set_background_state(
+        json!({"last_check": 100, "available": 4, "failures": [], "notify": false})
+            .to_string()
+            .into(),
+    );
+    app.react();
+    app.page = Page::Updates;
+    for phase in ["loading", "stale", "cancelled"] {
+        app.c().set_busy(true);
+        app.c()
+            .set_report_state(json!({"phase":phase}).to_string().into());
+        app.react();
+        app.c().set_busy(false);
+        app.react();
+        assert_eq!(app.background.available, 4, "{phase}");
+        assert_eq!(app.background.last_check, Some(100), "{phase}");
+    }
+    app.c().set_busy(true);
+    app.react();
+    app.c()
+        .set_report_state(json!({"phase":"complete"}).to_string().into());
+    app.c().set_busy(false);
+    app.react();
+    assert_eq!(app.background.available, 0);
+}
+
+#[test]
+fn narrowing_sources_removes_retained_rows_before_the_reload_finishes() {
+    let mut app = app();
+    app.page = Page::Installed;
+    app.rows_page = Some(Page::Installed);
+    app.catalog = serde_json::from_value(json!([
+        {"source":"apt","name":"APT","available":true,"capabilities":["installed"]},
+        {"source":"flatpak","name":"Flatpak","available":true,"capabilities":["installed"]}
+    ]))
+    .expect("sources");
+    app.rows = serde_json::from_value(json!([
+        row("keep", json!({})),
+        row("hide", json!({"source":"flatpak"}))
+    ]))
+    .expect("installed packages");
+    app.set_page_sources(Page::Installed, ["apt".into()].into());
+    let retained = app.retained.as_ref().expect("old rows during load");
+    assert_eq!(retained.len(), 1);
+    assert_eq!(retained[0].name, "keep");
+}

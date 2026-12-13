@@ -18468,3 +18468,72 @@ fn invalidating_a_preload_keeps_active_and_queued_update_checks_busy() {
         assert!(!*controller.busy());
     }
 }
+
+#[test]
+fn reopening_a_window_finishes_the_section_whose_preload_was_discarded() {
+    for reply_already_drained in [false, true] {
+        let mut controller = ffi::create_synthetic_controller(fixture_engine);
+        let mut controller = controller.pin_mut();
+        open_preloading_installed(&mut controller);
+        controller.as_mut().set_window_open(false);
+        if reply_already_drained {
+            wait_until(&mut controller, |c| !*c.needs_poll());
+        }
+        controller.as_mut().set_window_open(true);
+        wait_until(&mut controller, |c| !*c.needs_poll());
+        assert!(
+            controller.rows().as_str().contains("synthetic"),
+            "{}",
+            controller.rows().as_str()
+        );
+        assert!(!*controller.busy());
+        assert!(!*controller.refreshing());
+    }
+}
+
+#[test]
+fn navigating_while_hidden_supersedes_the_interrupted_preload() {
+    let mut controller = ffi::create_synthetic_controller(fixture_engine);
+    let mut controller = controller.pin_mut();
+    open_preloading_installed(&mut controller);
+    controller.as_mut().set_window_open(false);
+    controller
+        .as_mut()
+        .load("Search".into(), "".into(), "".into(), false, false);
+    controller.as_mut().set_window_open(true);
+    wait_until(&mut controller, |c| !*c.needs_poll());
+    assert_eq!(controller.rust().active_view, "Search");
+    assert_eq!(controller.rows().as_str(), "[]");
+}
+
+#[test]
+fn reopening_a_window_resumes_a_quiet_preload_of_a_stale_snapshot() {
+    let mut controller = ffi::create_synthetic_controller(fixture_engine);
+    let mut controller = controller.pin_mut();
+    let mut cached = cached_view("old snapshot");
+    cached.expired = true;
+    controller
+        .as_mut()
+        .rust_mut()
+        .view_cache
+        .insert(cache_key("Installed", "", &[], false), cached);
+    controller.as_mut().poll_prefetch();
+    controller
+        .as_mut()
+        .load("Installed".into(), "".into(), "".into(), false, false);
+    assert!(controller.rows().as_str().contains("old snapshot"));
+    assert!(controller.rust().awaiting_prefetch);
+    assert!(*controller.refreshing());
+    assert!(!*controller.busy());
+
+    controller.as_mut().set_window_open(false);
+    wait_until(&mut controller, |c| !*c.needs_poll());
+    controller.as_mut().set_window_open(true);
+    wait_until(&mut controller, |c| !*c.needs_poll());
+    assert!(
+        controller.rows().as_str().contains("synthetic"),
+        "{}",
+        controller.rows().as_str()
+    );
+    assert!(!*controller.refreshing());
+}
