@@ -2325,10 +2325,14 @@ impl Controller {
             (self.natives.approval_probe)(&(self.natives.host)()).as_ref() == Some(&saved)
         }
     }
-    /// A read the user is waiting for owns the worker. A quiet refresh
-    /// behind cached rows, or background work, gives way to a new request.
+    /// An accepted change owns the next turn even if a cancelled read is
+    /// still winding down. A quiet refresh alone gives way to a new request.
     fn foreground_worker(&self) -> bool {
-        self.worker.is_some() && !self.background && !self.refreshing
+        !self.confirmed_queue.is_empty()
+            || self.worker.is_some() && !self.background && !self.refreshing
+    }
+    fn write_pending(&self) -> bool {
+        self.worker.as_ref().is_some_and(|w| w.job.writes()) || !self.confirmed_queue.is_empty()
     }
     fn job_names(&self, job: &Job) -> Names {
         match job.opened() {
@@ -5803,10 +5807,13 @@ impl ffi::PackageController {
             }
             self.as_mut().rust_mut().names.extend(names);
         }
+        // Some managers refresh their indexes as part of the read. There
+        // is no separate operation to show in Activity for those checks.
         let activity_id = self
             .rust()
             .activity_store
-            .clone()
+            .as_ref()
+            .filter(|_| !operations.is_empty())
             .and_then(|store| store.begin("gui", operations, saved, State::Queued).ok());
         let cleanup_preview = if let Job::CleanAll(operations) = &job {
             self.rust()
@@ -6283,7 +6290,7 @@ impl ffi::PackageController {
         sudo: bool,
         force: bool,
     ) {
-        let writing = self.rust().worker.as_ref().is_some_and(|w| w.job.writes());
+        let writing = self.rust().write_pending();
         let view = view.to_string();
         // Only Search takes a query. Sections ignore any leftover search
         // text, so it can never split their cache or miss a preload.
@@ -6610,22 +6617,19 @@ impl ffi::PackageController {
         // An explicit check supersedes a preload, even while a cancelled
         // search still owns the worker. Otherwise the preload can publish
         // its old snapshot and remove the queued check.
-        if self.rust().awaiting_prefetch {
-            self.as_mut().set_refreshing(false);
-        }
         let rust = self.as_mut().rust_mut();
         rust.invalidate_prefetch();
+        rust.background = rust.worker.is_some();
+        rust.queued.take_if(|job| matches!(job, Job::Load(..)));
         rust.active_view = "Updates".into();
         rust.resume_preload = false;
         rust.source_filter = sources.clone();
         rust.updates_view = true;
+        self.as_mut().set_refreshing(false);
         self.as_mut().set_phase("loading");
-        let job = Job::CheckUpdates(operations, sources);
-        if job.operations().is_empty() {
-            self.start(job);
-        } else {
-            self.accept_confirmed(job);
-        }
+        // Keep even a read-only check in the operation queue. Navigation
+        // replaces queued reads, but must not replace a requested check.
+        self.accept_confirmed(Job::CheckUpdates(operations, sources));
     }
     pub fn checking_updates(&self) -> bool {
         self.rust()
@@ -8155,11 +8159,7 @@ impl ffi::PackageController {
             return;
         }
         self.as_mut().rewarm_if_due();
-        let writing = self.rust().worker.as_ref().is_some_and(|w| w.job.writes())
-            || self.rust().queued.as_ref().is_some_and(Job::writes)
-            || !self.rust().confirmed_queue.is_empty()
-            || self.rust().pending.is_some();
-        if writing {
+        if self.rust().write_pending() || self.rust().pending.is_some() {
             return;
         }
         while let Some(view) = self.as_mut().rust_mut().prefetch.pop() {

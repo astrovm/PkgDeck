@@ -18458,13 +18458,16 @@ fn invalidating_a_preload_keeps_active_and_queued_update_checks_busy() {
         controller.as_mut().set_window_open(false);
         assert!(!controller.rust().resume_preload);
         assert!(*controller.busy());
+        assert!(controller.checking_updates());
         if queued {
             assert!(matches!(
-                controller.rust().queued,
+                controller
+                    .rust()
+                    .confirmed_queue
+                    .front()
+                    .map(|entry| &entry.job),
                 Some(Job::CheckUpdates(..))
             ));
-        } else {
-            assert!(controller.checking_updates());
         }
         wait_until(&mut controller, |c| !*c.needs_poll());
         assert!(!*controller.busy());
@@ -18609,13 +18612,16 @@ fn an_explicit_check_supersedes_the_quiet_updates_preload() {
         if queued {
             wait_until(&mut controller, |c| c.rust().prefetch_worker.is_none());
             assert!(matches!(
-                controller.rust().queued,
+                controller
+                    .rust()
+                    .confirmed_queue
+                    .front()
+                    .map(|entry| &entry.job),
                 Some(Job::CheckUpdates(..))
             ));
             assert!(controller.rust().prefetched.is_empty());
-        } else {
-            assert!(controller.checking_updates());
         }
+        assert!(controller.checking_updates());
         assert!(*controller.busy());
         assert!(!*controller.refreshing());
         assert!(!controller.rust().awaiting_prefetch);
@@ -18666,6 +18672,8 @@ fn a_reply_from_another_section_does_not_finish_the_visible_preload() {
 #[test]
 fn switching_sections_keeps_a_check_queued_behind_a_cancelled_search() {
     for cached in [false, true] {
+        let temp = pkgdeck_tools::Temp::new();
+        let store = ActivityStore::at(temp.0.join("activity.json"));
         let mut controller = ffi::create_synthetic_controller(fixture_engine);
         let mut controller = controller.pin_mut();
         let (search, gate) = held_worker(Job::Load("Search".into(), "abc".into()), vec![]);
@@ -18674,6 +18682,7 @@ fn switching_sections_keeps_a_check_queued_behind_a_cancelled_search() {
         updates.updates_view = true;
         updates.expired = true;
         let rust = controller.as_mut().rust_mut();
+        rust.activity_store = Some(store.clone());
         rust.source_filter = sources.clone();
         rust.worker = Some(search);
         rust.view_cache
@@ -18690,6 +18699,9 @@ fn switching_sections_keeps_a_check_queued_behind_a_cancelled_search() {
         assert!(*controller.refreshing());
         assert!(!*controller.busy());
         controller.as_mut().check_for_updates("apt".into());
+        controller.as_mut().check_for_updates("apt".into());
+        assert_eq!(controller.rust().confirmed_queue.len(), 1);
+        assert!(controller.rust().queued.is_none());
         controller
             .as_mut()
             .load("Installed".into(), "".into(), "apt".into(), false, false);
@@ -18713,5 +18725,6 @@ fn switching_sections_keeps_a_check_queued_behind_a_cancelled_search() {
         assert_eq!(controller.rust().active_view, "Installed");
         assert!(controller.rows().as_str().contains("synthetic"));
         assert!(!*controller.busy());
+        assert!(store.entries().expect("activity").is_empty());
     }
 }
