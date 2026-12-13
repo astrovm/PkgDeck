@@ -3499,6 +3499,24 @@ fn failed_and_incomplete_sources_cannot_replace_a_full_update_count() {
 }
 
 #[test]
+fn a_first_cached_update_check_uses_the_original_read_time() {
+    let mut app = app();
+    assert_eq!(app.background.last_check, None);
+    app.page = Page::Updates;
+    app.c().set_report_state(
+        json!({"phase":"cached","checked_at":200,"successful_sources":["apt"]})
+            .to_string()
+            .into(),
+    );
+    rows(
+        &mut app,
+        json!([row("a", json!({"candidate":"2","update":"available"}))]),
+    );
+    assert_eq!(app.background.available, 1);
+    assert_eq!(app.background.last_check, Some(200));
+}
+
+#[test]
 fn an_update_snapshot_counts_only_when_newer_and_keeps_its_read_time() {
     for (read, available, last) in [
         (None, 4, 100),

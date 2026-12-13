@@ -5914,6 +5914,11 @@ impl ffi::PackageController {
     fn set_phase(mut self: Pin<&mut Self>, phase: &str) {
         let mut state: Value =
             serde_json::from_str(&self.report_state().to_string()).unwrap_or_else(|_| json!({}));
+        // Unsupported sources have no rows or reported failures. Keep the
+        // reason so reopening the section cannot signal a successful check.
+        if phase == "cached" && state["phase"] == "unsupported" {
+            return;
+        }
         state["phase"] = json!(phase);
         self.as_mut().set_report_state(encoded(state));
     }
