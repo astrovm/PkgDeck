@@ -432,9 +432,10 @@ require_packages() {
 for recipe in containers/{development,portable}.Containerfile .github/actions/setup-desktop/action.yml; do
     require_packages "$recipe" pkg-config libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libfontconfig-dev libfreetype-dev
 done
-for recipe in containers/{development,lifecycle}.Containerfile .github/actions/setup-desktop/action.yml scripts/ci/appimage-catalog-test.sh; do
+for recipe in containers/{development,lifecycle}.Containerfile .github/actions/setup-desktop/action.yml; do
     require_packages "$recipe" libvulkan1 mesa-vulkan-drivers
 done
+require_packages scripts/ci/appimage-catalog-test.sh libegl1 libgl1-mesa-dri
 # bundle-libs.sh copies the window libraries of this architecture and what they
 # need, and leaves out the AppImage exclude list. Fake ldconfig, ldd, objdump and uname
 # describe the system; each fake ldd answer is a file named after the library.

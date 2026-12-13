@@ -159,7 +159,8 @@ GitHub Releases also have AppImage and Snap packages:
   link check.
 - CI runs the AppImage catalog's own test on the x86_64 AppImage
   ([`scripts/ci/appimage-catalog-test.sh`](../scripts/ci/appimage-catalog-test.sh)),
-  so a release also passes there. It fails on any warning that is not known.
+  using software OpenGL ES on Ubuntu 22.04. Its software Vulkan driver
+  produces a black window on Xvfb. The catalog test fails on any new warning.
   The known ones are the APT reader's own glibc, the missing `appdata.xml`
   (PkgDeck ships a `.metainfo.xml` file) and the dark window. It changes the
   host as root, so it runs only on GitHub Actions.

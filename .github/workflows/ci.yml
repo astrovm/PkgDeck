@@ -501,7 +501,7 @@ jobs:
         run: bash scripts/tests/macos-iconservices.sh start
       - name: Install build dependencies
         run: |
-          brew install librsvg coreutils jq pkgconf openssl@3
+          brew install coreutils jq pkgconf openssl@3
           # Xcode 26 ships the Metal shader compiler as a separate component.
           if ! xcrun -sdk macosx metal --version; then
             xcodebuild -downloadComponent MetalToolchain
@@ -551,9 +551,10 @@ jobs:
         run: |
           PATH="$(brew --prefix coreutils)/libexec/gnubin:$(brew --prefix openssl@3)/bin:$PATH"
           export PATH
-          # Reuse the bundle's release dependencies. Only GPUI needs debug
-          # assertions to record hit rectangles for the interaction tests.
+          # GPUI records test hit rectangles under debug assertions. Its
+          # macro crate must also export the corresponding derive macros.
           suite=(cargo --config 'profile.release.package.gpui.debug-assertions=true'
+            --config 'profile.release.package.gpui-macros.debug-assertions=true'
             test --locked --release -p pkgdeck)
           if [[ "$TESTED" == true ]]; then
             "${suite[@]}" --no-run

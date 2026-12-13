@@ -64,7 +64,7 @@ a broken setup shows before the weekly run.
   package manager, with no window.
 - `crates/pkgdeck/tests/ui.rs` drives GPUI with mouse and keyboard input
   and reads its accessibility tree. For optimized tests, use
-  `cargo --config 'profile.release.package.gpui.debug-assertions=true' test --locked --release -p pkgdeck`
+  `cargo --config 'profile.release.package.gpui.debug-assertions=true' --config 'profile.release.package.gpui-macros.debug-assertions=true' test --locked --release -p pkgdeck`
   so the driver can locate controls.
 - On Linux, `cargo test --locked -p pkgdeck --lib ui::scene_tests` compares
   layout and accessible names at each window size. Set
@@ -150,7 +150,7 @@ The workflow is called `CI`. Check names follow `Category / Scope (architecture)
 | `Audit / Known vulnerabilities` | Scans `Cargo.lock` with `osv-scanner`. A new advisory fails it; `osv-scanner.toml` lists the ones accepted for now and why |
 | `Test / Linux (x86_64, aarch64)` | Everything on Linux once per architecture: format and infrastructure checks, the APT helper, and all workspace tests. x86_64 measures them for coverage, the slowest build, so aarch64 also runs clippy and the real sudo/polkit and APT lock tests |
 | `Test / macOS (x86_64, aarch64)` | All core/CLI tests (measured for coverage on Apple Silicon), real app inventory, Homebrew cask ownership and adoption, including recovery from a failed adoption, then real lifecycle tests for every development manager and MacPorts (prebuilt archives only). Pull requests run the lifecycle tests on Apple Silicon only; the Intel runner takes over half an hour for them, and Linux covers the same managers. Release tags without PR proof run them on both. One job per Mac, since only 5 macOS runners run at once |
-| `Mutants / Changed code` | Separate `Mutants` workflow, not required. Mutation testing on the Rust lines the pull request changed, split into parts of about 100 mutants, with one PR comment listing what no test caught. The weekly run covers every mutant in 64 parts, a quarter each week, and reports in the open "Missed mutants" issue |
+| `Mutants / Changed code` | The separate `Mutants` workflow tests changed Rust lines in groups of about 75 mutants, up to 64 groups. One PR comment lists what no test caught. The weekly run covers every mutant in 64 parts, a quarter each week, and reports in the open "Missed mutants" issue |
 | `Coverage / Combined` | The 100% gate: merges the Linux and macOS reports; a line counts once and is covered when a test ran it on any platform |
 | `Test / Podman (x86_64, aarch64)` | CLI build in the development container and CLI APT/Homebrew install/remove tests |
 | `Test / Backends / native (linux-x86_64, linux-aarch64)` | Real DNF, Zypper, apk, XBPS, Snap, Toolbx and Distrobox lifecycle tests, plus Pacman and the AUR on x86_64. On main it only builds the CLI, to save the cache both backend groups restore |
