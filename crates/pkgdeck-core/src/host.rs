@@ -1833,11 +1833,14 @@ impl Host {
         // so a bundle is found under any name, also when it holds no more
         // than the environment's bin folder. The names count as well: a
         // root that was not there to resolve stays as it was named.
-        let real_python = fs::canonicalize(self.filesystem_path(venv))
-            .unwrap_or_else(|_| venv.to_owned())
-            .join("bin/python");
+        let real_python =
+            fs::canonicalize(self.filesystem_path(venv)).map(|real| real.join("bin/python"));
         if self.excluded.iter().any(|root| {
-            real_python.starts_with(root) || venv.starts_with(root) || python.starts_with(root)
+            real_python
+                .as_ref()
+                .is_ok_and(|real| real.starts_with(root))
+                || venv.starts_with(root)
+                || python.starts_with(root)
         }) {
             return Err(ExecutionError::Disabled(
                 "pip virtual environment not found".to_string(),
