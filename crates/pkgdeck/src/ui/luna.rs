@@ -360,6 +360,7 @@ mod tests {
         view.cx
             .simulate_mouse_down(close.center(), MouseButton::Left, Modifiers::none());
         assert_ne!(faces(&mut view, 1.)[0], hovered, "pressed overrides hover");
+        view.cx.deactivate_window();
     }
 
     #[test]

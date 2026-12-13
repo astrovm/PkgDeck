@@ -352,6 +352,7 @@ fn aria(cx: &mut VisualTestContext, role: &str, name: &str) -> serde_json::Value
 
 #[gpui::test]
 fn worktree_choices_announce_losses_and_start_at_the_safest(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
     let (_view, cx) = settings_window(Tab::Clean, cx);
     for choice in WorktreeProtection::ALL {
         let node = aria(cx, "RadioButton", choice.name());
@@ -377,6 +378,7 @@ fn worktree_choices_announce_losses_and_start_at_the_safest(cx: &mut TestAppCont
 
 #[gpui::test]
 fn password_switch_exposes_approval_and_explains_its_scope(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
     let (_view, cx) = settings_window(Tab::Updates, cx);
     let node = aria(cx, "CheckBox", "Skip the password");
     assert_eq!(node["toggled"], "True");
@@ -393,6 +395,7 @@ fn password_switch_exposes_approval_and_explains_its_scope(cx: &mut TestAppConte
 #[cfg(debug_assertions)]
 #[gpui::test]
 fn tabs_swatches_and_styles_respond_to_clicks(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
     let (view, cx) = settings_window(Tab::Appearance, cx);
     let click = |cx: &mut VisualTestContext, selector: &'static str| {
         let rect = cx.debug_bounds(selector).expect("settings control");
@@ -428,6 +431,7 @@ fn tabs_swatches_and_styles_respond_to_clicks(cx: &mut TestAppContext) {
 #[cfg(debug_assertions)]
 #[gpui::test]
 fn interval_supports_pointer_keyboard_and_text_input(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
     let (view, cx) = settings_window(Tab::Updates, cx);
     let track = cx
         .debug_bounds("Check every-slider")
@@ -540,6 +544,7 @@ fn a_failed_check_without_capabilities_can_be_retried_but_cannot_update() {
 
 #[gpui::test]
 fn slider_accessibility_actions_apply_only_valid_stops(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
     use gpui::{accesskit::ActionData, AccessibleAction::*};
 
     let (view, cx) = settings_window(Tab::Updates, cx);
@@ -581,6 +586,7 @@ fn slider_accessibility_actions_apply_only_valid_stops(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn settings_ignore_a_slider_accessibility_action_after_quit(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
     let (view, cx) = settings_window(Tab::Updates, cx);
     let stops = model::INTERVALS;
     let change = controls::slider_action(

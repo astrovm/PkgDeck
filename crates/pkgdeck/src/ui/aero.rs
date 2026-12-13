@@ -350,6 +350,7 @@ mod tests {
 
     #[gpui::test]
     fn wallpaper_follows_the_glass_corners(cx: &mut TestAppContext) {
+        let _session = crate::ui::scene::TestSession::new(cx);
         let cx = cx.add_empty_window();
         cx.draw(
             Default::default(),
@@ -379,6 +380,7 @@ mod tests {
 
     #[gpui::test]
     fn glass_uses_exactly_one_full_window_backdrop(cx: &mut TestAppContext) {
+        let _session = crate::ui::scene::TestSession::new(cx);
         let (view, cx) = cx.add_window_view(|_, _| Desktop {
             blur: true,
             wallpaper: false,

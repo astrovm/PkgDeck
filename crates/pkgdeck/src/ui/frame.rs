@@ -1100,6 +1100,7 @@ mod tests {
 
     #[gpui::test]
     fn only_a_title_drag_starts_a_native_move_and_only_once(cx: &mut TestAppContext) {
+        let _session = crate::ui::scene::TestSession::new(cx);
         struct Title(Rc<Cell<usize>>);
         impl gpui::Render for Title {
             fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
@@ -1146,6 +1147,7 @@ mod tests {
 
     #[gpui::test]
     fn preview_content_follows_the_bottom_corners_until_fullscreen(cx: &mut TestAppContext) {
+        let _session = crate::ui::scene::TestSession::new(cx);
         let cx = cx.add_empty_window();
         cx.update(|w, _| {
             // The test window reports server decorations but has no native handle.
@@ -1298,6 +1300,7 @@ mod tests {
 
     #[gpui::test]
     fn luna_respects_the_selected_font_and_a_disabled_window_menu(cx: &mut TestAppContext) {
+        let _session = crate::ui::scene::TestSession::new(cx);
         struct Title;
         impl gpui::Render for Title {
             fn render(&mut self, w: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
@@ -1348,6 +1351,7 @@ mod tests {
 
     #[gpui::test]
     fn resize_stops_at_the_content_and_yields_to_tiling_and_fullscreen(cx: &mut TestAppContext) {
+        let _session = crate::ui::scene::TestSession::new(cx);
         let (view, cx) = cx.add_window_view(|_, _| LinuxWindow(Style::Fluent));
         client_frame(cx, Tiling::default());
         assert!(captures_left_edge(cx, 4.));
@@ -1375,6 +1379,7 @@ mod tests {
 
     #[gpui::test]
     async fn custom_title_double_click_obeys_the_native_resize_capability(cx: &mut TestAppContext) {
+        let _session = crate::ui::scene::TestSession::new(cx);
         for resizable in [false, true] {
             let options = gpui::WindowOptions {
                 is_resizable: resizable,
@@ -1406,6 +1411,7 @@ mod tests {
 
     #[gpui::test]
     async fn fixed_window_omits_resize_and_zoom_but_can_leave_fullscreen(cx: &mut TestAppContext) {
+        let _session = crate::ui::scene::TestSession::new(cx);
         let options = gpui::WindowOptions {
             is_resizable: false,
             is_minimizable: false,
@@ -1456,6 +1462,7 @@ mod tests {
     fn native_frame_tracks_decoration_changes_and_keeps_buttons_above_resize(
         cx: &mut TestAppContext,
     ) {
+        let _session = crate::ui::scene::TestSession::new(cx);
         cx.update(theme::init);
         let (view, cx) = cx.add_window_view(|_, _| LinuxWindow(Style::Modern));
         cx.simulate_accessibility_activation();
@@ -1535,6 +1542,7 @@ mod tests {
 
     #[gpui::test]
     fn retro_minimize_tracks_a_held_press_across_the_button_boundary(cx: &mut TestAppContext) {
+        let _session = crate::ui::scene::TestSession::new(cx);
         let (_, cx) = cx.add_window_view(|_, _| LinuxWindow(Style::Retro));
         client_frame(cx, Tiling::default());
         let calls = Rc::new(Cell::new(0));
@@ -1602,6 +1610,7 @@ mod tests {
     fn restore_shows_two_windows_with_no_strokes_bleeding_through_the_front(
         cx: &mut TestAppContext,
     ) {
+        let _session = crate::ui::scene::TestSession::new(cx);
         let (view, cx) = cx.add_window_view(|_, _| LinuxWindow(Style::Retro));
         client_frame(cx, Tiling::default());
         cx.update(|w, _| {
@@ -1652,6 +1661,7 @@ mod tests {
     fn activating_the_window_lights_the_title_and_strengthens_the_fluent_border(
         cx: &mut TestAppContext,
     ) {
+        let _session = crate::ui::scene::TestSession::new(cx);
         let (view, cx) = cx.add_window_view(|_, _| sample(Style::Fluent, false));
         let palette = sample(Style::Fluent, false).0.palette;
         let border = |cx: &mut VisualTestContext, color| {
@@ -1693,6 +1703,7 @@ mod tests {
 
     #[gpui::test]
     fn only_dark_glass_shades_the_page_over_the_backdrop(cx: &mut TestAppContext) {
+        let _session = crate::ui::scene::TestSession::new(cx);
         struct Page(Style, bool);
         impl gpui::Render for Page {
             fn render(&mut self, w: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
@@ -1744,6 +1755,7 @@ mod tests {
 
     #[gpui::test]
     fn all_styles_paint_in_the_same_native_window(cx: &mut TestAppContext) {
+        let _session = crate::ui::scene::TestSession::new(cx);
         cx.update(theme::init);
         let (view, cx) = cx.add_window_view(|_, _| sample(Style::Modern, false));
         for style in Style::ALL {
@@ -1779,6 +1791,7 @@ mod tests {
 
     #[gpui::test]
     fn double_click_and_restore_button_both_leave_fullscreen(cx: &mut TestAppContext) {
+        let _session = crate::ui::scene::TestSession::new(cx);
         let (_, cx) = cx.add_window_view(|_, _| sample(Style::Fluent, false));
         for button in [true, false] {
             cx.update(|w, _| {

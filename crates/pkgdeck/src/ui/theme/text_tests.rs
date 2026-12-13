@@ -99,6 +99,7 @@ fn startup_registers_both_weights_of_every_bundled_family() {
     }
     drop(fonts);
     app.quit();
+    app.run_until_parked();
 }
 
 struct SourceMarks;
@@ -152,4 +153,5 @@ fn source_initials_survive_font_failure_and_gain_a_frame_at_sixteen_pixels() {
         }
     });
     app.quit();
+    app.run_until_parked();
 }

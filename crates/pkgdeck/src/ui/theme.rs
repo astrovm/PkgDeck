@@ -1396,6 +1396,7 @@ mod tests {
             }
         });
         app.quit();
+        app.run_until_parked();
     }
 
     #[test]

@@ -77,6 +77,7 @@ fn snapshot(cx: &mut VisualTestContext) -> Tree {
 impl Drop for Harness {
     fn drop(&mut self) {
         self.cx.quit();
+        self.cx.run_until_parked();
     }
 }
 

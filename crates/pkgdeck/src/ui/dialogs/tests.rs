@@ -1203,6 +1203,7 @@ fn lists_scroll_by_scaled_lines_and_nine_tenths_of_the_viewport_only_when_visibl
 // the drawer. Losing an entry in that interval must leave an empty slot.
 #[gpui::test]
 fn a_shorter_history_at_layout_time_does_not_reuse_the_removed_row(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
     struct ShrinkingHistory(gpui::Entity<Window>);
 
     impl Render for ShrinkingHistory {

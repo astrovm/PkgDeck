@@ -142,6 +142,7 @@ struct Pane {
     cx: VisualTestContext,
     host: gpui::WindowHandle<DetailHost>,
     view: Entity<Window>,
+    _session: crate::ui::scene::TestSession,
 }
 
 impl Pane {
@@ -169,7 +170,12 @@ impl Pane {
             .expect("pane");
         let mut cx = VisualTestContext::from_window(host.into(), &test);
         cx.simulate_accessibility_activation();
-        let mut pane = Self { cx, host, view };
+        let mut pane = Self {
+            cx,
+            host,
+            view,
+            _session: crate::ui::scene::TestSession::new(&test),
+        };
         pane.draw();
         pane
     }

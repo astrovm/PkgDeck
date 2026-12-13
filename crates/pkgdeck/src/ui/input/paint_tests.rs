@@ -20,6 +20,7 @@ fn fills(window: &Window, color: Hsla) -> Vec<Bounds<ScaledPixels>> {
 
 #[gpui::test]
 fn composition_paints_selection_and_underline_until_movement(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
     let (view, cx) = editor(cx, "abc");
     let accent = gpui::hsla(0.42, 0.75, 0.6, 1.);
     let highlight = accent.opacity(0.3);
@@ -62,6 +63,7 @@ fn composition_paints_selection_and_underline_until_movement(cx: &mut TestAppCon
 
 #[gpui::test]
 fn blur_commits_the_mark_and_hides_the_selection(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
     let (view, cx) = editor(cx, "a");
     view.update_in(cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, "b", Some(0..1), window, cx);
@@ -82,6 +84,7 @@ fn blur_commits_the_mark_and_hides_the_selection(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn scrolled_caret_stays_visible_without_panning_on_every_arrow(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
     let (view, cx) = editor(cx, &"w".repeat(500));
     cx.simulate_resize(size(px(300.), px(60.)));
     cx.run_until_parked();
@@ -183,4 +186,5 @@ fn glyph_failure_preserves_hit_testing_and_editing() {
     cx.simulate_keystrokes("b");
     view.read_with(cx, |input, _| assert_eq!(input.text(), "abc"));
     app.quit();
+    app.run_until_parked();
 }

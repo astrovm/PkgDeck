@@ -88,7 +88,7 @@ fn actionable(node: &Value, action: &str) -> bool {
 
 // The synthetic font has no glyph pixels. Inherited underlines expose the
 // label colours in the same positions as the text.
-fn underlined(mut f: Fixture) -> (VisualTestContext, Palette) {
+fn underlined(mut f: Fixture) -> (Fixture, Palette) {
     struct Underlined(gpui::Entity<Window>);
     impl Render for Underlined {
         fn render(&mut self, _: &mut NativeWindow, _: &mut Context<Self>) -> impl IntoElement {
@@ -105,7 +105,7 @@ fn underlined(mut f: Fixture) -> (VisualTestContext, Palette) {
         window.replace_root(cx, |_, _| Underlined(view));
     });
     f.draw();
-    (f.cx, palette)
+    (f, palette)
 }
 
 #[track_caller]
@@ -124,10 +124,11 @@ fn text_width(cx: &mut VisualTestContext, selector: &'static str, ink: Hsla) -> 
 
 #[test]
 fn narrow_tabs_shrink_the_long_label_and_keep_the_short_label_at_full_size() {
-    let (mut cx, palette) = underlined(Fixture::new(settings(Tab::Appearance), [410., 900.]));
+    let (mut fixture, palette) = underlined(Fixture::new(settings(Tab::Appearance), [410., 900.]));
+    let cx = &mut fixture.cx;
     let tab = cx.debug_bounds("Settings-Appearance").expect("long tab");
-    let long = text_width(&mut cx, "Settings-Appearance", palette.ink);
-    let short = text_width(&mut cx, "Settings-Clean", palette.muted);
+    let long = text_width(cx, "Settings-Appearance", palette.ink);
+    let short = text_width(cx, "Settings-Clean", palette.muted);
     assert!((tab.size.width - long - px(6.)).abs() < px(2.));
     assert!((short - px(40.5)).abs() < px(1.));
 }
@@ -137,9 +138,10 @@ fn aqua_marks_the_selected_tab_with_the_blue_button_and_contrasting_text() {
     let mut app = settings(Tab::Updates);
     app.settings.style = Style::Aqua;
     app.settings.accent = Accent::Blue;
-    let (mut cx, palette) = underlined(fixture(app));
-    assert!(text_width(&mut cx, "Settings-Updates", palette.accent_ink) > px(0.));
-    assert!(text_width(&mut cx, "Settings-Clean", palette.muted) > px(0.));
+    let (mut fixture, palette) = underlined(fixture(app));
+    let cx = &mut fixture.cx;
+    assert!(text_width(cx, "Settings-Updates", palette.accent_ink) > px(0.));
+    assert!(text_width(cx, "Settings-Clean", palette.muted) > px(0.));
     for (selector, selected) in [("Settings-Updates", true), ("Settings-Clean", false)] {
         let tab = cx.debug_bounds(selector).expect("tab");
         cx.update(|window, _| {

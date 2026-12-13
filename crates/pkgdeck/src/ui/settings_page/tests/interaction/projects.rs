@@ -17,16 +17,17 @@ fn clean_shows_the_saved_protection_and_warns_only_for_choices_that_lose_files()
     );
     assert_eq!(aria(&mut f.cx, "RadioButton", "Days")["toggled"], "True");
     assert!(has(&mut f, "Button", "Remove folder /example/code"));
-    let (mut cx, palette) = underlined(f);
+    let (mut fixture, palette) = underlined(f);
+    let cx = &mut fixture.cx;
     for choice in WorktreeProtection::ALL {
         let name = choice.name();
         let state = if choice == selected { "True" } else { "False" };
-        assert_eq!(aria(&mut cx, "RadioButton", name)["toggled"], state);
+        assert_eq!(aria(cx, "RadioButton", name)["toggled"], state);
         let ink = match choice {
             WorktreeProtection::AnyLocalFiles => palette.muted,
             _ => palette.warning,
         };
-        assert!(text_width(&mut cx, name, ink) > px(0.));
+        assert!(text_width(cx, name, ink) > px(0.));
     }
 }
 

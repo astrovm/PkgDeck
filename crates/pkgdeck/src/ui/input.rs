@@ -753,6 +753,7 @@ mod tests {
 
     #[gpui::test]
     fn composition_uses_relative_utf16_selection_and_survives_model_echo(cx: &mut TestAppContext) {
+        let _session = crate::ui::scene::TestSession::new(cx);
         let (view, cx) = editor(cx, "🐧abc");
         view.update_in(cx, |input, window, cx| {
             input.replace_and_mark_text_in_range(Some(2..4), "é🙂", Some(1..3), window, cx);
@@ -781,6 +782,7 @@ mod tests {
 
     #[gpui::test]
     fn native_queries_use_utf16_and_wait_for_fresh_geometry(cx: &mut TestAppContext) {
+        let _session = crate::ui::scene::TestSession::new(cx);
         let (view, cx) = editor(cx, "a🐧éz");
         view.update_in(cx, |input, window, cx| {
             assert_eq!(input.text_length_utf16(window, cx), Some(5));
@@ -837,6 +839,7 @@ mod tests {
 
     #[gpui::test]
     fn mac_shortcuts_extend_by_word_and_delete_to_the_start(cx: &mut TestAppContext) {
+        let _session = crate::ui::scene::TestSession::new(cx);
         cx.set_platform_info(gpui::PlatformInfo {
             os: gpui::OperatingSystem::Mac,
             target: gpui::PlatformTarget::Native,
@@ -859,6 +862,7 @@ mod tests {
 
     #[gpui::test]
     fn empty_clipboard_and_no_op_edits_preserve_redo(cx: &mut TestAppContext) {
+        let _session = crate::ui::scene::TestSession::new(cx);
         cx.set_platform_info(gpui::PlatformInfo {
             os: gpui::OperatingSystem::Linux,
             target: gpui::PlatformTarget::Native,
@@ -881,6 +885,7 @@ mod tests {
 
     #[gpui::test]
     fn arrow_keys_cross_the_anchor_and_collapse_at_the_requested_edge(cx: &mut TestAppContext) {
+        let _session = crate::ui::scene::TestSession::new(cx);
         let (view, cx) = editor(cx, "abcd");
         for (keys, anchor, caret) in [
             ("home right shift-right shift-right", 1, 3),
@@ -902,6 +907,7 @@ mod tests {
 
     #[gpui::test]
     fn keyboard_selection_and_deletion_use_grapheme_boundaries(cx: &mut TestAppContext) {
+        let _session = crate::ui::scene::TestSession::new(cx);
         let (view, cx) = editor(cx, "A👩‍💻e\u{301}Z");
         cx.simulate_keystrokes("left shift-left shift-left");
         view.update_in(cx, |input, window, cx| {
@@ -919,6 +925,7 @@ mod tests {
 
     #[gpui::test]
     fn clipboard_edits_emit_once_and_model_sync_is_silent(cx: &mut TestAppContext) {
+        let _session = crate::ui::scene::TestSession::new(cx);
         let (view, cx) = editor(cx, "");
         let mut edits = cx.events::<Changed, _>(&view);
         view.update(cx, |input, cx| {
@@ -946,6 +953,7 @@ mod tests {
 
     #[gpui::test]
     fn clicks_select_words_and_shift_extends_from_the_word_start(cx: &mut TestAppContext) {
+        let _session = crate::ui::scene::TestSession::new(cx);
         let (view, cx) = editor(cx, "go café");
         let (start, past_end) = view.read_with(cx, |input, _| {
             let layout = input.layout.as_ref().expect("field");
@@ -974,6 +982,7 @@ mod tests {
 
     #[gpui::test]
     fn dragging_snaps_a_split_grapheme_and_stops_on_release_outside(cx: &mut TestAppContext) {
+        let _session = crate::ui::scene::TestSession::new(cx);
         let (view, cx) = editor(cx, "e\u{301}x");
         let (first, last, outside, beyond) = view.update_in(cx, |input, window, cx| {
             let bounds = input.layout.as_ref().expect("field").bounds;
@@ -1011,6 +1020,7 @@ mod tests {
 
     #[gpui::test]
     fn long_line_scrolls_with_caret_and_pointer_selection(cx: &mut TestAppContext) {
+        let _session = crate::ui::scene::TestSession::new(cx);
         let text = "a".repeat(2_000);
         let (view, cx) = editor(cx, &text);
         let (start, end) = view.update_in(cx, |input, window, cx| {
@@ -1042,6 +1052,7 @@ mod tests {
 
     #[gpui::test]
     fn tab_focus_exposes_the_label_role_and_current_value(cx: &mut TestAppContext) {
+        let _session = crate::ui::scene::TestSession::new(cx);
         let (view, cx) =
             cx.add_window_view(|_, cx| Input::new("Search packages", "Package name", cx));
         cx.simulate_accessibility_activation();
@@ -1158,6 +1169,7 @@ mod tests {
 
     #[gpui::test]
     fn editor_undo_is_bounded_and_a_new_edit_discards_redo(cx: &mut TestAppContext) {
+        let _session = crate::ui::scene::TestSession::new(cx);
         let (view, cx) = editor(cx, "");
         view.update_in(cx, |input, window, cx| {
             for _ in 0..66 {
@@ -1187,6 +1199,7 @@ mod tests {
 
     #[gpui::test]
     fn unmarking_commits_a_composition_and_canceling_does_not(cx: &mut TestAppContext) {
+        let _session = crate::ui::scene::TestSession::new(cx);
         let (view, cx) = editor(cx, "a");
         view.update_in(cx, |input, window, cx| {
             input.replace_and_mark_text_in_range(None, "🍵", Some(0..2), window, cx);

@@ -61,9 +61,28 @@ fn with_catalog(mut app: App) -> App {
     app
 }
 
+/// Own the app until the last borrowed visual context is out of scope.
+/// GPUI 0.3's test macro quits the platform, but TestAppContext::quit is
+/// what frees add_window_view's contexts and shuts down the windows.
+pub(super) struct TestSession(TestAppContext);
+
+impl TestSession {
+    pub(super) fn new(cx: &TestAppContext) -> Self {
+        Self(cx.clone())
+    }
+}
+
+impl Drop for TestSession {
+    fn drop(&mut self) {
+        self.0.quit();
+        self.0.run_until_parked();
+    }
+}
+
 pub(super) struct Fixture {
     pub cx: VisualTestContext,
     pub root: WindowHandle<Window>,
+    _session: TestSession,
 }
 
 impl Fixture {
@@ -73,7 +92,11 @@ impl Fixture {
         let root = test.open_window(size(px(w), px(h)), |_, cx| Window::new(app, cx));
         let mut cx = VisualTestContext::from_window(root.into(), &test);
         cx.simulate_accessibility_activation();
-        let mut view = Self { cx, root };
+        let mut view = Self {
+            cx,
+            root,
+            _session: TestSession(test),
+        };
         view.draw();
         view
     }

@@ -54,6 +54,7 @@ impl Title {
 
 #[gpui::test]
 fn title_presses_move_once_or_zoom_only_if_supported(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
     let mut title = Title::default();
     let (view, cx) = title.open(cx);
     let left = MouseButton::Left;
@@ -98,6 +99,7 @@ fn title_presses_move_once_or_zoom_only_if_supported(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn only_an_enabled_window_menu_takes_the_secondary_press(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
     let mut title = Title::default();
     let (view, cx) = title.open(cx);
     for native_linux in [false, true] {
@@ -122,6 +124,7 @@ fn only_an_enabled_window_menu_takes_the_secondary_press(cx: &mut TestAppContext
 
 #[gpui::test]
 fn maximized_title_reaches_the_edge_and_fullscreen_always_allows_restore(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
     let mut title = Title {
         native_linux: true,
         ..Default::default()

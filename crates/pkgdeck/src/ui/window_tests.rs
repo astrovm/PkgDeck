@@ -254,6 +254,7 @@ fn detaching_releases_local_and_downloaded_pictures_and_reopening_paints_both(
         }
     }
 
+    let _session = crate::ui::scene::TestSession::new(cx);
     cx.update(|cx| {
         cx.set_quit_mode(QuitMode::Explicit);
         setup(cx);
@@ -643,6 +644,7 @@ async fn edits_repaint_the_search_and_share_one_controller_wakeup(cx: &mut TestA
     }
     use futures_lite::future::poll_once;
 
+    let _session = crate::ui::scene::TestSession::new(cx);
     cx.update(setup);
     let (view, window) = cx.add_window_view(|_, cx| {
         let mut app = test_app(Launch::default());
@@ -732,6 +734,7 @@ fn a_smoke_launch_reports_ready_and_quits_only_on_frame_three(cx: &mut TestAppCo
         assert!(!output.contains("PKGDECK_TRAY_MENU"));
         return;
     }
+    let _session = crate::ui::scene::TestSession::new(cx);
     cx.update(setup);
     let (view, cx) = cx.add_window_view(|_, cx| {
         let mut app = test_app(Launch {

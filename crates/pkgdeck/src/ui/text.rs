@@ -191,6 +191,7 @@ mod tests {
 
     #[gpui::test]
     fn dragging_backwards_and_shift_clicking_copy_whole_unicode_lines(cx: &mut TestAppContext) {
+        let _session = crate::ui::scene::TestSession::new(cx);
         let (view, cx) = output(cx);
         let color = view.read_with(cx, |output, cx| {
             output.owner.read(cx).skin.palette.accent.opacity(0.28)
@@ -238,6 +239,7 @@ mod tests {
 
     #[gpui::test]
     fn copy_uses_all_text_without_a_selection_and_ignores_unrelated_keys(cx: &mut TestAppContext) {
+        let _session = crate::ui::scene::TestSession::new(cx);
         let (_view, cx) = output(cx);
         let row = cx.debug_bounds(TEXT).expect("output");
         let middle = point(row.left() + px(2.), row.center().y);

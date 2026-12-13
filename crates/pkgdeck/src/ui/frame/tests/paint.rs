@@ -71,6 +71,7 @@ fn close_has_pixel_steps_on_retro_and_smooth_diagonals_on_xp() {
 
 #[gpui::test]
 fn aqua_repaints_on_crossing_the_group_even_between_lights(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
     struct Lights(Rc<Cell<usize>>);
     impl gpui::Render for Lights {
         fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
@@ -132,6 +133,7 @@ impl gpui::Render for Header {
 
 #[gpui::test]
 fn breeze_activation_changes_the_title_ink_header_and_separator(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
     let skin = sample(Style::Breeze, false).0;
     let (_, cx) = cx.add_window_view(|_, _| Header(skin, 0.));
     cx.update(|w, _| w.activate_window());
@@ -167,6 +169,7 @@ fn breeze_activation_changes_the_title_ink_header_and_separator(cx: &mut TestApp
 
 #[gpui::test]
 fn only_xp_and_light_aqua_offset_a_second_copy_of_the_title(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
     let (view, cx) = cx.add_window_view(|_, _| Header(sample(Style::Luna, false).0, 0.));
     for (style, dark, shadow) in [
         (Style::Luna, false, Some((1., rgb(0x0f1089).opacity(0.85)))),
@@ -202,6 +205,7 @@ fn only_xp_and_light_aqua_offset_a_second_copy_of_the_title(cx: &mut TestAppCont
 
 #[gpui::test]
 fn logos_keep_their_insets_and_glass_glows_behind_one_line(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
     use crate::settings::Accent::{Blue, Green};
     let (view, cx) = cx.add_window_view(|_, _| Header(sample(Style::Fluent, false).0, 0.));
     // The left face starts 2px from the left and 4.5px from the top of the logo.
@@ -258,6 +262,7 @@ fn logos_keep_their_insets_and_glass_glows_behind_one_line(cx: &mut TestAppConte
 
 #[gpui::test]
 fn desktop_rims_and_the_retro_bevel_disappear_in_fullscreen(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
     let (view, cx) = cx.add_window_view(|_, _| Header(sample(Style::Retro, false).0, 0.));
     for fullscreen in [false, true] {
         if fullscreen {
@@ -293,6 +298,7 @@ fn desktop_rims_and_the_retro_bevel_disappear_in_fullscreen(cx: &mut TestAppCont
 
 #[gpui::test]
 fn sidebar_and_splitter_meet_the_page_at_the_bottom_of_a_seamless_title(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
     let (view, cx) = cx.add_window_view(|_, _| Header(sample(Style::Adwaita, false).0, 0.));
     for (style, width, sidebar) in [
         (Style::Adwaita, 0., None),

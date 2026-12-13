@@ -58,6 +58,7 @@ fn paint_list<R>(
     }
 
     let mut test = gpui::TestAppContext::single();
+    let _session = crate::ui::scene::TestSession::new(&test);
     test.update(crate::setup);
     let view = test.new(|cx| crate::Window::new(app, cx));
     let root = test.open_window(gpui::size(px(width), px(height)), |_, _| {
@@ -717,6 +718,7 @@ fn only_a_package_picture_gets_a_source_badge_and_batch_marks_replace_it() {
     use crate::model::{Row, RowState};
     use gpui::size;
     let mut test = gpui::TestAppContext::single();
+    let _session = crate::ui::scene::TestSession::new(&test);
     test.update(crate::setup);
     let root = test.new(|cx| crate::Window::new(packages(Page::Installed), cx));
     let cx = test.add_empty_window();
@@ -787,6 +789,7 @@ fn a_missing_picture_uses_the_source_glyph_or_a_warning_for_a_failure() {
 fn obsolete_virtual_rows_take_no_space_after_a_result_disappears() {
     use gpui::{div, size, ParentElement};
     let mut test = gpui::TestAppContext::single();
+    let _session = crate::ui::scene::TestSession::new(&test);
     test.update(crate::setup);
     let (root, cx) = test.add_window_view(|_, cx| crate::Window::new(packages(Page::Updates), cx));
     cx.draw(

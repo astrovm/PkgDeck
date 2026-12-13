@@ -91,6 +91,7 @@ impl Render for Held {
 
 #[gpui::test]
 fn holding_an_arrow_waits_then_catches_up_from_the_current_offset(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
     let g = Geometry::new(200., 4000., 2000., Family::Retro, 1.).expect("overflow");
     for (y, direction) in [(0., -1.), (199., 1.)] {
         let area = ScrollHandle::new();
@@ -148,6 +149,7 @@ impl Render for Pane {
 
 #[gpui::test]
 fn arrow_placement_and_the_26_pixel_grip_boundary_follow_the_theme(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
     // The content is twice the viewport height. Taking off the two 16px
     // arrows leaves a 26px thumb at 84px and a 28px thumb at 88px.
     for (style, height, expected) in [

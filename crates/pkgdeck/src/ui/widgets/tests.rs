@@ -16,6 +16,7 @@ fn view(cx: &mut TestAppContext) -> Entity<Window> {
 
 #[gpui::test]
 fn edits_only_change_the_addressed_field_of_a_live_draft(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
     view(cx).update(cx, |view, cx| {
         let edits = [
             (Field::RepoName, "nightly"),
@@ -72,6 +73,7 @@ fn edits_only_change_the_addressed_field_of_a_live_draft(cx: &mut TestAppContext
 
 #[gpui::test]
 fn destructive_buttons_reserve_the_red_fill_for_primary_actions(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
     view(cx).update(cx, |view, cx| {
         view.skin.palette = Palette::of(view.skin.scheme, true);
         let p = view.skin.palette;
@@ -95,6 +97,7 @@ fn destructive_buttons_reserve_the_red_fill_for_primary_actions(cx: &mut TestApp
 
 #[gpui::test]
 fn only_the_moving_spinner_requests_another_frame_at_the_scaled_icon_size(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
     struct Icon {
         owner: Entity<Window>,
         name: &'static str,
@@ -188,6 +191,7 @@ fn aria(cx: &mut VisualTestContext, role: &str, label: &str) -> Value {
 
 #[gpui::test]
 fn nested_scrollers_reveal_only_the_distance_left_after_the_inner_scroll(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
     let (view, cx) = sample(cx, |view, _| {
         let gap = |height| div().h(px(height)).flex_none();
         let target = gap(30.)
@@ -237,6 +241,7 @@ fn nested_scrollers_reveal_only_the_distance_left_after_the_inner_scroll(cx: &mu
 
 #[gpui::test]
 fn button_and_checkbox_hints_appear_after_hover_and_clear_on_exit(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
     let (view, cx) = sample(cx, |view, cx| {
         let clear = Button::new("Clear")
             .icon("cancel")
@@ -292,6 +297,7 @@ fn button_and_checkbox_hints_appear_after_hover_and_clear_on_exit(cx: &mut TestA
 
 #[gpui::test]
 fn a_progress_segment_sweeps_until_the_first_positive_measurement(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
     let (view, cx) = sample(cx, |view, _| {
         column().w(px(200.)).child(view.progress_bar(
             "download",
@@ -335,6 +341,7 @@ fn a_progress_segment_sweeps_until_the_first_positive_measurement(cx: &mut TestA
 fn local_and_cached_pictures_replace_the_scaled_monogram_and_keep_their_names(
     cx: &mut TestAppContext,
 ) {
+    let _session = crate::ui::scene::TestSession::new(cx);
     use sha2::{Digest, Sha256};
     use std::{fs, time::Instant};
     const URL: &str = "https://example.invalid/logo.png";
@@ -425,6 +432,7 @@ fn local_and_cached_pictures_replace_the_scaled_monogram_and_keep_their_names(
 
 #[gpui::test]
 fn toolbar_symbols_grow_with_the_text_scale(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
     view(cx).update(cx, |view, _| {
         view.scale = 1.25;
         let mut symbol = view.symbol("settings", 16., Hsla::white());
@@ -436,6 +444,7 @@ fn toolbar_symbols_grow_with_the_text_scale(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn primary_actions_keep_the_ink_of_their_painted_button(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
     view(cx).update(cx, |view, cx| {
         for style in Style::ALL {
             for dark in [false, true] {
@@ -462,6 +471,7 @@ fn primary_actions_keep_the_ink_of_their_painted_button(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn removal_actions_paint_a_readable_red_face_in_each_theme(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
     let (view, cx) = sample(cx, |view, cx| {
         div().child(
             Button::new("Remove")
@@ -481,6 +491,11 @@ fn removal_actions_paint_a_readable_red_face_in_each_theme(cx: &mut TestAppConte
                         .primary(true)
                         .danger(true)
                         .show(view, cx, |_| {});
+                let mut corners = match style {
+                    Style::Aqua | Style::Liquid => div().rounded_full(),
+                    _ => div().rounded(view.skin.round(9.)),
+                };
+                assert_eq!(button.style().corner_radii, corners.style().corner_radii);
                 let ink = button.text_style().color.expect("button label");
                 (view.skin.palette.danger, ink)
             });

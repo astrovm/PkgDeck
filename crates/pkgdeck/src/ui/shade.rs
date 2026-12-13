@@ -187,6 +187,7 @@ pub(super) fn render_control(build: impl Fn() -> gpui::Div + 'static, check: imp
     }
 
     let mut app = TestAppContext::single();
+    let _session = crate::ui::scene::TestSession::new(&app);
     let root = app.open_window(size(px(80.), px(24.)), |_, _| Control(build));
     VisualTestContext::from_window(root.into(), &app).update(|w, _| check(w));
 }

@@ -441,8 +441,12 @@ mod tests {
         let root = app
             .open_window(size(px(80.), px(24.)), |_, cx| cx.new(|_| Control(draw)))
             .expect("open headless window");
-        app.update_window(root.into(), |_, w, _| check(w, &atlas))
-            .expect("inspect headless window");
+        app.update_window(root.into(), |_, w, _| {
+            check(w, &atlas);
+            w.remove_window();
+        })
+        .expect("inspect headless window");
+        app.run_until_parked();
     }
 
     fn assert_face_sprite(w: &Window, atlas: &CapturingAtlas, b: Rect) -> [u8; 4] {

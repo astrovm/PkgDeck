@@ -1620,7 +1620,8 @@ Description: '&invalid;'
             catalog.xml(APP);
             catalog
         }
-        let store: &'static Store = Box::leak(Box::new(Store::new()));
+        static FIXTURE: Store = Store::new();
+        let store = &FIXTURE;
         let held = RELEASE.lock().unwrap();
         store.warm(load);
         // A second call while the first load runs starts no other.
@@ -1636,8 +1637,9 @@ Description: '&invalid;'
         assert_eq!(LOADS.load(Ordering::SeqCst), 1);
         store.invalidate();
         store.warm(load);
-        settle(|| store.catalog.cached().is_some());
+        settle(|| store.catalog.cached().is_some() && !store.warming.load(Ordering::SeqCst));
         assert_eq!(LOADS.load(Ordering::SeqCst), 2);
+        store.invalidate();
     }
     #[test]
     fn opened_details_cache_provider_data_until_metadata_changes() {

@@ -356,6 +356,9 @@ mod paths {
             })
             .expect("draw settings");
         cx.capture_screenshot(root.into()).expect("record paths");
+        cx.update_window(root.into(), |_, window, _| window.remove_window())
+            .expect("close settings");
+        cx.run_until_parked();
         (scale, paints.take())
     }
 
