@@ -1489,19 +1489,26 @@ Description: '&invalid;'
     }
 
     #[test]
-    fn desktop_fallback_keeps_icon_and_comment_after_a_long_comment_block() {
+    fn desktop_fallback_keeps_fields_across_long_comments_and_malformed_lines() {
         let temp = pkgdeck_tools::Temp::new();
         let icon = temp.0.join("player.png");
         fs::write(&icon, b"fixture icon").expect("write the icon fixture");
         let desktop = temp.0.join("org.example.Player.desktop");
-        fs::write(&desktop, format!(
-            "#{}\n[Desktop Entry]\nType=Application\nName=Player\nIcon={}\nComment=Plays local music\n",
-            " ".repeat(4096), icon.display()
-        )).expect("write the desktop-entry fixture");
+        fs::write(
+            &desktop,
+            format!(
+                "#{}\n[Desktop Entry]\nType=Application\nName=Player\n\nName\n\
+                 Icon={}\nComment=Plays local music\n",
+                " ".repeat(4096),
+                icon.display()
+            ),
+        )
+        .expect("write the desktop-entry fixture");
         let mut catalog = Catalog::default();
         catalog.desktop(&desktop);
         let application = package("flatpak", "org.example.Player");
         let metadata = catalog.find(&application).expect("desktop metadata");
+        assert_eq!(metadata.name, "Player");
         assert_eq!(metadata.description, "Plays local music");
         assert_eq!(metadata.icon.as_ref(), Some(&icon));
     }
