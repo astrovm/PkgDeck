@@ -18749,3 +18749,129 @@ fn switching_sections_keeps_a_check_queued_behind_a_cancelled_search() {
         assert!(store.entries().expect("activity").is_empty());
     }
 }
+
+#[test]
+fn explicit_check_replaces_the_snapshot_the_updates_page_reopens() {
+    let all = pkgdeck_core::backends::BACKEND_IDS.join(",");
+    for (filter, requested) in [("", all.as_str()), ("npm,apt", "npm,apt")] {
+        let mut app = ffi::create_synthetic_controller(fixture_engine);
+        let mut c = app.pin_mut();
+        let sources = filter
+            .split_terminator(',')
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        c.as_mut()
+            .set_source_catalog(encoded(json!([{"source":"npm","available":false}])));
+        let mut old = cached_view("previous update");
+        old.updates_view = true;
+        c.as_mut()
+            .rust_mut()
+            .view_cache
+            .insert(cache_key("Updates", "", &sources, false), old);
+        c.as_mut()
+            .load("Updates".into(), "".into(), filter.into(), false, false);
+        assert!(c.rows().as_str().contains("previous update"));
+        c.as_mut().check_for_updates(requested.into());
+        settle(&mut c);
+        let checked = c.rows().to_string();
+        assert!(checked.contains("synthetic"), "{checked}");
+        c.as_mut()
+            .load("Search".into(), "".into(), filter.into(), false, false);
+        c.as_mut()
+            .load("Updates".into(), "".into(), filter.into(), false, false);
+        assert_eq!(c.rows().as_str(), checked, "filter {filter:?}");
+        assert!(!*c.busy());
+        assert!(!*c.refreshing());
+        assert_eq!(c.rust().source_filter, sources);
+    }
+}
+
+#[test]
+fn explicit_check_also_satisfies_the_same_page_requested_during_the_check() {
+    for (after, sudo) in [("apt", false), ("npm", false), ("apt", true)] {
+        let mut app = ffi::create_synthetic_controller(fixture_engine);
+        let mut c = app.pin_mut();
+        c.as_mut()
+            .load("Updates".into(), "".into(), "apt".into(), false, false);
+        settle(&mut c);
+        c.as_mut().check_for_updates("apt".into());
+        assert!(c.checking_updates());
+        c.as_mut()
+            .load("Installed".into(), "".into(), "".into(), false, false);
+        c.as_mut()
+            .load("Updates".into(), "".into(), after.into(), sudo, false);
+        wait_until(&mut c, |c| !c.checking_updates());
+        let same = after == "apt" && !sudo;
+        assert_eq!(
+            c.rust().worker.is_none(),
+            same,
+            "filter {after}, sudo {sudo}"
+        );
+        assert_eq!(!*c.busy(), same);
+        assert_eq!(c.rust().source_filter, [after]);
+        if same {
+            assert!(c.rows().as_str().contains("synthetic"));
+        }
+        settle(&mut c);
+    }
+}
+
+#[test]
+fn explicit_check_satisfies_a_read_postponed_behind_a_background_write() {
+    let mut app = ffi::create_synthetic_controller(fixture_engine);
+    let mut c = app.pin_mut();
+    let (writer, gate) = held_worker(Job::RetryCleans(vec![]), vec![]);
+    c.as_mut().rust_mut().worker = Some(writer);
+    c.as_mut().rust_mut().background = true;
+    c.as_mut()
+        .load("Updates".into(), "".into(), "".into(), false, false);
+    assert!(c.rust().deferred_load.is_some());
+    c.as_mut()
+        .check_for_updates(pkgdeck_core::backends::BACKEND_IDS.join(",").into());
+    assert!(c.checking_updates());
+    drop(gate);
+    wait_until(&mut c, |c| !c.checking_updates());
+    assert!(c.rust().worker.is_none(), "started another page read");
+    assert!(c.rows().as_str().contains("synthetic"));
+}
+
+#[test]
+fn explicit_check_cancelled_while_queued_stops_reporting_loading() {
+    let mut app = ffi::create_synthetic_controller(fixture_engine);
+    let mut c = app.pin_mut();
+    let (reader, gate) = held_worker(Job::Load("Search".into(), "abc".into()), vec![]);
+    c.as_mut().rust_mut().worker = Some(reader);
+    c.as_mut().rust_mut().background = true;
+    c.as_mut().check_for_updates("apt".into());
+    assert!(c.checking_updates());
+    c.as_mut().cancel();
+    drop(gate);
+    settle(&mut c);
+    let report: Value = serde_json::from_str(c.report_state().as_str()).expect("report");
+    assert_eq!(report["phase"], "cancelled");
+    assert!(!*c.busy());
+}
+
+#[test]
+fn explicit_check_that_finishes_on_installed_keeps_the_new_snapshot_for_updates() {
+    let mut app = ffi::create_synthetic_controller(fixture_engine);
+    let mut c = app.pin_mut();
+    let mut old = cached_view("previous update");
+    old.updates_view = true;
+    c.as_mut()
+        .rust_mut()
+        .view_cache
+        .insert(cache_key("Updates", "", &["apt".into()], false), old);
+    c.as_mut()
+        .load("Updates".into(), "".into(), "apt".into(), false, false);
+    c.as_mut().check_for_updates("apt".into());
+    c.as_mut()
+        .load("Installed".into(), "".into(), "apt".into(), false, false);
+    settle(&mut c);
+    assert_eq!(c.rust().active_view, "Installed");
+    c.as_mut()
+        .load("Updates".into(), "".into(), "apt".into(), false, false);
+    assert!(c.rows().as_str().contains("synthetic"));
+    assert!(!*c.busy());
+    assert!(!*c.refreshing());
+}
