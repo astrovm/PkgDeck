@@ -82,7 +82,8 @@ impl Launch {
     }
 
     /// The host program, when it runs on the host.
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(test)]
+    #[cfg(target_os = "linux")]
     pub(crate) fn host_program(&self) -> Option<&HostProgram> {
         match &self.target {
             Target::Host(program) => Some(program),
@@ -172,7 +173,8 @@ impl Launch {
 }
 
 /// Whether the local child `pid` exited and still waits to be reaped.
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
+#[cfg(target_os = "linux")]
 fn exit_waiting(pid: u32) -> bool {
     use rustix::process::{WaitId, WaitIdOptions};
     let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG;
@@ -188,7 +190,8 @@ fn exit_waiting(pid: u32) -> bool {
 }
 
 /// Refuses a `try_wait` that saw no exit after the system already held one.
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
+#[cfg(target_os = "linux")]
 fn missed_exit(exited: bool, status: Option<ExitStatus>) -> io::Result<Option<ExitStatus>> {
     if exited && status.is_none() {
         return Err(io::Error::other("try_wait missed an exit the system holds"));
@@ -269,7 +272,8 @@ impl Child {
     /// [`Child::try_wait`], and a check that it saw an exit the system
     /// already holds. A test whose command ended then fails at once instead
     /// of waiting for its timeout.
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(test)]
+    #[cfg(target_os = "linux")]
     pub(crate) fn checked_try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
         let exited = match &self.process {
             Process::Local(child) => exit_waiting(child.id()),

@@ -18,9 +18,11 @@ mod page;
 #[cfg(test)]
 mod painted;
 // The scenes differ by platform on purpose, so only Linux checks them.
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
+#[cfg(target_os = "linux")]
 mod scene;
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
+#[cfg(target_os = "linux")]
 #[path = "scene_tests.rs"]
 mod scene_tests;
 mod scrollbar;

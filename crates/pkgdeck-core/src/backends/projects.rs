@@ -217,6 +217,10 @@ fn home(host: &Host) -> Option<PathBuf> {
 pub struct Projects {
     host: Host,
     settings: Option<ProjectSettings>,
+    /// Whether the macOS privacy rules hold: app bundles are not projects,
+    /// and `Desktop`, `Documents` and `Downloads` in the home folder are
+    /// read only when the user selects them.
+    mac: bool,
 }
 
 /// A project found on disk: its folder, the build folders in it, and when
@@ -303,11 +307,12 @@ struct Walk<'a> {
     /// The home folder, whose `Library` is never looked into. On macOS,
     /// protected home folders require selecting them as scan roots.
     home: Option<PathBuf>,
+    /// Whether the macOS privacy rules hold.
+    mac: bool,
     device: u64,
     projects: Vec<Project>,
 }
 
-#[cfg(target_os = "macos")]
 fn in_app_bundle(path: &Path) -> bool {
     path.ancestors().any(|parent| {
         parent
@@ -321,8 +326,7 @@ impl Walk<'_> {
     fn visit(&mut self, dir: &Path, depth: usize, owner: Option<usize>) {
         // App bundles can contain package.json and other project markers.
         // Their dependencies belong to the installed app, never to cleanup.
-        #[cfg(target_os = "macos")]
-        if in_app_bundle(dir) {
+        if self.mac && in_app_bundle(dir) {
             return;
         }
         if self.cancel.requested() {
@@ -384,7 +388,7 @@ impl Walk<'_> {
             let library = in_home && name == "Library";
             // A broad scan must not trigger TCC dialogs just by visiting
             // the home folder. Explicitly selected roots still work.
-            let protected = cfg!(target_os = "macos")
+            let protected = self.mac
                 && in_home
                 && matches!(name.as_str(), "Desktop" | "Documents" | "Downloads");
             if name.starts_with('.') || library || protected || depth >= MAX_DEPTH {
@@ -399,15 +403,19 @@ impl Walk<'_> {
 }
 
 /// Projects under `folder`, and when each last changed.
-fn projects_in(folder: &Path, home: Option<PathBuf>, cancel: &Cancellation) -> Vec<Project> {
+fn projects_in(
+    folder: &Path,
+    home: Option<PathBuf>,
+    mac: bool,
+    cancel: &Cancellation,
+) -> Vec<Project> {
     if folder
         .components()
         .any(|part| matches!(part, std::path::Component::ParentDir))
     {
         return vec![];
     }
-    #[cfg(target_os = "macos")]
-    let home = {
+    let home = if mac {
         let Ok(resolved) = fs::canonicalize(folder) else {
             return vec![];
         };
@@ -422,6 +430,8 @@ fn projects_in(folder: &Path, home: Option<PathBuf>, cancel: &Cancellation) -> V
                     .ok()
                     .map(|relative| folder.join(relative))
             })
+    } else {
+        home
     };
     let Ok(metadata) = fs::metadata(folder) else {
         return vec![];
@@ -429,6 +439,7 @@ fn projects_in(folder: &Path, home: Option<PathBuf>, cancel: &Cancellation) -> V
     let mut walk = Walk {
         cancel,
         home,
+        mac,
         device: metadata.dev(),
         projects: vec![],
     };
@@ -552,7 +563,14 @@ impl Projects {
         Self {
             host,
             settings: None,
+            mac: cfg!(target_os = "macos"),
         }
+    }
+    /// Look with the macOS privacy rules, or without them, on every system.
+    #[cfg(test)]
+    fn with_mac_rules(mut self, mac: bool) -> Self {
+        self.mac = mac;
+        self
     }
     /// Look with these settings rather than the saved ones.
     #[cfg(test)]
@@ -580,8 +598,10 @@ impl Projects {
                 }
                 // Old cleanup keys must respect the same privacy boundary
                 // as a fresh scan. Selecting a protected root includes it.
-                #[cfg(target_os = "macos")]
-                if let Some(home) = home(&self.host).and_then(|home| fs::canonicalize(home).ok()) {
+                if let Some(home) = home(&self.host)
+                    .filter(|_| self.mac)
+                    .and_then(|home| fs::canonicalize(home).ok())
+                {
                     let Ok(resolved_folder) = fs::canonicalize(folder) else {
                         return false;
                     };
@@ -902,7 +922,7 @@ impl Projects {
             if !(merged || gone) {
                 continue;
             }
-            let newest = projects_in(&path, None, cancel)
+            let newest = projects_in(&path, None, self.mac, cancel)
                 .iter()
                 .map(|project| project.newest)
                 .max()
@@ -1042,7 +1062,7 @@ impl Projects {
         let mut seen = BTreeSet::new();
         let projects: Vec<Project> = folders
             .iter()
-            .flat_map(|folder| projects_in(folder, home.clone(), cancel))
+            .flat_map(|folder| projects_in(folder, home.clone(), self.mac, cancel))
             // A folder inside another one is looked at once.
             .filter(|project| seen.insert(project.root.clone()))
             .collect();
@@ -1113,7 +1133,7 @@ impl Backend for Projects {
             .ok_or(EngineError::NotFound)?;
         let cutoff = self.cutoff();
         let item = if id.key.starts_with("build:") {
-            projects_in(&root, None, cancel)
+            projects_in(&root, None, self.mac, cancel)
                 .into_iter()
                 .find(|project| project.root == root)
                 .and_then(|project| self.build_item(&project, cutoff, cancel))
@@ -1167,7 +1187,7 @@ impl Backend for Projects {
             progress(Progress::Message(format!("Cleaning {}…", plan.title)));
             disk::remove(output).map_err(|error| failed(output, error.to_string()))?;
         } else if let Some(root) = id.key.strip_prefix("build:").map(Path::new) {
-            let project = projects_in(root, None, cancel)
+            let project = projects_in(root, None, self.mac, cancel)
                 .into_iter()
                 .find(|project| project.root == root)
                 .ok_or(EngineError::NotFound)?;
@@ -1389,6 +1409,10 @@ mod tests {
             hours: days * 24,
             ..ProjectSettings::default()
         })
+    }
+    /// A backend that follows the macOS privacy rules on every system.
+    fn mac_projects(home: &Path, bin: &Path, folders: Vec<PathBuf>, days: u32) -> Projects {
+        projects(home, bin, folders, days).with_mac_rules(true)
     }
     fn keys(items: &[CleanupItem]) -> Vec<String> {
         items.iter().map(|item| item.id.key.clone()).collect()
@@ -1655,7 +1679,7 @@ mod tests {
         let bin = tools(&home, "");
         let mut backend = projects(&home, &bin, vec![root.clone()], 7);
         let cancel = Cancellation::default();
-        let found = projects_in(&root, Some(home.clone()), &cancel);
+        let found = projects_in(&root, Some(home.clone()), backend.mac, &cancel);
         assert_eq!(found.len(), 1, "one project at the selected root");
         let project = &found[0];
         assert_eq!(project.folders, [root.join("output")]);
@@ -1689,6 +1713,10 @@ mod tests {
         let project = home.join("code/app");
         write(&project.join("Cargo.toml"), "");
         write(&project.join("target/x"), "built");
+        // A real, old project that no folder of the settings holds.
+        let outside = home.join("elsewhere/app");
+        write(&outside.join("Cargo.toml"), "");
+        write(&outside.join("target/x"), "built");
         age_files(&home, 30);
         let cancel = Cancellation::default();
         // Something is being built.
@@ -1727,6 +1755,7 @@ mod tests {
         assert_eq!(backend.cleanup(&cancel).unwrap().len(), 1);
         for key in [
             format!("build:{}", home.display()),
+            format!("build:{}", outside.display()),
             format!("build:{}/code/../code/app", home.display()),
             "build:relative/app".into(),
             format!("other:{}", project.display()),
@@ -1771,6 +1800,16 @@ mod tests {
             Err(EngineError::NotFound | EngineError::Cancelled)
         ));
         assert!(project.join("target/x").exists());
+        // The project outside is found as soon as its folder is one of them.
+        let mut wider = projects(&home, &bin, vec![home.join("elsewhere")], 7);
+        let outside_id = CleanupId {
+            backend: "projects".into(),
+            key: format!("build:{}", outside.display()),
+        };
+        assert_eq!(
+            wider.cleanup_plan(&outside_id, &cancel).unwrap().id,
+            outside_id
+        );
         fs::remove_dir_all(&home).unwrap();
     }
 
@@ -1981,6 +2020,15 @@ mod tests {
         );
         assert!(item.bytes.unwrap() > 0);
         assert_eq!(&backend.cleanup_plan(&item.id, &cancel).unwrap(), item);
+        // The same repository through `..` is not a folder the settings name.
+        let roundabout = CleanupId {
+            backend: "projects".into(),
+            key: format!("worktrees:{}/../repo", repo.display()),
+        };
+        assert_eq!(
+            backend.cleanup_plan(&roundabout, &cancel),
+            Err(EngineError::NotFound)
+        );
         backend
             .execute(&Operation::Clean(item.id.clone()), &cancel, &mut |_| {})
             .unwrap();
@@ -2430,7 +2478,87 @@ mod tests {
         fs::remove_dir_all(home).unwrap();
     }
 
-    #[cfg(target_os = "macos")]
+    #[test]
+    fn hidden_folders_and_folders_too_deep_are_not_looked_into() {
+        let home = scratch("depth");
+        let nested = |start: &str, levels: usize| {
+            (0..levels).fold(home.join(start), |path, level| {
+                path.join(format!("level{level}"))
+            })
+        };
+        // The folder the scan starts in is level 0.
+        let deepest = nested("code", MAX_DEPTH);
+        let too_deep = nested("far", MAX_DEPTH + 1);
+        let hidden = home.join("code/.hidden/app");
+        for project in [&deepest, &too_deep, &hidden] {
+            write(&project.join("Cargo.toml"), "");
+            write(&project.join("target/x"), "built");
+        }
+        age_files(&home, 30);
+        let bin = tools(&home, "");
+        let cancel = Cancellation::default();
+        for mac in [false, true] {
+            let mut backend = projects(&home, &bin, vec![home.join("code"), home.join("far")], 7)
+                .with_mac_rules(mac);
+            assert_eq!(
+                keys(&backend.cleanup(&cancel).unwrap()),
+                vec![format!("build:{}", deepest.display())]
+            );
+        }
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn without_the_mac_rules_home_folders_and_app_bundles_are_ordinary_folders() {
+        let parent = scratch("plain-rules");
+        let home = parent.join("home");
+        let roots = [
+            home.join("Desktop/project"),
+            home.join("Documents/project"),
+            home.join("Downloads/project"),
+            home.join("Example.app/Contents/Resources"),
+            home.join("code/project"),
+        ];
+        for root in &roots {
+            write(&root.join("package.json"), "{}");
+            write(&root.join("node_modules/data"), "fixture");
+        }
+        age_files(&parent, 30);
+        let bin = tools(&home, "");
+        let cancel = Cancellation::default();
+        let expected: Vec<String> = roots
+            .iter()
+            .map(|root| format!("build:{}", root.display()))
+            .collect();
+        let mut plain = projects(&home, &bin, vec![home.clone()], 7).with_mac_rules(false);
+        let sorted = |items: &[CleanupItem]| {
+            let mut keys = keys(items);
+            keys.sort();
+            keys
+        };
+        let items = plain.cleanup(&cancel).unwrap();
+        assert_eq!(sorted(&items), expected);
+        for item in &items {
+            assert_eq!(&plain.cleanup_plan(&item.id, &cancel).unwrap(), item);
+        }
+        // The same folders under the macOS rules: only the ordinary one.
+        let mut mac = mac_projects(&home, &bin, vec![home.clone()], 7);
+        assert_eq!(sorted(&mac.cleanup(&cancel).unwrap()), expected[4..]);
+        // A new backend follows the rules of the system it runs on.
+        let native = Projects::new(host(&home, &bin, &[]));
+        assert_eq!(native.mac, cfg!(target_os = "macos"));
+        let in_bundle = CleanupId {
+            backend: "projects".into(),
+            key: expected[3].clone(),
+        };
+        plain
+            .execute(&Operation::Clean(in_bundle), &cancel, &mut |_| {})
+            .unwrap();
+        assert!(!roots[3].join("node_modules").exists());
+        assert!(roots[3].join("package.json").exists());
+        fs::remove_dir_all(parent).unwrap();
+    }
+
     #[test]
     fn broad_mac_scans_skip_protected_folders_but_selected_roots_work() {
         let parent = scratch("mac-protected");
@@ -2446,7 +2574,7 @@ mod tests {
         std::os::unix::fs::symlink(&home, &alias).unwrap();
         // Starting above the home folder must also respect the boundary.
         for root in [&home, &parent, &alias] {
-            let mut backend = projects(&home, &bin, vec![root.clone()], 7);
+            let mut backend = mac_projects(&home, &bin, vec![root.clone()], 7);
             let expected_home = if root == &alias { &alias } else { &home };
             assert_eq!(
                 keys(&backend.cleanup(&cancel).unwrap()),
@@ -2475,7 +2603,7 @@ mod tests {
             }
         }
         let invalid = home.join("code/..");
-        let mut backend = projects(&home, &bin, vec![invalid.clone()], 7);
+        let mut backend = mac_projects(&home, &bin, vec![invalid.clone()], 7);
         assert!(backend.cleanup(&cancel).unwrap().is_empty());
         let settings = ProjectSettings {
             folders: vec![invalid],
@@ -2486,7 +2614,7 @@ mod tests {
         assert!(ProjectSettings::load(&host).folders.is_empty());
         for folder in ["Desktop", "Documents", "Downloads"] {
             let root = home.join(folder);
-            let mut backend = projects(&home, &bin, vec![root.clone()], 7);
+            let mut backend = mac_projects(&home, &bin, vec![root.clone()], 7);
             let items = backend.cleanup(&cancel).unwrap();
             assert_eq!(
                 keys(&items),
@@ -2502,7 +2630,6 @@ mod tests {
         fs::remove_dir_all(parent).unwrap();
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn mac_protected_names_inside_normal_project_folders_are_still_scanned() {
         let home = scratch("mac-nested-names");
@@ -2521,7 +2648,7 @@ mod tests {
         }
         age_files(&home, 30);
         let bin = tools(&home, "");
-        let mut backend = projects(&home, &bin, vec![home.clone()], 7);
+        let mut backend = mac_projects(&home, &bin, vec![home.clone()], 7);
         let cancel = Cancellation::default();
         let items = backend.cleanup(&cancel).unwrap();
         assert_eq!(items.len(), 3);
@@ -2538,7 +2665,6 @@ mod tests {
         fs::remove_dir_all(home).unwrap();
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn mac_cleanup_keys_handle_missing_roots_projects_and_home() {
         let home = scratch("mac-missing-paths");
@@ -2549,7 +2675,7 @@ mod tests {
         let bin = tools(&home, "");
         let cancel = Cancellation::default();
         for root in [code.clone(), home.join("missing")] {
-            let mut backend = projects(&home, &bin, vec![root.clone()], 7);
+            let mut backend = mac_projects(&home, &bin, vec![root.clone()], 7);
             let id = CleanupId {
                 backend: "projects".into(),
                 key: format!("build:{}", root.join("missing-project").display()),
@@ -2568,8 +2694,9 @@ mod tests {
             if let Some(home) = absent_home {
                 env.insert("HOME".into(), home.into_os_string());
             }
-            let mut backend =
-                Projects::new(Host::new(Runtime::Native, env)).with_settings(ProjectSettings {
+            let mut backend = Projects::new(Host::new(Runtime::Native, env))
+                .with_mac_rules(true)
+                .with_settings(ProjectSettings {
                     folders: vec![code.clone()],
                     hours: DEFAULT_HOURS,
                     ..ProjectSettings::default()
@@ -2582,7 +2709,6 @@ mod tests {
         fs::remove_dir_all(home).unwrap();
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn bundle_path_rule_holds_for_generated_case_and_depth_variants() {
         for casing in 0..8 {
@@ -2611,7 +2737,6 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn mac_app_dependencies_are_never_offered_for_project_cleanup() {
         let home = scratch("mac-apps");
@@ -2630,7 +2755,7 @@ mod tests {
             app.join("Contents/Resources"),
             alias,
         ] {
-            let mut backend = projects(&home, &bin, vec![root], 7);
+            let mut backend = mac_projects(&home, &bin, vec![root], 7);
             assert!(backend.cleanup(&cancel).unwrap().is_empty());
         }
         assert!(app.join("Contents/Resources/node_modules/data").exists());
@@ -2899,6 +3024,7 @@ mod tests {
         let mut walk = Walk {
             cancel: &cancel,
             home: None,
+            mac: false,
             device: u64::MAX,
             projects: vec![],
         };

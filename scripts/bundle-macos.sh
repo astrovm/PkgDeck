@@ -31,10 +31,19 @@ install -m 755 packaging/macos/pkgdeck-askpass "$contents/Resources/pkgdeck-askp
 iconset=$work/PkgDeck.iconset
 rm -rf "$iconset"
 mkdir -p "$iconset"
+# sips comes with macOS and draws the SVG at each size. Homebrew has no new
+# bottles for Intel Macs: there librsvg needs 35 builds from source, LLVM and
+# Rust among them, and the CI job did not get through them in an hour.
 for pair in 16:16x16 32:16x16@2x 32:32x32 64:32x32@2x 128:128x128 256:128x128@2x \
     256:256x256 512:256x256@2x 512:512x512 1024:512x512@2x; do
-    rsvg-convert -w "${pair%%:*}" -h "${pair%%:*}" assets/io.github.astrovm.PkgDeck.svg \
-        -o "$iconset/icon_${pair#*:}.png"
+    size=${pair%%:*}
+    png=$iconset/icon_${pair#*:}.png
+    sips -s format png -z "$size" "$size" assets/io.github.astrovm.PkgDeck.svg --out "$png" >/dev/null
+    # sips reports success when it skips its source and writes nothing, and
+    # an icon needs an alpha channel.
+    drawn=$(sips -g pixelWidth -g pixelHeight -g hasAlpha "$png" | awk 'NR > 1 {printf "%s ", $2}')
+    [[ $drawn == "$size $size yes " ]] ||
+        { echo "sips drew $png as '$drawn', not as $size x $size with an alpha channel" >&2; exit 1; }
 done
 iconutil -c icns "$iconset" -o "$contents/Resources/PkgDeck.icns"
 

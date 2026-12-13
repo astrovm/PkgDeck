@@ -341,7 +341,8 @@ impl Image for Dwarf {
 
 /// Real Type 2 AppImages for tests: the runtime's ELF header with one empty
 /// section header, then the embedded filesystem.
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
+#[cfg(target_os = "linux")]
 pub(super) mod fixture {
     use std::path::Path;
 

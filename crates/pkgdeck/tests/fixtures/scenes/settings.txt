@@ -89,7 +89,7 @@ rect 90.0,136.0..498.0,227.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se: 1
 path 4 closed true fill #60a5faff stroke 0.0/#00000000 points 129.0,155.5 144.0,164.2 129.0,173.0 114.0,164.2
 path 4 closed true fill #2563ebff stroke 0.0/#00000000 points 114.0,164.2 129.0,173.0 129.0,190.5 114.0,181.8
 path 4 closed true fill #3b82f6ff stroke 0.0/#00000000 points 129.0,173.0 144.0,164.2 144.0,181.8 129.0,190.5
-text "PkgDeck 0.15.7" at 159.0,153.0 size 116.5,19.0 ink #ecececff
+text "PkgDeck 0.15.8" at 159.0,153.0 size 117.4,19.0 ink #ecececff
 text "Made with" at 159.0,184.0 size 71.3,18.0 ink #a3a3a3ff fallback #ecececff
 circle 238.4,191.0 radius 2.9 fill #e34b5fff stroke 0.0/#00000000
 circle 244.3,191.0 radius 2.9 fill #e34b5fff stroke 0.0/#00000000
@@ -162,7 +162,7 @@ node RadioButton "Updates" at 190.8,78.0..269.0,112.0 toggled False
 node RadioButton "Sources" at 269.0,78.0..346.3,112.0 toggled False
 node RadioButton "Clean" at 346.3,78.0..422.1,112.0 toggled False
 node RadioButton "About" at 422.1,78.0..498.0,112.0 toggled True
-node Label "" at 159.0,153.0..275.5,172.0 value "PkgDeck 0.15.7"
+node Label "" at 159.0,153.0..276.4,172.0 value "PkgDeck 0.15.8"
 node Label "" at 159.0,184.0..230.3,202.0 value "Made with"
 node Label "" at 252.3,184.0..307.6,202.0 value "by astro"
 node Button "GitHub" at 379.3,164.5..479.0,200.5
@@ -298,7 +298,7 @@ rect 260.0,136.0..1020.0,227.0 radius CornerRadius { nw: 12, ne: 12, sw: 12, se:
 path 4 closed true fill #60a5faff stroke 0.0/#00000000 points 299.0,155.5 314.0,164.2 299.0,173.0 284.0,164.2
 path 4 closed true fill #2563ebff stroke 0.0/#00000000 points 284.0,164.2 299.0,173.0 299.0,190.5 284.0,181.8
 path 4 closed true fill #3b82f6ff stroke 0.0/#00000000 points 299.0,173.0 314.0,164.2 314.0,181.8 299.0,190.5
-text "PkgDeck 0.15.7" at 329.0,153.0 size 116.5,19.0 ink #ecececff
+text "PkgDeck 0.15.8" at 329.0,153.0 size 117.4,19.0 ink #ecececff
 text "Made with" at 329.0,184.0 size 71.3,18.0 ink #a3a3a3ff fallback #ecececff
 circle 408.4,191.0 radius 2.9 fill #e34b5fff stroke 0.0/#00000000
 circle 414.3,191.0 radius 2.9 fill #e34b5fff stroke 0.0/#00000000
@@ -378,7 +378,7 @@ node RadioButton "Updates" at 371.6,78.0..458.2,112.0 toggled False
 node RadioButton "Sources" at 458.2,78.0..543.8,112.0 toggled False
 node RadioButton "Clean" at 543.8,78.0..627.8,112.0 toggled False
 node RadioButton "About" at 627.8,78.0..711.8,112.0 toggled True
-node Label "" at 329.0,153.0..445.5,172.0 value "PkgDeck 0.15.7"
+node Label "" at 329.0,153.0..446.4,172.0 value "PkgDeck 0.15.8"
 node Label "" at 329.0,184.0..400.3,202.0 value "Made with"
 node Label "" at 422.3,184.0..477.6,202.0 value "by astro"
 node Button "GitHub" at 901.3,164.5..1001.0,200.5

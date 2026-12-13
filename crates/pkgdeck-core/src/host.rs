@@ -30,13 +30,18 @@ impl Runtime {
         flatpak_info: bool,
         executable: Option<&Path>,
     ) -> Self {
-        let appdir = env
-            .get(&OsString::from("APPDIR"))
+        // A variable that is set but empty names no package, and every path
+        // starts with the empty path.
+        let named = |name: &str| {
+            env.get(&OsString::from(name))
+                .filter(|value| !value.is_empty())
+        };
+        let appdir = named("APPDIR")
             .map(PathBuf::from)
             .map(|dir| fs::canonicalize(&dir).unwrap_or(dir));
-        if env.contains_key(&OsString::from("SNAP")) {
+        if named("SNAP").is_some() {
             Self::Snap
-        } else if flatpak_info || env.contains_key(&OsString::from("FLATPAK_ID")) {
+        } else if flatpak_info || named("FLATPAK_ID").is_some() {
             Self::Flatpak
         } else if appdir
             .zip(executable)
@@ -935,6 +940,9 @@ impl Host {
             .filter_map(|name| source.get(&OsString::from(name)))
             .map(PathBuf::from)
             .map(|path| fs::canonicalize(&path).unwrap_or(path))
+            // An empty variable names no folder. Every path starts with
+            // the empty path, so it would exclude them all.
+            .filter(|path| path.is_absolute())
             .collect::<Vec<_>>();
         let mut env = BTreeMap::new();
         // No LD_*, PYTHONPATH, NODE_OPTIONS, APT_CONFIG, shell startup files,
@@ -1069,7 +1077,8 @@ impl Host {
 
     /// Fake the host: host commands run `bridge` here, with the arguments
     /// `flatpak-spawn --host` would get. A missing one means no host.
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(test)]
+    #[cfg(target_os = "linux")]
     pub(crate) fn set_bridge_for_tests(&mut self, bridge: &Path) {
         self.portal = crate::portal::fake(bridge);
     }
@@ -1820,10 +1829,18 @@ impl Host {
                 "pip virtual environment not found".to_string(),
             ));
         }
-        let canonical_venv =
-            fs::canonicalize(self.filesystem_path(venv)).unwrap_or_else(|_| venv.to_owned());
+        // Where the python really is. The excluded roots are real paths too,
+        // so a bundle is found under any name, also when it holds no more
+        // than the environment's bin folder. The names count as well: a
+        // root that was not there to resolve stays as it was named.
+        let real_python =
+            fs::canonicalize(self.filesystem_path(venv)).map(|real| real.join("bin/python"));
         if self.excluded.iter().any(|root| {
-            canonical_venv.starts_with(root) || venv.starts_with(root) || python.starts_with(root)
+            real_python
+                .as_ref()
+                .is_ok_and(|real| real.starts_with(root))
+                || venv.starts_with(root)
+                || python.starts_with(root)
         }) {
             return Err(ExecutionError::Disabled(
                 "pip virtual environment not found".to_string(),
@@ -2271,10 +2288,8 @@ impl Host {
         if let Some(result) = crate::batch::run_in_scope(executable, args, cancel) {
             return result;
         }
-        // macOS has no polkit; its system prompt is the administrator
-        // password dialog.
         #[cfg(target_os = "macos")]
-        if self.runtime == Runtime::Native && matches!(authorization, Authorization::Polkit) {
+        if asks_macos_administrator(self.runtime, authorization) {
             return self.macos_administrator(executable, args, cancel);
         }
         let (program, mut prefixed) = authorization.prefix(executable);
@@ -2309,6 +2324,14 @@ impl Host {
         let command = host.command(osascript, &["-e".into(), script.into()])?;
         administrator_result(process::run(command, Limits::default(), cancel, true)?)
     }
+}
+
+/// macOS has no polkit; its system prompt is the administrator password
+/// dialog. Only a polkit request from PkgDeck running as a plain Mac app
+/// goes to it.
+#[cfg(any(target_os = "macos", test))]
+fn asks_macos_administrator(runtime: Runtime, authorization: Authorization) -> bool {
+    runtime == Runtime::Native && matches!(authorization, Authorization::Polkit)
 }
 
 /// AppleScript error -128 is the password dialog's Cancel button.
@@ -2420,6 +2443,23 @@ mod brew_cache_tests {
 #[cfg(test)]
 mod administrator_tests {
     use super::*;
+
+    /// The rule itself, which every system builds for its tests.
+    #[test]
+    fn only_a_native_polkit_request_asks_the_macos_administrator() {
+        for (runtime, authorization, asks) in [
+            (Runtime::Native, Authorization::Polkit, true),
+            (Runtime::Native, Authorization::SudoNonInteractive, false),
+            (Runtime::AppImage, Authorization::Polkit, false),
+            (Runtime::Snap, Authorization::SudoNonInteractive, false),
+        ] {
+            assert_eq!(
+                asks_macos_administrator(runtime, authorization),
+                asks,
+                "{runtime:?} {authorization:?}"
+            );
+        }
+    }
 
     #[cfg(target_os = "macos")]
     #[test]
@@ -3698,6 +3738,77 @@ mod boundary_tests {
     }
 
     #[test]
+    fn a_virtual_environment_inside_the_app_bundle_is_never_run() {
+        let root = scratch("venv-bundle");
+        let bundle = root.join("AppDir");
+        let (inside, outside) = (bundle.join("venv"), root.join("venv"));
+        for venv in [&inside, &outside] {
+            executable(&venv.join("bin/python"), "echo ran");
+            fs::write(venv.join("pyvenv.cfg"), "home = /usr/bin\n").unwrap();
+        }
+        // The bundled environment under a name outside the bundle.
+        let alias = root.join("alias");
+        symlink(&inside, &alias).unwrap();
+        let list = |host: &Host, venv: &Path| {
+            host.venv_pip(venv, &["list".into()], &Cancellation::default(), false)
+        };
+        let bundled = host(Runtime::Native, &[("PATH", &root), ("APPDIR", &bundle)]);
+        for venv in [&inside, &alias] {
+            assert!(
+                matches!(
+                    list(&bundled, venv),
+                    Err(ExecutionError::Disabled(reason))
+                        if reason == "pip virtual environment not found"
+                ),
+                "{}",
+                venv.display()
+            );
+        }
+        assert_eq!(list(&bundled, &outside).unwrap().stdout, b"ran\n");
+        // A link in the bundle is refused by its name, wherever it leads.
+        let link = fs::canonicalize(&bundle).unwrap().join("link");
+        symlink(&outside, &link).unwrap();
+        assert!(matches!(
+            list(&bundled, &link),
+            Err(ExecutionError::Disabled(reason)) if reason == "pip virtual environment not found"
+        ));
+        // The bundle is a folder of the environment: its python is bundled,
+        // also when the environment's name is not its real path (on macOS
+        // the temporary folder is a link).
+        let around = host(
+            Runtime::Native,
+            &[("PATH", &root), ("APPDIR", &outside.join("bin"))],
+        );
+        assert!(matches!(
+            list(&around, &outside),
+            Err(ExecutionError::Disabled(reason)) if reason == "pip virtual environment not found"
+        ));
+        // A bundle folder that was not there when the host was read keeps
+        // the name it was given, and the python is refused by its name.
+        let later = root.join("later");
+        let named = host(
+            Runtime::Native,
+            &[("PATH", &root), ("APPDIR", &later.join("venv/bin"))],
+        );
+        symlink(&root, &later).unwrap();
+        assert!(matches!(
+            list(&named, &later.join("venv")),
+            Err(ExecutionError::Disabled(reason)) if reason == "pip virtual environment not found"
+        ));
+        // An empty variable names no bundle, so nothing is excluded.
+        let unset = host(
+            Runtime::Native,
+            &[("PATH", &root), ("APPDIR", Path::new(""))],
+        );
+        assert_eq!(unset.var("PATH"), Some(root.clone().into_os_string()));
+        assert_eq!(list(&unset, &outside).unwrap().stdout, b"ran\n");
+        // Without a bundle, the same link is an ordinary environment.
+        let plain = host(Runtime::Native, &[("PATH", &root)]);
+        assert_eq!(list(&plain, &alias).unwrap().stdout, b"ran\n");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn user_tools_stop_before_running_when_cancelled() {
         let root = scratch("cancel");
         let bin = root.join("bin");
@@ -3764,6 +3875,12 @@ mod boundary_tests {
         // A large binary is never read as a script.
         crate::test_support::write_executable(bin.join("docker"), vec![b'#'; 70_000]).unwrap();
         assert!(!host.docker_is_podman_shim());
+        fs::remove_file(bin.join("docker")).unwrap();
+        // A link to another program is not Podman.
+        executable(&root.join("moby"), "exit 0");
+        symlink(root.join("moby"), bin.join("docker")).unwrap();
+        assert!(!host.docker_is_podman_shim());
+        fs::remove_file(bin.join("docker")).unwrap();
         fs::remove_file(bin.join("podman")).unwrap();
         executable(&bin.join("docker"), "exec /usr/bin/podman \"$@\"");
         assert!(host.docker_is_podman_shim());
