@@ -660,7 +660,12 @@ impl App {
         // A quiet read or background write can run without the busy
         // indicator. Keep close_pending set through the last reply so
         // finishing a write cannot trigger a reload.
-        if self.close_pending && !self.busy && !self.writing && !self.reading {
+        if self.close_pending
+            && !self.busy
+            && !self.writing
+            && !self.reading
+            && !self.ctl.approval_pending()
+        {
             self.close_pending = false;
             self.window_request = WindowRequest::Quit;
         }

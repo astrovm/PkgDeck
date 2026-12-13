@@ -3193,3 +3193,24 @@ fn tray_quit_cancels_a_quiet_read_even_when_the_window_is_not_busy() {
     assert!(!app.reading);
     assert_eq!(app.window_request, WindowRequest::Quit);
 }
+
+#[test]
+fn shutdown_waits_for_an_approval_already_requested_without_a_package_job() {
+    let mut app = app();
+    app.c().allow_system_updates(true);
+    assert!(*app.ctl.needs_poll());
+    app.quit();
+    assert!(app.close_pending && app.force_quit);
+    assert_eq!(app.window_request, WindowRequest::None);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.window_request != WindowRequest::Quit {
+        assert!(Instant::now() < deadline, "quit did not settle");
+        app.c().poll();
+        app.react();
+        std::thread::yield_now();
+    }
+    assert_eq!(
+        app.ctl.approval_error().to_string(),
+        "PkgDeck's system helper is not installed"
+    );
+}

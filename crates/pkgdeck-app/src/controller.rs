@@ -1905,6 +1905,7 @@ impl Drop for Controller {
         }
         let handles = [
             self.activity_worker.take().map(|w| w.handle),
+            self.approval_worker.take().map(|w| w.handle),
             worker.map(|w| w.handle),
             prefetch.map(|w| w.handle),
             details.map(|w| w.handle),
@@ -5134,8 +5135,12 @@ impl ffi::PackageController {
         };
         self.set_system_approval(approval);
     }
+    /// The authorization prompt runs independently of package operations.
+    pub fn approval_pending(&self) -> bool {
+        self.rust().approval_worker.is_some()
+    }
     pub fn allow_system_updates(mut self: Pin<&mut Self>, allow: bool) {
-        if self.rust().approval_worker.is_some() {
+        if self.rust().shutting_down || self.approval_pending() {
             return;
         }
         self.as_mut().set_approval_error(QString::default());
@@ -5155,10 +5160,19 @@ impl ffi::PackageController {
         let Some(worker) = &self.rust().approval_worker else {
             return;
         };
-        let Ok(result) = worker.receiver.try_recv() else {
-            return;
+        let result = match worker.receiver.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Err("The approval helper stopped without reporting a result.".to_string())
+            }
         };
-        let worker = self.as_mut().rust_mut().approval_worker.take().unwrap();
+        let worker = self
+            .as_mut()
+            .rust_mut()
+            .approval_worker
+            .take()
+            .expect("pending approval");
         let _ = worker.handle.join();
         match result {
             Ok(key) => self.as_mut().set_system_approval(key.as_str().into()),
@@ -5686,6 +5700,9 @@ impl ffi::PackageController {
     /// requested while one runs starts again after it, so the newest state
     /// always lands last.
     pub fn refresh_activity(mut self: Pin<&mut Self>) {
+        if self.rust().shutting_down {
+            return;
+        }
         let Some(store) = self.rust().activity_store.clone() else {
             return;
         };
@@ -6222,6 +6239,9 @@ impl ffi::PackageController {
         sudo: bool,
         force: bool,
     ) {
+        if self.rust().shutting_down {
+            return;
+        }
         self.as_mut().load_view(view, query, sources, sudo, force);
         self.as_mut().rewarm_if_due();
         if self.rust().natives.warm_catalog {
@@ -7094,6 +7114,9 @@ impl ffi::PackageController {
     /// worker reply and records the outcome of the active operation.
     pub fn shutdown(mut self: Pin<&mut Self>) {
         self.as_mut().rust_mut().shutting_down = true;
+        if let Some(worker) = &self.rust().prefetch_worker {
+            worker.cancel.cancel();
+        }
         self.cancel();
     }
 
@@ -7824,7 +7847,10 @@ impl ffi::PackageController {
         mut self: Pin<&mut Self>,
         discover: impl FnOnce(&Cancellation) -> Vec<Source> + Send + 'static,
     ) {
-        if self.rust().catalog_checked || self.rust().catalog_worker.is_some() {
+        if self.rust().shutting_down
+            || self.rust().catalog_checked
+            || self.rust().catalog_worker.is_some()
+        {
             return;
         }
         // Source availability uses a separate worker only when requested, so
@@ -7843,6 +7869,9 @@ impl ffi::PackageController {
         self.sync_needs_poll();
     }
     fn start_details(mut self: Pin<&mut Self>, id: PackageId) {
+        if self.rust().shutting_down {
+            return;
+        }
         if let Some(worker) = self.as_mut().rust_mut().details_worker.take() {
             // Its reply is for an older selection; let it finish unread.
             worker.cancel.cancel();
@@ -8091,8 +8120,8 @@ impl ffi::PackageController {
                 return;
             }
         }
-        // Nobody sees preloaded sections without a window.
-        if !self.rust().window_open {
+        // Drain any previous preload, but don't start another while closing.
+        if !self.rust().window_open || self.rust().shutting_down {
             return;
         }
         self.as_mut().rewarm_if_due();

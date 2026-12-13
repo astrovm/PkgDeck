@@ -18301,3 +18301,102 @@ fn a_replaced_quiet_reload_keeps_its_spinner_for_the_next_one() {
     settle(&mut controller);
     assert!(!*controller.refreshing());
 }
+
+#[test]
+fn shutdown_refuses_late_approval_and_revoke_requests() {
+    for allow in [true, false] {
+        let mut controller = synthetic_controller();
+        let mut controller = controller.pin_mut();
+        controller.as_mut().rust_mut().natives = Natives {
+            approve: synthetic_approval,
+            ..SYNTHETIC
+        };
+        controller
+            .as_mut()
+            .set_approval_error("previous error".into());
+        controller.as_mut().shutdown();
+        controller.as_mut().allow_system_updates(allow);
+        assert!(controller.rust().approval_worker.is_none());
+        assert_eq!(controller.approval_error().to_string(), "previous error");
+    }
+}
+
+#[test]
+fn shutdown_publishes_a_pending_approval_once_even_if_its_helper_stops() {
+    for reply in [Some(Ok("saved".to_owned())), None] {
+        let mut controller = synthetic_controller();
+        let mut controller = controller.pin_mut();
+        let (sender, receiver) = mpsc::channel();
+        controller.as_mut().rust_mut().approval_worker = Some(ApprovalWorker {
+            handle: thread::spawn(|| {}),
+            receiver,
+        });
+        controller.as_mut().shutdown();
+        controller.as_mut().poll();
+        assert!(*controller.needs_poll());
+        if let Some(value) = reply.clone() {
+            sender.send(value).expect("deliver pending approval");
+        }
+        drop(sender);
+        controller.as_mut().poll();
+        assert!(controller.rust().approval_worker.is_none());
+        assert!(!*controller.needs_poll());
+        if reply.is_some() {
+            assert_eq!(controller.system_approval().to_string(), "saved");
+        } else {
+            assert!(!controller.approval_error().is_empty());
+        }
+    }
+}
+
+#[test]
+fn shutdown_does_not_start_more_queries_from_the_last_frame() {
+    let mut controller = synthetic_controller();
+    let mut controller = controller.pin_mut();
+    let temp = pkgdeck_tools::Temp::new();
+    controller.as_mut().rust_mut().activity_store =
+        Some(ActivityStore::at(temp.0.join("activity.json")));
+    controller.as_mut().forget_catalog();
+    controller.as_mut().shutdown();
+    controller.as_mut().start_details(fixture_row().id);
+    assert!(controller.rust().details_worker.is_none());
+    controller.as_mut().begin_catalog_check(|_| vec![]);
+    assert!(controller.rust().catalog_worker.is_none());
+    controller.as_mut().refresh_activity();
+    assert!(controller.rust().activity_worker.is_none());
+}
+
+#[test]
+fn shutdown_prevents_rewarming_the_list_after_a_long_running_job() {
+    let mut controller = synthetic_controller();
+    let mut controller = controller.pin_mut();
+    controller.as_mut().set_window_open(true);
+    controller.as_mut().rust_mut().last_rewarm = Instant::now() - Duration::from_secs(60);
+    controller.as_mut().shutdown();
+    controller.as_mut().poll();
+    assert!(controller.rust().prefetch_worker.is_none());
+    assert!(controller.rust().prefetch.is_empty());
+    controller
+        .as_mut()
+        .load("Installed".into(), "".into(), "".into(), false, false);
+    assert_eq!(controller.rust().active_view, "Search");
+    assert!(controller.rust().prefetch.is_empty());
+    assert!(!*controller.needs_poll());
+}
+
+#[test]
+fn shutdown_cancels_a_preload_and_never_retries_it_as_a_foreground_load() {
+    let mut controller = synthetic_controller();
+    let mut controller = controller.pin_mut();
+    let worker = fake_prefetch("Installed", "current".to_owned(), vec![], false);
+    let cancel = worker.cancel.clone();
+    controller.as_mut().rust_mut().prefetch_worker = Some(worker);
+    controller.as_mut().rust_mut().active_view = "Installed".to_string();
+    controller.as_mut().rust_mut().awaiting_prefetch = true;
+    controller.as_mut().set_busy(true);
+    controller.as_mut().shutdown();
+    assert!(cancel.requested());
+    wait_until(&mut controller, |c| !*c.needs_poll());
+    assert!(!*controller.busy());
+    assert!(controller.rust().worker.is_none());
+}
