@@ -105,10 +105,14 @@ expect_code() {
 (
     source scripts/ci/cask-receipt.sh
     # Homebrew can refuse to load an untrusted tap's recipe after uninstall.
-    # Only a successful read of the installed casks proves absence.
+    # Verify both the installed list and the receipt on disk.
     mkdir "$work/brew-bin"
     cat >"$work/brew-bin/brew" <<'BREW'
 #!/bin/sh
+if [ "$*" = '--caskroom' ]; then
+    printf '%s\n' "$PKGDECK_CASKROOM"
+    exit 0
+fi
 [ "$*" = 'info --json=v2 --cask --installed' ] || exit 2
 cat
 exit "${PKGDECK_BREW_STATUS:-0}"
@@ -119,12 +123,22 @@ BREW
         shift
         PATH="$work/brew-bin:$PATH" expect_code "$status" check_cask_receipt "$@"
     }
+    export PKGDECK_CASKROOM="$work/Caskroom"
+    mkdir -p "$PKGDECK_CASKROOM/app/.metadata"
+    installed="$PKGDECK_CASKROOM/app/.metadata/INSTALL_RECEIPT.json"
+    printf '%s\n' '{"source":{"tap":"pkgdeck/fixtures"}}' >"$installed"
     receipt='{"casks":[{"full_token":"pkgdeck/fixtures/app","installed":"1.2.3"}]}'
     expect_receipt 0 pkgdeck/fixtures/app true "$work/receipt" <<<"$receipt"
     [[ $(cat "$work/receipt") == "$receipt" ]]
     expect_receipt 1 pkgdeck/fixtures/app false <<<"$receipt"
-    expect_receipt 0 other/tap/app false <<<"$receipt"
+    expect_receipt 1 other/tap/app true <<<"$receipt"
+    # An unreadable receipt can be missing from a successful inventory.
+    printf 'broken' >"$installed"
+    expect_receipt 1 pkgdeck/fixtures/app false <<<'{"casks":[]}'
+    rm "$installed"
+    expect_receipt 1 pkgdeck/fixtures/app true <<<"$receipt"
     expect_receipt 0 pkgdeck/fixtures/app false <<<'{"casks":[]}'
+    PKGDECK_CASKROOM='' expect_receipt 1 pkgdeck/fixtures/app false <<<'{"casks":[]}'
     expect_receipt 1 pkgdeck/fixtures/app true <<<'{"casks":[]}'
     for invalid in '' '{}' '{"casks":[{}]}' '{"casks":[{"full_token":"app"}]}' '{"casks":[]} {"casks":[]}'; do
         expect_receipt 1 pkgdeck/fixtures/app false <<<"$invalid"
