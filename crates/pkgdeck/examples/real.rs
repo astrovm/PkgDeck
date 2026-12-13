@@ -88,7 +88,7 @@ fn main() {
         Launch::default(),
     );
     let mut renderer = Renderer::new();
-    let view = renderer.show([1280.0, 820.0], |cx| Window::new(app, cx));
+    let view = renderer.show_app([1280.0, 820.0], app);
     let mut session = Session { view, renderer };
     for page in [Page::Installed, Page::Updates, Page::Clean, Page::Settings] {
         session.update(|app| app.open_page(page));

@@ -33,6 +33,10 @@ impl Renderer {
         Self { cx, window }
     }
 
+    pub fn show_app(&mut self, size: [f32; 2], app: pkgdeck::App) -> Entity<pkgdeck::Window> {
+        self.show(size, |cx| pkgdeck::Window::new(app, cx))
+    }
+
     pub fn show<V: Render>(
         &mut self,
         [width, height]: [f32; 2],

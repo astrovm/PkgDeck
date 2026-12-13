@@ -242,7 +242,7 @@ impl Gallery {
             pkgdeck::settings::Appearance::Light
         };
         let renderer = self.renderer.get_or_insert_with(Renderer::new);
-        renderer.show(size, |cx| pkgdeck::Window::new(app, cx));
+        renderer.show_app(size, app);
         let image = renderer.capture();
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gallery");
         std::fs::create_dir_all(&dir).expect("create the gallery directory");
@@ -250,6 +250,43 @@ impl Gallery {
             .save(dir.join(format!("{name}.png")))
             .expect("save the gallery image");
     }
+}
+
+#[test]
+fn screenshots_capture_fully_open_drawers_and_dialogs() {
+    let mut renderer = Renderer::new();
+    let mut differences = Vec::new();
+    for page in [Page::Installed, Page::Settings] {
+        let mut app = sample_app();
+        offline(&mut app, page);
+        // Isolate the overlay from the page's own entrance animation.
+        app.page_changed -= std::time::Duration::from_secs(1);
+        app.drawer_open = page == Page::Installed;
+        app.ui.repos_open = page == Page::Settings;
+        let view = renderer.show_app([900., 600.], app);
+        let first = renderer.capture();
+        // The reduced-motion rendering is the settled state of the same view.
+        view.update(&mut renderer.cx, |window, _| {
+            window.app.settings.reduce_motion = true;
+        });
+        let settled = renderer.capture();
+        view.update(&mut renderer.cx, |window, _| {
+            window.app.drawer_open = false;
+            window.app.ui.repos_open = false;
+        });
+        assert!(settled != renderer.capture(), "missing overlay on {page:?}");
+        let changed = first
+            .pixels()
+            .zip(settled.pixels())
+            .filter(|(a, b)| a != b)
+            .count();
+        differences.push(changed);
+    }
+    assert_eq!(
+        differences,
+        [0, 0],
+        "changed pixels in Activity and Repositories"
+    );
 }
 
 /// Each style with the other options pushed to their ends, to see they

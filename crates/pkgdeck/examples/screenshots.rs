@@ -242,7 +242,7 @@ impl Renderer {
 
         let full = [width, height + TITLE_BAR];
         if app.settings.style != Style::Modern {
-            self.show(full, |cx| pkgdeck::Window::new(app, cx));
+            self.show_app(full, app);
             return self.capture();
         }
 
@@ -250,7 +250,7 @@ impl Renderer {
         // content area, then fit the image inside the one-point outline.
         let scheme = Scheme::of(&app.settings);
         let palette = Palette::of(scheme, app.settings.appearance == Appearance::Dark);
-        self.show([width, height], |cx| pkgdeck::Window::new(app, cx));
+        self.show_app([width, height], app);
         let body = self.capture();
         self.show(full, |_| DesktopFrame { scheme, palette });
         let mut frame = self.capture();
