@@ -18662,3 +18662,56 @@ fn a_reply_from_another_section_does_not_finish_the_visible_preload() {
     controller.as_mut().set_window_open(false);
     assert!(!*controller.busy());
 }
+
+#[test]
+fn switching_sections_keeps_a_check_queued_behind_a_cancelled_search() {
+    for cached in [false, true] {
+        let mut controller = ffi::create_synthetic_controller(fixture_engine);
+        let mut controller = controller.pin_mut();
+        let (search, gate) = held_worker(Job::Load("Search".into(), "abc".into()), vec![]);
+        let sources = vec!["apt".into()];
+        let mut updates = cached_view("old update");
+        updates.updates_view = true;
+        updates.expired = true;
+        let rust = controller.as_mut().rust_mut();
+        rust.source_filter = sources.clone();
+        rust.worker = Some(search);
+        rust.view_cache
+            .insert(cache_key("Updates", "", &sources, false), updates);
+        if cached {
+            rust.view_cache.insert(
+                cache_key("Installed", "", &sources, false),
+                cached_view("old installation"),
+            );
+        }
+        controller
+            .as_mut()
+            .load("Updates".into(), "".into(), "apt".into(), false, false);
+        assert!(*controller.refreshing());
+        assert!(!*controller.busy());
+        controller.as_mut().check_for_updates("apt".into());
+        controller
+            .as_mut()
+            .load("Installed".into(), "".into(), "apt".into(), false, false);
+        assert_eq!(controller.rust().active_view, "Installed");
+        let waiting = controller.checking_updates();
+        let busy = *controller.busy();
+        drop(gate);
+        wait_until(
+            &mut controller,
+            |c| !matches!(c.rust().worker.as_ref().map(|w| &w.job), Some(Job::Load(view, _)) if view == "Search"),
+        );
+        assert!(
+            matches!(
+                controller.rust().worker.as_ref().map(|w| &w.job),
+                Some(Job::CheckUpdates(_, selected)) if selected == &sources
+            ),
+            "navigation lost the explicit check (cached: {cached})"
+        );
+        assert!(waiting && busy);
+        wait_until(&mut controller, |c| !*c.needs_poll());
+        assert_eq!(controller.rust().active_view, "Installed");
+        assert!(controller.rows().as_str().contains("synthetic"));
+        assert!(!*controller.busy());
+    }
+}
