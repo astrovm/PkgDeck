@@ -5923,7 +5923,7 @@ impl ffi::PackageController {
             serde_json::from_str(&self.report_state().to_string()).unwrap_or_else(|_| json!({}));
         // Unsupported sources have no rows or reported failures. Keep the
         // reason so reopening the section cannot signal a successful check.
-        if phase == "cached" && state["phase"] == "unsupported" {
+        if matches!(phase, "cached" | "stale") && state["phase"] == "unsupported" {
             return;
         }
         state["phase"] = json!(phase);
@@ -6564,7 +6564,10 @@ impl ffi::PackageController {
     /// included. Refreshes go without a password where the system allows
     /// (PackageKit, DNF's own cache); the rest ask for it once.
     pub fn check_for_updates(mut self: Pin<&mut Self>, sources: QString) {
-        if self.rust().foreground_worker() || self.rust().pending.is_some() {
+        if self.rust().shutting_down
+            || self.rust().foreground_worker()
+            || self.rust().pending.is_some()
+        {
             return;
         }
         let mut sources: Vec<String> = sources
