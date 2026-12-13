@@ -2,7 +2,8 @@
 name = "pkgdeck"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+# GPUI uses std::mem::DropGuard, stabilized in 1.100.
+rust-version = "1.100"
 license.workspace = true
 repository.workspace = true
 description = "PkgDeck's window: browse, install, remove and update packages from every source"

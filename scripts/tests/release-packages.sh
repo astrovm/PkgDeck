@@ -109,9 +109,17 @@ for permission in --socket=wayland --socket=fallback-x11 --device=dri; do
 done
 runtime=$(sed -n "s/^runtime-version: '\(.*\)'$/\1/p" "$work/release.yml")
 [[ -n $runtime ]]
-for extension in Platform Platform.GL.default Sdk Sdk.Extension.rust-stable; do
+for extension in Platform Platform.GL.default Sdk; do
     grep -Fq "org.freedesktop.$extension//$runtime" .github/workflows/ci.yml
 done
+# The SDK's Rust extension can lag behind GPUI's minimum compiler.
+toolchain=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+[[ -n $toolchain ]]
+for arch in x86_64 aarch64; do
+    grep -Fq "/rust-$toolchain-$arch-unknown-linux-gnu.tar.xz" "$work/release.yml"
+done
+grep -Fq 'prepend-path: /run/build/pkgdeck/toolchain/bin' "$work/release.yml"
+grep -Fq -- '--prefix=/run/build/pkgdeck/toolchain' "$work/release.yml"
 grep -Fq -- '--talk-name=org.kde.StatusNotifierWatcher' "$work/release.yml"
 grep -Fq -- '--talk-name=org.freedesktop.Notifications' "$work/release.yml"
 grep -Fq -- '--system-talk-name=org.freedesktop.PackageKit' "$work/release.yml"

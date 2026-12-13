@@ -994,7 +994,7 @@ jobs:
           # The GL extension supplies Mesa's software Vulkan driver inside the sandbox.
           sudo flatpak install --system -y --noninteractive flathub \
             org.freedesktop.Platform//25.08 org.freedesktop.Platform.GL.default//25.08 \
-            org.freedesktop.Sdk//25.08 org.freedesktop.Sdk.Extension.rust-stable//25.08
+            org.freedesktop.Sdk//25.08
           scripts/package.sh flatpak
           sudo flatpak install --system -y --noninteractive "$bundle"
           scripts/xtask.sh gui flatpak run io.github.astrovm.PkgDeck
