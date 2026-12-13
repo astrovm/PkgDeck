@@ -465,7 +465,10 @@ pub fn run(
     {
         return;
     }
-    let hidden = hidden && cfg!(target_os = "macos");
+    // Linux has already handled the background wait above. Only AppKit
+    // enters the GPUI loop while the application is still hidden.
+    #[cfg(not(target_os = "macos"))]
+    let hidden = false;
     #[cfg(target_os = "linux")]
     let (initial, display) = linux_windowing(
         gpui::GraphicalEnvironment::detect(),
@@ -536,9 +539,7 @@ async fn start_desktop(
     if cx.update(|cx| cx.graphical_environment().is_none()) {
         return Err("cannot open a window without a Wayland or X11 display".into());
     }
-    run_windows(cx, view, media, hidden, restart)
-        .await
-        .map_err(|error| format!("cannot open the window: {error:#}"))
+    run_windows(cx, view, media, hidden, restart).await
 }
 
 // Keep the controller alive between native windows. Opening a second
@@ -549,7 +550,7 @@ async fn run_windows(
     media: Option<PathBuf>,
     hidden: bool,
     restart: impl Fn() -> std::io::Error,
-) -> gpui::Result<()> {
+) -> Result<(), String> {
     let mut handle: Option<WindowHandle<Window>> = None;
     let mut tray = Tray::new(false);
     let mut first = true;
@@ -571,7 +572,8 @@ async fn run_windows(
                     root.update(cx, |this, cx| this.attach(cache, window, cx));
                     root
                 })
-                .await?;
+                .await
+                .map_err(|error| format!("cannot open the window: {error:#}"))?;
             handle = Some(opened);
             cx.update(|cx| cx.activate(true));
             show = false;
@@ -600,7 +602,7 @@ async fn run_windows(
                     }
                     tray = view.update(cx, |this, cx| {
                         cx.set_activation_policy(gpui::ActivationPolicy::Accessory);
-                        Tray::new(cfg!(target_os = "linux") && !this.app.launch.smoke_test)
+                        Tray::after_close(this.app.launch.smoke_test)
                     });
                     crate::memory::release();
                     continue;

@@ -485,3 +485,30 @@ fn a_file_drop_cannot_interrupt_shutdown_before_the_last_frame() {
         assert!(app.opened.is_none());
     });
 }
+
+#[test]
+fn closing_keeps_the_scaled_sidebar_band_aligned_with_the_title_bar() {
+    let mut app = installed(1);
+    app.settings.style = Style::Fluent;
+    app.settings.text_size = TextSize::Larger;
+    app.settings.sidebar_width = 245.;
+    let mut f = Fixture::new(app, [1600., 1000.]);
+    f.draw();
+    let (width, ink) = f
+        .root
+        .read_with(&f.cx, |view, _| {
+            (view.sidebar_width * 1.25, view.skin.palette.canvas)
+        })
+        .expect("sidebar");
+    f.change_app(|app| app.quit());
+    assert!(f.aria("Status", "Closing PkgDeck…").is_some());
+    f.cx.update(|window, _| {
+        let scale = window.scale_factor();
+        assert!(window.painted_quads().iter().any(|q| {
+            q.background.as_solid() == Some(ink)
+                && (q.bounds.size.width.0 - width * scale).abs() < 0.6
+                && q.bounds.origin.y.0 < 12. * scale
+                && q.bounds.size.height.0 > 12. * scale
+        }));
+    });
+}

@@ -18,7 +18,7 @@ const KEY_CONTEXT: &str = "PkgDeckInput";
 const HISTORY_LIMIT: usize = 64;
 
 #[derive(Clone, Copy, PartialEq)]
-enum Motion {
+pub(super) enum Motion {
     Left,
     Right,
     WordLeft,
@@ -29,7 +29,7 @@ enum Motion {
 
 #[derive(Clone, Copy, PartialEq, gpui::Action)]
 #[action(namespace = pkgdeck_input, no_json)]
-enum Edit {
+pub(super) enum Edit {
     Move(Motion),
     Extend(Motion),
     Delete(Motion),

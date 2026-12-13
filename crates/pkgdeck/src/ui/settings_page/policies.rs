@@ -271,7 +271,8 @@ impl Window {
                 section.child(self.setting_row(name, &tray_hint(background, selected), control));
         }
         section = section.child(self.duration_row(DurationSetting::Interval, window, cx));
-        if cfg!(any(target_os = "linux", target_os = "macos")) {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
             section = section.child(self.login_row(cx));
         }
         if let Some(at) = self.app.background.last_check {

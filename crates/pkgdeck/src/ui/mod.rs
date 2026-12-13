@@ -861,6 +861,14 @@ impl Render for Window {
             .retain(|key, _| self.fields_in_use.contains(key));
         self.smoke_frame(window);
         root.capture_key_down(cx.listener(Self::key_down))
+            // GPUI dispatches bindings before the raw key handler. A final
+            // edit can otherwise run between Quit and the closing frame.
+            .capture_action(cx.listener(|view, _: &input::Edit, window, cx| {
+                if view.app.shutting_down() {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                }
+            }))
             // Leave Return to the enclosing form first. GPUI sends any
             // remaining key to the input handler as a line break.
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {

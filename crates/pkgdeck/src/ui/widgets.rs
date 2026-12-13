@@ -422,6 +422,10 @@ impl Window {
 
     fn edited(&mut self, field: Field, value: &str, cx: &mut Context<Self>) {
         let app = &mut self.app;
+        // Native text input can commit without a keyboard event.
+        if app.shutting_down() {
+            return;
+        }
         match field {
             Field::Search => {
                 app.query = value.to_owned();

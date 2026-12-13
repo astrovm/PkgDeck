@@ -107,6 +107,12 @@ pub struct Tray {
 }
 
 impl Tray {
+    /// Only a real Linux session replaces the renderer with a lightweight
+    /// tray process after closing. Smoke tests reopen the same process.
+    pub(crate) fn after_close(smoke_test: bool) -> Self {
+        Self::new(cfg!(target_os = "linux") && !smoke_test)
+    }
+
     pub fn new(fresh_due: bool) -> Self {
         Self {
             idle_since: None,
@@ -208,7 +214,7 @@ pub struct App {
     pub failure_unseen: bool,
     /// The page an urgent notice came from; only that page shows it.
     pub notice_page: Page,
-    /// Why a change failed on a row, by `Row::failure_key`.
+    /// Why a change failed on a row, keyed by `Row::identity()`.
     pub failed_rows: HashMap<String, String>,
     pub expanded: HashSet<u64>,
     pub scope_choices: HashMap<String, String>,

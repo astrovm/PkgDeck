@@ -988,3 +988,52 @@ fn refreshing_the_list_preserves_the_open_file_review_without_a_list_selection()
         );
     });
 }
+
+fn quit_before_filter_redraw() -> (Fixture, gpui::Entity<crate::ui::input::Input>) {
+    let mut f = Fixture::new(installed(1), SIZE);
+    f.keys("ctrl-f a b");
+    assert_field(&mut f, Field::Filter);
+    assert_eq!(f.read_app(|app| app.filter.clone()), "ab");
+    f.cx.update(|window, cx| window.draw(cx).clear(cx));
+    let field = f
+        .root
+        .update(&mut f.cx, |view, _, _| {
+            view.app.quit();
+            view.inputs[&Field::Filter].clone()
+        })
+        .expect("quit after the last interactive frame");
+    (f, field)
+}
+
+#[test]
+fn a_bound_edit_cannot_change_the_filter_during_shutdown() {
+    let (mut f, input) = quit_before_filter_redraw();
+    f.keys("backspace");
+    assert_eq!(f.read_app(|app| app.filter.clone()), "ab");
+    assert_eq!(
+        input.read_with(&f.cx, |input, _| input.text().to_owned()),
+        "ab"
+    );
+}
+
+#[test]
+fn a_late_input_method_commit_cannot_change_the_filter_during_shutdown() {
+    use gpui::EntityInputHandler;
+    let (mut f, input) = quit_before_filter_redraw();
+    f.cx.update(|window, cx| {
+        input.update(cx, |input, cx| {
+            input.replace_text_in_range(None, "文", window, cx)
+        });
+    });
+    assert_eq!(f.read_app(|app| app.filter.clone()), "ab");
+}
+
+#[test]
+fn the_list_shortcut_leaves_an_empty_filter_result_focused() {
+    let mut f = Fixture::new(installed(1), SIZE);
+    f.keys("ctrl-f z z z z");
+    f.draw();
+    assert!(f.read_app(|app| app.items.is_empty()));
+    press(&mut f, "secondary-l", false);
+    assert_field(&mut f, Field::Filter);
+}

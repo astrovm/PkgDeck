@@ -151,6 +151,8 @@ fn arrow_placement_and_the_26_pixel_grip_boundary_follow_the_theme(cx: &mut Test
     // The content is twice the viewport height. Taking off the two 16px
     // arrows leaves a 26px thumb at 84px and a 28px thumb at 88px.
     for (style, height, expected) in [
+        // With less than 64px there is no room for arrow buttons or a grip.
+        (Style::Retro, 60., vec![]),
         (Style::Retro, 84., vec![]),
         (Style::Retro, 88., vec![27., 30., 33.]),
         (Style::Aqua, 84., vec![]),
@@ -172,9 +174,11 @@ fn arrow_placement_and_the_26_pixel_grip_boundary_follow_the_theme(cx: &mut Test
             let quads = window.painted_quads();
             let rail = shade::rect(184., 0., 16., height).scale(scale);
             let has_rail = quads.iter().any(|q| q.bounds == rail);
-            assert_eq!(has_rail, style != Style::Modern);
+            assert_eq!(has_rail, style != Style::Modern && height >= 64.);
             let thumb = if style == Style::Modern {
                 shade::rect(193., 0., 5., height / 2.)
+            } else if height < 64. {
+                shade::rect(191., 0., 9., height / 2.)
             } else {
                 // Aqua pairs the arrows at the bottom. The other themes
                 // put one button at each end of the track.

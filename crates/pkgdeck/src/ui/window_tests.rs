@@ -1195,11 +1195,14 @@ fn a_renderer_failure_does_not_attach_a_window(cx: &mut TestAppContext) {
             let error = super::run_windows(cx, view, None, false, || panic!("restart"))
                 .await
                 .expect_err("could not create renderer");
-            result.replace(Some(error.to_string()));
+            result.replace(Some(error));
         })
         .detach();
     });
     display.run_until_parked();
-    assert_eq!(failed.borrow().as_deref(), Some("renderer unavailable"));
+    assert_eq!(
+        failed.borrow().as_deref(),
+        Some("cannot open the window: renderer unavailable")
+    );
     display.update(|cx| assert!(cx.windows().is_empty()));
 }

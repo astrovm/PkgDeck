@@ -3371,3 +3371,26 @@ fn updating_checked_packages_waits_for_the_check_and_stops_at_shutdown() {
     app.upgrade_updates();
     assert!(app.active_rows.is_empty());
 }
+
+#[test]
+fn only_regular_linux_windows_restart_in_the_tray_after_close() {
+    if !crate::platform::private_events(
+        "app::tests::only_regular_linux_windows_restart_in_the_tray_after_close",
+    ) {
+        return;
+    }
+    for smoke in [true, false] {
+        let mut app = idle_tray_app();
+        let mut tray = Tray::after_close(smoke);
+        tray.idle_since = Some(Instant::now() - SETTLE);
+        let mut starts = 0;
+        for _ in 0..2 {
+            let wait = app.tray_step(&mut tray, |_| {
+                starts += 1;
+                std::io::Error::other("restart failed")
+            });
+            assert_eq!(wait, Ok(Duration::from_millis(500)));
+        }
+        assert_eq!(starts, usize::from(!smoke && cfg!(target_os = "linux")));
+    }
+}
