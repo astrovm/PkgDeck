@@ -814,3 +814,59 @@ fn a_data_trash_press_cannot_switch_packages_before_release() {
         assert_eq!(app.review_on, ReviewOn::Dialog);
     });
 }
+
+#[test]
+fn a_cancel_press_on_the_page_stays_with_the_original_activity() {
+    use gpui::MouseButton;
+    let progress = |activity_id: u64, done: u32| {
+        json!({
+            "activity_id":activity_id,"total":3, "done":done
+        })
+        .to_string()
+        .into()
+    };
+
+    for (redraw, next) in [(false, 20), (true, 20), (true, 19)] {
+        let mut app = installed("apt");
+        app.active_rows.insert(app.rows[0].identity());
+        app.c().set_writing(true);
+        app.c().set_busy(true);
+        app.c().set_progress(progress(19, 1));
+        app.react();
+        let mut pane = Pane::new(app);
+        // A progress label would add a second Cancel button on the card.
+        assert_eq!(
+            pane.nodes("Button")
+                .iter()
+                .filter(|node| node["label"] == "Cancel")
+                .count(),
+            1
+        );
+        let at = pane.bounds("Cancel").center();
+        pane.cx.simulate_mouse_move(at, None, Modifiers::none());
+        pane.cx
+            .simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        pane.view.update(&mut pane.cx, |view, _| {
+            view.app.c().set_progress(progress(next, 2));
+            view.app.react();
+            // Cancel clears the flag even when the test has no real worker.
+            view.app.opening = true;
+        });
+        if redraw {
+            pane.draw();
+            assert_eq!(pane.bounds("Cancel").center(), at);
+        }
+        pane.cx
+            .simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        assert_eq!(
+            pane.read(|app| app.opening),
+            next != 19,
+            "redraw {redraw}, activity {next}"
+        );
+        if next != 19 {
+            pane.draw();
+            pane.click("Cancel");
+            assert!(!pane.read(|app| app.opening));
+        }
+    }
+}

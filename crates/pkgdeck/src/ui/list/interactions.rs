@@ -6,7 +6,7 @@ use crate::{
     settings::{Appearance, Style},
     ui::scene::{app_with, Fixture},
 };
-use gpui::{point, px, Modifiers, MouseButton, MouseUpEvent};
+use gpui::{point, px, AppContext, Modifiers, MouseButton, MouseUpEvent, Styled};
 use serde_json::{json, Value};
 use std::{
     collections::HashSet,
@@ -27,6 +27,124 @@ fn packages(page: Page) -> App {
             {"kind":"package", "source":"apt", "name":"beta", "installed":"1", "architecture":"all"}
         ]),
     )
+}
+
+// Draw the real list contents in isolation. An inherited underline exposes
+// each text run's ink even with GPUI's non-rasterizing test font.
+fn paint_list<R>(
+    app: App,
+    [width, height]: [f32; 2],
+    build: impl Fn(&crate::Window, &mut gpui::Window, &mut gpui::Context<crate::Window>) -> gpui::Div
+        + 'static,
+    check: impl FnOnce(&crate::Window, &gpui::Window) -> R,
+) -> R {
+    struct Sample<F>(gpui::Entity<crate::Window>, F);
+    impl<F> gpui::Render for Sample<F>
+    where
+        F: Fn(&crate::Window, &mut gpui::Window, &mut gpui::Context<crate::Window>) -> gpui::Div
+            + 'static,
+    {
+        fn render(
+            &mut self,
+            window: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            self.0.update(cx, |view, cx| {
+                view.prepare(window);
+                view.app.refresh_items();
+                (self.1)(view, window, cx).underline()
+            })
+        }
+    }
+
+    let mut test = gpui::TestAppContext::single();
+    test.update(crate::setup);
+    let view = test.new(|cx| crate::Window::new(app, cx));
+    let root = test.open_window(gpui::size(px(width), px(height)), |_, _| {
+        Sample(view.clone(), build)
+    });
+    gpui::VisualTestContext::from_window(root.into(), &test)
+        .update(|window, cx| check(view.read(cx), window))
+}
+
+#[test]
+fn a_busy_list_fills_the_viewport_with_repeating_placeholder_widths() {
+    // Start at one pixel so a multiplication in place of division fails
+    // with only 50 placeholders. The status node precedes the rows.
+    for (height, count, refreshing) in [
+        (1., 1, false),
+        (50., 1, false),
+        (51., 2, false),
+        (240., 5, false),
+        (240., 5, true),
+    ] {
+        let mut app = app(Page::Updates, json!([]));
+        app.busy = !refreshing;
+        app.refreshing = refreshing;
+        app.settings.reduce_motion = false;
+        app.platform.set_system_motion(false);
+        paint_list(
+            app,
+            [478., height],
+            move |view, _, cx| {
+                view.empty(cx)
+                    .on_children_prepainted(move |children, _, _| {
+                        assert_eq!(children.len(), count + 1, "height {height}");
+                        for row in &children[1..] {
+                            assert_eq!(row.size.height, px(60.));
+                        }
+                    })
+            },
+            |view, window| {
+                if height == 240. {
+                    // Four visible rows, each with 400px beside the icon.
+                    let scale = window.scale_factor();
+                    let mut bars: Vec<_> = window
+                        .painted_quads()
+                        .into_iter()
+                        .filter(|q| q.background.as_solid() == Some(view.skin.palette.line))
+                        .map(|q| q.bounds.map(|v| px(v.0 / scale)))
+                        .collect();
+                    bars.sort_by_key(|b| b.top());
+                    // GPUI can paint the center and edges separately.
+                    bars.dedup();
+                    assert_eq!(
+                        bars,
+                        [(18., 128.), (78., 148.), (138., 168.), (198., 128.)].map(|(y, width)| {
+                            gpui::Bounds::new(point(px(64.), px(y)), gpui::size(px(width), px(10.)))
+                        })
+                    );
+                }
+            },
+        );
+    }
+}
+
+#[test]
+fn cleanup_uses_warning_ink_for_a_failed_source_and_muted_ink_for_the_check_time() {
+    for failed in [false, true] {
+        let mut app = app(Page::Clean, json!([]));
+        app.report.checked_at = Some(crate::model::now());
+        if failed {
+            app.report.phase = "partial".into();
+            app.report.successful_sources = vec!["apt".into()];
+            app.report.failures = serde_json::from_value(json!([
+                {"source":"flatpak","kind":"failed","detail":"Offline"}
+            ]))
+            .expect("failed check");
+        }
+        paint_list(
+            app,
+            WIDE,
+            |view, _, cx| view.empty(cx),
+            |view, window| {
+                let p = view.skin.palette;
+                let lines = window.painted_underlines();
+                assert_eq!(lines.iter().any(|l| l.color == p.warning), failed);
+                assert_eq!(lines.iter().any(|l| l.color == p.muted), !failed);
+            },
+        );
+    }
 }
 
 #[test]
@@ -178,15 +296,20 @@ fn empty_search_distinguishes_opening_writing_and_stopping() {
 
 #[test]
 fn clearing_filters_restores_local_rows_and_reloads_only_for_a_source_filter() {
-    for by_source in [false, true] {
+    for (by_source, filter, duplicates) in [
+        (false, "missing", false),
+        (false, "", true),
+        (false, "missing", true),
+        (true, "", false),
+    ] {
         let mut app = packages(Page::Installed);
+        app.filter = filter.into();
+        app.duplicates_only = duplicates;
         let message = if by_source {
             app.page_sources
                 .insert(Page::Installed, ["flatpak".to_owned()].into());
             "No results from selected sources"
         } else {
-            app.filter = "missing".into();
-            app.duplicates_only = true;
             "No packages match these filters"
         };
         let mut f = Fixture::new(app, WIDE);
@@ -197,6 +320,47 @@ fn clearing_filters_restores_local_rows_and_reloads_only_for_a_source_filter() {
             assert!(!app.page_sources.contains_key(&Page::Installed));
             assert_eq!(app.busy, by_source);
             assert_eq!(app.items.len(), 2);
+        });
+    }
+}
+
+#[test]
+fn a_waiting_update_shows_one_clock_in_the_checkbox_or_action_column() {
+    for page in [Page::Updates, Page::Installed] {
+        let mut app = packages(page);
+        app.rows[0].update = "available".into();
+        app.rows[0].waiting_until = Some(pkgdeck_core::release_wait::now() + 86400);
+        let mut f = Fixture::new(app, WIDE);
+        let row = f.control("alpha");
+        let muted = f
+            .root
+            .read_with(&f.cx, |v, _| v.skin.palette.muted)
+            .expect("clock ink");
+        f.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let row = row.scale(scale);
+            let mut paints = Vec::new();
+            for path in &window.rendered_scene().paths {
+                path.append_to(&mut paints, &mut Vec::new(), &mut Vec::new());
+            }
+            // A 16px clock has a circular outline about 14.5px across.
+            let clocks: Vec<_> = paints
+                .iter()
+                .filter(|paint| {
+                    let b = paint.bounds;
+                    row.contains(&b.center())
+                        && paint.color.as_solid() == Some(muted)
+                        && (b.size.width.0 / scale - 14.5).abs() < 0.15
+                        && (b.size.height.0 / scale - 14.5).abs() < 0.15
+                })
+                .collect();
+            assert_eq!(clocks.len(), 1, "{page:?}");
+            let x = clocks[0].bounds.center().x.0;
+            if page == Page::Updates {
+                assert!(((x - row.left().0) / scale - 22.).abs() < 1.);
+            } else {
+                assert!((row.right().0 - x) / scale < 76.);
+            }
         });
     }
 }
@@ -446,7 +610,7 @@ fn batch_rows_replace_actions_with_marks_but_leave_other_packages_alone() {
 #[test]
 fn only_a_package_picture_gets_a_source_badge_and_batch_marks_replace_it() {
     use crate::model::{Row, RowState};
-    use gpui::{size, AppContext};
+    use gpui::size;
     let mut test = gpui::TestAppContext::single();
     test.update(crate::setup);
     let root = test.new(|cx| crate::Window::new(packages(Page::Installed), cx));
@@ -489,7 +653,7 @@ fn only_a_package_picture_gets_a_source_badge_and_batch_marks_replace_it() {
 
 #[test]
 fn obsolete_virtual_rows_take_no_space_after_a_result_disappears() {
-    use gpui::{div, size, ParentElement, Styled};
+    use gpui::{div, size, ParentElement};
     let mut test = gpui::TestAppContext::single();
     test.update(crate::setup);
     let (root, cx) = test.add_window_view(|_, cx| crate::Window::new(packages(Page::Updates), cx));
@@ -563,6 +727,26 @@ fn only_fresh_changes_flash_and_reduced_motion_disables_the_flash() {
         app.flashes.remove(&app.rows[0].identity());
     });
     assert_eq!(flash(&mut f), None);
+}
+
+#[test]
+fn an_expired_flash_leaves_the_selected_row_filled() {
+    let mut app = packages(Page::Installed);
+    app.settings.style = Style::Retro;
+    app.settings.reduce_motion = false;
+    app.platform.set_system_motion(false);
+    app.page_changed -= Duration::from_secs(2);
+    app.selected = Some(app.rows[1].identity());
+    app.flashes.insert(
+        app.rows[1].identity(),
+        Instant::now() - Duration::from_secs(2),
+    );
+    let mut f = Fixture::new(app, WIDE);
+    let fill = f
+        .root
+        .read_with(&f.cx, |v, _| v.skin.palette.deep)
+        .expect("selection");
+    assert!(row_fill(&mut f, "beta", fill) > 0.8);
 }
 
 // Installed state can change while the identity stays the same. Before a
@@ -1016,6 +1200,87 @@ fn tiger_alternates_unselected_rows_in_both_appearances_and_follows_the_accent()
         f.draw();
         assert_eq!(row_fill(&mut f, "beta", stripe), 0.);
     }
+}
+
+#[test]
+fn moving_selection_changes_row_ink_only_after_crossing_the_midpoint() {
+    use gpui::{div, ParentElement};
+    // Sample both directions at exact positions, including the instant
+    // when the spring is halfway between two rows.
+    for (position, highlighted, fills) in [
+        (0., false, 0),
+        (0.5, false, 1),
+        (0.75, true, 1),
+        (1.25, true, 1),
+        (1.5, false, 1),
+        (2., false, 0),
+    ] {
+        let mut app = packages(Page::Installed);
+        app.settings.style = Style::Retro;
+        app.settings.appearance = Appearance::Light;
+        paint_list(
+            app,
+            [800., 60.],
+            move |view, window, cx| {
+                let cols = Columns::new(&view.app, 800.);
+                div()
+                    .size_full()
+                    .child(view.package_row(1, cols, 60., Some(position), window, cx))
+            },
+            |view, window| {
+                let p = view.skin.palette;
+                let lines = window.painted_underlines();
+                assert!(lines.len() >= 3, "name, source and version");
+                if highlighted {
+                    let selected = view.skin.selected_ink().expect("solid selection");
+                    assert!(lines.iter().all(|l| l.color == selected), "{position}");
+                } else {
+                    assert!(lines.iter().any(|l| l.color == p.ink), "{position}");
+                    assert!(lines.iter().any(|l| l.color == p.muted), "{position}");
+                }
+                let painted = window
+                    .painted_quads()
+                    .into_iter()
+                    .filter(|q| q.background.as_solid() == Some(p.deep))
+                    .count();
+                assert_eq!(painted, fills, "{position}");
+            },
+        );
+    }
+}
+
+// GPUI exposes layout outlines only in debug builds. At exactly one row
+// away, the fill itself is clipped out, but an unnecessary clip container
+// still takes a layout and paint pass. Compare it with the stationary row.
+#[cfg(debug_assertions)]
+#[test]
+fn only_rows_overlapping_the_moving_selection_lay_out_an_overlay() {
+    use gpui::{div, ParentElement};
+    let outlines = |position| {
+        paint_list(
+            packages(Page::Installed),
+            [800., 60.],
+            move |view, window, cx| {
+                let cols = Columns::new(&view.app, 800.);
+                div()
+                    .size_full()
+                    .debug_below()
+                    .child(view.package_row(1, cols, 60., position, window, cx))
+            },
+            |_, window| {
+                window
+                    .painted_quads()
+                    .iter()
+                    .filter(|q| q.border_color == gpui::red())
+                    .count()
+            },
+        )
+    };
+    let resting = outlines(None);
+    assert!(resting > 0);
+    assert!(outlines(Some(0.5)) > resting);
+    assert_eq!(outlines(Some(0.)), resting);
+    assert_eq!(outlines(Some(2.)), resting);
 }
 
 #[test]

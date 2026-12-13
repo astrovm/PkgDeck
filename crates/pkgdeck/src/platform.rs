@@ -745,6 +745,7 @@ impl Platform {
         #[cfg(test)]
         if let Some(fixture) = &self.notification_fixture {
             fixture.requests.set(fixture.requests.get() + 1);
+            #[cfg(target_os = "macos")]
             return;
         }
         #[cfg(target_os = "macos")]
@@ -763,6 +764,7 @@ impl Platform {
             fixture
                 .settings_opened
                 .set(fixture.settings_opened.get() + 1);
+            #[cfg(target_os = "macos")]
             return;
         }
         #[cfg(target_os = "macos")]
@@ -1105,6 +1107,28 @@ fn wallpaper_setting(home: &std::path::Path) -> Option<String> {
     })
 }
 
+// The process has a single destination for desktop events. Give each test
+// that sends a real event a private process so it cannot quit another app.
+#[cfg(test)]
+pub(crate) fn private_events(test: &str) -> bool {
+    const CHILD: &str = "PKGDECK_PRIVATE_EVENTS";
+    if std::env::var(CHILD).as_deref() == Ok(test) {
+        return true;
+    }
+    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .args(["--exact", test, "--nocapture", "--format=pretty"])
+        .env(CHILD, test)
+        .output()
+        .expect("run with a private desktop event queue");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains(test),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    false
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1163,31 +1187,23 @@ mod tests {
 
     #[test]
     fn events_reach_the_window_and_wake_it() {
-        // Tests start platforms in parallel and the newest one hears the
-        // events, so this one claims them until a whole round arrives.
-        let mut claimed = None;
-        for _ in 0..200 {
-            let (woke, woken) = mpsc::channel();
-            let mut platform = Platform::start(move || {
-                let _ = woke.send(());
-            });
-            send(Event::Check);
-            send(Event::Permission(true));
-            let first = platform.events();
-            let woke_for = woken.try_iter().count();
-            let drained = platform.events().is_empty();
-            send(Event::Quit);
-            let waited = platform.wait(std::time::Duration::from_millis(10));
-            if first == vec![Event::Check, Event::Permission(true)]
-                && drained
-                && waited == vec![Event::Quit]
-            {
-                claimed = Some((platform, woke_for));
-                break;
-            }
+        if !private_events("platform::tests::events_reach_the_window_and_wake_it") {
+            return;
         }
-        let (platform, woke_for) = claimed.expect("the events never arrived");
-        assert_eq!(woke_for, 2);
+        let (woke, woken) = mpsc::channel();
+        let mut platform = Platform::start(move || {
+            let _ = woke.send(());
+        });
+        send(Event::Check);
+        send(Event::Permission(true));
+        assert_eq!(platform.events(), [Event::Check, Event::Permission(true)]);
+        assert_eq!(woken.try_iter().count(), 2);
+        assert!(platform.events().is_empty());
+        send(Event::Quit);
+        assert_eq!(
+            platform.wait(std::time::Duration::from_millis(10)),
+            [Event::Quit]
+        );
         assert!(platform.tray_available());
         platform.set_badge("");
         platform.refresh_permission();
@@ -1198,25 +1214,9 @@ mod tests {
     fn the_tray_publishes_its_identity_and_routes_desktop_actions() {
         use ksni::{menu::MenuItem, Tray as _};
 
-        // Isolate the real desktop event queue from other window tests.
-        const CHILD: &str = "PKGDECK_TEST_TRAY_ACTIONS";
-        if std::env::var_os(CHILD).is_none() {
-            let check = std::process::Command::new(
-                std::env::current_exe().expect("find the tray test binary"),
-            )
-            .args([
-                "--exact",
-                "platform::tests::the_tray_publishes_its_identity_and_routes_desktop_actions",
-            ])
-            .env(CHILD, "1")
-            .output()
-            .expect("run the tray fixture with its own event queue");
-            assert!(
-                check.status.success(),
-                "tray fixture failed:\n{}\n{}",
-                String::from_utf8_lossy(&check.stdout),
-                String::from_utf8_lossy(&check.stderr)
-            );
+        if !private_events(
+            "platform::tests::the_tray_publishes_its_identity_and_routes_desktop_actions",
+        ) {
             return;
         }
         let mut platform = Platform::start(|| {});
@@ -1657,6 +1657,9 @@ mod tests {
 
     #[test]
     fn movement_follows_the_desktop_only_when_asked() {
+        if !private_events("platform::tests::movement_follows_the_desktop_only_when_asked") {
+            return;
+        }
         let mut platform = Platform::start(|| {});
         assert!(!platform.reduce_motion());
         platform.set_system_motion(true);
@@ -1670,26 +1673,16 @@ mod tests {
             platform.follows_motion = true;
             use std::sync::atomic::{AtomicUsize, Ordering};
             use std::sync::Arc;
-            let mut heard = false;
-            for reduced in [true, false].into_iter().cycle().take(400) {
-                // Tests start platforms in parallel and the newest one is
-                // woken, so this one tries until it hears the change.
-                let wakes = Arc::new(AtomicUsize::new(0));
-                let woken = wakes.clone();
-                let mut newest = Platform::start(move || {
-                    woken.fetch_add(1, Ordering::Relaxed);
-                });
-                newest.follows_motion = true;
-                linux::publish_motion(reduced);
-                assert_eq!(platform.reduce_motion(), reduced);
-                let after_change = wakes.load(Ordering::Relaxed);
-                linux::publish_motion(reduced);
-                if after_change == 1 && wakes.load(Ordering::Relaxed) == 1 {
-                    heard = true;
-                    break;
-                }
-            }
-            assert!(heard, "the window never heard about the change");
+            let wakes = Arc::new(AtomicUsize::new(0));
+            let woken = wakes.clone();
+            let _newest = Platform::start(move || {
+                woken.fetch_add(1, Ordering::Relaxed);
+            });
+            linux::publish_motion(true);
+            assert!(platform.reduce_motion());
+            assert_eq!(wakes.load(Ordering::Relaxed), 1);
+            linux::publish_motion(true);
+            assert_eq!(wakes.load(Ordering::Relaxed), 1);
             linux::publish_motion(false);
             assert!(!platform.reduce_motion());
         }

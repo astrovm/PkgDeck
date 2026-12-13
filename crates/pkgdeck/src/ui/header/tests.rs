@@ -236,6 +236,41 @@ fn urgent_notices_show_output_only_on_request_and_dismiss_it_with_the_notice() {
 }
 
 #[test]
+fn urgent_notices_use_their_severity_for_the_banner() {
+    let mut f = Fixture::new(app(Page::Installed, json!([])), WIDE);
+    let p = f
+        .root
+        .read_with(&f.cx, |view, _| view.skin.palette)
+        .expect("palette");
+    for (kind, ink) in [("error", p.danger), ("warning", p.warning)] {
+        f.change_app(|app| {
+            app.c().set_notice(
+                json!({
+                    "title":"Check the mirror", "kind":kind, "urgent":true
+                })
+                .to_string()
+                .into(),
+            );
+            app.react();
+        });
+        let dismiss = f.control("Dismiss").center();
+        f.cx.update(|window, _| {
+            let at = dismiss.scale(window.scale_factor());
+            let quads = window.painted_quads();
+            let banner = quads
+                .iter()
+                .find(|q| {
+                    q.bounds.contains(&at) && q.background.as_solid() == Some(ink.opacity(0.08))
+                })
+                .expect("light banner behind Dismiss");
+            assert!(quads
+                .iter()
+                .any(|q| q.bounds == banner.bounds && q.border_color == ink.opacity(0.35)));
+        });
+    }
+}
+
+#[test]
 fn a_minimal_urgent_notice_is_scoped_to_its_page() {
     let mut app = app(Page::Updates, json!([]));
     app.c()
@@ -363,12 +398,43 @@ fn opt_in_cleanup_never_offers_to_select_itself() {
     assert!(f.aria("Button", "Clean all").is_none());
 }
 
+fn check_activity_mark(
+    f: &mut Fixture,
+    button: &'static str,
+    ink: gpui::Hsla,
+    edge: f32,
+    overhang: f32,
+) {
+    let button = f.control(button);
+    f.cx.update(|window, _| {
+        let scale = window.scale_factor();
+        let button = button.scale(scale);
+        let mark = window
+            .painted_quads()
+            .into_iter()
+            .find(|q| {
+                q.background.as_solid() == Some(ink)
+                    && q.bounds.size == size(px(edge), px(edge)).scale(scale)
+                    && button.contains(&q.bounds.center())
+            })
+            .expect("activity mark");
+        assert_eq!(mark.bounds.right().0 - button.right().0, overhang * scale);
+        assert_eq!(button.top().0 - mark.bounds.top().0, overhang * scale);
+    });
+}
+
 #[test]
 fn a_running_update_keeps_its_count_and_a_reachable_cancel_button() {
     let mut app = updates();
     app.failure_unseen = true;
     let mut f = Fixture::new(app, WIDE);
     assert!(f.aria("Status", "Change failed").is_some());
+    let p = f
+        .root
+        .read_with(&f.cx, |view, _| view.skin.palette)
+        .expect("palette");
+    // The unselected button has a one-pixel border inside the corner.
+    check_activity_mark(&mut f, "Activity", p.warning, 11., 2.);
     f.change_app(|app| {
         app.writing = true;
         app.busy = true;
@@ -379,6 +445,7 @@ fn a_running_update_keeps_its_count_and_a_reachable_cancel_button() {
             serde_json::from_value(json!([{"state":"queued"},{"state":"queued"}])).expect("queue");
     });
     assert!(f.aria("Status", "Change failed").is_none());
+    check_activity_mark(&mut f, "Working", p.accent, 19., 6.);
     assert!(f.aria("Label", "1 of 4").is_some());
     assert_eq!(
         f.aria("ProgressIndicator", "Updating packages")
@@ -389,6 +456,71 @@ fn a_running_update_keeps_its_count_and_a_reachable_cancel_button() {
         resize(&mut f, window, content);
         let cancel = f.control("Cancel");
         assert_eq!(cancel.size.width == cancel.size.height, icon);
+    }
+}
+
+#[test]
+fn toast_cards_center_over_the_content_and_paint_the_status_symbol_in_its_own_ink() {
+    let mut f = Fixture::new(app(Page::Installed, json!([])), WIDE);
+    let p = f
+        .root
+        .read_with(&f.cx, |view, _| view.skin.palette)
+        .expect("palette");
+    // Bounds of the check, triangle and circle at 20px, including round stroke caps.
+    for (tone, ink, width, height) in [
+        (Tone::Success, p.success, 16.42, 12.25),
+        (Tone::Warning, p.warning, 19.75, 17.25),
+        (Tone::Danger, p.danger, 19.75, 17.25),
+        (Tone::Accent, p.accent, 18.08, 18.08),
+    ] {
+        f.change_app(|app| {
+            app.toast = Some(Toast {
+                text: "Package status".into(),
+                tone,
+                action: None,
+                shown: Instant::now(),
+                lasts: Duration::from_secs(60),
+                from_notice: false,
+            });
+        });
+        let close = f.control("Close").center();
+        f.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let card = window
+                .painted_quads()
+                .into_iter()
+                .find(|q| {
+                    q.bounds.contains(&close.scale(scale))
+                        && q.bounds.size.height.0 == 52. * scale
+                        && q.background.as_solid() == Some(p.surface)
+                })
+                .expect("toast card")
+                .bounds;
+            // The content spans x = 252..1172 beside the 224px sidebar.
+            assert!((card.center().x.0 / scale - 712.).abs() <= 0.5);
+            assert_eq!(card.bottom().0 / scale, 776.);
+            let mut paints = Vec::new();
+            for path in &window.rendered_scene().paths {
+                path.append_to(&mut paints, &mut Vec::new(), &mut Vec::new());
+            }
+            let icon = paints
+                .iter()
+                .find(|path| {
+                    card.contains(&path.bounds.center())
+                        && path.bounds.center().x.0 < card.left().0 + 34. * scale
+                })
+                .expect("leading toast icon");
+            assert_eq!(icon.color.as_solid(), Some(ink), "{tone:?}");
+            let bounds = icon.bounds.size;
+            assert!(
+                (bounds.width.0 / scale - width).abs() < 0.15,
+                "{tone:?} {bounds:?}"
+            );
+            assert!(
+                (bounds.height.0 / scale - height).abs() < 0.15,
+                "{tone:?} {bounds:?}"
+            );
+        });
     }
 }
 
@@ -734,6 +866,94 @@ fn undo_waits_for_the_active_review_even_when_the_press_started_earlier() {
     assert!(
         f.read_app(|app| app.toast.is_none() && app.active_rows.contains(&app.rows[0].identity()))
     );
+}
+
+#[test]
+fn batch_buttons_require_the_same_rows_and_check_marks_on_release() {
+    check_batch_press(false);
+}
+
+#[test]
+fn the_list_heading_checkbox_requires_the_same_rows_and_check_marks_on_release() {
+    check_batch_press(true);
+}
+
+fn check_batch_press(heading: bool) {
+    let control = |button| if heading { "Select all tasks" } else { button };
+    for page in [Page::Updates, Page::Clean] {
+        // Keep titles, count and size unchanged. Replace only beta's identity.
+        let rows = |variant: &str| {
+            if page == Page::Updates {
+                json!([
+                    {"kind":"package","name":"alpha","source":"apt","installed":"1","candidate":"2","update":"available"},
+                    {"kind":"package","name":"beta","source":"apt","installed":"1","candidate":"2","update":"available","architecture":variant}
+                ])
+            } else {
+                json!([
+                    {"kind":"cleanup","name":"alpha","source":"apt","cleanup_key":"alpha","bytes":100},
+                    {"kind":"cleanup","name":"beta","source":"apt","cleanup_key":variant,"bytes":100}
+                ])
+            }
+        };
+        for (pressed, next, replacement, expected) in [
+            ("Select none", "Select none", true, [true, true]),
+            ("Select all", "Select all", true, [false, true]),
+            ("Select none", "Select all", false, [false, true]),
+            ("Select all", "Select none", false, [true, true]),
+            // Same button and count, but the other package is now checked.
+            ("Select all", "Select all", false, [true, false]),
+        ] {
+            for redraw in [false, true] {
+                let mut f = Fixture::new(app(page, rows("amd64")), WIDE);
+                if pressed == "Select all" {
+                    f.click("Select alpha");
+                }
+                assert!(f.button_enabled(pressed));
+                let start = f.control(control(pressed)).center();
+                let left = gpui::MouseButton::Left;
+                let mods = gpui::Modifiers::default();
+                f.cx.simulate_mouse_move(start, None, mods);
+                f.cx.simulate_mouse_down(start, left, mods);
+                f.root
+                    .update(&mut f.cx, |view, _, _| {
+                        let app = &mut view.app;
+                        if replacement {
+                            let previous = app.rows[1].identity();
+                            app.c().set_rows(rows("i386").to_string().into());
+                            app.react();
+                            assert_ne!(app.rows[1].identity(), previous);
+                        } else {
+                            for (index, checked) in expected.into_iter().enumerate() {
+                                app.set_row_checked(&app.rows[index].clone(), checked);
+                            }
+                        }
+                    })
+                    .expect("change targets while pressed");
+                let end = if redraw {
+                    f.draw();
+                    f.control(control(next)).center()
+                } else {
+                    start
+                };
+                f.cx.simulate_mouse_up(end, left, mods);
+                f.draw();
+                let checked =
+                    |app: &App| [app.row_checked(&app.rows[0]), app.row_checked(&app.rows[1])];
+                assert_eq!(
+                    f.read_app(checked),
+                    expected,
+                    "{page:?} {pressed} to {next}, replacement {replacement}, redraw {redraw}"
+                );
+                assert!(f.button_enabled(next));
+                f.click(control(next));
+                assert_eq!(
+                    f.read_app(checked),
+                    [next == "Select all"; 2],
+                    "fresh {next} on {page:?}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

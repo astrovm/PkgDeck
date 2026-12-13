@@ -125,6 +125,7 @@ pub(super) fn face<K: PartialEq + 'static>(
     radius: f32,
     key: K,
     draw: impl FnOnce(u32) -> image::RgbaImage,
+    fallback: impl FnOnce() -> (Hsla, f32),
 ) {
     use gpui::RenderImage;
     use std::sync::Arc;
@@ -150,7 +151,11 @@ pub(super) fn face<K: PartialEq + 'static>(
             if let Err(error) =
                 w.paint_image(area, area, px(radius).into(), image.clone(), 0, false)
             {
+                // An atlas upload can fail even when ordinary quads and paths
+                // still work. Keep the control visible and retry on the next paint.
                 eprintln!("Could not draw the caption button: {error}");
+                let (color, rounding) = fallback();
+                w.paint_quad(fill(area, color).corner_radii(px(rounding)));
             }
             ((), (key, image))
         });

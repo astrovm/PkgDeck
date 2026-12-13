@@ -156,13 +156,15 @@ pub(super) fn paint(w: &mut Window, b: Rect, caption: Caption, press: Press, sta
     } else {
         Look::Asleep
     };
-    shade::face(w, b, 0., (caption, look), |side| {
-        image(
-            light(caption, look),
-            side,
-            if look == Look::Pressed { 0.72 } else { 1. },
-        )
-    });
+    let lamp = light(caption, look);
+    shade::face(
+        w,
+        b,
+        0.,
+        (caption, look),
+        |side| image(lamp, side, if look == Look::Pressed { 0.72 } else { 1. }),
+        || (rgb(lamp.column[7]), 7.),
+    );
     if !press.group {
         return;
     }
@@ -312,6 +314,7 @@ mod tests {
     #[derive(Default)]
     struct CapturingAtlas {
         inner: gpui::HeadlessAtlas,
+        reject_images: bool,
         surfaces: std::sync::Mutex<std::collections::HashMap<gpui::AtlasTextureId, Surface>>,
     }
 
@@ -334,6 +337,9 @@ mod tests {
                 Option<(gpui::Size<gpui::DevicePixels>, std::borrow::Cow<'a, [u8]>)>,
             >,
         ) -> gpui::Result<Option<gpui::AtlasTile>> {
+            if self.reject_images && matches!(key, gpui::AtlasKey::Image(_)) {
+                return Err(std::io::Error::other("image upload failed").into());
+            }
             let mut captured = None;
             let tile = gpui::PlatformAtlas::get_or_insert_with(&self.inner, key, &mut || {
                 let built = build()?;
@@ -400,6 +406,7 @@ mod tests {
     }
 
     fn render_light(
+        reject_images: bool,
         draw: impl Fn(&mut Window) + Copy + 'static,
         check: impl FnOnce(&Window, &CapturingAtlas),
     ) {
@@ -417,7 +424,10 @@ mod tests {
             }
         }
 
-        let atlas = Arc::new(CapturingAtlas::default());
+        let atlas = Arc::new(CapturingAtlas {
+            reject_images,
+            ..CapturingAtlas::default()
+        });
         let shared = atlas.clone();
         let mut app = HeadlessAppContext::with_platform(
             Arc::new(NoopTextSystem::new()),
@@ -511,6 +521,7 @@ mod tests {
             (true, pressed, true),
         ] {
             render_light(
+                false,
                 move |w| paint(w, b, Caption::Close, press, state(active, false)),
                 |w, atlas| {
                     let center = assert_face_sprite(w, atlas, b);
@@ -564,6 +575,7 @@ mod tests {
             (Caption::Maximize, TIGER[2].column[7]),
         ] {
             render_light(
+                false,
                 move |w| paint(w, b, caption, group, state(false, false)),
                 |w, atlas| {
                     let center = assert_face_sprite(w, atlas, b);
@@ -583,5 +595,24 @@ mod tests {
                 },
             );
         }
+    }
+
+    #[test]
+    fn a_failed_image_upload_leaves_the_traffic_light_visible() {
+        use crate::ui::adwaita::paint_tests::{assert_cross, assert_disc, state, REST};
+        let b = shade::rect(9., 5., 14., 14.);
+        let hovered = Press {
+            group: true,
+            ..REST
+        };
+        render_light(
+            true,
+            move |w| paint(w, b, Caption::Close, hovered, state(true, false)),
+            |w, _| {
+                assert!(w.rendered_scene().polychrome_sprites.is_empty());
+                assert_disc(w, b, rgb(0xea7870), 7.);
+                assert_cross(w, b, rgb(0x4d0000), 5.2, 1.3);
+            },
+        );
     }
 }

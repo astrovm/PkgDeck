@@ -22,17 +22,17 @@ fn notice_action(notice: Option<usize>, action: impl Fn(&mut App) + 'static) -> 
 // A press on a batch control is for the displayed rows and check marks.
 // The two pages can put the same toggle at the same coordinates.
 #[derive(Clone, Copy, Eq, PartialEq)]
-struct BatchSelection {
+pub(super) struct BatchSelection {
     clean: bool,
     total: usize,
-    selected: usize,
+    pub(super) selected: usize,
     bytes: u64,
-    missing: bool,
-    key: u64,
+    pub(super) missing: bool,
+    pub(super) key: u64,
 }
 
 impl BatchSelection {
-    fn of(app: &App) -> Option<Self> {
+    pub(super) fn of(app: &App) -> Option<Self> {
         let clean = match app.page {
             Page::Updates => false,
             Page::Clean => true,
@@ -78,7 +78,7 @@ impl BatchSelection {
         })
     }
 
-    fn guard(self, action: impl Fn(&mut App)) -> impl Fn(&mut App) {
+    pub(super) fn guard(self, action: impl Fn(&mut App)) -> impl Fn(&mut App) {
         move |app| {
             app.refresh_items();
             if Self::of(app) == Some(self) {
@@ -442,10 +442,9 @@ impl Window {
         Some(card)
     }
 
-    pub(super) fn batch_actions(&self, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn batch_actions(&self, selection: BatchSelection, cx: &mut Context<Self>) -> Div {
         let app = &self.app;
         let width = self.content_width();
-        let selection = BatchSelection::of(app)?;
         let BatchSelection {
             clean,
             total,
@@ -528,7 +527,7 @@ impl Window {
                     .show(self, cx, selection.guard(App::upgrade_updates)),
             );
         }
-        Some(buttons)
+        buttons
     }
 
     pub(super) fn toasts(&self, cx: &mut Context<Self>) -> Option<Div> {

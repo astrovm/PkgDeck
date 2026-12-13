@@ -147,12 +147,15 @@ impl Render for Pane {
 }
 
 #[gpui::test]
-fn only_arrow_tracks_with_thumbs_longer_than_26_pixels_have_grips(cx: &mut TestAppContext) {
+fn arrow_placement_and_the_26_pixel_grip_boundary_follow_the_theme(cx: &mut TestAppContext) {
     // The content is twice the viewport height. Taking off the two 16px
     // arrows leaves a 26px thumb at 84px and a 28px thumb at 88px.
     for (style, height, expected) in [
         (Style::Retro, 84., vec![]),
         (Style::Retro, 88., vec![27., 30., 33.]),
+        (Style::Aqua, 84., vec![]),
+        (Style::Glass, 84., vec![]),
+        (Style::Luna, 84., vec![]),
         (Style::Modern, 88., vec![]),
     ] {
         let app = app_with(Page::Installed, style, Appearance::Light, json!([]));
@@ -169,10 +172,25 @@ fn only_arrow_tracks_with_thumbs_longer_than_26_pixels_have_grips(cx: &mut TestA
             let quads = window.painted_quads();
             let rail = shade::rect(184., 0., 16., height).scale(scale);
             let has_rail = quads.iter().any(|q| q.bounds == rail);
-            assert_eq!(has_rail, style == Style::Retro);
-            let thumb = match style {
-                Style::Retro => shade::rect(184., 16., 16., (height - 32.) / 2.),
-                _ => shade::rect(193., 0., 5., height / 2.),
+            assert_eq!(has_rail, style != Style::Modern);
+            let thumb = if style == Style::Modern {
+                shade::rect(193., 0., 5., height / 2.)
+            } else {
+                // Aqua pairs the arrows at the bottom. The other themes
+                // put one button at each end of the track.
+                let (up, start) = if style == Style::Aqua {
+                    (height - 32., 0.)
+                } else {
+                    (0., 16.)
+                };
+                for y in [up, height - 16.] {
+                    let arrow = shade::rect(184., y, 16., 16.).scale(scale);
+                    assert!(
+                        quads.iter().any(|q| q.bounds == arrow),
+                        "{style:?} arrow at {y}"
+                    );
+                }
+                shade::rect(184., start, 16., (height - 32.) / 2.)
             };
             assert!(quads.iter().any(|q| q.bounds == thumb.scale(scale)));
             let mut marks = quads

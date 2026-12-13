@@ -1,6 +1,36 @@
 use super::*;
 
 #[test]
+fn clean_shows_the_saved_protection_and_warns_only_for_choices_that_lose_files() {
+    let mut app = settings(Tab::Clean);
+    let selected = WorktreeProtection::UncommittedChanges;
+    app.ui.settings.projects = Some(ProjectSettings {
+        folders: vec![PathBuf::from("/example/code")],
+        hours: 48,
+        worktree_protection: selected,
+    });
+    let mut f = fixture(app);
+    assert_eq!(bounds(&mut f, "Old after-slider").size.width, px(252.));
+    assert_eq!(
+        aria(&mut f.cx, "TextInput", "Old after, number")["value"],
+        "2"
+    );
+    assert_eq!(aria(&mut f.cx, "RadioButton", "Days")["toggled"], "True");
+    assert!(has(&mut f, "Button", "Remove folder /example/code"));
+    let (mut cx, palette) = underlined(f);
+    for choice in WorktreeProtection::ALL {
+        let name = choice.name();
+        let state = if choice == selected { "True" } else { "False" };
+        assert_eq!(aria(&mut cx, "RadioButton", name)["toggled"], state);
+        let ink = match choice {
+            WorktreeProtection::AnyLocalFiles => palette.muted,
+            _ => palette.warning,
+        };
+        assert!(text_width(&mut cx, name, ink) > px(0.));
+    }
+}
+
+#[test]
 fn automatic_worktree_cleaning_alone_can_enable_the_charger_policy() {
     let mut app = settings(Tab::Clean);
     app.settings.background_mode = false;
@@ -97,6 +127,14 @@ fn project_edits_survive_reopening_and_recover_from_a_failed_write() {
     let error = read(&f, |app| app.ui.settings.project_error.clone()).expect("failed save");
     assert!(error.starts_with("Couldn't save: "));
     assert!(has(&mut f, "Alert", &error));
+    assert_eq!(
+        aria(&mut f.cx, "RadioButton", "Keep if files are new or edited")["toggled"],
+        "True"
+    );
+    assert_eq!(
+        ProjectSettings::load(&host).worktree_protection,
+        WorktreeProtection::AnyLocalFiles
+    );
     std::fs::remove_dir(&blocked).expect("unblock settings");
     click(&mut f, "Keep if files are new or edited");
     assert!(

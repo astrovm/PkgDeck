@@ -86,6 +86,77 @@ fn actionable(node: &Value, action: &str) -> bool {
         .is_some_and(|actions| actions.iter().any(|a| a == action))
 }
 
+// The synthetic font has no glyph pixels. Inherited underlines expose the
+// label colours in the same positions as the text.
+fn underlined(mut f: Fixture) -> (VisualTestContext, Palette) {
+    struct Underlined(gpui::Entity<Window>);
+    impl Render for Underlined {
+        fn render(&mut self, _: &mut NativeWindow, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().underline().child(self.0.clone())
+        }
+    }
+
+    let palette = f
+        .root
+        .read_with(&f.cx, |view, _| view.skin.palette)
+        .expect("settings palette");
+    let view = f.root.root(&mut f.cx).expect("settings view");
+    f.cx.update(|window, cx| {
+        window.replace_root(cx, |_, _| Underlined(view));
+    });
+    f.draw();
+    (f.cx, palette)
+}
+
+#[track_caller]
+fn text_width(cx: &mut VisualTestContext, selector: &'static str, ink: Hsla) -> Pixels {
+    let bounds = cx.debug_bounds(selector).expect("labelled control");
+    cx.update(|window, _| {
+        let area = bounds.scale(window.scale_factor());
+        let line = window
+            .painted_underlines()
+            .into_iter()
+            .find(|line| area.contains(&line.bounds.center()) && line.color == ink)
+            .unwrap_or_else(|| panic!("missing {ink:?} text in {selector}"));
+        px(line.bounds.size.width.0 / window.scale_factor())
+    })
+}
+
+#[test]
+fn narrow_tabs_shrink_the_long_label_and_keep_the_short_label_at_full_size() {
+    let (mut cx, palette) = underlined(Fixture::new(settings(Tab::Appearance), [410., 900.]));
+    let tab = cx.debug_bounds("Settings-Appearance").expect("long tab");
+    let long = text_width(&mut cx, "Settings-Appearance", palette.ink);
+    let short = text_width(&mut cx, "Settings-Clean", palette.muted);
+    assert!((tab.size.width - long - px(6.)).abs() < px(2.));
+    assert!((short - px(40.5)).abs() < px(1.));
+}
+
+#[test]
+fn aqua_marks_the_selected_tab_with_the_blue_button_and_contrasting_text() {
+    let mut app = settings(Tab::Updates);
+    app.settings.style = Style::Aqua;
+    app.settings.accent = Accent::Blue;
+    let (mut cx, palette) = underlined(fixture(app));
+    assert!(text_width(&mut cx, "Settings-Updates", palette.accent_ink) > px(0.));
+    assert!(text_width(&mut cx, "Settings-Clean", palette.muted) > px(0.));
+    for (selector, selected) in [("Settings-Updates", true), ("Settings-Clean", false)] {
+        let tab = cx.debug_bounds(selector).expect("tab");
+        cx.update(|window, _| {
+            let area = tab.scale(window.scale_factor());
+            let blue_edge = Hsla::from(gpui::rgb(0x45457e));
+            assert_eq!(
+                window
+                    .painted_quads()
+                    .iter()
+                    .any(|q| area.contains(&q.bounds.center()) && q.border_color == blue_edge),
+                selected,
+                "{selector}"
+            );
+        });
+    }
+}
+
 #[test]
 fn tab_arrows_move_focus_with_selection_and_stop_at_both_ends() {
     let mut f = fixture(settings(Tab::Appearance));
@@ -184,6 +255,17 @@ fn interval_editor_displays_the_selected_unit_and_restores_invalid_drafts() {
     let mut app = settings(Tab::Updates);
     app.settings.check_interval = 120;
     let mut f = fixture(app);
+    let slider = bounds(&mut f, "Check every-slider");
+    assert_eq!(slider.size.width, px(302.));
+    let minutes = bounds(&mut f, "Check every-Minutes");
+    let weeks = bounds(&mut f, "Check every-Weeks");
+    assert!((weeks.right() - slider.right()).abs() < px(1.));
+    // The fixture font advances 7.2 points per letter at 12 points.
+    // Each label gets six points of padding on both sides before scaling.
+    let available = weeks.right() - minutes.left();
+    let total: f32 = 21. * 7.2 + 4. * 12.;
+    let expected = available * ((7. * 7.2 + 12.) / total);
+    assert!((minutes.size.width - expected).abs() < px(1.));
     let number =
         |f: &mut Fixture| aria(&mut f.cx, "TextInput", "Check every, number")["value"].clone();
     assert_eq!(number(&mut f), "2");

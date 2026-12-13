@@ -68,13 +68,6 @@ fn colour_tracks_paint_the_spectrum_and_edit_one_component_at_a_time() {
             .map(|q| q.background)
             .collect::<Vec<_>>()
     });
-    for i in 0..6 {
-        let hue = |n: i32| hsla(n as f32 / 6., 1., 0.5, 1.);
-        assert!(
-            gradients.contains(&shade::across(hue(i), hue(i + 1))),
-            "hue band {i}"
-        );
-    }
     let red = hsla(0., 1., 0.5, 1.);
     for gradient in [
         shade::across(hsla(0., 0., 0.5, 1.), red),
@@ -93,6 +86,15 @@ fn colour_tracks_paint_the_spectrum_and_edit_one_component_at_a_time() {
         read(&f, |app| app.ui.settings.picker),
         Some(hsla(0.5, 0.5, 0.5, 1.))
     );
+    // The hue track keeps the full spectrum even for a muted accent.
+    f.cx.update(|window, _| {
+        let quads = window.painted_quads();
+        let hue = |n: i32| hsla(n as f32 / 6., 1., 0.5, 1.);
+        for i in 0..6 {
+            let band = shade::across(hue(i), hue(i + 1));
+            assert!(quads.iter().any(|q| q.background == band), "hue band {i}");
+        }
+    });
     click(&mut f, "Lightness-slider");
     f.keys("end");
     f.draw();
@@ -143,6 +145,20 @@ fn the_desktop_can_disable_animations_without_changing_the_saved_preference() {
         let node = aria(&mut f.cx, "CheckBox", "Animations");
         assert_eq!(node["toggled"], "True");
         assert!(actionable(&node, "Click"));
+        let control = bounds(&mut f, "Animations");
+        let accent = f
+            .root
+            .read_with(&f.cx, |view, _| view.skin.palette.accent)
+            .expect("switch colour");
+        f.cx.update(|window, _| {
+            let area = control.scale(window.scale_factor());
+            assert!(
+                window.painted_quads().iter().any(|q| {
+                    area.contains(&q.bounds.center()) && q.background.as_solid() == Some(accent)
+                }),
+                "enabled {style:?} control must regain full opacity"
+            );
+        });
         click(&mut f, "Animations");
         assert!(read(&f, |app| app.settings.reduce_motion));
         assert_eq!(
@@ -270,12 +286,14 @@ fn layout_choices_keep_their_selection_after_rescaling() {
         .expect("scaled tab label");
     click(&mut f, "style-Windows 98");
     assert!(!has(&mut f, "Slider", "Roundness, slider"));
+    assert!(!has(&mut f, "RadioGroup", "Colours"));
     assert_eq!(
         aria(&mut f.cx, "RadioButton", "Windows 98")["toggled"],
         "True"
     );
     click(&mut f, "style-Modern");
     assert!(has(&mut f, "Slider", "Roundness, slider"));
+    assert!(has(&mut f, "RadioGroup", "Colours"));
     assert_eq!(
         aria(&mut f.cx, "RadioButton", "Windows 98")["toggled"],
         "False"

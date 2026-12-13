@@ -344,6 +344,31 @@ fn notification_window(tray: bool, available: bool, needs_permission: bool) -> F
 }
 
 #[test]
+fn tray_selection_survives_turning_background_checks_back_on() {
+    let mut f = notification_window(true, true, false);
+    let selector = if cfg!(target_os = "macos") {
+        "Menu bar icon-With updates"
+    } else {
+        "Tray icon-With updates"
+    };
+    assert_eq!(aria(&mut f.cx, "RadioButton", "Never")["toggled"], "True");
+    assert!(f.button_enabled("Test notification"));
+    click(&mut f, "Background checks");
+    assert!(!f.button_enabled("Test notification"));
+    click(&mut f, selector);
+    assert_eq!(read(&f, |app| app.settings.tray_icon), TrayIcon::Updates);
+    click(&mut f, "Background checks");
+    assert!(f.button_enabled("Test notification"));
+    for (name, state) in [
+        ("Always", "False"),
+        ("With updates", "True"),
+        ("Never", "False"),
+    ] {
+        assert_eq!(aria(&mut f.cx, "RadioButton", name)["toggled"], state);
+    }
+}
+
+#[test]
 fn missing_desktop_services_explain_why_notifications_are_unavailable() {
     let mac = cfg!(target_os = "macos");
     for (tray, warning) in [

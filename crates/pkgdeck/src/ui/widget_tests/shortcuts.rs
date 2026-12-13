@@ -1,7 +1,7 @@
 //! Keyboard routing at the root of the window.
-use super::{app_with, installed, Appearance, Field, Fixture, Focusable, Page, Style};
+use super::{app_with, installed, Appearance, Field, Fixture, Focusable, Page, Style, TextSize};
 use crate::{app::WindowRequest, model::Column};
-use gpui::{KeyDownEvent, Keystroke, PlatformInput};
+use gpui::{point, px, KeyDownEvent, Keystroke, Modifiers, PlatformInput};
 use serde_json::json;
 use std::collections::HashSet;
 
@@ -69,6 +69,26 @@ fn finding_from_settings_starts_a_search_and_return_submits_without_waiting() {
     });
     press(&mut f, "escape", true);
     assert_field(&mut f, Field::Search);
+}
+
+#[test]
+fn escape_only_clears_the_query_on_search_without_modifiers() {
+    let mut f = Fixture::new(installed(1), SIZE);
+    press(&mut f, "secondary-1", true);
+    f.cx.simulate_input("tool");
+    for key in ["secondary-escape", "alt-escape", "shift-escape"] {
+        press(&mut f, key, false);
+        assert!(f.read_app(|app| app.query == "tool"));
+    }
+    press(&mut f, "secondary-2", true);
+    press(&mut f, "secondary-f", true);
+    assert_field(&mut f, Field::Filter);
+    press(&mut f, "escape", true);
+    press(&mut f, "secondary-1", true);
+    assert_field(&mut f, Field::Search);
+    assert!(f.read_app(|app| app.query == "tool"));
+    press(&mut f, "escape", true);
+    assert!(f.read_app(|app| app.query.is_empty()));
 }
 
 #[test]
@@ -278,6 +298,15 @@ fn close_window_shortcut_is_specific_to_macos_and_does_not_force_quit() {
     let mut app = installed(1);
     app.settings.background_mode = false;
     let mut f = Fixture::new(app, SIZE);
+    f.keys("ctrl-f");
+    for key in ["secondary-shift-w", "secondary-alt-w"] {
+        press(&mut f, key, false);
+        assert_field(&mut f, Field::Filter);
+    }
+    f.change_app(|app| app.ui.open_dialog = true);
+    press(&mut f, "secondary-w", false);
+    assert!(f.read_app(|app| app.ui.open_dialog && app.window_request == WindowRequest::None));
+    press(&mut f, "escape", true);
     let mac = cfg!(target_os = "macos");
     press(&mut f, "secondary-w", mac);
     f.read_app(|app| {
@@ -291,6 +320,89 @@ fn close_window_shortcut_is_specific_to_macos_and_does_not_force_quit() {
             }
         );
     });
+}
+
+#[test]
+fn output_scrolling_scales_the_line_page_and_visible_height_together() {
+    const LOG: &str =
+        "01\n02\n03\n04\n05\n06\n07\n08\n09\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20";
+    for size in [
+        TextSize::Small,
+        TextSize::Normal,
+        TextSize::Large,
+        TextSize::Larger,
+    ] {
+        let mut app = installed(1);
+        app.settings.text_size = size;
+        let notice = json!({"kind":"error","title":"Failed","urgent":true,"output":LOG});
+        app.c().set_notice(notice.to_string().into());
+        app.react();
+        let mut f = Fixture::new(app, SIZE);
+        f.click("Show details");
+        let log = f.control(LOG);
+        f.cx.simulate_click(
+            point(log.left() + px(4.), log.top() + px(5.)),
+            Modifiers::default(),
+        );
+        f.draw();
+        let top = f.control(LOG).top();
+        let line = px(17. * size.zoom());
+        let page = px(162. * size.zoom() * 0.9);
+        for (key, consumed, distance) in [
+            ("secondary-end", false, px(0.)),
+            ("alt-down", false, px(0.)),
+            ("down", true, line),
+            ("pagedown", true, line + page),
+            ("up", true, page),
+            ("pageup", true, px(0.)),
+        ] {
+            press(&mut f, key, consumed);
+            assert!(
+                (top - f.control(LOG).top() - distance).abs() <= px(1.),
+                "{size:?}, {key}"
+            );
+        }
+        press(&mut f, "end", true);
+        // The 162px pane reserves 10px above and below the text.
+        let visible = f.control(LOG).bottom() - top;
+        assert!(
+            (visible - px(142. * size.zoom())).abs() <= px(2.),
+            "{size:?}"
+        );
+        press(&mut f, "home", true);
+        assert_eq!(f.control(LOG).top(), top);
+    }
+}
+
+#[test]
+fn tab_reveals_the_start_of_a_tall_preview_inside_a_shorter_dialog() {
+    let mut app = installed(1);
+    app.settings.text_size = TextSize::Larger;
+    app.confirmation = Some(
+        serde_json::from_value(json!({
+            "action":"Clean caches?", "summary":"Review\n".repeat(18),
+            "items":[{"title":"Package", "preview":"Output\n".repeat(32)},
+                     {"title":"Second"}, {"title":"Third"}, {"title":"Fourth"}]
+        }))
+        .expect("review"),
+    );
+    app.confirm_open = true;
+    let mut f = Fixture::new(app, [360., 400.]);
+    let (body, list) = f
+        .root
+        .read_with(&f.cx, |view, _| {
+            (view.modal_scroll.clone(), view.confirmation_list.clone())
+        })
+        .expect("nested review");
+    assert!(list.viewport_bounds().size.height > body.bounds().size.height);
+    for _ in 0..3 {
+        press(&mut f, "tab", true); // Close, Hide details, preview
+    }
+    // The list has moved the preview up to its own top. The enclosing
+    // dialog must reveal that new position, not scroll past the first line.
+    assert!(list.scroll_px_offset_for_scrollbar().y < px(0.));
+    assert!(body.offset().y < px(0.));
+    assert!((list.viewport_bounds().top() - body.bounds().top()).abs() <= px(1.));
 }
 
 #[test]

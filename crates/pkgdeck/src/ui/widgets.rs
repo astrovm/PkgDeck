@@ -78,7 +78,7 @@ impl Render for Tooltip {
 pub struct Button {
     text: SharedString,
     id: Option<ElementId>,
-    job: Option<usize>,
+    job: Option<(&'static str, usize)>,
     icon: Option<SharedString>,
     compact: bool,
     enabled: bool,
@@ -114,8 +114,8 @@ impl Button {
     // A cancel button belongs to one job, even if the next job has the
     // same label. The id covers redraws and the click check covers old listeners.
     pub(super) fn for_job(mut self, app: &App, key: &'static str) -> Self {
-        self.job = Some(app.ui.job_id);
-        self.id((key, app.ui.job_id))
+        self.job = Some((key, app.ui.job_id));
+        self
     }
     pub fn icon(mut self, name: impl Into<SharedString>) -> Self {
         self.icon = Some(name.into());
@@ -209,7 +209,12 @@ impl Button {
         } else {
             skin.button(self.primary)
         };
-        base.id(self.id.unwrap_or_else(|| self.text.clone().into()))
+        let id = self
+            .job
+            .map(ElementId::from)
+            .or(self.id)
+            .unwrap_or_else(|| self.text.clone().into());
+        base.id(id)
             .role(Role::Button)
             .debug_selector(|| self.text.to_string())
             .aria_label(self.text.clone())
@@ -250,7 +255,7 @@ impl Button {
                     .focus_visible(|d| d.border_2().border_color(p.accent))
                     .on_click(cx.listener(move |view, _, window, cx| {
                         cx.stop_propagation();
-                        if self.job.is_none_or(|id| id == view.app.ui.job_id) {
+                        if self.job.is_none_or(|(_, id)| id == view.app.ui.job_id) {
                             action(view, window, cx);
                             view.changed(cx);
                         }

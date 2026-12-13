@@ -1183,3 +1183,271 @@ fn a_shorter_history_at_layout_time_does_not_reuse_the_removed_row(cx: &mut Test
         assert_eq!(view.app.activity.len(), 1);
     });
 }
+
+#[test]
+fn the_drawer_slides_in_from_the_right_and_stops_requesting_frames() {
+    let mut app = activity(json!([{"id":1,"labels":["Example"]}]));
+    app.page_changed -= Duration::from_secs(1);
+    let mut f = Fixture::new(app, SIZE);
+    let list = f
+        .root
+        .read_with(&f.cx, |view, _| view.activity_list.clone())
+        .expect("drawer");
+    let settled = list.viewport_bounds();
+    // A future start pins elapsed time at zero even on a slow test host.
+    let mut render = |start| {
+        f.root
+            .update(&mut f.cx, |view, _, cx| {
+                view.app.settings.reduce_motion = false;
+                view.modal_started = start;
+                cx.notify();
+            })
+            .expect("set animation time");
+        f.draw();
+        f.cx.update(|window, cx| window.simulate_next_frame(cx))
+    };
+    assert!(render(Instant::now() + Duration::from_secs(60)) > 0);
+    assert_eq!(list.viewport_bounds().left(), settled.left() + px(440.));
+    assert_eq!(render(Instant::now() - Duration::from_secs(1)), 0);
+    assert_eq!(list.viewport_bounds(), settled);
+}
+
+#[test]
+fn screenshots_leave_room_for_the_header_and_stop_growing_at_full_size() {
+    let mut app = app(Page::Installed);
+    app.ui.screenshot = Some((String::new(), "Preview".into()));
+    let mut f = Fixture::new(app, SIZE);
+    for (height, image) in [(600., 420.), (860., 680.), (960., 680.)] {
+        f.cx.simulate_resize(size(px(960.), px(height)));
+        f.draw();
+        f.root
+            .read_with(&f.cx, |view, _| {
+                let body = &view.modal_scroll;
+                let bounds = body.bounds_for_item(0).expect("image");
+                assert_eq!(bounds.size.height, px(image));
+                assert_eq!(body.max_offset().y, px(0.));
+            })
+            .expect("screenshot");
+    }
+}
+
+#[test]
+fn review_reserves_space_for_output_and_indents_items_under_their_source_icon() {
+    let mut f = Fixture::new(
+        review(json!({
+            "items":[
+                {"title":"Standalone","icon_name":"dnf","preview":"First command"},
+                {"title":"Grouped","group":"Arch","icon_name":"pacman","preview":"Second command"}
+            ],
+            "details":"More output"
+        })),
+        SIZE,
+    );
+    let shown = frame(&mut f);
+    assert!(shown.text("Arch") && shown.text("More output"));
+    // GPUI can split a rounded outline into several clipped quads. Each
+    // monogram has one bounds rectangle across all those fragments.
+    let muted = f
+        .root
+        .read_with(&f.cx, |v, _| v.skin.palette.muted)
+        .expect("review skin");
+    f.cx.update(|window, _| {
+        let scale = window.scale_factor();
+        let icon = |side| {
+            let mut frames = window
+                .rendered_scene()
+                .quads
+                .iter()
+                .filter(|q| {
+                    q.bounds.size == size(px(side), px(side)).scale(scale)
+                        && q.border_color == muted
+                        && q.border_widths.top.0 > 0.
+                })
+                .map(|q| q.bounds);
+            let first = frames.next().expect("source monogram");
+            assert!(
+                frames.all(|bounds| bounds == first),
+                "duplicate source icon"
+            );
+            first
+        };
+        let standalone = icon(17.);
+        let group = icon(16.);
+        assert!(standalone.bottom() < group.top());
+        assert_eq!(group.left(), standalone.left());
+    });
+    let standalone = f.control("First command").left();
+    assert_eq!(f.control("Second command").left(), standalone + px(22.));
+    let list = f
+        .root
+        .read_with(&f.cx, |view, _| view.confirmation_list.clone())
+        .expect("review");
+    // Four rows plus the output allowance, inside a one-pixel border.
+    assert_eq!(list.viewport_bounds().size.height, px(236.));
+    f.cx.simulate_resize(size(px(960.), px(500.)));
+    f.draw();
+    assert_eq!(list.viewport_bounds().size.height, px(198.));
+}
+
+#[test]
+fn additional_offscreen_rows_extend_both_scroll_ranges_at_the_selected_text_size() {
+    let jobs = |count| {
+        (0..count)
+            .map(|id| json!({"id":id,"labels":["Job"],"state":"finished"}))
+            .collect::<Vec<_>>()
+    };
+    let changes = |count| json!({"items":vec![json!({"title":"Tool"}); count]});
+    for (mut app, row) in [(activity(jobs(60).into()), 66.), (review(changes(60)), 38.)] {
+        app.settings.text_size = TextSize::Larger;
+        let confirm = app.confirm_open;
+        let mut f = Fixture::new(app, SIZE);
+        if confirm {
+            click(&mut f, "Show details");
+        }
+        let list = f
+            .root
+            .read_with(&f.cx, |view, _| {
+                if confirm {
+                    view.confirmation_list.clone()
+                } else {
+                    view.activity_list.clone()
+                }
+            })
+            .expect("open list");
+        // Keep the viewport width and visible rows fixed so only the
+        // unmeasured rows can change the length of the scrollbar.
+        let before = list.max_offset_for_scrollbar().y;
+        change(&mut f, |app| {
+            if confirm {
+                app.c()
+                    .set_confirmation_data(changes(80).to_string().into());
+            } else {
+                app.c()
+                    .set_activity(Value::Array(jobs(80)).to_string().into());
+            }
+            app.react();
+        });
+        let added = list.max_offset_for_scrollbar().y - before;
+        assert_eq!(added, px(20. * row * 1.25));
+    }
+}
+
+#[test]
+fn repository_controls_stay_distinct_across_the_first_two_pairs() {
+    let mut app = repositories(true, false);
+    let mut third = remote("fwupd", "system", None);
+    third.name = "stable".into();
+    app.repositories.repositories = vec![
+        remote("apt", "system", Some(500)),
+        remote("flatpak", "system", None),
+        third,
+    ];
+    let mut f = Fixture::new(app, [689., 780.]);
+    let first = f.control("Raise priority");
+    assert!(f.control("Remove repository").top() > first.bottom());
+    f.cx.simulate_resize(size(px(691.), px(780.)));
+    f.draw();
+    let first = f.control("Raise priority");
+    let second = f.control("Remove repository");
+    assert_eq!(first.top(), second.top());
+    assert!(second.left() > first.right());
+    // The last Enabled checkbox starts the next row.
+    assert!(f.control("Enabled").top() > second.bottom());
+    click(&mut f, "Enabled");
+    expect_review(&f, "Disable repository\nstable, Firmware, System");
+}
+
+#[test]
+fn the_picker_hides_duplicates_for_unique_packages_and_dims_only_unavailable_choices() {
+    let mut app = picker(Page::Installed);
+    let rows = json!([{"kind":"package","source":"apt","name":"tool","installed":"1"}]);
+    app.c().set_rows(rows.to_string().into());
+    app.react();
+    app.enabled.remove("flatpak");
+    let mut f = Fixture::new(app, SIZE);
+    let shown = frame(&mut f);
+    assert!(!shown.text("Only duplicates"));
+    assert!(!shown.enabled("APT") && !shown.enabled("Flatpak"));
+    let palette = f
+        .root
+        .read_with(&f.cx, |view, _| view.skin.palette)
+        .expect("palette");
+    for (source, border) in [
+        ("APT", palette.accent),
+        ("Flatpak", palette.strong_line.opacity(0.6)),
+    ] {
+        let row = f.control(source);
+        f.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let checkbox = window
+                .painted_quads()
+                .into_iter()
+                .find(|quad| {
+                    quad.bounds.size.width.0 == 17. * scale
+                        && row.scale(scale).contains(&quad.bounds.center())
+                        && quad.border_widths.left.0 > 0.
+                })
+                .expect("checkbox border");
+            assert_eq!(checkbox.border_color, border, "{source}");
+        });
+    }
+}
+
+#[test]
+fn a_long_source_picker_keeps_its_footer_below_the_capped_scrolling_choices() {
+    let mut app = picker(Page::Search);
+    app.ui.picker_unavailable = true;
+    let mut f = Fixture::new(app, SIZE);
+    for (height, choices) in [(680., 408.), (780., 440.)] {
+        f.cx.simulate_resize(size(px(960.), px(height)));
+        f.draw();
+        let start = f.control("Find a source").center().y + px(19. + 4.);
+        let end = f.control("Hide unavailable").top() - px(12.);
+        assert!((end - start - px(choices)).abs() < px(0.1));
+    }
+}
+
+#[test]
+fn drawer_cancel_accepts_progress_but_rejects_a_replacement_write_or_queue() {
+    let publish = |app: &mut App, id, queued, bytes| {
+        let history = json!([
+            {"id":queued,"state":"queued","labels":["Waiting"]},
+            {"id":id,"state":"running","labels":["Installing"]}
+        ]);
+        let progress = json!({"activity_id":id,"transferred":bytes,"transfer_total":100});
+        app.c().set_activity(history.to_string().into());
+        app.c().set_progress(progress.to_string().into());
+        app.react();
+    };
+    let cases = [(9, 1, 10, false), (8, 2, 10, false), (8, 1, 20, true)];
+    for redraw in [false, true] {
+        for (id, queued, bytes, cancel) in cases {
+            let mut app = activity(json!([]));
+            app.c().set_writing(true);
+            publish(&mut app, 8, 1, 10);
+            // App::cancel clears this even without a native worker.
+            app.opening = true;
+            let mut f = Fixture::new(app, SIZE);
+            let update = |app: &mut App| publish(app, id, queued, bytes);
+            if redraw {
+                let at = f.control("Cancel").center();
+                f.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+                change(&mut f, update);
+                assert!(f.control("Cancel").contains(&at));
+                f.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+                f.draw();
+            } else {
+                release_after(&mut f, "Cancel", update);
+            }
+            assert_eq!(
+                !read(&f, |app| app.opening),
+                cancel,
+                "redraw={redraw}, job={id}, queue={queued}"
+            );
+            if !cancel {
+                click(&mut f, "Cancel");
+                assert!(!read(&f, |app| app.opening));
+            }
+        }
+    }
+}

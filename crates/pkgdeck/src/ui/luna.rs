@@ -265,6 +265,7 @@ pub(super) fn paint(
         2.,
         (close, light, hue, p.dark),
         |side| image(close, light, hue, p.dark, side),
+        || (if close { rgb(CLOSE[3][3]) } else { p.bar }, 2.),
     );
     let border = Hsla::white().opacity(if state.active || press.hovered {
         1.
@@ -375,8 +376,15 @@ mod tests {
         // The base blue becomes the accent; lighter and darker rows stay
         // lighter and darker.
         assert_eq!(recolor(BLUE, Some(green)), green);
-        assert!(luma(recolor(0x3f97ff, Some(green))) > luma(green));
-        assert!(luma(recolor(0x0043cf, Some(green))) < luma(green));
+        assert_eq!(
+            channels(recolor(0x3f97ff, Some(green))),
+            [106, 167, 133, 255]
+        );
+        assert_eq!(channels(recolor(0x0043cf, Some(green))), [24, 102, 59, 255]);
+        assert_eq!(channels(recolor(0, Some(green))), [0, 0, 0, 255]);
+        for (primary, weight) in [(0xff0000, 0.299), (0x00ff00, 0.587), (0x0000ff, 0.114)] {
+            assert!((luma(rgb(primary)) - weight).abs() < 0.00001);
+        }
         assert_eq!(base(rgb(0x2f68d8)), None);
         assert_eq!(base(green), Some(green));
     }

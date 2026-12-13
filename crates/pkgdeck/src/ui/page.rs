@@ -713,7 +713,6 @@ impl Window {
                 .for_package(self, cx, |app| app.propose("upgrade")),
             PageAction::Cancel => Button::new("Cancel")
                 .for_job(&self.app, "cancel-page")
-                .id("cancel-page")
                 .icon("cancel")
                 .for_package(self, cx, App::cancel),
             PageAction::Opened(action) => Button::new(action.to_owned())
@@ -740,11 +739,7 @@ impl Window {
             PageAction::Manage => Button::new("Manage")
                 .icon("install")
                 .enabled(enabled)
-                .for_package(self, cx, |app| {
-                    if let Some(index) = app.selected_index() {
-                        app.run_adopt(index);
-                    }
-                }),
+                .for_package(self, cx, App::run_adopt),
             PageAction::Scope(system) => {
                 let opened = origin.opened();
                 let mut choices = line()

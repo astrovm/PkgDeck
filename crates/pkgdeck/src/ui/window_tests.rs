@@ -862,6 +862,22 @@ async fn controller_reopens_the_same_search_and_quits_from_the_tray(cx: &mut Tes
 }
 
 #[gpui::test]
+async fn hiding_after_background_mode_is_disabled_releases_the_controller(cx: &mut TestAppContext) {
+    if run_isolated(cx).is_some() {
+        return;
+    }
+    let (view, mut task) = start_controller(cx, false);
+    view.update(cx, |view, _| view.app.settings.background_mode = false);
+    deliver(cx, Event::Toggle);
+    assert!(cx.windows().is_empty());
+    assert_eq!(futures_lite::future::poll_once(&mut task).await, Some(()));
+    view.read_with(cx, |view, _| {
+        assert!(!view.app.window_visible);
+        assert!(view.inputs.is_empty());
+    });
+}
+
+#[gpui::test]
 async fn quitting_with_a_visible_window_detaches_the_controller(cx: &mut TestAppContext) {
     if run_isolated(cx).is_some() {
         return;
@@ -957,6 +973,20 @@ async fn tray_quit_discards_second_launches_before_and_during_shutdown(cx: &mut 
                 .recv_timeout(Duration::from_secs(10))
                 .expect("second launch");
         };
+        if !hidden {
+            let mut window = VisualTestContext::from_window(windows[0], cx);
+            window.deactivate_window();
+            assert_eq!(cx.update(|cx| cx.active_window()), None);
+            forward("");
+            super::wake();
+            cx.run_until_parked();
+            assert_eq!(cx.update(|cx| cx.active_window()), Some(windows[0]));
+            assert_eq!(cx.windows(), windows);
+            view.update(cx, |view, _| {
+                assert!(!view.app.opening);
+                assert_eq!(view.app.next_input(), None);
+            });
+        }
         // A file arriving on the same wake as Quit must not even start opening.
         crate::platform::send(Event::Quit);
         forward("/nonexistent/pkgdeck/queued.deb");

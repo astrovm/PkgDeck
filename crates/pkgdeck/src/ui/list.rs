@@ -1,5 +1,7 @@
 //! The package card. GPUI only constructs rows in and near the viewport.
-use super::{widgets::*, window::Window, Splitter, COMPACT_BELOW, MEDIUM_BELOW};
+use super::{
+    header::BatchSelection, widgets::*, window::Window, Splitter, COMPACT_BELOW, MEDIUM_BELOW,
+};
 use crate::{
     app::App,
     model::{self, Column, Page, Row, RowState},
@@ -274,7 +276,12 @@ impl Columns {
 }
 
 impl Window {
-    fn headings(&self, cols: Columns, cx: &mut Context<Self>) -> Div {
+    fn headings(
+        &self,
+        cols: Columns,
+        batch: Option<BatchSelection>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let app = &self.app;
         let p = self.skin.palette;
         let mut header = self
@@ -287,28 +294,17 @@ impl Window {
             .h(unit(34.))
             .px(unit(12.));
         if cols.check {
-            let mut any = false;
-            let mut all = true;
-            let mut some = false;
-            for row in app
-                .items
-                .iter()
-                .filter_map(|i| app.shown_rows().get(i.raw))
-                .filter(|row| app.select_all_checks(row))
-            {
-                any = true;
-                let checked = app.row_checked(row);
-                all &= checked;
-                some |= checked;
-            }
-            if any {
+            if let Some(selection) = batch {
+                let all = !selection.missing;
+                let some = selection.selected > 0;
+                let toggle = selection.guard(move |app| app.set_all_checked(!all));
                 let check = self.checkbox(
-                    "check-all",
+                    ("check-all", selection.key),
                     "Select all tasks",
                     all,
                     true,
                     cx,
-                    App::set_all_checked,
+                    move |app, _| toggle(app),
                 );
                 let check = if some && !all {
                     check
@@ -624,6 +620,7 @@ impl Window {
 
     pub(super) fn package_list(
         &mut self,
+        batch: Option<BatchSelection>,
         window: &mut NativeWindow,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
@@ -671,7 +668,7 @@ impl Window {
             return panel.child(self.empty(cx));
         }
         if !cols.compact() {
-            panel = panel.child(self.headings(cols, cx));
+            panel = panel.child(self.headings(cols, batch, cx));
         }
         if std::mem::take(&mut self.app.ui.reveal_selection) {
             if let Some(index) = self.app.selected_index() {

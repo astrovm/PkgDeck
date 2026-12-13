@@ -150,6 +150,103 @@ fn sidebar_snaps_to_the_rail_below_120_and_expands_to_at_least_168() {
 }
 
 #[test]
+fn updates_badge_overhangs_only_the_rail_and_moves_with_the_button() {
+    let mut app = installed(1);
+    app.background.available = 7;
+    let mut f = Fixture::new(app, [819., 469.]);
+    let accent = f
+        .root
+        .read_with(&f.cx, |view, _| view.skin.palette.accent)
+        .expect("palette");
+    let compact = f.control("Updates").top();
+    for (width, height, shift) in [(819., 469., 0.), (819., 470., 24.), (820., 470., 24.)] {
+        f.cx.simulate_resize(gpui::size(px(width), px(height)));
+        f.draw();
+        let button = f.control("Updates");
+        assert_eq!(button.top(), compact + px(shift));
+        f.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let button = button.scale(scale);
+            let badge = window
+                .painted_quads()
+                .into_iter()
+                .find(|q| {
+                    q.background.as_solid() == Some(accent)
+                        && q.bounds.size.height.0 == 19. * scale
+                        && button.contains(&q.bounds.center())
+                })
+                .expect("update count on the Updates button")
+                .bounds;
+            if width < 820. {
+                assert_eq!(badge.right().0, button.right().0 + 4. * scale);
+                assert_eq!(badge.top().0, button.top().0 - 2. * scale);
+            } else {
+                assert_eq!(badge.right().0, button.right().0 - 12. * scale);
+                assert!((badge.center().y.0 - button.center().y.0).abs() <= scale);
+            }
+        });
+    }
+}
+
+#[test]
+fn the_header_and_filter_gain_space_at_540_pixels() {
+    let mut f = Fixture::new(installed(1), [900., 539.]);
+    let header = f.control("Activity");
+    let filter = f.control("Filter installed packages");
+    f.cx.simulate_resize(gpui::size(px(900.), px(540.)));
+    f.draw();
+    assert_eq!(f.control("Activity").top(), header.top() + px(10.));
+    assert_eq!(
+        f.control("Filter installed packages").top(),
+        filter.top() + px(15.)
+    );
+}
+
+#[test]
+fn page_content_slides_and_fades_then_stops_requesting_frames() {
+    use std::time::{Duration, Instant};
+
+    fn frame(f: &mut Fixture) -> (Pixels, f32, usize) {
+        let field = f.control("Filter installed packages");
+        f.cx.update(|window, cx| {
+            let scale = window.scale_factor();
+            let center = field.center().scale(scale);
+            let fill = window
+                .painted_quads()
+                .into_iter()
+                .filter(|q| q.bounds.size.height.0 == 38. * scale && q.bounds.contains(&center))
+                .filter_map(|q| q.background.as_solid())
+                .find(|fill| fill.a > 0.)
+                .expect("painted filter");
+            (field.top(), fill.a, window.simulate_next_frame(cx))
+        })
+    }
+
+    let mut app = installed(1);
+    app.platform.set_system_motion(false);
+    // Instant::elapsed saturates at zero before the start. Hold the first
+    // frame there so its position and opacity do not depend on machine speed.
+    app.page_changed = Instant::now() + Duration::from_secs(60);
+    let mut f = Fixture::new(app, SIZE);
+    let (top, opacity, idle) = frame(&mut f);
+    assert_eq!(opacity, 1.);
+    f.change_app(|app| app.settings.reduce_motion = false);
+    let (start, opacity, pending) = frame(&mut f);
+    assert_eq!(start, top + px(10.));
+    assert!((opacity - 0.35).abs() < 0.001);
+    assert!(pending > idle);
+
+    // After a quarter of the duration at most 42.2% of the slide remains.
+    f.change_app(|app| app.page_changed = Instant::now() - Duration::from_millis(40));
+    let (moving, opacity, _) = frame(&mut f);
+    assert!((top..=top + px(5.)).contains(&moving));
+    assert!((0.725..=1.).contains(&opacity));
+
+    f.change_app(|app| app.page_changed = Instant::now() - Duration::from_millis(160));
+    assert_eq!(frame(&mut f), (top, 1., idle));
+}
+
+#[test]
 fn column_drags_clamp_at_both_limits_and_ignore_motion_after_release() {
     for (name, min, max) in [("Resize name", 0.15, 0.8), ("Resize version", 0.1, 0.6)] {
         let mut f = Fixture::new(installed(3), SIZE);

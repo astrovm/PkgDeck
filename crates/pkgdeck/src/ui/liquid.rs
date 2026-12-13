@@ -116,4 +116,69 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn group_hover_shows_the_dash_and_reverses_the_zoom_arrows_after_zoom() {
+        use crate::ui::adwaita::paint_tests::{assert_strokes, render, state, REST};
+        use crate::ui::shade::rect;
+        let area = rect(17., 3., 18., 18.);
+        let hover = Press {
+            group: true,
+            ..REST
+        };
+        let ink = Hsla::black().opacity(0.65);
+        render(
+            move |w| {
+                paint(
+                    w,
+                    area,
+                    Caption::Minimize,
+                    hover,
+                    state(false, false),
+                    false,
+                )
+            },
+            |w| {
+                assert_strokes(w, 1, ink, rect(22.675, 11.375, 6.65, 1.25));
+            },
+        );
+
+        // Each pair of right triangles points to opposite corners. After
+        // zoom the right angles move to the middle and the legs face out.
+        for (zoomed, upper, lower) in [
+            (
+                false,
+                [(29., 9.), (25.8, 9.), (29., 12.2)],
+                [(23., 15.), (26.2, 15.), (23., 11.8)],
+            ),
+            (
+                true,
+                [(26.5, 11.5), (29.3, 11.5), (26.5, 8.7)],
+                [(25.5, 12.5), (22.7, 12.5), (25.5, 15.3)],
+            ),
+        ] {
+            render(
+                move |w| paint(w, area, Caption::Maximize, hover, state(true, zoomed), true),
+                |w| {
+                    let scene = w.rendered_scene();
+                    let scale = w.scale_factor();
+                    assert_eq!(scene.paths.len(), 2);
+                    for (path, vertices) in scene.paths.iter().zip([upper, lower]) {
+                        let mut fills = Vec::new();
+                        let mut edges = Vec::new();
+                        path.append_to(&mut fills, &mut edges, &mut Vec::new());
+                        assert_eq!(fills[0].color.as_solid(), Some(ink));
+                        for (x, y) in vertices {
+                            assert!(
+                                edges.iter().flat_map(|e| [e.p0, e.p1]).any(|p| {
+                                    (p.x / scale - x).abs() < 0.01 && (p.y / scale - y).abs() < 0.01
+                                }),
+                                "missing vertex ({x}, {y}), zoomed = {zoomed}"
+                            );
+                        }
+                    }
+                },
+            );
+        }
+    }
 }

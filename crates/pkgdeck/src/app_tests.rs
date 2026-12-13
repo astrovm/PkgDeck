@@ -456,7 +456,9 @@ fn a_close_while_busy_waits_for_the_job() {
     app.c().set_busy(true);
     app.c().set_writing(true);
     app.react();
+    assert!(app.can_act() && app.can_propose());
     assert!(!app.close_requested());
+    assert!(!app.can_act() && !app.can_propose());
     app.c().set_writing(false);
     app.react();
     assert!(!app.post_write_reload);
@@ -467,6 +469,7 @@ fn a_close_while_busy_waits_for_the_job() {
     app.react();
     assert!(!app.close_pending);
     assert_eq!(app.window_request, WindowRequest::Quit);
+    assert!(!app.can_act() && !app.can_propose());
 }
 
 #[test]
@@ -1090,8 +1093,14 @@ fn row_actions_need_a_row_an_action_and_a_free_controller() {
     app.run_row_action(0);
     assert!(app.confirmation.is_none() && app.active_rows.is_empty());
     app.run_row_action(7);
-    app.run_adopt(7);
-    app.run_adopt(0);
+    app.run_adopt();
+    assert!(app.active_rows.is_empty(), "no selection");
+    app.choose(0, false);
+    app.run_adopt();
+    assert!(
+        app.active_rows.is_empty(),
+        "an unmanaged app without an adopter"
+    );
     app.page = Page::Installed;
     rows(
         &mut app,
@@ -1104,11 +1113,12 @@ fn row_actions_need_a_row_an_action_and_a_free_controller() {
     app.react();
     app.run_row_action(0);
     assert!(app.active_rows.is_empty(), "no change while a read runs");
-    app.run_adopt(1);
+    app.choose(1, false);
+    app.run_adopt();
     assert!(app.active_rows.is_empty(), "no adoption while a read runs");
     app.c().set_busy(false);
     app.react();
-    app.run_adopt(1);
+    app.run_adopt();
     assert!(!app.active_rows.is_empty());
     // Moving all in takes the AppImages PkgDeck can adopt, none else.
     rows(
@@ -1247,17 +1257,12 @@ fn a_source_that_failed_more_than_once_is_one_entry_with_each_reason() {
 
 #[test]
 fn ticks_run_what_is_due() {
-    let mut app = app();
-    // Tray events arrive through the tick. Tests start platforms in
-    // parallel and the newest one hears the tray, so this one claims it.
-    for _ in 0..200 {
-        app.platform = Platform::start(|| {});
-        crate::platform::send(Event::Open);
-        app.tick(Instant::now());
-        if app.window_request == WindowRequest::Show {
-            break;
-        }
+    if !crate::platform::private_events("app::tests::ticks_run_what_is_due") {
+        return;
     }
+    let mut app = app();
+    crate::platform::send(Event::Open);
+    app.tick(Instant::now());
     assert_eq!(app.window_request, WindowRequest::Show);
     app.platform.record_notifications();
     // A background check is due.
@@ -2394,6 +2399,7 @@ fn row_buttons_on_kept_rows_wait_for_the_reload() {
     let mut app = app();
     app.page = Page::Installed;
     rows(&mut app, json!([row("a", json!({})), row("b", json!({}))]));
+    app.choose(1, false);
     // A reload streams fewer rows than the list it keeps on screen.
     app.retained = Some(app.rows.clone());
     app.c().set_busy(true);
@@ -2401,7 +2407,7 @@ fn row_buttons_on_kept_rows_wait_for_the_reload() {
     rows(&mut app, json!([row("a", json!({}))]));
     assert_eq!(app.items.len(), 2);
     app.run_row_action(1);
-    app.run_adopt(1);
+    app.run_adopt();
     assert!(app.active_rows.is_empty());
 }
 
@@ -2561,20 +2567,9 @@ fn memory_goes_back_only_when_work_has_just_ended() {
 
 #[test]
 fn the_tray_restarts_once_after_continuous_idle_time() {
-    // Another test's menu events must not interrupt this sequence of tray steps.
-    const TEST: &str = "app::tests::the_tray_restarts_once_after_continuous_idle_time";
-    if std::env::var_os("PKGDECK_TRAY_RESTART_TEST").is_none() {
-        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
-            .args(["--exact", TEST, "--nocapture", "--format=pretty"])
-            .env("PKGDECK_TRAY_RESTART_TEST", "1")
-            .output()
-            .expect("run with a private tray event queue");
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(
-            output.status.success() && stdout.contains(TEST),
-            "{stdout}\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+    if !crate::platform::private_events(
+        "app::tests::the_tray_restarts_once_after_continuous_idle_time",
+    ) {
         return;
     }
     let mut app = idle_tray_app();
@@ -2700,22 +2695,17 @@ fn a_second_launch_shows_the_window_and_opens_only_a_real_input() {
 #[cfg(target_os = "linux")]
 #[test]
 fn the_tray_answers_its_menu_while_it_waits() {
-    // Tests start platforms in parallel and the newest one hears the
-    // tray, so this one claims it until its Quit arrives. A wait whose
-    // Quit another test's platform heard ends once it settled, without
-    // the menu's Quit.
-    let quit = (0..200).any(|_| {
-        let mut app = app();
-        // The menu answers while the tray waits for its next event.
-        let menu = std::thread::spawn(|| {
-            std::thread::sleep(Duration::from_millis(50));
-            crate::platform::send(Event::Quit);
-        });
-        app.wait_in_tray(true, quit_instead);
-        menu.join().expect("the menu's thread ends");
-        app.force_quit
+    if !crate::platform::private_events("app::tests::the_tray_answers_its_menu_while_it_waits") {
+        return;
+    }
+    let mut app = app();
+    let menu = std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_millis(50));
+        crate::platform::send(Event::Quit);
     });
-    assert!(quit, "the tray heard its Quit");
+    assert_eq!(app.wait_in_tray(true, quit_instead), TrayExit::Quit);
+    menu.join().expect("the menu's thread ends");
+    assert!(app.force_quit, "the tray heard its Quit");
 }
 
 #[cfg(target_os = "linux")]

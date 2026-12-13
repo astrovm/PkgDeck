@@ -1021,6 +1021,7 @@ impl App {
     }
 
     pub fn confirm(&mut self, approved: bool) {
+        let approved = approved && !self.shutting_down();
         if !approved {
             self.active_rows.clear();
         }
@@ -1835,7 +1836,8 @@ impl App {
     // Changes
 
     pub fn can_act(&self) -> bool {
-        self.confirmation.is_none()
+        !self.shutting_down()
+            && self.confirmation.is_none()
             && !self.checking_updates
             && (!self.busy || self.writing || self.reading)
     }
@@ -1843,7 +1845,7 @@ impl App {
     /// A file preview obscures the selection. A pending review owns its operation
     /// until the user answers it, even when the list remains visible.
     pub fn can_propose(&self) -> bool {
-        self.opened.is_none() && self.confirmation.is_none()
+        !self.shutting_down() && self.opened.is_none() && self.confirmation.is_none()
     }
 
     fn review_here(&mut self, identity: &str) {
@@ -1875,20 +1877,15 @@ impl App {
         self.react();
     }
 
-    pub fn run_adopt(&mut self, index: usize) {
-        let Some(item) = self.items.get(index).cloned() else {
-            return;
-        };
-        // Items point into the rows on screen: while a reload runs, those
-        // are the kept ones, and the controller's may be fewer.
-        let row = self.shown_rows()[item.raw].clone();
-        if !can_adopt(&row, &self.catalog) || self.retained.is_some() || !self.can_act() {
-            return;
+    /// Manage applies to the package currently visible on its details page.
+    pub fn run_adopt(&mut self) {
+        if self.can_act()
+            && self
+                .selected_row()
+                .is_some_and(|row| can_adopt(row, &self.catalog))
+        {
+            self.propose("adopt");
         }
-        self.review_here(&row.identity());
-        self.active_rows.insert(row.identity());
-        self.c().propose("adopt".into(), item.raw as i32);
-        self.react();
     }
 
     pub fn run_page_action(&mut self) {

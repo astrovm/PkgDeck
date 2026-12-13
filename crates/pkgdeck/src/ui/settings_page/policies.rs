@@ -483,9 +483,6 @@ impl Window {
                         }
                         app.platform
                             .notify("PkgDeck test", "Notifications are working.");
-                    })
-                    .when(!available, |d| {
-                        d.a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
                     }),
             )
             .when(platform.permission_needed(), |d| {
@@ -563,9 +560,6 @@ impl Window {
                             app.ui.repos_open = true;
                             app.c().load_repositories();
                             app.react();
-                        })
-                        .when(self.app.busy, |d| {
-                            d.a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
                         }),
                 ),
             );

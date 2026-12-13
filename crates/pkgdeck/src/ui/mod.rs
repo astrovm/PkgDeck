@@ -640,8 +640,9 @@ impl Window {
             width
         };
         let mut body = row().flex_1().min_h_0().items_stretch().overflow_hidden();
+        let batch = header::BatchSelection::of(&self.app);
         if self.list_visible() {
-            body = body.child(self.package_list(window, cx));
+            body = body.child(self.package_list(batch, window, cx));
         }
         if details {
             if !narrow {
@@ -656,8 +657,8 @@ impl Window {
             );
         }
         content = content.child(body);
-        if let Some(buttons) = self.batch_actions(cx) {
-            content = content.child(buttons);
+        if let Some(selection) = batch {
+            content = content.child(self.batch_actions(selection, cx));
         }
         content
     }
