@@ -98,6 +98,17 @@ fn wallpaper_uses_an_absolute_cache_directory_only_when_allowed() {
 // also enables wallpaper access and starts the blur probe. Keep these out of
 // parallel tests and disable desktop probing in the child only.
 fn run_isolated(cx: &TestAppContext) -> Option<String> {
+    let (test, output) = run_child(cx)?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains(&test),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Some(stdout.into_owned())
+}
+
+fn run_child(cx: &TestAppContext) -> Option<(String, std::process::Output)> {
     const CHILD: &str = "PKGDECK_WINDOW_TEST";
     let name = cx.test_function_name().expect("GPUI test name");
     if std::env::var(CHILD).as_deref() == Ok(name) {
@@ -114,13 +125,27 @@ fn run_isolated(cx: &TestAppContext) -> Option<String> {
         .env_remove("WAYLAND_SOCKET")
         .output()
         .expect("run the isolated window test");
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success() && stdout.contains(&test),
-        "{stdout}\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    Some(stdout.into_owned())
+    Some((test, output))
+}
+
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn showing_a_hidden_window_without_a_display_exits_with_a_diagnostic(cx: &mut TestAppContext) {
+    if let Some((_, result)) = run_child(cx) {
+        let diagnostic = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.code(), Some(1), "{diagnostic}");
+        assert!(diagnostic.contains("pkgdeck: cannot"), "{diagnostic}");
+        assert!(!String::from_utf8_lossy(&result.stdout).contains("PKGDECK_GUI_READY"));
+        return;
+    }
+    let mut app = test_app(Launch {
+        background: true,
+        ..Default::default()
+    });
+    app.c().set_window_open(false);
+    crate::platform::send(Event::Open);
+    super::run(app, None, true, || panic!("unexpected relaunch"));
+    panic!("the display connection should fail");
 }
 
 #[gpui::test]
@@ -627,9 +652,9 @@ async fn edits_repaint_the_search_and_share_one_controller_wakeup(cx: &mut TestA
     let app = window.to_async();
     let pending = || poll_once(wait(&app, Duration::from_secs(60)));
     assert_eq!(pending().await, None);
-    window.simulate_keystrokes("a b c");
+    window.simulate_keystrokes("a b d backspace c");
     assert_eq!(pending().await, Some(()));
-    assert_eq!(pending().await, None, "one wake covers all three edits");
+    assert_eq!(pending().await, None, "one wake covers all edits");
     let due = view.read_with(window, |view, _| {
         assert_eq!(view.app.query, "abc");
         view.app.search_due.expect("debounce deadline")
@@ -811,7 +836,9 @@ fn start_controller(cx: &mut TestAppContext, hidden: bool) -> (Entity<Window>, g
     let view = cx.new(|cx| Window::new(app, cx));
     let root = view.clone();
     let task = cx.spawn(move |mut cx| async move {
-        super::run_windows(&mut cx, root, None, hidden, || panic!("unexpected restart")).await;
+        super::run_windows(&mut cx, root, None, hidden, || panic!("unexpected restart"))
+            .await
+            .expect("run GPUI controller");
     });
     cx.run_until_parked();
     (view, task)
@@ -1016,4 +1043,163 @@ async fn tray_quit_discards_second_launches_before_and_during_shutdown(cx: &mut 
             assert!(!view.app.busy && !view.app.window_visible);
         });
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn x11_appearance_uses_the_xid_and_leaves_other_displays_alone() {
+    use raw_window_handle::{
+        RawWindowHandle, WaylandWindowHandle, XcbWindowHandle, XlibWindowHandle,
+    };
+    use std::{num::NonZeroU32, ptr::NonNull};
+    let xcb = XcbWindowHandle::new(NonZeroU32::new(1024).expect("a valid xid"));
+    assert_eq!(super::x11_id(RawWindowHandle::Xcb(xcb)), Some(1024));
+    let xlib = XlibWindowHandle::new(137);
+    assert_eq!(super::x11_id(RawWindowHandle::Xlib(xlib)), Some(137));
+    #[cfg(target_pointer_width = "64")]
+    assert_eq!(
+        super::x11_id(RawWindowHandle::Xlib(XlibWindowHandle::new(u64::MAX))),
+        None
+    );
+    let other = WaylandWindowHandle::new(NonNull::dangling());
+    assert_eq!(super::x11_id(RawWindowHandle::Wayland(other)), None);
+}
+
+#[gpui::test]
+fn title_bar_changes_retry_only_when_the_native_toolbar_is_not_ready(cx: &mut TestAppContext) {
+    use gpui::{Context, IntoElement, Render};
+    use raw_window_handle::{AppKitWindowHandle, RawWindowHandle, XlibWindowHandle};
+    if run_isolated(cx).is_some() {
+        return;
+    }
+    // GPUI can only schedule another frame while it is drawing a view.
+    struct TitleBar(Entity<Window>);
+    impl Render for TitleBar {
+        fn render(&mut self, w: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
+            self.0.update(cx, |view, _| {
+                // The callback inspects the view identity without calling AppKit.
+                let mut token = 0_u8;
+                let ptr = std::ptr::NonNull::from(&mut token).cast();
+                let handle = RawWindowHandle::AppKit(AppKitWindowHandle::new(ptr));
+                let canvas = gpui::rgb(0xff00ff).into();
+                let solid = Some([255, 0, 255]);
+                view.skin.palette.canvas = canvas;
+                for (style, server, blur, ready, fill, unified, custom) in [
+                    (Style::Modern, true, false, true, solid, false, false),
+                    (Style::Liquid, true, false, false, solid, true, false),
+                    (Style::Liquid, true, false, true, solid, true, false),
+                    (Style::Glass, false, false, true, None, false, true),
+                    (Style::Glass, true, true, true, None, false, false),
+                    (Style::Liquid, false, false, true, None, false, true),
+                ] {
+                    view.app.settings.style = style;
+                    view.appearance = Some((style, blur, canvas, canvas));
+                    let mut observed = None;
+                    let frame = if server {
+                        WindowDecorations::Server
+                    } else {
+                        WindowDecorations::Client
+                    };
+                    view.apply_title_bar(w, Some(handle), frame, blur, |v, rgb, joined, own| {
+                        observed = Some((v, rgb, joined, own));
+                        ready
+                    });
+                    assert_eq!(observed, Some((ptr, fill, unified, custom)));
+                    assert_eq!(view.appearance.is_some(), ready);
+                }
+                let other = RawWindowHandle::Xlib(XlibWindowHandle::new(7));
+                for handle in [None, Some(other)] {
+                    view.apply_title_bar(
+                        w,
+                        handle,
+                        WindowDecorations::Server,
+                        false,
+                        |_, _, _, _| panic!("foreign handle"),
+                    );
+                }
+            });
+            gpui::div()
+        }
+    }
+    let window = cx.open_window(size(px(400.), px(320.)), |_, cx| {
+        TitleBar(cx.new(|cx| Window::new(test_app(Launch::default()), cx)))
+    });
+    let mut display = VisualTestContext::from_window(window.into(), cx);
+    assert_eq!(display.update(|w, cx| w.simulate_next_frame(cx)), 1);
+}
+
+#[gpui::test]
+fn a_background_smoke_launch_requests_one_window_and_only_marks_headless_startup(
+    cx: &mut TestAppContext,
+) {
+    if let Some(lines) = run_isolated(cx) {
+        assert_eq!(lines.matches("PKGDECK_BACKGROUND_READY").count(), 1);
+        return;
+    }
+    for (hidden, smoke_test, headless, request) in [
+        (false, true, false, WindowRequest::None),
+        (true, false, true, WindowRequest::None),
+        (true, true, false, WindowRequest::Show),
+        (true, true, true, WindowRequest::Show),
+    ] {
+        let mut app = test_app(Launch {
+            background: hidden,
+            smoke_test,
+            ..Default::default()
+        });
+        super::smoke_reopen(&mut app, hidden, headless);
+        assert_eq!(app.window_request, request);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[gpui::test]
+async fn a_missing_display_cannot_report_a_visible_window(cx: &mut TestAppContext) {
+    if run_isolated(cx).is_some() {
+        return;
+    }
+    for (request, why) in [
+        (None, "without a Wayland or X11 display"),
+        (
+            Some(gpui::WindowingRequest::Windowed(Default::default())),
+            "cannot connect to the display",
+        ),
+    ] {
+        let view = cx.new(|cx| Window::new(test_app(Launch::default()), cx));
+        let error = super::start_desktop(&mut cx.to_async(), request, view, None, false, || {
+            panic!("restart")
+        })
+        .await
+        .expect_err("offscreen platform");
+        assert!(error.contains(why), "{error}");
+        assert!(cx.windows().is_empty());
+    }
+}
+
+#[gpui::test]
+fn a_renderer_failure_does_not_attach_a_window(cx: &mut TestAppContext) {
+    use std::{cell::RefCell, rc::Rc, sync::Arc};
+    if run_isolated(cx).is_some() {
+        return;
+    }
+    let mut display = gpui::HeadlessAppContext::with_platform(
+        Arc::new(gpui::NoopTextSystem::new()),
+        Arc::new(()),
+        || Err(std::io::Error::other("renderer unavailable").into()),
+    );
+    let failed = Rc::new(RefCell::new(None));
+    let result = failed.clone();
+    display.update(|cx| {
+        let view = cx.new(|cx| Window::new(test_app(Launch::default()), cx));
+        cx.spawn(async move |cx| {
+            let error = super::run_windows(cx, view, None, false, || panic!("restart"))
+                .await
+                .expect_err("could not create renderer");
+            result.replace(Some(error.to_string()));
+        })
+        .detach();
+    });
+    display.run_until_parked();
+    assert_eq!(failed.borrow().as_deref(), Some("renderer unavailable"));
+    display.update(|cx| assert!(cx.windows().is_empty()));
 }

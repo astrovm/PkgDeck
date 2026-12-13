@@ -320,10 +320,10 @@ impl Segments {
                 })
                 .when(chosen, |d| d.font_weight(FontWeight::SEMIBOLD))
                 .child(label(text).text_center())
-                .when(!enabled, |d| {
-                    d.a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
-                })
-                .when(enabled, |d| {
+                .map(|d| {
+                    if !enabled {
+                        return d.a11y_synthetic_children(|tree| tree.parent_node().set_disabled());
+                    }
                     d.cursor_pointer()
                         .keyboard_control()
                         .hover(|d| d.bg(p.hover))

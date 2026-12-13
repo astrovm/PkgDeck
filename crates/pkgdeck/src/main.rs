@@ -148,21 +148,24 @@ fn run_as_batch_runner() {
 // Check inherited descriptors before starting any workers. A stale number can
 // be reused for an unrelated file as soon as the app opens its first socket.
 #[cfg(target_os = "linux")]
-fn wayland_socket(value: &std::ffi::OsStr) -> bool {
+fn stale_wayland_socket(value: &std::ffi::OsStr) -> bool {
     use std::os::unix::fs::FileTypeExt;
 
     value
         .to_str()
         .and_then(|s| s.parse::<std::os::fd::RawFd>().ok())
         .and_then(|fd| std::fs::metadata(format!("/proc/self/fd/{fd}")).ok())
-        .is_some_and(|file| file.file_type().is_socket())
+        .is_none_or(|file| !file.file_type().is_socket())
 }
 
 fn main() {
     #[cfg(debug_assertions)]
     run_as_batch_runner();
     #[cfg(target_os = "linux")]
-    if std::env::var_os("WAYLAND_SOCKET").is_some_and(|value| !wayland_socket(&value)) {
+    if std::env::var_os("WAYLAND_SOCKET")
+        .as_deref()
+        .is_some_and(stale_wayland_socket)
+    {
         std::env::remove_var("WAYLAND_SOCKET");
     }
     pkgdeck::memory::tune();
@@ -233,10 +236,12 @@ mod tests {
         use std::os::unix::net::UnixStream;
         let (socket, _peer) = UnixStream::pair().expect("local socket");
         let file = std::fs::File::open("/dev/null").expect("normal descriptor");
-        assert!(wayland_socket(socket.as_raw_fd().to_string().as_ref()));
-        assert!(!wayland_socket(file.as_raw_fd().to_string().as_ref()));
+        assert!(!stale_wayland_socket(
+            socket.as_raw_fd().to_string().as_ref()
+        ));
+        assert!(stale_wayland_socket(file.as_raw_fd().to_string().as_ref()));
         for invalid in ["", "-1", "invalid", "2147483647", "2147483648"] {
-            assert!(!wayland_socket(invalid.as_ref()), "{invalid}");
+            assert!(stale_wayland_socket(invalid.as_ref()), "{invalid}");
         }
     }
 

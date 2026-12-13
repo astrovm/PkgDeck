@@ -321,7 +321,24 @@ impl Window {
             } else {
                 WindowBackgroundAppearance::Transparent
             });
-            self.native_appearance(window, frame, blur, hue);
+            let handle = raw_window_handle::HasWindowHandle::window_handle(window)
+                .ok()
+                .map(|handle| handle.as_raw());
+            #[cfg(target_os = "linux")]
+            if let Some(id) = handle.and_then(x11_id) {
+                crate::platform::set_x11_appearance(id, blur, hue);
+            }
+            #[cfg(target_os = "macos")]
+            self.apply_title_bar(
+                window,
+                handle,
+                frame,
+                blur,
+                |view, fill, unified, custom| {
+                    crate::platform::fill_window(view, fill);
+                    crate::platform::unify_title_bar(view, unified, custom)
+                },
+            );
         }
         if scheme.style == Style::Glass && !blur && self.wallpaper.is_none() {
             if let Some(copy) = crate::platform::wallpaper() {
@@ -335,55 +352,28 @@ impl Window {
         }
     }
 
-    #[cfg(target_os = "linux")]
-    fn native_appearance(
-        &self,
-        window: &NativeWindow,
-        _: WindowDecorations,
-        blur: bool,
-        hue: gpui::Hsla,
-    ) {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        if let Ok(handle) = HasWindowHandle::window_handle(window) {
-            let id = match handle.as_raw() {
-                RawWindowHandle::Xlib(handle) => u32::try_from(handle.window).ok(),
-                RawWindowHandle::Xcb(handle) => Some(handle.window.get()),
-                _ => None,
-            };
-            if let Some(id) = id {
-                crate::platform::set_x11_appearance(id, blur, hue);
-            }
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    fn native_appearance(
+    #[cfg(any(target_os = "macos", test))]
+    fn apply_title_bar(
         &mut self,
         window: &NativeWindow,
+        handle: Option<raw_window_handle::RawWindowHandle>,
         frame: WindowDecorations,
         blur: bool,
-        _: gpui::Hsla,
+        apply: impl FnOnce(std::ptr::NonNull<std::ffi::c_void>, Option<[u8; 3]>, bool, bool) -> bool,
     ) {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
         let system = frame == WindowDecorations::Server;
-        if let Ok(handle) = HasWindowHandle::window_handle(window) {
-            if let RawWindowHandle::AppKit(handle) = handle.as_raw() {
-                let [r, g, b, _] = u32::from(self.skin.palette.canvas.to_rgb()).to_be_bytes();
-                crate::platform::fill_window(
-                    handle.ns_view,
-                    (system && !blur).then_some([r, g, b]),
-                );
-                if !crate::platform::unify_title_bar(
-                    handle.ns_view,
-                    system && self.app.settings.style == Style::Liquid,
-                    !system,
-                ) {
-                    self.appearance = None;
-                    window.request_animation_frame();
-                }
+        if let Some(raw_window_handle::RawWindowHandle::AppKit(handle)) = handle {
+            let [r, g, b, _] = u32::from(self.skin.palette.canvas.to_rgb()).to_be_bytes();
+            let fill = (system && !blur).then_some([r, g, b]);
+            let unified = system && self.app.settings.style == Style::Liquid;
+            // AppKit cannot install a toolbar until GPUI restores the titled mask.
+            if !apply(handle.ns_view, fill, unified, !system) {
+                self.appearance = None;
+                window.request_animation_frame();
             }
         }
         // A change to the style mask can recreate the title bar.
+        #[cfg(target_os = "macos")]
         window.set_native_titlebar_visibility(system);
     }
 
@@ -423,6 +413,16 @@ fn wallpaper_cache(
         .map(PathBuf::from)
         .or_else(|| var("HOME").map(|home| PathBuf::from(home).join(".cache")))?;
     Some(dir.join("pkgdeck"))
+}
+
+#[cfg(target_os = "linux")]
+fn x11_id(raw: raw_window_handle::RawWindowHandle) -> Option<u32> {
+    use raw_window_handle::RawWindowHandle;
+    match raw {
+        RawWindowHandle::Xlib(handle) => u32::try_from(handle.window).ok(),
+        RawWindowHandle::Xcb(handle) => Some(handle.window.get()),
+        _ => None,
+    }
 }
 
 // GPUI consumes WAYLAND_SOCKET at startup, even when it starts headless.
@@ -488,13 +488,7 @@ pub fn run(
         .with_windowing(initial);
     application.on_reopen(|_| crate::platform::send(crate::platform::Event::Open));
     application.run(move |cx| {
-        if hidden && app.launch.smoke_test {
-            // Exercise the same menu bar -> window transition as a second launch.
-            if cx.graphical_environment().is_none() {
-                println!("PKGDECK_BACKGROUND_READY");
-            }
-            app.handle(crate::platform::Event::Open);
-        }
+        smoke_reopen(&mut app, hidden, cx.graphical_environment().is_none());
         let view = cx.new(|cx| Window::new(app, cx));
         let save = view.clone();
         cx.on_app_quit(move |cx| {
@@ -503,24 +497,48 @@ pub fn run(
         })
         .detach();
         cx.spawn(async move |cx| {
-            if let Some(request) = display {
-                if let Err(error) = cx.update(|cx| cx.request_windowing(request)).await {
-                    eprintln!("pkgdeck: cannot connect to the display: {error:#}");
-                    std::process::exit(1);
-                }
-            }
-            // A malformed inherited environment can still leave GPUI in
-            // its offscreen mode. Never claim that window is visible.
-            #[cfg(target_os = "linux")]
-            if cx.update(|cx| cx.graphical_environment().is_none()) {
-                eprintln!("pkgdeck: cannot open a window without a Wayland or X11 display");
+            if let Err(error) = start_desktop(cx, display, view, media, hidden, restart).await {
+                eprintln!("pkgdeck: {error}");
                 std::process::exit(1);
             }
-            run_windows(cx, view, media, hidden, restart).await;
             cx.update(|cx| cx.quit());
         })
         .detach();
     });
+}
+
+// Exercise the same menu bar to window transition as a second launch.
+fn smoke_reopen(app: &mut App, hidden: bool, headless: bool) {
+    if hidden && app.launch.smoke_test {
+        if headless {
+            println!("PKGDECK_BACKGROUND_READY");
+        }
+        app.handle(crate::platform::Event::Open);
+    }
+}
+
+async fn start_desktop(
+    cx: &mut gpui::AsyncApp,
+    display: Option<gpui::WindowingRequest>,
+    view: Entity<Window>,
+    media: Option<PathBuf>,
+    hidden: bool,
+    restart: impl Fn() -> std::io::Error,
+) -> Result<(), String> {
+    if let Some(request) = display {
+        cx.update(|cx| cx.request_windowing(request))
+            .await
+            .map_err(|error| format!("cannot connect to the display: {error:#}"))?;
+    }
+    // A malformed inherited environment can leave GPUI offscreen.
+    // Never report success for an invisible Linux window.
+    #[cfg(target_os = "linux")]
+    if cx.update(|cx| cx.graphical_environment().is_none()) {
+        return Err("cannot open a window without a Wayland or X11 display".into());
+    }
+    run_windows(cx, view, media, hidden, restart)
+        .await
+        .map_err(|error| format!("cannot open the window: {error:#}"))
 }
 
 // Keep the controller alive between native windows. Opening a second
@@ -531,7 +549,7 @@ async fn run_windows(
     media: Option<PathBuf>,
     hidden: bool,
     restart: impl Fn() -> std::io::Error,
-) {
+) -> gpui::Result<()> {
     let mut handle: Option<WindowHandle<Window>> = None;
     let mut tray = Tray::new(false);
     let mut first = true;
@@ -553,17 +571,9 @@ async fn run_windows(
                     root.update(cx, |this, cx| this.attach(cache, window, cx));
                     root
                 })
-                .await;
-            match opened {
-                Ok(opened) => {
-                    handle = Some(opened);
-                    cx.update(|cx| cx.activate(true));
-                }
-                Err(error) => {
-                    eprintln!("pkgdeck: cannot open the window: {error:#}");
-                    std::process::exit(1);
-                }
-            }
+                .await?;
+            handle = Some(opened);
+            cx.update(|cx| cx.activate(true));
             show = false;
         }
 
@@ -612,6 +622,7 @@ async fn run_windows(
             }
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]
