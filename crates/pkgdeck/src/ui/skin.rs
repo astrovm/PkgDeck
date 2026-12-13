@@ -135,6 +135,21 @@ impl Skin {
             .clamp(0., 255.))
     }
 
+    /// A destructive confirmation needs a solid face. A background on the
+    /// regular button would be covered by the older themes' painted bands.
+    pub(super) fn destructive_button(&self) -> Div {
+        let face = self.palette.danger;
+        let base = div()
+            .border_1()
+            .border_color(face)
+            .bg(face)
+            .text_color(ink_on(face));
+        match self.family() {
+            Family::Liquid | Family::Gel => base.rounded_full(),
+            _ => base.rounded(self.round(9.)),
+        }
+    }
+
     pub fn button(&self, primary: bool) -> Div {
         let p = self.palette;
         let family = self.family();

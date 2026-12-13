@@ -76,7 +76,7 @@ fn destructive_buttons_reserve_the_red_fill_for_primary_actions(cx: &mut TestApp
         view.skin.palette = Palette::of(view.skin.scheme, true);
         let p = view.skin.palette;
         for (primary, danger, selected, ink, fill) in [
-            (true, true, false, gpui::white(), p.danger),
+            (true, true, false, gpui::black(), p.danger),
             (true, false, false, p.accent_ink, p.accent),
             (false, true, false, p.danger, p.surface),
             (false, false, true, p.accent, p.selection),
@@ -432,4 +432,75 @@ fn toolbar_symbols_grow_with_the_text_scale(cx: &mut TestAppContext) {
         assert_eq!(size.width, Some(px(20.).into()));
         assert_eq!(size.height, Some(px(20.).into()));
     });
+}
+
+#[gpui::test]
+fn primary_actions_keep_the_ink_of_their_painted_button(cx: &mut TestAppContext) {
+    view(cx).update(cx, |view, cx| {
+        for style in Style::ALL {
+            for dark in [false, true] {
+                for accent in [
+                    crate::settings::Accent::Blue,
+                    crate::settings::Accent::Green,
+                ] {
+                    view.skin.scheme.style = style;
+                    view.skin.scheme.accent = accent;
+                    view.skin.scheme.tint_backgrounds = false;
+                    view.skin.palette = Palette::of(view.skin.scheme, dark);
+                    let mut expected = view.skin.button(true);
+                    let mut button = Button::new("Install").primary(true).show(view, cx, |_| {});
+                    assert_eq!(
+                        button.text_style().color,
+                        expected.text_style().color,
+                        "{style:?} {accent:?} dark={dark}"
+                    );
+                }
+            }
+        }
+    });
+}
+
+#[gpui::test]
+fn removal_actions_paint_a_readable_red_face_in_each_theme(cx: &mut TestAppContext) {
+    let (view, cx) = sample(cx, |view, cx| {
+        div().child(
+            Button::new("Remove")
+                .primary(true)
+                .danger(true)
+                .show(view, cx, |_| {}),
+        )
+    });
+    cx.simulate_mouse_move(point(px(400.), px(300.)), None, Modifiers::none());
+    for style in Style::ALL {
+        for dark in [false, true] {
+            let (face, ink) = view.update(cx, |view, cx| {
+                view.skin.scheme.style = style;
+                view.skin.palette = Palette::of(view.skin.scheme, dark);
+                let mut button =
+                    Button::new("Remove")
+                        .primary(true)
+                        .danger(true)
+                        .show(view, cx, |_| {});
+                let ink = button.text_style().color.expect("button label");
+                (view.skin.palette.danger, ink)
+            });
+            redraw(cx);
+            let center = cx.debug_bounds("Remove").expect("remove action").center();
+            cx.update(|window, _| {
+                let at = center.scale(window.scale_factor());
+                let painted = window
+                    .painted_quads()
+                    .iter()
+                    .rev()
+                    .find(|quad| {
+                        quad.bounds.contains(&at) && quad.content_mask.bounds.contains(&at)
+                    })
+                    .expect("button face")
+                    .background
+                    .as_solid();
+                assert_eq!(painted, Some(face), "{style:?} dark={dark}");
+            });
+            assert!(theme::contrast(face, ink) >= 4.5, "{style:?} dark={dark}");
+        }
+    }
 }

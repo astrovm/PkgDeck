@@ -441,6 +441,10 @@ impl Window {
     }
 
     fn mouse_up(&mut self, event: &MouseUpEvent, _: &mut NativeWindow, cx: &mut Context<Self>) {
+        // An outside release is captured by the root before the page guard.
+        if self.app.shutting_down() {
+            return;
+        }
         // A shortcut can remove a pressed slider from the tree. The window
         // still receives the release and wakes the controller to save it.
         if let Some(drag) = self.drag.take() {

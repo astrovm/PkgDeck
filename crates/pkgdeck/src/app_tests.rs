@@ -3394,3 +3394,34 @@ fn only_regular_linux_windows_restart_in_the_tray_after_close() {
         assert_eq!(starts, usize::from(!smoke && cfg!(target_os = "linux")));
     }
 }
+
+#[test]
+fn quitting_before_the_next_tick_saves_the_last_release_wait_without_rechecking() {
+    use pkgdeck_core::release_wait::ReleaseWait;
+    let dir = std::env::temp_dir().join(format!("pkgdeck-quit-policy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let file = dir.join("release-wait.json");
+    for (quit, hours) in [(true, 48), (false, 72)] {
+        let mut app = app();
+        app.store = Store::open(Some(dir.clone()), None).0;
+        app.settings.background_mode = false;
+        app.dragging = quit;
+        let wait = ReleaseWait {
+            enabled: true,
+            hours,
+            skipped: vec!["editor".into()],
+        };
+        app.set_release_wait(wait.clone());
+        if quit {
+            app.quit();
+        } else {
+            assert!(app.close_requested());
+        }
+        assert_eq!(ReleaseWait::load(&file), wait);
+        assert!(!app.release_wait_changed);
+        assert_eq!(app.release_wait_error, None);
+        assert!(!app.checking_updates && !app.reading && !app.writing);
+        assert_eq!(app.window_request, WindowRequest::Quit);
+    }
+    std::fs::remove_dir_all(dir).expect("remove policy fixture");
+}

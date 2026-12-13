@@ -188,19 +188,15 @@ impl Button {
     ) -> Stateful<Div> {
         let skin = view.skin;
         let p = skin.palette;
-        let ink = match (self.primary, self.danger, self.selected) {
-            (true, true, _) => gpui::white(),
-            (true, _, _) => p.accent_ink,
-            (_, true, _) => p.danger,
-            (_, _, true) => skin.selected_ink().unwrap_or(p.accent),
-            _ => p.ink,
-        };
         let height = if self.compact { 30. } else { 36. };
         let tip = self
             .tooltip
             .or_else(|| self.icon_only.then(|| self.text.clone()));
-        let base = if self.selected {
+        let mut base = if self.primary && self.danger {
+            skin.destructive_button()
+        } else if self.selected {
             skin.selection()
+                .text_color(skin.selected_ink().unwrap_or(p.accent))
         } else if self.plain {
             div()
                 .rounded(skin.round(7.))
@@ -208,6 +204,12 @@ impl Button {
                 .border_color(gpui::transparent_black())
         } else {
             skin.button(self.primary)
+        };
+        // Inherit the ink chosen for the face, including for an icon.
+        let ink = if self.danger && !self.primary {
+            p.danger
+        } else {
+            base.text_style().color.unwrap_or(p.ink)
         };
         let id = self
             .job
@@ -232,9 +234,6 @@ impl Button {
             .line_height(unit(18.))
             .when(!self.icon_only, |d| {
                 d.px(unit(if self.compact { 9. } else { 12. }))
-            })
-            .when(self.primary && self.danger, |d| {
-                d.bg(p.danger).border_color(p.danger)
             })
             .when(self.selected, |d| d.aria_selected(true))
             .when(!self.enabled, |d| {

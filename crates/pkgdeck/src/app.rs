@@ -473,9 +473,8 @@ impl App {
         self.release_wait_changed = true;
     }
 
-    /// Saves the choice where every job and `pkd` read it, then checks again
-    /// so the lists show it.
-    fn apply_release_wait(&mut self) {
+    /// Write the policy shared with pkd. A final save must not start a check.
+    fn save_release_wait(&mut self) {
         self.release_wait_changed = false;
         self.release_wait_error = self.store.release_wait_path().and_then(|path| {
             self.release_wait.save(&path).err().map(|error| {
@@ -485,9 +484,13 @@ impl App {
                 )
             })
         });
-        self.c().forget_update_list();
-        self.check_updates(true);
-        self.refresh_page();
+    }
+
+    pub(crate) fn save_on_exit(&mut self) {
+        if self.release_wait_changed {
+            self.save_release_wait();
+        }
+        self.save_settings();
     }
 
     pub fn save_settings(&mut self) {
@@ -564,10 +567,13 @@ impl App {
         }
         self.flashes.retain(|_, at| now.duration_since(*at) < FLASH);
         self.expire_toasts(now);
-        if self.release_wait_changed && !self.dragging {
-            self.apply_release_wait();
-        }
         if !self.dragging {
+            if self.release_wait_changed {
+                self.save_release_wait();
+                self.c().forget_update_list();
+                self.check_updates(true);
+                self.refresh_page();
+            }
             self.save_settings();
         }
         // Workers wake the window when they reply, so it only has to come
@@ -2168,6 +2174,7 @@ impl App {
         self.c().shutdown();
         self.react();
         self.opening = false;
+        self.save_on_exit();
     }
 
     /// Nothing running, queued, or waiting for an answer.

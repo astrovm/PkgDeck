@@ -495,7 +495,7 @@ pub fn run(
         let view = cx.new(|cx| Window::new(app, cx));
         let save = view.clone();
         cx.on_app_quit(move |cx| {
-            save.update(cx, |this, _| this.app.save_settings());
+            save.update(cx, |this, _| this.app.save_on_exit());
             std::future::ready(())
         })
         .detach();

@@ -360,3 +360,18 @@ fn settings_ignore_a_switch_key_release_after_quit() {
         );
     }
 }
+
+#[test]
+fn quitting_during_a_slider_drag_ignores_release_outside_the_window() {
+    let mut f = fixture(settings(Tab::Appearance));
+    let start = bounds(&mut f, "Roundness-slider").center();
+    f.cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    let original = read(&f, |app| app.settings.roundness);
+    quit_before_repaint(&mut f);
+    f.cx.simulate_mouse_up(
+        point(px(-30.), start.y),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    assert_eq!(read(&f, |app| app.settings.roundness), original);
+}
