@@ -535,3 +535,44 @@ fn a_failed_check_without_capabilities_can_be_retried_but_cannot_update() {
     assert_eq!(automatic_sources(&catalog, &enabled), ["apt"]);
     assert!(waiting_sources(&catalog, &enabled).is_empty());
 }
+
+#[gpui::test]
+fn slider_accessibility_actions_apply_only_valid_stops(cx: &mut TestAppContext) {
+    use gpui::{accesskit::ActionData, AccessibleAction::*};
+
+    let (view, cx) = settings_window(Tab::Updates, cx);
+    let stops = model::INTERVALS;
+    let last = stops.len() - 1;
+    for (action, at, number, expected) in [
+        (Increment, 2, None, Some(3)),
+        (Increment, last, None, Some(last)),
+        (Decrement, 2, None, Some(1)),
+        (Decrement, 0, None, Some(0)),
+        (SetValue, 0, Some(2.49), Some(2)),
+        (SetValue, last, Some(2.5), Some(3)),
+        (SetValue, 2, Some(-1.), Some(0)),
+        (SetValue, 2, Some(1000.), Some(last)),
+        (SetValue, 2, Some(f64::NAN), None),
+        (SetValue, 2, Some(f64::INFINITY), None),
+        (SetValue, 2, None, None),
+    ] {
+        view.update(cx, |view, _| {
+            view.app.settings.check_interval = stops[at] as i32;
+        });
+        let called = std::rc::Rc::new(std::cell::Cell::new(None));
+        let observed = called.clone();
+        let handle =
+            controls::slider_action(action, at, last, view.downgrade(), move |view, next, _| {
+                assert!(observed.replace(Some(next)).is_none());
+                DurationSetting::Interval.slide(&mut view.app, next);
+            });
+        cx.update(|window, cx| handle(number.map(ActionData::NumericValue).as_ref(), window, cx));
+        assert_eq!(called.get(), expected, "{action:?} at {at}, {number:?}");
+        view.read_with(cx, |view, _| {
+            assert_eq!(
+                view.app.settings.check_interval,
+                stops[expected.unwrap_or(at)] as i32
+            );
+        });
+    }
+}

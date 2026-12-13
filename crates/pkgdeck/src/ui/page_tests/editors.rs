@@ -28,6 +28,13 @@ impl Pane {
         assert_eq!(self.node("TextInput", field)["value"], text);
     }
 
+    #[track_caller]
+    fn undo_to(&mut self, field: &'static str, expected: &str) {
+        self.click(field);
+        self.key("secondary-z");
+        assert_eq!(self.node("TextInput", field)["value"], expected, "{field}");
+    }
+
     fn save_enabled(&mut self, description: &str) -> bool {
         let button = self
             .nodes("Button")
@@ -36,6 +43,124 @@ impl Pane {
             .expect("named save button");
         enabled(&button)
     }
+}
+
+#[test]
+fn removing_a_variable_cannot_undo_its_edits_in_an_identical_row() {
+    let mut app = editable();
+    app.launch_settings.environment.push(Variable {
+        name: "B".into(),
+        value: "x".into(),
+    });
+    let mut pane = Pane::new(app);
+    pane.replace("Variable 1 name", "B");
+    pane.replace("Variable 1 value", "x");
+    // Tab from the value to distinguish the two Remove buttons.
+    pane.focus("Remove variable");
+    assert_eq!(pane.focused()["description"], "Variable 1");
+    pane.activate();
+    assert!(!pane.has("TextInput", "Variable 2 value"));
+    pane.undo_to("Variable 1 value", "x");
+    pane.undo_to("Variable 1 name", "B");
+
+    pane.replace("Variable 1 value", "y");
+    pane.undo_to("Variable 1 value", "x");
+    pane.key("secondary-shift-z");
+    assert_eq!(pane.node("TextInput", "Variable 1 value")["value"], "y");
+}
+
+#[test]
+fn removing_a_middle_variable_resets_later_slots_and_keeps_unaffected_history() {
+    let mut app = editable();
+    app.launch_settings.environment.extend([
+        Variable::default(),
+        Variable::default(),
+        Variable {
+            name: "LAST".into(),
+            value: "x".into(),
+        },
+    ]);
+    let mut pane = Pane::new(app);
+    pane.replace("Command line arguments", "a");
+    pane.replace("Updates from GitHub", "b");
+    pane.replace("Variable 1 name", "C");
+    pane.replace("Variable 1 value", "y");
+    pane.replace("Variable 3 name", "LAST");
+    pane.replace("Variable 3 value", "x");
+    pane.click("Variable 2 value");
+    pane.focus("Remove variable");
+    assert_eq!(pane.focused()["description"], "Variable 2");
+    pane.activate();
+    pane.undo_to("Variable 3 name", "LAST");
+    pane.undo_to("Variable 3 value", "x");
+    pane.undo_to("Variable 1 name", "A");
+    pane.undo_to("Variable 1 value", "first");
+    pane.undo_to("Command line arguments", "--original");
+    pane.undo_to("Updates from GitHub", "original/demo");
+}
+
+#[test]
+fn another_appimage_with_matching_settings_cannot_undo_the_previous_drafts() {
+    let mut pane = Pane::new(editable());
+    pane.replace("Command line arguments", "--next");
+    pane.replace("Variable 1 name", "B");
+    pane.replace("Variable 1 value", "x");
+    pane.replace("Updates from GitHub", "next/demo");
+    pane.change(|app| {
+        app.rows[0].name = "next".into();
+        let identity = app.rows[0].identity();
+        app.selected = Some(identity.clone());
+        app.details.package = Some(app.rows[0].clone());
+        app.app_info(0, &identity);
+        app.launch_settings = LaunchSettings {
+            editable: true,
+            arguments: "--next".into(),
+            environment: vec![Variable {
+                name: "B".into(),
+                value: "x".into(),
+            }],
+            ..Default::default()
+        };
+        app.update_source = UpdateSource {
+            editable: true,
+            github: Some("next/demo".into()),
+            ..Default::default()
+        };
+    });
+    pane.undo_to("Command line arguments", "--next");
+    pane.undo_to("Variable 1 name", "B");
+    pane.undo_to("Variable 1 value", "x");
+    pane.undo_to("Updates from GitHub", "next/demo");
+    assert!(!pane.save_enabled("Save launch settings"));
+    assert!(!pane.save_enabled("Save update source"));
+}
+
+#[test]
+fn replacing_the_launch_draft_ends_composition_but_keeps_source_history() {
+    use crate::ui::widgets::Field;
+    use gpui::EntityInputHandler;
+
+    let mut pane = Pane::new(editable());
+    pane.replace("Updates from GitHub", "x");
+    pane.click("Command line arguments");
+    pane.key("secondary-a");
+    let arguments = |pane: &Pane| {
+        pane.view
+            .read_with(&pane.cx, |view, _| view.inputs[&Field::Arguments].clone())
+    };
+    arguments(&pane).update_in(&mut pane.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "漢", None, window, cx);
+    });
+    pane.draw();
+    arguments(&pane).update_in(&mut pane.cx, |input, window, cx| {
+        assert_eq!(input.marked_text_range(window, cx), Some(0..1));
+    });
+    pane.change(|app| app.launch_settings.arguments = "漢".into());
+    arguments(&pane).update_in(&mut pane.cx, |input, window, cx| {
+        assert_eq!(input.marked_text_range(window, cx), None);
+    });
+    pane.undo_to("Command line arguments", "漢");
+    pane.undo_to("Updates from GitHub", "original/demo");
 }
 
 #[test]

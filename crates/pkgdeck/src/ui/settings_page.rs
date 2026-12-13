@@ -104,6 +104,8 @@ const SHORTCUTS: &[(&str, &str)] = &[
     ("Quit", "Ctrl+Q"),
 ];
 
+pub(super) type Slide = std::rc::Rc<dyn Fn(&mut App, gpui::Pixels)>;
+
 #[derive(Default)]
 pub(super) struct State {
     projects: Option<ProjectSettings>,

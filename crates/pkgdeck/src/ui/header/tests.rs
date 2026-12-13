@@ -447,3 +447,239 @@ fn hover_holds_only_its_own_toast_and_closing_a_notice_leaves_restart_available(
     f.click("Close");
     assert!(f.read_app(|app| app.restart_toast.is_none()));
 }
+
+#[test]
+fn cancelling_a_filtered_update_check_keeps_the_filter_and_offers_a_retry() {
+    let mut app = app(Page::Updates, json!([]));
+    app.page_sources
+        .insert(Page::Updates, ["apt".to_owned()].into());
+    let mut f = Fixture::new(app, WIDE);
+    f.click("Refresh");
+    assert_eq!(
+        f.aria("Button", "Cancel").expect("checking")["description"],
+        "Cancel this check"
+    );
+    f.click("Cancel");
+    assert_eq!(
+        f.read_app(|app| app.ctl.status().to_string()),
+        "Cancelling once the package manager finishes safely…"
+    );
+    // Deliver the terminal report without polling the synthetic worker.
+    f.change_app(|app| {
+        app.c().set_report_state(r#"{"phase":"cancelled"}"#.into());
+        app.c().set_writing(false);
+        app.c().set_busy(false);
+        app.react();
+    });
+    assert!(f.aria("Label", "Loading stopped").is_some());
+    assert!(f.aria("Label", "You're up to date").is_none());
+    assert!(f.aria("Button", "Clear filters").is_none());
+    assert_eq!(
+        f.aria("Button", "APT").expect("source filter")["selected"],
+        true
+    );
+    assert!(f.button_enabled("Refresh"));
+}
+
+#[test]
+fn undo_targets_the_exact_installed_copy_or_stops_if_it_disappeared() {
+    let copy = |arch: &str| {
+        json!({
+            "kind":"package","source":"apt","name":"editor","installed":"1","architecture":arch
+        })
+    };
+    for available in [true, false] {
+        let target = copy("i386");
+        let mut app = app(Page::Installed, json!([copy("amd64"), target]));
+        app.c().set_notice(
+            json!({"kind":"success","title":"Installed editor","undo":true,
+                   "undo_action":"remove","target":target})
+            .to_string()
+            .into(),
+        );
+        app.react();
+        let expected = if available {
+            HashSet::from([app.rows[1].identity()])
+        } else {
+            HashSet::new()
+        };
+        let mut f = Fixture::new(app, WIDE);
+        if !available {
+            f.change_app(|app| {
+                app.c().set_rows(json!([copy("amd64")]).to_string().into());
+                app.react();
+            });
+        }
+        f.click("Undo");
+        f.read_app(|app| {
+            assert_eq!(app.active_rows, expected);
+            assert!(app.notice.is_empty());
+            assert!(app.toast.is_none());
+        });
+        assert!(f.aria("Button", "Undo").is_none());
+    }
+}
+
+#[test]
+fn the_source_warning_opens_one_diagnostic_per_source_and_preserves_each_reason() {
+    let mut app = updates();
+    app.c().set_report_state(
+        json!({"phase":"partial","successful_sources":["apt"],"failures":[
+            {"source":"flatpak","kind":"failed","detail":"First remote offline"},
+            {"source":"flatpak","kind":"failed","detail":"Second remote offline"},
+            {"source":"flatpak","kind":"failed","detail":"First remote offline"},
+            {"source":"appimage","kind":"cancelled"}
+        ]})
+        .to_string()
+        .into(),
+    );
+    app.react();
+    let mut f = Fixture::new(app, WIDE);
+    f.click("Couldn't check Flatpak");
+    assert!(f
+        .aria("Label", "First remote offline\nSecond remote offline")
+        .is_some());
+    assert!(f.button_enabled("Retry"));
+    f.keys("escape");
+    f.draw();
+    assert!(f.button_enabled("Update all"));
+}
+
+#[test]
+fn failure_details_open_activity_and_clear_the_unseen_indicator() {
+    let mut app = updates();
+    let failure = json!({"kind":"error","title":"Update failed","detail":"Archive is corrupt"});
+    app.c().set_notice(failure.to_string().into());
+    app.c().set_failure(failure.to_string().into());
+    app.react();
+    let mut f = Fixture::new(app, WIDE);
+    assert!(f.aria("Status", "Change failed").is_some());
+    f.click("Details");
+    assert!(f.aria("Dialog", "Activity").is_some());
+    assert!(f.aria("Label", "Archive is corrupt").is_some());
+    f.click("Close (Esc)");
+    assert!(f.aria("Status", "Change failed").is_none());
+    assert!(f.aria("Button", "Details").is_none());
+    assert!(f.read_app(|app| !app.failure.is_empty()));
+}
+
+fn replace_while_pressed(f: &mut Fixture, label: &'static str, next: Value, repaint: bool) {
+    let position = f.control(label).center();
+    f.cx.simulate_mouse_move(position, None, gpui::Modifiers::default());
+    f.cx.simulate_mouse_down(
+        position,
+        gpui::MouseButton::Left,
+        gpui::Modifiers::default(),
+    );
+    f.root
+        .update(&mut f.cx, |view, _, _| {
+            view.app.c().set_notice(next.to_string().into());
+            view.app.react();
+        })
+        .expect("replace the notice before release");
+    if repaint {
+        f.draw();
+    }
+    f.cx.simulate_mouse_up(
+        position,
+        gpui::MouseButton::Left,
+        gpui::Modifiers::default(),
+    );
+    f.draw();
+}
+
+fn stale_undo(repaint: bool) {
+    let copy = |arch: &str| {
+        json!({
+            "kind":"package","source":"apt","name":"editor","installed":"1","architecture":arch
+        })
+    };
+    let installed = |arch: &str| {
+        json!({
+            "kind":"success","title":"Installed editor","undo":true,
+            "undo_action":"remove","target":copy(arch)
+        })
+    };
+    let mut app = app(Page::Installed, json!([copy("amd64"), copy("i386")]));
+    app.c().set_notice(installed("amd64").to_string().into());
+    app.react();
+    let mut f = Fixture::new(app, WIDE);
+    replace_while_pressed(&mut f, "Undo", installed("i386"), repaint);
+    f.read_app(|app| {
+        assert!(app.active_rows.is_empty(), "undid a replacement package");
+        assert_eq!(app.notice.target, Some(copy("i386")));
+    });
+    f.click("Undo");
+    f.read_app(|app| {
+        assert_eq!(app.active_rows, HashSet::from([app.rows[1].identity()]));
+        assert!(app.toast.is_none());
+    });
+}
+
+#[test]
+fn undo_checks_the_notice_that_received_the_press() {
+    stale_undo(false);
+}
+
+#[test]
+fn a_repaint_cannot_transfer_an_undo_press_to_a_new_package() {
+    stale_undo(true);
+}
+
+#[test]
+fn dismiss_and_details_belong_to_the_notice_that_was_pressed() {
+    let warning = |job: &str| {
+        json!({
+            "kind":"error","urgent":true,"title":"Change stopped","retry":true,
+            "detail":"Check the mirror","output":job
+        })
+    };
+    for button in ["Dismiss", "Show details"] {
+        let mut app = app(Page::Installed, json!([]));
+        app.c().set_notice(warning("first").to_string().into());
+        app.react();
+        let mut f = Fixture::new(app, WIDE);
+        replace_while_pressed(&mut f, button, warning("second"), false);
+        f.read_app(|app| {
+            assert_eq!(app.notice.output, "second");
+            assert!(!app.ui.notice_output);
+        });
+        f.click("Show details");
+        assert!(f.cx.debug_bounds("second").is_some());
+        f.change_app(|app| {
+            app.c().set_notice(warning("third").to_string().into());
+            app.react();
+        });
+        assert!(f.cx.debug_bounds("third").is_none());
+    }
+}
+
+#[test]
+fn an_urgent_notice_replaces_the_old_toast_and_its_undo() {
+    let mut app = app(Page::Installed, json!([]));
+    app.c().set_notice(
+        json!({
+            "kind":"success", "title":"Installed editor", "undo":true,
+            "undo_action":"remove", "target":{"kind":"package", "source":"apt", "name":"editor"}
+        })
+        .to_string()
+        .into(),
+    );
+    app.react();
+    let mut f = Fixture::new(app, WIDE);
+    assert!(f.button_enabled("Undo"));
+    f.change_app(|app| {
+        app.c().set_notice(
+            json!({
+                "kind":"error", "title":"Change needs attention", "urgent":true,
+                "detail":"Access denied"
+            })
+            .to_string()
+            .into(),
+        );
+        app.react();
+    });
+    assert!(f.aria("Label", "Access denied").is_some());
+    assert!(f.aria("Button", "Undo").is_none());
+    assert!(f.read_app(|app| app.toast.is_none() && !app.notice.is_empty()));
+}

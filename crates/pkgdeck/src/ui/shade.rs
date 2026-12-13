@@ -168,3 +168,116 @@ pub(super) fn cross(window: &mut Window, area: Rect, radius: f32, width: f32, co
         );
     }
 }
+
+/// Paint one control in isolation so its quads and paths can be inspected.
+#[cfg(test)]
+pub(super) fn render_control(build: impl Fn() -> gpui::Div + 'static, check: impl FnOnce(&Window)) {
+    use gpui::{Context, Div, IntoElement, Render, TestAppContext, VisualTestContext};
+
+    struct Control<F>(F);
+    impl<F: Fn() -> Div + 'static> Render for Control<F> {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            (self.0)().size_full()
+        }
+    }
+
+    let mut app = TestAppContext::single();
+    let root = app.open_window(size(px(80.), px(24.)), |_, _| Control(build));
+    VisualTestContext::from_window(root.into(), &app).update(|w, _| check(w));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{div, ParentElement};
+
+    #[test]
+    fn empty_canvases_skip_drawing_and_bands_meet_at_the_hard_stop() {
+        let (white, black) = (Hsla::white(), Hsla::black());
+        render_control(
+            move || {
+                div()
+                    .child(art(|_, _| panic!("zero width")).w(px(0.)))
+                    .child(art(|_, _| panic!("zero height")).h(px(0.)))
+                    .child(art(move |_, w| {
+                        bands(
+                            w,
+                            rect(7., 5., 40., 16.),
+                            px(0.),
+                            &[(0., white), (0.25, black), (0.25, white), (1., black)],
+                        );
+                    }))
+            },
+            |w| {
+                let scale = w.scale_factor();
+                let quads = w.painted_quads();
+                assert_eq!(quads.len(), 2);
+                for (clip, start, end) in [
+                    (rect(7., 5., 40., 4.), 0., 0.25),
+                    (rect(7., 9., 40., 12.), 0.25, 1.),
+                ] {
+                    let band = quads
+                        .iter()
+                        .find(|q| q.content_mask.bounds == clip.scale(scale))
+                        .expect("the band covers its rows alone");
+                    assert_eq!(band.bounds, rect(7., 5., 40., 16.).scale(scale));
+                    assert_eq!(
+                        band.background,
+                        linear_gradient(
+                            180.,
+                            linear_color_stop(white, start),
+                            linear_color_stop(black, end)
+                        )
+                    );
+                }
+            },
+        );
+    }
+
+    #[test]
+    fn a_bad_path_does_not_prevent_the_two_round_diagonals_of_a_cross() {
+        render_control(
+            || {
+                div().child(art(|_, w| {
+                    // Overflow during the transform makes GPUI reject the path.
+                    let mut invalid = PathBuilder::default();
+                    invalid.move_to(point(px(2.), px(3.)));
+                    invalid.line_to(point(px(4.), px(5.)));
+                    invalid.scale(f32::MAX);
+                    paint(w, invalid, Hsla::black());
+                    cross(w, rect(18., 2., 24., 18.), 5., 2., Hsla::white());
+                }))
+            },
+            |w| {
+                let scale = w.scale_factor();
+                let (mut paints, mut curves, mut tiles) = (Vec::new(), Vec::new(), Vec::new());
+                for path in &w.rendered_scene().paths {
+                    path.append_to(&mut paints, &mut curves, &mut tiles);
+                }
+                assert_eq!(paints.len(), 2);
+                for path in paints {
+                    assert_eq!(path.color.as_solid(), Some(Hsla::white()));
+                    let b = path.bounds;
+                    // Round caps extend one pixel beyond each endpoint.
+                    for (actual, expected) in [
+                        (b.left(), 24.),
+                        (b.right(), 36.),
+                        (b.top(), 5.),
+                        (b.bottom(), 17.),
+                    ] {
+                        assert!((actual.0 / scale - expected).abs() < 0.05);
+                    }
+                }
+                for direction in [-1., 1.] {
+                    assert!(
+                        curves.iter().any(|edge| {
+                            (edge.p1.x - edge.p0.x) * direction > 9. * scale
+                                && edge.p1.y - edge.p0.y > 9. * scale
+                        }),
+                        "both diagonals must be present"
+                    );
+                }
+            },
+        );
+    }
+}

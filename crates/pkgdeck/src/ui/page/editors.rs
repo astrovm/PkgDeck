@@ -73,6 +73,15 @@ fn save_source(app: &mut App, raw: usize) {
 }
 
 impl Window {
+    // Each input's label and change listener capture its index. Rebuild moved
+    // rows even when the text matches, so undo and IME state cannot cross rows.
+    fn discard_variable_inputs_from(&mut self, first: usize) {
+        self.inputs.retain(|field, _| match field {
+            Field::VariableName(i) | Field::VariableValue(i) => *i < first,
+            _ => true,
+        });
+    }
+
     pub(super) fn appimage_editors(
         &mut self,
         raw: usize,
@@ -85,15 +94,17 @@ impl Window {
         if let Some(error) = &self.app.launch_settings.error {
             parts.push(self.page_error(error));
         } else if self.app.launch_settings.editable {
-            let settings = &self.app.launch_settings;
-            let ui = &mut self.app.ui;
-            let draft = ui
+            let draft = self
+                .app
+                .ui
                 .launch_draft
                 .take()
-                .filter(|draft| draft.current(identity, settings))
+                .filter(|draft| draft.current(identity, &self.app.launch_settings))
                 .unwrap_or_else(|| {
-                    ui.launch_save_error.clear();
-                    LaunchDraft::new(identity, settings)
+                    self.app.ui.launch_save_error.clear();
+                    self.inputs.remove(&Field::Arguments);
+                    self.discard_variable_inputs_from(0);
+                    LaunchDraft::new(identity, &self.app.launch_settings)
                 });
             parts.push(
                 gpui::div().mt(unit(6.)).child(
@@ -161,6 +172,7 @@ impl Window {
                 .filter(|(id, _)| id == identity)
                 .unwrap_or_else(|| {
                     ui.source_save_error.clear();
+                    self.inputs.remove(&Field::UpdateSource);
                     (identity.to_owned(), saved.to_owned())
                 });
             let edited = draft.1 != saved;
@@ -247,10 +259,11 @@ impl Window {
             .plain(true)
             .compact(true)
             .icon_only(true)
-            .show(self, cx, move |app| {
-                if let Some(draft) = &mut app.ui.launch_draft {
+            .on(self, cx, move |view, _, _| {
+                if let Some(draft) = &mut view.app.ui.launch_draft {
                     if index < draft.environment.len() {
                         draft.environment.remove(index);
+                        view.discard_variable_inputs_from(index);
                     }
                 }
             })

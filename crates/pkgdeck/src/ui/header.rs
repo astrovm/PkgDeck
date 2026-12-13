@@ -8,6 +8,17 @@ use crate::{
 use gpui::{div, prelude::*, Div, FontWeight, Role};
 use std::time::Instant;
 
+// A worker can replace a notice between pressing a control and releasing
+// it. The card ID protects the next frame. This check also covers actions
+// delivered before the redraw. The separate restart prompt has no notice.
+fn notice_action(notice: Option<usize>, action: impl Fn(&mut App) + 'static) -> impl Fn(&mut App) {
+    move |app| {
+        if notice.is_none_or(|id| id == app.ui.notice_id) {
+            action(app);
+        }
+    }
+}
+
 impl Window {
     pub(super) fn badge(&self, text: String) -> Div {
         let p = self.skin.palette;
@@ -282,6 +293,7 @@ impl Window {
         } else {
             p.warning
         };
+        let id = self.app.ui.notice_id;
         let expanded = self.app.ui.notice_output;
         let mut card = column()
             .gap(unit(6.))
@@ -291,7 +303,7 @@ impl Window {
             .bg(color.opacity(if p.dark { 0.12 } else { 0.08 }))
             .px(unit(12.))
             .py(unit(8.))
-            .id("notice")
+            .id(("notice", id))
             .role(Role::Alert)
             .child(
                 row()
@@ -306,10 +318,10 @@ impl Window {
                         d.child(Button::new("Retry").compact(true).icon("refresh").show(
                             self,
                             cx,
-                            |app| {
+                            notice_action(Some(id), |app| {
                                 app.c().retry_change();
                                 app.react();
-                            },
+                            }),
                         ))
                     })
                     .child(
@@ -318,11 +330,14 @@ impl Window {
                             .icon_only(true)
                             .compact(true)
                             .plain(true)
-                            .show(self, cx, |app| {
-                                app.c().dismiss_notice();
-                                app.react();
-                                app.ui.notice_output = false;
-                            }),
+                            .show(
+                                self,
+                                cx,
+                                notice_action(Some(id), |app| {
+                                    app.c().dismiss_notice();
+                                    app.react();
+                                }),
+                            ),
                     ),
             );
         if !notice.detail.is_empty() {
@@ -342,7 +357,11 @@ impl Window {
                     .id("notice-details-toggle")
                     .compact(true)
                     .plain(true)
-                    .show(self, cx, |app| app.ui.notice_output = !app.ui.notice_output)
+                    .show(
+                        self,
+                        cx,
+                        notice_action(Some(id), |app| app.ui.notice_output = !app.ui.notice_output),
+                    )
                     .aria_expanded(expanded),
                 ),
             );
@@ -446,7 +465,9 @@ impl Window {
                     .icon("updates")
                     .primary(true)
                     .tooltip(keys("Ctrl+Shift+U"))
-                    .enabled(!app.checking_updates && (!app.busy || app.writing))
+                    .enabled(
+                        app.can_propose() && !app.checking_updates && (!app.busy || app.writing),
+                    )
                     .show(self, cx, App::upgrade_updates),
             );
         }
@@ -472,6 +493,7 @@ impl Window {
             .gap(unit(10.));
         for (restart, toast) in [(false, &app.toast), (true, &app.restart_toast)] {
             let Some(toast) = toast else { continue };
+            let notice = (!restart).then_some(app.ui.notice_id);
             let icon = match toast.tone {
                 Tone::Success => "installed",
                 Tone::Warning | Tone::Danger => "warning",
@@ -480,7 +502,7 @@ impl Window {
             let mut card = self
                 .skin
                 .panel()
-                .id(("toast", usize::from(restart)))
+                .id(notice.map_or(("restart-toast", 0), |id| ("toast", id)))
                 .flex()
                 .flex_row()
                 .items_center()
@@ -508,7 +530,7 @@ impl Window {
                 card = card.child(Button::new(text).compact(true).selected(true).show(
                     self,
                     cx,
-                    move |app| app.toast_action(action),
+                    notice_action(notice, move |app| app.toast_action(action)),
                 ));
             }
             stack = stack.child(
@@ -518,13 +540,17 @@ impl Window {
                         .icon_only(true)
                         .compact(true)
                         .plain(true)
-                        .show(self, cx, move |app| {
-                            if restart {
-                                app.restart_toast = None;
-                            } else {
-                                app.hide_toast();
-                            }
-                        }),
+                        .show(
+                            self,
+                            cx,
+                            notice_action(notice, move |app| {
+                                if restart {
+                                    app.restart_toast = None;
+                                } else {
+                                    app.hide_toast();
+                                }
+                            }),
+                        ),
                 ),
             );
         }

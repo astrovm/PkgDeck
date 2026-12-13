@@ -363,9 +363,11 @@ fn local_and_cached_pictures_replace_the_scaled_monogram_and_keep_their_names(
     };
     assert_eq!(monograms(cx), [32, 160]);
     assert_eq!(aria(cx, "Image", "Remote")["label"], "Remote");
-    view.read_with(cx, |_, cx| {
+    view.read_with(cx, |view, cx| {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/logo-64.png");
-        assert!(ImageSource::from(path).is_asset_cached(cx));
+        assert!(!gpui::ImageSource::from(path).is_asset_cached(cx));
+        let local = view.local_pictures.as_ref().expect("window cache");
+        assert_eq!(local.read(cx).len(), 1);
     });
 
     // Seed the media worker's disk cache before enabling it. No HTTP request
@@ -391,17 +393,32 @@ fn local_and_cached_pictures_replace_the_scaled_monogram_and_keep_their_names(
     redraw(cx);
     redraw(cx);
     assert_eq!(monograms(cx), [160]);
-    view.read_with(cx, |view, cx| {
-        let image = view
-            .media
+    let image = view.read_with(cx, |view, _| {
+        view.media
             .as_ref()
             .expect("loader")
             .load(URL)
             .expect("cached image")
-            .expect("loaded bytes");
-        assert!(ImageSource::from(image).is_asset_cached(cx));
+            .expect("loaded bytes")
     });
     for label in ["Remote", "Local", "Missing"] {
         assert_eq!(aria(cx, "Image", label)["label"], label);
     }
+
+    // Another consumer still needs this decode after the picture leaves the tree.
+    cx.update(|_, cx| {
+        assert!(image.is_asset_cached(cx));
+        image.claim_asset(cx);
+    });
+    view.update(cx, |view, _| {
+        view.media = None;
+        view.local_pictures = None;
+    });
+    redraw(cx);
+    assert_eq!(monograms(cx), [32, 96, 160]);
+    cx.update(|_, cx| {
+        assert!(image.is_asset_cached(cx));
+        image.clone().release_asset(cx);
+        assert!(!image.is_asset_cached(cx));
+    });
 }

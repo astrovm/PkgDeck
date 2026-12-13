@@ -669,3 +669,282 @@ fn a_pull_press_expires_when_the_image_disappears_or_another_job_starts() {
         assert!(f.read_app(|app| app.active_rows.is_empty()), "{change}");
     }
 }
+
+#[test]
+fn switching_from_an_ascending_column_starts_the_next_column_ascending() {
+    let mut app = packages(Page::Installed);
+    app.rows[0].summary = "Writer".into();
+    app.rows[1].summary = "Reader".into();
+    app.sort = Some((Column::Name, true));
+    let mut f = Fixture::new(app, WIDE);
+    assert!(f.aria("Label", "Name  ▲").is_some());
+    for (heading, first) in [
+        ("Summary  ▲", "Installed. beta, APT, Reader"),
+        ("Summary  ▼", "Installed. alpha, APT, Writer"),
+        ("Summary  ▲", "Installed. beta, APT, Reader"),
+    ] {
+        let at = f.control("Resize version").center();
+        f.cx.simulate_click(point(at.x + px(24.), at.y), Modifiers::default());
+        f.draw();
+        assert!(f.aria("Label", heading).is_some(), "{heading}");
+        let row = f.aria("Button", first).expect("installed package");
+        assert_eq!(row["position_in_set"], 1);
+        assert_eq!(row["size_of_set"], 2);
+    }
+}
+
+#[test]
+fn a_group_heading_takes_space_only_while_both_sources_are_visible() {
+    let mut f = Fixture::new(
+        app(
+            Page::Installed,
+            json!([
+                {"kind":"package","name":"editor","source":"apt","installed":"1","same_app_group":"editor"},
+                {"kind":"package","name":"middle","source":"apt","installed":"1"},
+                {"kind":"package","name":"org.example.Editor","source":"flatpak","installed":"2","same_app_group":"editor"}
+            ]),
+        ),
+        WIDE,
+    );
+    assert!(f.aria("Label", "APT, Flatpak").is_some());
+    let first = f.row("editor");
+    let second = f.row("org.example.Editor");
+    assert_eq!(first.size.height, second.size.height + px(36.));
+    assert_eq!(first.bottom(), second.top());
+    assert_eq!(second.bottom(), f.row("middle").top());
+    f.change_app(|app| {
+        app.page_sources
+            .insert(Page::Installed, ["apt".to_owned()].into());
+        app.invalidate();
+    });
+    assert!(f.aria("Label", "APT, Flatpak").is_none());
+    assert_eq!(f.row("editor").size.height, second.size.height);
+    assert_eq!(f.row("editor").bottom(), f.row("middle").top());
+}
+
+#[test]
+fn unsupported_sources_do_not_report_success_or_offer_failure_details() {
+    let mut app = app(Page::Updates, json!([]));
+    app.c().set_report_state(
+        r#"{"phase":"unsupported","failures":[],"successful_sources":[]}"#.into(),
+    );
+    app.react();
+    let mut f = Fixture::new(app, WIDE);
+    assert!(f.aria("Label", "None of your sources work here").is_some());
+    assert!(f.aria("Label", "You're up to date").is_none());
+    assert!(f.aria("Button", "Details").is_none());
+    assert!(f.button_enabled("Refresh"));
+}
+
+#[test]
+fn a_source_filter_can_hide_all_cleanup_tasks_without_hiding_the_check_time() {
+    let mut app = app(
+        Page::Clean,
+        json!([{"kind":"cleanup","name":"cache","source":"apt","cleanup_key":"cache"}]),
+    );
+    app.report.checked_at = Some(crate::model::now());
+    app.page_sources
+        .insert(Page::Clean, ["flatpak".to_owned()].into());
+    let mut f = Fixture::new(app, WIDE);
+    assert!(f
+        .aria("Label", "No results from selected sources")
+        .is_some());
+    assert!(f.aria("Label", "Checked just now").is_some());
+    assert!(f.aria("Label", "Nothing to clean").is_none());
+    assert!(f.button_enabled("Clear filters"));
+}
+
+fn start_update(app: &mut App) {
+    let row = &app.rows[0];
+    let progress = json!({
+        "label":"Updating alpha…", "total":1,
+        "targets":[{"source":row.source, "name":row.name, "scope":row.scope,
+                    "architecture":row.architecture, "reference":row.reference, "remote":row.remote}]
+    });
+    app.c().set_busy(true);
+    app.c().set_writing(true);
+    app.c().set_progress(progress.to_string().into());
+    app.react();
+}
+
+#[test]
+fn a_write_starting_before_release_blocks_a_second_remove_or_pull() {
+    for target in ["Remove alpha from APT", PULL] {
+        let app = if target == PULL {
+            images()
+        } else {
+            packages(Page::Installed)
+        };
+        let mut f = Fixture::new(app, WIDE);
+        let at = f.control(target).center();
+        f.cx.simulate_mouse_move(at, None, Modifiers::default());
+        f.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        // A queued job can start without a local press on this row. Other
+        // packages can still queue actions, so the busy flag alone is not enough.
+        f.root
+            .update(&mut f.cx, |view, _, _| {
+                start_update(&mut view.app);
+                assert!(view.app.can_act());
+            })
+            .expect("start queued change before repaint");
+        f.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        f.draw();
+        assert!(f.read_app(|app| app.active_rows.is_empty()), "{target}");
+        assert!(f.button_enabled("Cancel updating alpha"));
+        assert!(f.aria("Button", target).is_none());
+    }
+}
+
+#[test]
+fn releasing_cancel_after_the_update_finishes_leaves_the_new_search_running() {
+    let result = |version: &str| {
+        json!([{"kind":"package","name":"alpha","source":"apt",
+                "installed":version,"candidate":"2"}])
+    };
+    let mut app = app(Page::Search, result("1"));
+    app.query = "alpha".into();
+    app.result_query = app.query.clone();
+    start_update(&mut app);
+    let mut f = Fixture::new(app, WIDE);
+    let at = f.control("Cancel updating alpha").center();
+    f.cx.simulate_mouse_move(at, None, Modifiers::default());
+    f.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    let status = f
+        .root
+        .update(&mut f.cx, |view, _, _| {
+            let app = &mut view.app;
+            app.c().set_writing(false);
+            app.c().set_busy(false);
+            app.c().set_progress("{}".into());
+            app.react();
+            // The automatic reload has already streamed the updated package
+            // back to the same position, but GPUI still has the old listener.
+            app.c().set_rows(result("2").to_string().into());
+            app.react();
+            assert!(app.reading);
+            assert!(app.retained.is_none());
+            app.ctl.status().to_string()
+        })
+        .expect("refresh search after a write");
+    f.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    assert_eq!(f.read_app(|app| app.ctl.status().to_string()), status);
+    f.draw();
+    assert!(f.button_enabled("Remove alpha from APT"));
+    f.click("Cancel");
+    assert_ne!(f.read_app(|app| app.ctl.status().to_string()), status);
+}
+
+#[test]
+fn a_checkbox_press_does_not_follow_a_replacement_architecture() {
+    // The sort also puts editor first on screen but second in the report.
+    let update = |arch: &str| {
+        json!([
+            {"kind":"package","name":"viewer","source":"apt","installed":"1","candidate":"2","update":"available"},
+            {"kind":"package","name":"editor","architecture":arch,"source":"apt",
+             "installed":"1","candidate":"2","update":"available"}
+        ])
+    };
+    for redraw in [false, true] {
+        let mut app = app(Page::Updates, update("amd64"));
+        app.sort = Some((Column::Name, true));
+        let mut f = Fixture::new(app, WIDE);
+        assert!(f.row("editor").top() < f.row("viewer").top());
+        let at = f.control("Select editor").center();
+        f.cx.simulate_mouse_move(at, None, Modifiers::default());
+        f.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        f.root
+            .update(&mut f.cx, |view, _, _| {
+                view.app.c().set_rows(update("i386").to_string().into());
+                view.app.react();
+            })
+            .expect("replace the package under the pointer");
+        if redraw {
+            f.draw();
+        }
+        f.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        f.draw();
+        assert_eq!(
+            f.aria("CheckBox", "Select editor").expect("new row")["toggled"],
+            "True"
+        );
+        assert!(f.read_app(|app| app.selected.is_none()));
+        f.click("Select editor");
+        f.read_app(|app| {
+            assert_eq!(app.rows[1].architecture, "i386");
+            assert_eq!(app.unchecked, HashSet::from([app.rows[1].identity()]));
+        });
+    }
+}
+
+fn scrolling_packages() -> (Fixture, gpui::ListState) {
+    let rows: Vec<_> = (0..100)
+        .map(|i| {
+            json!({
+                "kind":"package","name":format!("tool-{i:02}"),"source":"apt",
+                "installed":"1","candidate":"2","update":"available"
+            })
+        })
+        .collect();
+    let f = Fixture::new(app(Page::Installed, rows.into()), WIDE);
+    let list = f
+        .root
+        .read_with(&f.cx, |view, _| view.list.clone())
+        .expect("package list");
+    (f, list)
+}
+
+#[test]
+fn row_height_changes_update_the_whole_scroll_range_and_keep_the_anchor() {
+    use crate::settings::{Density, TextSize};
+    let (mut f, list) = scrolling_packages();
+    let anchor = gpui::ListOffset {
+        item_ix: 45,
+        offset_in_item: px(7.),
+    };
+    list.scroll_to(anchor);
+    f.draw();
+    for (density, text, height) in [
+        (Density::Normal, TextSize::Normal, 60.),
+        (Density::Compact, TextSize::Normal, 50.),
+        (Density::Normal, TextSize::Larger, 75.),
+    ] {
+        f.change_app(|app| {
+            app.settings.density = density;
+            app.settings.text_size = text;
+        });
+        assert_eq!(list.logical_scroll_top(), anchor);
+        let viewport = list.viewport_bounds();
+        let row = f.row("tool-45");
+        assert_eq!(row.top(), viewport.top() - px(7.));
+        assert_eq!(row.size.height, px(height));
+        // Include the unseen rows. A correct visible row can still have a
+        // scrollbar that uses the previous density for the rest of the list.
+        assert_eq!(
+            list.max_offset_for_scrollbar().y + viewport.size.height,
+            px(100. * height)
+        );
+    }
+}
+
+#[test]
+fn shrinking_past_the_anchor_shows_the_tail_but_a_new_page_starts_at_the_top() {
+    let (mut f, list) = scrolling_packages();
+    list.scroll_to_end();
+    f.draw();
+    assert!(list.logical_scroll_top().item_ix > 40);
+    f.change_app(|app| {
+        app.rows.truncate(40);
+        app.invalidate();
+    });
+    assert_eq!(list.item_count(), 40);
+    assert!(list.logical_scroll_top().item_ix > 0);
+    assert_eq!(f.row("tool-39").bottom(), list.viewport_bounds().bottom());
+    // A page switch has to reset the offset even with identical results.
+    f.change_app(|app| {
+        app.page = Page::Updates;
+        app.invalidate();
+    });
+    assert_eq!(list.logical_scroll_top(), gpui::ListOffset::default());
+    assert_eq!(f.row("tool-00").top(), list.viewport_bounds().top());
+    assert!(f.button_enabled("Update all"));
+}

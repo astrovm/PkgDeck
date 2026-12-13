@@ -41,6 +41,8 @@ async fn wait(cx: &gpui::AsyncApp, delay: Duration) {
 pub fn setup(cx: &mut gpui::App) {
     theme::init(cx);
     input::init(cx);
+    #[cfg(target_os = "macos")]
+    cx.bind_keys([gpui::KeyBinding::new("cmd-m", super::MinimizeWindow, None)]);
 }
 
 const DEFAULT_SIZE: [f32; 2] = [1040., 780.];
@@ -135,6 +137,7 @@ pub struct Window {
     pub(super) list: ListState,
     pub(super) drag: Option<Drag>,
     pub(super) media: Option<WebLoader>,
+    pub(super) local_pictures: Option<Entity<gpui::RetainAllImageCache>>,
     pub(super) wallpaper: Option<Arc<gpui::RenderImage>>,
     pub(super) modal_started: Instant,
     pub(super) confirmation_list: ListState,
@@ -178,6 +181,7 @@ impl Window {
             list: ListState::new(0, ListAlignment::Top, px(100.)),
             drag: None,
             media: None,
+            local_pictures: Some(gpui::RetainAllImageCache::new(cx)),
             wallpaper: None,
             modal: None,
             modal_started: Instant::now(),
@@ -210,6 +214,8 @@ impl Window {
         self.app.c().set_window_open(true);
         self.app.ui.started = false;
         self.media = Some(WebLoader::new(media));
+        self.local_pictures
+            .get_or_insert_with(|| gpui::RetainAllImageCache::new(cx));
         crate::platform::probe_blur();
         crate::backdrop::allow_wallpaper(wallpaper_cache(
             rustix::process::geteuid().is_root(),
@@ -256,6 +262,7 @@ impl Window {
         self.last_focus = None;
         self.focus_watch = None;
         self.media = None;
+        self.local_pictures = None;
         self.wallpaper = None;
         self.inputs.clear();
         self.app.save_settings();
@@ -503,90 +510,102 @@ pub fn run(
                 eprintln!("pkgdeck: cannot open a window without a Wayland or X11 display");
                 std::process::exit(1);
             }
-            let mut handle: Option<WindowHandle<Window>> = None;
-            let mut tray = Tray::new(false);
-            let mut first = true;
-            let mut show = !hidden;
-            loop {
-                if show {
-                    if first {
-                        cx.update(setup);
-                        first = false;
-                    }
-                    let options = cx.update(|cx| {
-                        cx.set_activation_policy(gpui::ActivationPolicy::Regular);
-                        options(&view.read(cx).app, cx)
-                    });
-                    let root = view.clone();
-                    let cache = media.clone();
-                    let opened = cx
-                        .open_window(options, move |window, cx| {
-                            root.update(cx, |this, cx| this.attach(cache, window, cx));
-                            root
-                        })
-                        .await;
-                    match opened {
-                        Ok(opened) => {
-                            handle = Some(opened);
-                            cx.update(|cx| cx.activate(true));
-                        }
-                        Err(error) => {
-                            eprintln!("pkgdeck: cannot open the window: {error:#}");
-                            std::process::exit(1);
-                        }
-                    }
-                    show = false;
-                }
-
-                if let Some(open) = handle {
-                    let (delay, request) = view.update(cx, |this, cx| {
-                        this.hold_toasts(Instant::now());
-                        let app = &mut this.app;
-                        if app.take_inputs() {
-                            app.window_request = WindowRequest::Show;
-                        }
-                        let wait = app.tick(Instant::now());
-                        app.sync_tray();
-                        cx.notify();
-                        (wait, std::mem::take(&mut app.window_request))
-                    });
-                    match request {
-                        WindowRequest::Quit | WindowRequest::Hide => {
-                            let _ = open.update(cx, |this, window, _| this.detach(window));
-                            handle = None;
-                            if request == WindowRequest::Quit
-                                || !cx.update(|cx| view.read(cx).app.stays_in_tray())
-                            {
-                                break;
-                            }
-                            tray = view.update(cx, |this, cx| {
-                                cx.set_activation_policy(gpui::ActivationPolicy::Accessory);
-                                Tray::new(cfg!(target_os = "linux") && !this.app.launch.smoke_test)
-                            });
-                            crate::memory::release();
-                            continue;
-                        }
-                        WindowRequest::Show => {
-                            let _ = open.update(cx, |this, window, _| {
-                                window.activate_window();
-                                this.app.platform.activate();
-                            });
-                        }
-                        WindowRequest::None => {}
-                    }
-                    wait(cx, delay).await;
-                } else {
-                    match view.update(cx, |this, _| this.app.tray_step(&mut tray, |_| restart())) {
-                        Ok(delay) => wait(cx, delay).await,
-                        Err(TrayExit::Show) => show = true,
-                        Err(TrayExit::Quit) => break,
-                    }
-                }
-            }
+            run_windows(cx, view, media, hidden, restart).await;
             cx.update(|cx| cx.quit());
         })
         .detach();
     });
+}
+
+// Keep the controller alive between native windows. Opening a second
+// window must reuse its model, pending jobs, and already registered fonts.
+async fn run_windows(
+    cx: &mut gpui::AsyncApp,
+    view: Entity<Window>,
+    media: Option<PathBuf>,
+    hidden: bool,
+    restart: impl Fn() -> std::io::Error,
+) {
+    let mut handle: Option<WindowHandle<Window>> = None;
+    let mut tray = Tray::new(false);
+    let mut first = true;
+    let mut show = !hidden;
+    loop {
+        if show {
+            if first {
+                cx.update(setup);
+                first = false;
+            }
+            let options = cx.update(|cx| {
+                cx.set_activation_policy(gpui::ActivationPolicy::Regular);
+                options(&view.read(cx).app, cx)
+            });
+            let root = view.clone();
+            let cache = media.clone();
+            let opened = cx
+                .open_window(options, move |window, cx| {
+                    root.update(cx, |this, cx| this.attach(cache, window, cx));
+                    root
+                })
+                .await;
+            match opened {
+                Ok(opened) => {
+                    handle = Some(opened);
+                    cx.update(|cx| cx.activate(true));
+                }
+                Err(error) => {
+                    eprintln!("pkgdeck: cannot open the window: {error:#}");
+                    std::process::exit(1);
+                }
+            }
+            show = false;
+        }
+
+        if let Some(open) = handle {
+            let (delay, request) = view.update(cx, |this, cx| {
+                this.hold_toasts(Instant::now());
+                let app = &mut this.app;
+                if app.take_inputs() {
+                    app.window_request = WindowRequest::Show;
+                }
+                let wait = app.tick(Instant::now());
+                app.sync_tray();
+                cx.notify();
+                (wait, std::mem::take(&mut app.window_request))
+            });
+            match request {
+                WindowRequest::Quit | WindowRequest::Hide => {
+                    let _ = open.update(cx, |this, window, _| this.detach(window));
+                    handle = None;
+                    if request == WindowRequest::Quit
+                        || !cx.update(|cx| view.read(cx).app.stays_in_tray())
+                    {
+                        break;
+                    }
+                    tray = view.update(cx, |this, cx| {
+                        cx.set_activation_policy(gpui::ActivationPolicy::Accessory);
+                        Tray::new(cfg!(target_os = "linux") && !this.app.launch.smoke_test)
+                    });
+                    crate::memory::release();
+                    continue;
+                }
+                WindowRequest::Show => {
+                    let _ = open.update(cx, |this, window, _| {
+                        window.activate_window();
+                        this.app.platform.activate();
+                    });
+                }
+                WindowRequest::None => {}
+            }
+            wait(cx, delay).await;
+        } else {
+            match view.update(cx, |this, _| this.app.tray_step(&mut tray, |_| restart())) {
+                Ok(delay) => wait(cx, delay).await,
+                Err(TrayExit::Show) => show = true,
+                Err(TrayExit::Quit) => break,
+            }
+        }
+    }
 }
 
 #[cfg(test)]

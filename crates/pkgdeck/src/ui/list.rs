@@ -850,7 +850,9 @@ impl Window {
                         view.list_focus.focus(window, cx);
                         view.app.ui.keyboard_nav = false;
                         if selected && view.app.page_open && package && event.click_count() == 1 {
-                            view.app.page_open = false;
+                            if !view.app.review_on_page {
+                                view.app.page_open = false;
+                            }
                         } else {
                             view.app.choose(index, true);
                         }

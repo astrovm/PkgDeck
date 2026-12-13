@@ -896,18 +896,13 @@ impl Window {
         let buttons = controls()
             .child(
                 Button::new(data.verb())
-                    .id("confirm-page")
                     .primary(true)
                     .danger(removes)
                     .icon(if removes { "remove" } else { "install" })
-                    .show(self, cx, |app| app.confirm(true))
+                    .answer(self, cx, true)
                     .max_w_full(),
             )
-            .child(
-                Button::new("Cancel")
-                    .id("reject-page")
-                    .show(self, cx, |app| app.confirm(false)),
-            );
+            .child(Button::new("Cancel").answer(self, cx, false));
         Some([div().child(card), buttons])
     }
 

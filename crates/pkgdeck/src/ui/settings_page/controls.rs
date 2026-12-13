@@ -1,8 +1,8 @@
 //! Shared settings controls, including the four rows used during setup.
 use super::*;
 use gpui::{
-    accesskit::ActionData, AccessibleAction, AnimationExt, Bounds, DragMoveEvent, KeyDownEvent,
-    MouseButton, Orientation, Pixels, SpringAnimation, SpringConfig, SpringPlayback,
+    accesskit::ActionData, AccessibleAction, AnimationExt, Bounds, KeyDownEvent, MouseButton,
+    Orientation, Pixels, SpringAnimation, SpringConfig, SpringPlayback,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -356,8 +356,6 @@ impl Segments {
     }
 }
 
-struct DragSlider(&'static str);
-
 pub(super) struct Slider {
     pub name: &'static str,
     pub last: usize,
@@ -439,9 +437,7 @@ impl Slider {
             .px(unit(10.))
             .rounded(view.skin.round(7.))
             .on_children_prepainted(move |children, _, _| {
-                if let Some(b) = children.first() {
-                    measured.set(*b)
-                }
+                measured.set(children.first().copied().unwrap_or_default());
             })
             .child(row().relative().w_full().h_full().child(track).child(thumb))
             .id(format!("slider-{name}"))
@@ -467,7 +463,6 @@ impl Slider {
             let b = bounds.get();
             slider_position((x - b.origin.x).into(), b.size.width.into(), last)
         };
-        let down = pointer.clone();
         let mut slider = base
             .keyboard_control()
             .cursor_pointer()
@@ -476,16 +471,24 @@ impl Slider {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |view, event: &gpui::MouseDownEvent, _, cx| {
+                    // GPUI starts a drag after the first motion. Keep the
+                    // original track and apply the release position even if
+                    // that was the only motion the compositor delivered.
+                    let tab = view.app.ui.settings_tab;
+                    let last_step = Cell::new(index);
+                    let step = pointer.clone();
+                    let slide: Slide = Rc::new(move |app, x| {
+                        if app.page == model::Page::Settings && app.ui.settings_tab == tab {
+                            let next = step(x);
+                            if last_step.replace(next) != next {
+                                set(app, next);
+                            }
+                        }
+                    });
+                    slide(&mut view.app, event.position.x);
+                    view.drag = Some(crate::ui::Drag::Slider(slide));
                     view.app.dragging = true;
-                    change(view, down(event.position.x), cx);
-                }),
-            )
-            .on_drag(DragSlider(name), |_, _, _, cx| cx.new(|_| gpui::Empty))
-            .on_drag_move(
-                cx.listener(move |view, event: &DragMoveEvent<DragSlider>, _, cx| {
-                    if event.drag(cx).0 == name {
-                        change(view, pointer(event.event.position.x), cx);
-                    }
+                    view.changed(cx);
                 }),
             )
             .on_key_down(cx.listener(move |view, event: &KeyDownEvent, _, cx| {
@@ -499,19 +502,31 @@ impl Slider {
             AccessibleAction::Decrement,
             AccessibleAction::SetValue,
         ] {
-            let weak = cx.weak_entity();
-            slider = slider.on_a11y_action(action, move |data, _, cx| {
-                let next = match (action, data) {
-                    (AccessibleAction::Increment, _) => (index + 1).min(last),
-                    (AccessibleAction::Decrement, _) => index.saturating_sub(1),
-                    (_, Some(ActionData::NumericValue(n))) if n.is_finite() => {
-                        n.round().clamp(0., last as f64) as usize
-                    }
-                    _ => return,
-                };
-                let _ = weak.update(cx, |view, cx| change(view, next, cx));
-            });
+            slider = slider.on_a11y_action(
+                action,
+                slider_action(action, index, last, cx.weak_entity(), change),
+            );
         }
         slider
+    }
+}
+
+pub(super) fn slider_action(
+    action: AccessibleAction,
+    index: usize,
+    last: usize,
+    view: gpui::WeakEntity<Window>,
+    change: impl Fn(&mut Window, usize, &mut Context<Window>) + 'static,
+) -> impl Fn(Option<&ActionData>, &mut NativeWindow, &mut gpui::App) {
+    move |data, _, cx| {
+        let next = match (action, data) {
+            (AccessibleAction::Increment, _) => (index + 1).min(last),
+            (AccessibleAction::Decrement, _) => index.saturating_sub(1),
+            (AccessibleAction::SetValue, Some(ActionData::NumericValue(n))) if n.is_finite() => {
+                n.round().clamp(0., last as f64) as usize
+            }
+            _ => return,
+        };
+        let _ = view.update(cx, |view, cx| change(view, next, cx));
     }
 }

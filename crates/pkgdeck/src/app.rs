@@ -963,6 +963,7 @@ impl App {
     }
 
     fn confirmation_changed(&mut self, text_changed: bool) {
+        self.ui.confirmation_id = self.ui.confirmation_id.wrapping_add(1);
         let text = self.confirmation_text();
         if text.is_empty() {
             self.confirmation = None;
@@ -1003,13 +1004,13 @@ impl App {
     }
 
     fn show_notice(&mut self) {
-        if self.notice.is_empty() {
+        self.ui.notice_id = self.ui.notice_id.wrapping_add(1);
+        self.ui.notice_output = false;
+        if self.notice.is_empty() || !self.notice.is_toast() {
             if self.toast.as_ref().is_some_and(|t| t.from_notice) {
                 self.toast = None;
             }
-            return;
-        }
-        if self.notice.is_toast() {
+        } else {
             // A failure says so calmly, a little longer, and Details opens
             // Activity, which keeps it.
             let failed = self.notice.kind == "error";
@@ -1079,6 +1080,9 @@ impl App {
     pub fn toast_action(&mut self, action: ToastAction) {
         match action {
             ToastAction::Undo => {
+                if self.confirmation.is_some() {
+                    return;
+                }
                 let notice = self.notice.clone();
                 self.hide_toast();
                 let Some(target) = notice.target.as_ref() else {
@@ -1704,6 +1708,8 @@ impl App {
             self.c().close_opened();
             self.react();
             self.opened = None;
+        } else if self.selected_row().is_some_and(|row| !row.is_package()) {
+            self.deselect();
         } else {
             self.page_open = false;
         }
@@ -1797,7 +1803,15 @@ impl App {
     // Changes
 
     pub fn can_act(&self) -> bool {
-        !self.checking_updates && (!self.busy || self.writing || self.reading)
+        self.confirmation.is_none()
+            && !self.checking_updates
+            && (!self.busy || self.writing || self.reading)
+    }
+
+    /// A file preview obscures the selection. A pending review owns its operation
+    /// until the user answers it, even when the list remains visible.
+    pub fn can_propose(&self) -> bool {
+        self.opened.is_none() && self.confirmation.is_none()
     }
 
     fn review_here(&mut self, identity: &str) {
@@ -1816,13 +1830,13 @@ impl App {
         // are the kept ones, and the controller's may be fewer.
         let row = self.shown_rows()[item.raw].clone();
         let identity = row.identity();
-        self.review_here(&identity);
         let Some(action) = row_action(&row, self.page, &self.catalog) else {
             return;
         };
         if self.retained.is_some() || !self.can_act() {
             return;
         }
+        self.review_here(&identity);
         self.active_rows.insert(identity);
         self.quick_change = true;
         self.c().propose(action.key().into(), item.raw as i32);
@@ -1836,10 +1850,10 @@ impl App {
         // Items point into the rows on screen: while a reload runs, those
         // are the kept ones, and the controller's may be fewer.
         let row = self.shown_rows()[item.raw].clone();
-        self.review_here(&row.identity());
         if !can_adopt(&row, &self.catalog) || self.retained.is_some() || !self.can_act() {
             return;
         }
+        self.review_here(&row.identity());
         self.active_rows.insert(row.identity());
         self.c().propose("adopt".into(), item.raw as i32);
         self.react();
@@ -1863,7 +1877,7 @@ impl App {
     /// A change by name for the selection or the whole page: shortcuts,
     /// Update all and Manage all.
     pub fn propose(&mut self, action: &str) {
-        if self.retained.is_some() || self.checking_updates {
+        if !self.can_propose() || self.retained.is_some() || self.checking_updates {
             return;
         }
         let whole_page = matches!(action, "upgrade-all" | "adopt-all");
@@ -1910,7 +1924,7 @@ impl App {
 
     /// Update all, or the checked ones.
     pub fn upgrade_updates(&mut self) {
-        if self.checking_updates || self.updates_to_run() == 0 {
+        if !self.can_propose() || self.checking_updates || self.updates_to_run() == 0 {
             return;
         }
         if self.items.iter().all(|item| {
@@ -1937,7 +1951,7 @@ impl App {
 
     /// Review precisely the checked cleanup tasks shown on this page.
     pub fn clean_selected(&mut self) {
-        if self.retained.is_some() {
+        if !self.can_propose() || self.retained.is_some() {
             return;
         }
         let rows = self.shown_rows();

@@ -8,9 +8,9 @@ use super::{
 };
 use crate::{model::Tone, App};
 use gpui::{
-    div, img, prelude::*, relative, rems, Animation, AnimationExt, AnyElement, Div, ElementId,
-    Focusable, FontWeight, Hsla, ImageSource, MouseButton, ObjectFit, Rems, Role, SharedString,
-    Stateful, Toggled, Window as NativeWindow,
+    div, img, prelude::*, relative, rems, Animation, AnimationExt, Div, ElementId, Focusable,
+    FontWeight, Hsla, MouseButton, ObjectFit, Rems, Role, SharedString, Stateful, Toggled,
+    Window as NativeWindow,
 };
 
 pub(super) fn repeating(milliseconds: u64) -> Animation {
@@ -144,6 +144,23 @@ impl Button {
     pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
         self.tooltip = Some(text.into());
         self
+    }
+
+    // GPUI can carry a mouse press across a redraw. Give each review its own
+    // controls, and check the same identity if the release beats that redraw.
+    pub(super) fn answer(
+        self,
+        view: &Window,
+        cx: &mut Context<Window>,
+        approve: bool,
+    ) -> Stateful<Div> {
+        let id = view.app.ui.confirmation_id;
+        self.id((if approve { "approve" } else { "reject" }, id))
+            .show(view, cx, move |app| {
+                if app.ui.confirmation_id == id {
+                    app.confirm(approve);
+                }
+            })
     }
 
     pub fn show(
@@ -523,27 +540,32 @@ impl Window {
         let style = self.skin.scheme.style;
         let color = self.skin.palette.muted;
         let size = 23. * self.scale;
-        let name = fallback.to_owned();
+        let name = SharedString::from(fallback.to_owned());
         let placeholder = move || theme::icon(&name, size, color, style).into_any_element();
-        let source: Option<ImageSource> = if uri.starts_with("https://") {
-            self.media
-                .as_ref()
-                .and_then(|media| media.load(uri).ok().flatten())
-                .map(Into::into)
-        } else if uri.is_empty() {
-            None
-        } else {
-            Some(crate::backdrop::file_path(uri).into())
-        };
-        let content: AnyElement = if let Some(source) = source {
-            img(source)
+        let display = |image: gpui::Img| {
+            image
                 .size_full()
                 .object_fit(ObjectFit::Contain)
                 .with_loading(placeholder.clone())
-                .with_fallback(placeholder)
-                .into_any_element()
+                .with_fallback(placeholder.clone())
+        };
+        let content = if uri.starts_with("https://") {
+            self.media
+                .as_ref()
+                .and_then(|media| media.load(uri).ok().flatten())
+                .map(|image| {
+                    DownloadedPicture {
+                        content: display(img(image.clone())),
+                        image,
+                    }
+                    .into_any_element()
+                })
+        } else if uri.is_empty() {
+            None
         } else {
-            placeholder()
+            self.local_pictures.as_ref().map(|cache| {
+                display(img(crate::backdrop::file_path(uri)).image_cache(cache)).into_any_element()
+            })
         };
         row()
             .justify_center()
@@ -556,8 +578,27 @@ impl Window {
                     .justify_center()
                     .role(Role::Image)
                     .aria_label(description.into())
-                    .child(content),
+                    .child(content.unwrap_or_else(placeholder)),
             )
+    }
+}
+
+// GPUI bypasses Img::image_cache for encoded bytes. Claim the shared decode
+// once per displayed picture and release it when the element leaves the window.
+#[derive(IntoElement)]
+struct DownloadedPicture {
+    image: std::sync::Arc<gpui::Image>,
+    content: gpui::Img,
+}
+
+impl RenderOnce for DownloadedPicture {
+    fn render(self, window: &mut NativeWindow, cx: &mut gpui::App) -> impl IntoElement {
+        let image = self.image;
+        window.use_keyed_state(("download", image.id()), cx, |_, cx| {
+            image.claim_asset(cx);
+            cx.on_release(move |_, cx| image.release_asset(cx)).detach();
+        });
+        self.content
     }
 }
 

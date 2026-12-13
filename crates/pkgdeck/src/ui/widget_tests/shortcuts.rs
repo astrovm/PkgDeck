@@ -454,3 +454,202 @@ fn only_a_visible_window_exposes_minimize_and_maximize() {
     f.cx.dispatch_action(CloseWindow);
     assert_eq!(f.read_app(|app| app.window_request), WindowRequest::Quit);
 }
+
+fn updates() -> crate::App {
+    app_with(
+        Page::Updates,
+        Style::Modern,
+        Appearance::Dark,
+        json!([
+            {"kind":"package","name":"demo","source":"flatpak","scope":"user","installed":"1","candidate":"2","update":"available"},
+            {"kind":"package","name":"other","source":"apt","installed":"1","candidate":"2","update":"available"}
+        ]),
+    )
+}
+
+fn pending_update() -> Fixture {
+    let mut f = Fixture::new(updates(), SIZE);
+    f.keys("ctrl-l home space ctrl-u");
+    f.change_app(|app| {
+        app.c()
+            .set_confirmation_data(json!({"action":"Update demo?"}).to_string().into());
+        app.c().set_confirmation("Update demo?".into());
+        app.react();
+        assert!(app.review_on_page && app.page_open);
+    });
+    f
+}
+
+#[test]
+fn holding_update_does_not_allow_a_shortcut_to_switch_to_remove() {
+    let mut f = pending_update();
+    let at = f.control("Update").center();
+    f.cx.simulate_mouse_move(at, None, gpui::Modifiers::default());
+    f.cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::default());
+    let id = f.read_app(|app| app.ui.confirmation_id);
+    for key in [
+        "secondary-d",
+        "secondary-u",
+        "secondary-shift-u",
+        "secondary-i",
+    ] {
+        press(&mut f, key, false);
+        assert_eq!(f.read_app(|app| app.ui.confirmation_id), id);
+        assert!(f.control("Update").contains(&at), "{key}");
+    }
+    // Moving back over the button switches GPUI from keyboard to mouse mode.
+    let release = f.control("Update").center();
+    f.cx.simulate_mouse_move(release, gpui::MouseButton::Left, gpui::Modifiers::default());
+    f.cx.simulate_mouse_up(release, gpui::MouseButton::Left, gpui::Modifiers::default());
+    f.draw();
+    f.read_app(|app| {
+        assert!(!app.review_on_page);
+        assert_eq!(app.active_rows, HashSet::from([app.rows[0].identity()]));
+    });
+}
+
+#[test]
+fn a_press_belongs_only_to_the_review_that_received_it() {
+    for inline in [true, false] {
+        for redraw in [false, true] {
+            let mut f = pending_update();
+            if !inline {
+                f.change_app(|app| {
+                    app.confirm_open = true;
+                    app.review_on_page = false;
+                    app.review_on = crate::app::ReviewOn::Dialog;
+                });
+            }
+            let at = f.control("Update").center();
+            f.cx.simulate_mouse_move(at, None, gpui::Modifiers::default());
+            f.cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::default());
+            f.root
+                .update(&mut f.cx, |view, _, _| {
+                    let app = &mut view.app;
+                    app.c()
+                        .set_confirmation_data(json!({"action":"Remove demo?"}).to_string().into());
+                    app.c().set_confirmation("Remove demo?".into());
+                    app.react();
+                })
+                .expect("replace the review before releasing Update");
+            if redraw {
+                f.draw();
+            }
+            f.cx.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::default());
+            f.draw();
+            f.read_app(|app| {
+                assert_eq!(
+                    app.confirmation_text(),
+                    "Remove demo?",
+                    "inline {inline}, redraw {redraw}"
+                );
+                assert_eq!((app.review_on_page, app.confirm_open), (inline, !inline));
+            });
+            f.click("Remove");
+            assert!(f.read_app(|app| app.confirmation.is_none()));
+        }
+    }
+}
+
+#[test]
+fn selected_row_cannot_hide_a_pending_review() {
+    let mut f = pending_update();
+    f.click("demo");
+    assert!(f.read_app(|app| app.review_on_page && app.page_open));
+    f.click("Cancel");
+    f.click("demo");
+    assert!(f.read_app(|app| !app.review_on_page && !app.page_open));
+}
+
+#[test]
+fn file_previews_do_not_act_on_the_hidden_selection_or_update_batch() {
+    let mut f = Fixture::new(updates(), SIZE);
+    f.keys("ctrl-l home");
+    f.change_app(|app| {
+        app.c().set_opened(
+            json!({
+                "package":{"kind":"package","source":"apt","name":"preview","candidate":"1"},
+                "action":"Install","description":"File preview"
+            })
+            .to_string()
+            .into(),
+        );
+        app.react();
+        assert!(app.selected.is_some() && app.opened.is_some());
+    });
+    for key in [
+        "secondary-d",
+        "secondary-u",
+        "secondary-shift-u",
+        "secondary-i",
+    ] {
+        press(&mut f, key, false);
+        assert!(f.read_app(|app| app.active_rows.is_empty()));
+    }
+    f.keys("escape ctrl-d");
+    assert!(f.read_app(|app| app.active_rows.contains(&app.rows[0].identity())));
+}
+
+#[test]
+fn narrow_cleanup_requires_activation_and_back_returns_to_the_list() {
+    let app = app_with(
+        Page::Clean,
+        Style::Modern,
+        Appearance::Dark,
+        json!([
+            {"kind":"cleanup","source":"apt","name":"downloads","cleanup_key":"downloads","summary":"Old archives"},
+            {"kind":"cleanup","source":"apt","name":"orphans","cleanup_key":"orphans","cleanup_kind":"orphan_dependencies"}
+        ]),
+    );
+    let mut f = Fixture::new(app, [480., 760.]);
+    f.keys("ctrl-l down down");
+    f.root
+        .update(&mut f.cx, |view, window, _| {
+            assert_eq!(view.app.selected_index(), Some(1));
+            assert!(view.list_visible() && view.list_focus.is_focused(window));
+        })
+        .expect("move to the second task without entering details");
+    for key in ["alt-left", "escape"] {
+        f.keys("space");
+        assert!(f.read_app(|app| app.page_open));
+        press(&mut f, key, true);
+        f.root
+            .update(&mut f.cx, |view, window, _| {
+                assert!(view.app.selected.is_none() && !view.app.page_open);
+                assert!(view.list_visible() && view.list_focus.is_focused(window));
+            })
+            .expect("return to cleanup tasks");
+        f.keys("home");
+    }
+}
+
+#[test]
+fn row_and_batch_actions_cannot_replace_an_inline_review() {
+    let mut f = pending_update();
+    f.change_app(|app| {
+        let original = app.active_rows.clone();
+        let target = app.review_on.clone();
+        assert!(!app.can_act());
+        app.run_row_action(1);
+        app.upgrade_updates();
+        app.propose("upgrade-all");
+        assert_eq!(app.active_rows, original);
+        assert_eq!(app.review_on, target);
+        assert!(app.review_on_page && !app.confirm_open);
+    });
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_m_is_bound_to_the_visible_window_minimize_action() {
+    use crate::ui::MinimizeWindow;
+    let mut f = Fixture::new(installed(1), SIZE);
+    f.change_app(|app| app.window_visible = true);
+    f.cx.update(|window, _| {
+        let binding = window
+            .highest_precedence_binding_for_action(&MinimizeWindow)
+            .expect("Cmd+M");
+        let expected = gpui::KeyBinding::new("cmd-m", MinimizeWindow, None);
+        assert_eq!(binding.keystrokes(), expected.keystrokes());
+    });
+}

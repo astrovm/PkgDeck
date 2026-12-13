@@ -207,6 +207,86 @@ async fn open(view: &Entity<Window>, cx: &TestAppContext) -> VisualTestContext {
 }
 
 #[gpui::test]
+fn detaching_releases_local_and_downloaded_pictures_and_reopening_paints_both(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{prelude::*, ImageSource};
+    use sha2::{Digest, Sha256};
+    use std::{fs, time::Instant};
+
+    if run_isolated(cx).is_some() {
+        return;
+    }
+    const LOCAL: &str = concat!("file://", env!("CARGO_MANIFEST_DIR"), "/assets/logo-64.png");
+    const URL: &str = "https://example.invalid/logo.png";
+    struct Pictures(Entity<Window>);
+    impl Render for Pictures {
+        fn render(&mut self, _: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let view = self.0.read(cx);
+            gpui::div()
+                .flex()
+                .children([LOCAL, URL].map(|uri| view.picture(uri, "dnf", uri).size(px(64.))))
+        }
+    }
+
+    cx.update(|cx| {
+        cx.set_quit_mode(QuitMode::Explicit);
+        setup(cx);
+    });
+    let view = cx.new(|cx| Window::new(test_app(Launch::default()), cx));
+    let dir = std::env::temp_dir().join(format!("pkgdeck-pictures-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("media cache");
+    let file = dir.join(hex::encode(Sha256::digest(URL.as_bytes())));
+    fs::write(&file, include_bytes!("../../assets/logo-64.png")).expect("seed cached download");
+    let local = ImageSource::from(crate::backdrop::file_path(LOCAL));
+    let mut retained = Vec::new();
+    for _ in 0..2 {
+        let (_, window) = cx.add_window_view(|window, cx| {
+            view.update(cx, |view, cx| view.attach(Some(dir.clone()), window, cx));
+            Pictures(view.clone())
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let remote = loop {
+            let image = view.read_with(window, |view, _| {
+                view.media.as_ref().expect("loader").load(URL).expect("PNG")
+            });
+            if let Some(image) = image {
+                break ImageSource::from(image);
+            }
+            assert!(
+                Instant::now() < deadline,
+                "media worker did not read the logo"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        // Give GPUI a frame to request decoding and another to paint the result.
+        for _ in 0..2 {
+            window.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                window.refresh();
+            });
+            window.run_until_parked();
+        }
+        let cached = |cx: &gpui::App| [local.is_asset_cached(cx), remote.is_asset_cached(cx)];
+        let cache = window.update(|window, cx| {
+            assert_eq!(window.rendered_scene().polychrome_sprites.len(), 2);
+            // GPUI caches paths privately and claims downloaded bytes in the app.
+            assert_eq!(cached(cx), [false, true]);
+            let local = view.read(cx).local_pictures.as_ref().expect("window cache");
+            assert_eq!(local.read(cx).len(), 1);
+            local.downgrade()
+        });
+        view.update_in(window, |view, window, _| view.detach(window));
+        assert!(cx.windows().is_empty());
+        assert!(cache.upgrade().is_none(), "the window cache survived close");
+        retained.push(cx.read(cached));
+    }
+    fs::remove_file(file).expect("remove logo");
+    fs::remove_dir(dir).expect("remove media cache");
+    assert_eq!(retained, [[false, false]; 2], "local and downloaded assets");
+}
+
+#[gpui::test]
 async fn glass_uses_the_loaded_pixels_once_and_drops_them_with_the_dialog(cx: &mut TestAppContext) {
     if run_isolated(cx).is_some() {
         return;
@@ -715,4 +795,87 @@ fn named_displays_connect_fallibly_and_keep_the_launchers_activation_token() {
         );
         assert_eq!(env.activation_token.as_deref(), expected);
     }
+}
+
+fn start_controller(cx: &mut TestAppContext, hidden: bool) -> (Entity<Window>, gpui::Task<()>) {
+    cx.update(|cx| cx.set_quit_mode(QuitMode::Explicit));
+    let mut app = test_app(Launch {
+        background: hidden,
+        ..Launch::default()
+    });
+    app.settings.background_mode = true;
+    app.settings.reduce_motion = true;
+    app.settings.setup_asked = true;
+    app.platform.record_notifications();
+    app.c().set_window_open(!hidden);
+    let view = cx.new(|cx| Window::new(app, cx));
+    let root = view.clone();
+    let task = cx.spawn(move |mut cx| async move {
+        super::run_windows(&mut cx, root, None, hidden, || panic!("unexpected restart")).await;
+    });
+    cx.run_until_parked();
+    (view, task)
+}
+
+fn deliver(cx: &mut TestAppContext, event: Event) {
+    crate::platform::send(event);
+    super::wake();
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+async fn controller_reopens_the_same_search_and_quits_from_the_tray(cx: &mut TestAppContext) {
+    if run_isolated(cx).is_some() {
+        return;
+    }
+    let (view, task) = start_controller(cx, true);
+    assert!(cx.windows().is_empty());
+    deliver(cx, Event::Open);
+    assert_eq!(cx.windows().len(), 1);
+    let first = cx.windows()[0];
+    let mut window = VisualTestContext::from_window(first, cx);
+    window.simulate_keystrokes("g i t");
+    view.read_with(cx, |view, _| assert_eq!(view.app.query, "git"));
+    deliver(cx, Event::Open);
+    assert_eq!(cx.windows(), [first], "Open must reuse the current window");
+    assert!(!window.simulate_close());
+    cx.run_until_parked();
+    assert!(cx.windows().is_empty());
+    view.read_with(cx, |view, _| {
+        assert!(!view.app.window_visible);
+        assert!(view.media.is_none() && view.inputs.is_empty());
+    });
+    deliver(cx, Event::Toggle);
+    assert_eq!(cx.windows().len(), 1);
+    assert_ne!(cx.windows()[0], first);
+    view.read_with(cx, |view, cx| {
+        assert!(view.app.window_visible);
+        assert_eq!(view.app.query, "git");
+        assert_eq!(view.inputs[&Field::Search].read(cx).text(), "git");
+    });
+    deliver(cx, Event::Toggle);
+    assert!(cx.windows().is_empty());
+    deliver(cx, Event::Quit);
+    task.await;
+    view.read_with(cx, |view, _| assert!(view.app.force_quit));
+    assert!(cx.windows().is_empty());
+}
+
+#[gpui::test]
+async fn quitting_with_a_visible_window_detaches_the_controller(cx: &mut TestAppContext) {
+    if run_isolated(cx).is_some() {
+        return;
+    }
+    let (view, task) = start_controller(cx, false);
+    assert_eq!(cx.windows().len(), 1);
+    view.read_with(cx, |view, _| {
+        assert!(view.app.window_visible && !view.inputs.is_empty());
+    });
+    deliver(cx, Event::Quit);
+    task.await;
+    assert!(cx.windows().is_empty());
+    view.read_with(cx, |view, _| {
+        assert!(view.app.force_quit && !view.app.window_visible);
+        assert!(view.media.is_none() && view.inputs.is_empty());
+    });
 }

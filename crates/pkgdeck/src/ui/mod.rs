@@ -68,6 +68,8 @@ pub struct State {
     pub setup_open: bool,
     pub screenshot: Option<(String, String)>,
     pub confirm_details_flipped: bool,
+    pub confirmation_id: usize,
+    pub notice_id: usize,
     pub notice_output: bool,
     pub dependencies_open: bool,
     pub launch_draft: Option<page::LaunchDraft>,
@@ -110,6 +112,7 @@ enum Drag {
         span: f32,
     },
     Scroll(scrollbar::Thumb),
+    Slider(settings_page::Slide),
 }
 
 fn navigate(app: &mut App, page: Page) {
@@ -189,7 +192,7 @@ impl Window {
         }
         let app = &mut self.app;
         if command {
-            let can_change = !app.busy || app.writing;
+            let can_change = app.can_propose() && (!app.busy || app.writing);
             match (key, mods.shift) {
                 ("1" | "2" | "3" | "4" | "5", false) => {
                     navigate(app, Page::ALL[usize::from(key.as_bytes()[0] - b'1')])
@@ -368,7 +371,7 @@ impl Window {
                                 ..
                             } => view.app.settings.name_column = 0.,
                             Drag::Column { .. } => view.app.settings.version_column = 0.,
-                            Drag::Scroll(_) => {}
+                            Drag::Scroll(_) | Drag::Slider(_) => {}
                         }
                         view.app.save_settings();
                     } else {
@@ -406,16 +409,18 @@ impl Window {
                 }
             }
             Drag::Scroll(thumb) => thumb.update(event.position.y),
+            Drag::Slider(slide) => slide(&mut self.app, event.position.x),
         }
         cx.notify();
     }
 
-    fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut NativeWindow, cx: &mut Context<Self>) {
+    fn mouse_up(&mut self, event: &MouseUpEvent, _: &mut NativeWindow, cx: &mut Context<Self>) {
         // A shortcut can remove a pressed slider from the tree. The window
         // still receives the release and wakes the controller to save it.
         if std::mem::take(&mut self.app.dragging) {
             match self.drag.take() {
                 Some(Drag::Scroll(thumb)) => thumb.end(),
+                Some(Drag::Slider(slide)) => slide(&mut self.app, event.position.x),
                 Some(_) => self.app.save_settings(),
                 None => {}
             }
@@ -523,9 +528,9 @@ impl Window {
     }
 
     fn showing_details(&self) -> bool {
-        self.app
-            .selected_row()
-            .is_some_and(|row| !row.is_package() || self.app.page_open)
+        self.app.selected_row().is_some_and(|row| {
+            self.app.page_open || (!row.is_package() && self.content_width() >= SPLIT_FROM)
+        })
     }
 
     fn list_visible(&self) -> bool {

@@ -280,6 +280,95 @@ mod tests {
     use super::*;
 
     #[test]
+    fn activating_the_window_restores_the_frame_and_lights_the_close_button() {
+        use crate::model::Page;
+        use crate::settings::{Appearance, Style};
+        use crate::ui::scene::{app_with, Fixture};
+        use gpui::{Modifiers, MouseButton};
+
+        let app = app_with(
+            Page::Installed,
+            Style::Luna,
+            Appearance::Light,
+            serde_json::json!([]),
+        );
+        let mut view = Fixture::new(app, [800., 600.]);
+        let close = view
+            .cx
+            .debug_bounds("Close window")
+            .expect("Luna close button");
+        let face = |view: &mut Fixture, opacity| {
+            view.draw();
+            view.cx.update(|w, _| {
+                let scale = w.scale_factor();
+                let scene = w.rendered_scene();
+                let rim = scene
+                    .quads
+                    .iter()
+                    .find(|q| q.bounds == close.scale(scale))
+                    .expect("white caption rim");
+                assert_eq!(rim.border_color, Hsla::white().opacity(opacity));
+                assert_eq!(rim.corner_radii.top_left, px(3.).scale(scale));
+                let inside = close.inset(px(1.));
+                let sprite = scene
+                    .polychrome_sprites
+                    .iter()
+                    .find(|s| s.bounds == inside.scale(scale))
+                    .expect("face just inside the rim");
+                assert_eq!(sprite.corner_radii.top_left, px(2.).scale(scale));
+                assert_eq!(sprite.tile.bounds.size, inside.size.to_device_pixels(scale));
+                sprite.tile.texture_id
+            })
+        };
+
+        view.cx
+            .simulate_mouse_move(close.center(), None, Modifiers::none());
+        let inactive_hover = face(&mut view, 1.);
+        view.cx
+            .simulate_mouse_move(gpui::point(px(100.), px(100.)), None, Modifiers::none());
+        let inactive = face(&mut view, 0.78);
+        assert_ne!(inactive, inactive_hover);
+        view.cx.update(|w, _| w.activate_window());
+        view.cx.run_until_parked();
+        let active = face(&mut view, 1.);
+        assert_ne!(active, inactive);
+        assert_eq!(face(&mut view, 1.), active, "reuse an unchanged face");
+        view.cx.update(|w, _| {
+            let full = Rect::new(Default::default(), w.viewport_size());
+            for (i, color) in FRAME.into_iter().enumerate() {
+                let bounds = full.inset(px(i as f32)).scale(w.scale_factor());
+                assert!(
+                    w.rendered_scene().quads.iter().any(|q| {
+                        q.bounds == bounds && q.background.as_solid() == Some(rgb(color))
+                    }),
+                    "active frame line {i}"
+                );
+            }
+        });
+        view.cx
+            .simulate_mouse_move(close.center(), None, Modifiers::none());
+        let hovered = face(&mut view, 1.);
+        assert_ne!(hovered, active);
+        view.cx
+            .simulate_mouse_down(close.center(), MouseButton::Left, Modifiers::none());
+        assert_ne!(face(&mut view, 1.), hovered, "pressed overrides hover");
+    }
+
+    #[test]
+    fn the_close_face_stays_red_and_keeps_its_highlight_and_pressed_shade() {
+        // Sample just left of the white cross, where the face is visible.
+        for (light, expected) in [
+            (Light::Rest, [230, 110, 82, 255]),
+            (Light::Hover, [235, 139, 117, 255]),
+            (Light::Down, [179, 86, 64, 255]),
+            (Light::Away, [215, 156, 158, 255]),
+        ] {
+            let face = image(true, light, Some(rgb(0x1d7a46)), false, 19);
+            assert_eq!(face[(5, 9)].0, expected, "{light:?}");
+        }
+    }
+
+    #[test]
     fn blue_keeps_its_measured_colours_and_others_follow_its_shading() {
         assert_eq!(recolor(0x3f97ff, None), rgb(0x3f97ff));
         let green = rgb(0x1d7a46);

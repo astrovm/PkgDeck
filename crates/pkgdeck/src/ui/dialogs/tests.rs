@@ -9,6 +9,9 @@ use gpui::{point, size, Modifiers, TestAppContext};
 use serde_json::Value;
 use std::time::{Duration, Instant};
 
+#[path = "scroll_tests.rs"]
+mod scroll;
+
 const SIZE: [f32; 2] = [960., 780.];
 
 fn app(page: Page) -> App {

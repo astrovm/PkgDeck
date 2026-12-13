@@ -169,6 +169,76 @@ fn approval_key(verb: &str) -> Option<char> {
 }
 
 impl Window {
+    fn scroll_dialog(&self, dialog: Dialog, key: &str) -> bool {
+        let body = &self.modal_scroll;
+        let mut offset = body.offset();
+        let bottom = -body.max_offset().y;
+        let height = body.bounds().size.height;
+        let list = match dialog {
+            Dialog::Activity if !self.app.activity.is_empty() => Some((&self.activity_list, 66.)),
+            Dialog::Confirm
+                if self.app.confirmation.as_ref().is_some_and(|data| {
+                    data.has_details() && data.short() != self.app.ui.confirm_details_flipped
+                }) =>
+            {
+                Some((&self.confirmation_list, 38.))
+            }
+            _ => None,
+        };
+        let scroll_body = dialog != Dialog::Activity && bottom < px(0.);
+        if !scroll_body && list.is_none() {
+            return false;
+        }
+
+        // Home and End move both scroll areas in a single keystroke.
+        if matches!(key, "home" | "end") {
+            if scroll_body {
+                offset.y = if key == "home" { px(0.) } else { bottom };
+                body.set_offset(offset);
+            }
+            if let Some((list, _)) = list {
+                if key == "home" {
+                    list.scroll_to(gpui::ListOffset::default());
+                } else {
+                    list.scroll_to_end();
+                }
+            }
+            return true;
+        }
+
+        // The review list ends the body. Reveal it before scrolling its rows,
+        // then return to the summary once the first row is back at the top.
+        let rows = list.filter(|(list, _)| {
+            !scroll_body
+                || (offset.y == bottom
+                    && (matches!(key, "down" | "pagedown")
+                        || list.scroll_px_offset_for_scrollbar().y.round() < px(0.)))
+        });
+        let (line, viewport) = if let Some((list, row_height)) = rows {
+            let mut viewport = list.viewport_bounds().size.height;
+            if scroll_body {
+                viewport = viewport.min(height);
+            }
+            (row_height, viewport)
+        } else {
+            (32., height)
+        };
+        let distance = match key {
+            "down" => px(line * self.scale),
+            "up" => -px(line * self.scale),
+            "pagedown" => viewport * 0.9,
+            "pageup" => viewport * -0.9,
+            _ => return false,
+        };
+        if let Some((list, _)) = rows {
+            list.scroll_by(distance);
+        } else {
+            offset.y = (offset.y - distance).clamp(bottom, px(0.));
+            body.set_offset(offset);
+        }
+        true
+    }
+
     pub(super) fn dialog_key(
         &mut self,
         dialog: Dialog,
@@ -177,38 +247,14 @@ impl Window {
         alt: bool,
         link_focused: bool,
     ) -> bool {
-        let app = &mut self.app;
         if key == "escape" || (dialog == Dialog::Activity && command && key == "j") {
-            dialog.dismiss(app);
+            dialog.dismiss(&mut self.app);
             return true;
         }
-        if !command && !alt {
-            let scroll = match dialog {
-                Dialog::Activity if !app.activity.is_empty() => Some((&self.activity_list, 66.)),
-                Dialog::Confirm
-                    if app.confirmation.as_ref().is_some_and(|data| {
-                        data.has_details() && data.short() != app.ui.confirm_details_flipped
-                    }) =>
-                {
-                    Some((&self.confirmation_list, 38.))
-                }
-                _ => None,
-            };
-            if let Some((list, row_height)) = scroll {
-                let page = list.viewport_bounds().size.height * 0.9;
-                let line = px(row_height * self.scale);
-                match key {
-                    "home" => list.scroll_to(gpui::ListOffset::default()),
-                    "end" => list.scroll_to_end(),
-                    "pageup" => list.scroll_by(-page),
-                    "pagedown" => list.scroll_by(page),
-                    "up" => list.scroll_by(-line),
-                    "down" => list.scroll_by(line),
-                    _ => return false,
-                }
-                return true;
-            }
+        if !command && !alt && self.scroll_dialog(dialog, key) {
+            return true;
         }
+        let app = &mut self.app;
         match dialog {
             Dialog::Confirm => {
                 if alt && key == "c" {
@@ -292,36 +338,50 @@ impl Window {
         // A non-tabbable marker gives reverse Tab an anchor after the last
         // control. The group itself is before the first control.
         let end = div().absolute().track_focus(&self.modal_end);
-        if dialog == Dialog::Activity {
-            return layer
-                .child(
-                    self.activity_drawer(window, cx)
-                        .rounded_br(radius)
-                        .relative()
-                        .left(unit(remaining * 440.))
-                        .occlude(),
-                )
-                .child(end);
-        }
-        let (name, width) = match dialog {
-            Dialog::Confirm => ("Confirm changes".to_owned(), 600.),
-            Dialog::Link => ("Install from a file or link".into(), 480.),
-            Dialog::Repositories => ("Repositories".into(), 850.),
-            Dialog::AddRepo => ("Add Flatpak repository".into(), 480.),
-            Dialog::Checks => ("Source checks".into(), 620.),
-            Dialog::Setup => ("Set up PkgDeck".into(), 560.),
-            Dialog::Screenshot => (
-                self.app
-                    .ui
-                    .screenshot
-                    .as_ref()
-                    .map(|(_, title)| title.clone())
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| "Screenshot".into()),
-                1040.,
+        let (name, width, (body, footer)) = match dialog {
+            Dialog::Activity => {
+                return layer
+                    .child(
+                        self.activity_drawer(window, cx)
+                            .rounded_br(radius)
+                            .relative()
+                            .left(unit(remaining * 440.))
+                            .occlude(),
+                    )
+                    .child(end);
+            }
+            Dialog::Confirm => (
+                "Confirm changes".to_owned(),
+                600.,
+                self.confirmation(window, cx),
             ),
-            Dialog::Picker => ("Filter sources".into(), 340.),
-            Dialog::Activity => unreachable!("handled above"),
+            Dialog::Link => (
+                "Install from a file or link".into(),
+                480.,
+                self.link(window, cx),
+            ),
+            Dialog::Repositories => ("Repositories".into(), 850., self.repositories(cx)),
+            Dialog::AddRepo => (
+                "Add Flatpak repository".into(),
+                480.,
+                self.add_repo(window, cx),
+            ),
+            Dialog::Checks => ("Source checks".into(), 620., self.checks(cx)),
+            Dialog::Setup => ("Set up PkgDeck".into(), 560., self.setup_choices(cx)),
+            Dialog::Screenshot => {
+                let (uri, caption) = self.app.ui.screenshot.clone().unwrap_or_default();
+                let name = if caption.is_empty() {
+                    "Screenshot".into()
+                } else {
+                    caption.clone()
+                };
+                let image = self
+                    .picture(&uri, "package", caption)
+                    .w_full()
+                    .h(unit((self.height - 180.).clamp(90., 680.)));
+                (name, 1040., (image, None))
+            }
+            Dialog::Picker => ("Filter sources".into(), 340., self.picker(window, cx)),
         };
         let picker = dialog == Dialog::Picker;
         let width = f32::min(width, self.width - 32.);
@@ -364,25 +424,6 @@ impl Window {
                     ),
             );
         }
-        let (body, footer) = match dialog {
-            Dialog::Confirm => self.confirmation(window, cx),
-            Dialog::Link => self.link(window, cx),
-            Dialog::Repositories => self.repositories(cx),
-            Dialog::AddRepo => self.add_repo(window, cx),
-            Dialog::Checks => self.checks(cx),
-            Dialog::Setup => self.setup_choices(cx),
-            Dialog::Screenshot => {
-                let (uri, caption) = self.app.ui.screenshot.clone().unwrap_or_default();
-                (
-                    self.picture(&uri, "package", caption)
-                        .w_full()
-                        .h(unit((self.height - 180.).clamp(90., 680.))),
-                    None,
-                )
-            }
-            Dialog::Picker => self.picker(window, cx),
-            Dialog::Activity => unreachable!("handled above"),
-        };
         card = card
             .child(
                 div()
@@ -523,13 +564,13 @@ impl Window {
             }
         }
         let buttons = footer()
-            .child(Button::new("Cancel").show(self, cx, |app| app.confirm(false)))
+            .child(Button::new("Cancel").answer(self, cx, false))
             .child(
                 Button::new(data.verb())
                     .primary(true)
                     .danger(data.removes())
                     .tooltip(keys("Ctrl+Enter"))
-                    .show(self, cx, |app| app.confirm(true)),
+                    .answer(self, cx, true),
             );
         (body, Some(buttons))
     }

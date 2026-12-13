@@ -405,3 +405,25 @@ mod paths {
         }
     }
 }
+
+#[test]
+fn a_single_move_and_release_updates_roundness_inside_and_outside_the_slider() {
+    let mut f = fixture(settings(Tab::Appearance));
+    let slider = bounds(&mut f, "Roundness-slider");
+    let left = MouseButton::Left;
+    let mods = Modifiers::none();
+    let start = slider.center();
+    let end = point(slider.right() - px(1.), start.y);
+    let outside = point(slider.left() - px(8.), start.y + px(60.));
+    for (from, to, expected) in [(start, end, 2.), (end, outside, 0.)] {
+        f.cx.simulate_mouse_move(from, None, mods);
+        f.cx.simulate_mouse_down(from, left, mods);
+        f.cx.simulate_mouse_move(to, left, mods);
+        f.cx.simulate_mouse_up(to, left, mods);
+        f.draw();
+        read(&f, |app| {
+            assert!(!app.dragging);
+            assert_eq!(app.settings.roundness, expected);
+        });
+    }
+}

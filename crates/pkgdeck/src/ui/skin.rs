@@ -765,6 +765,84 @@ mod tests {
     }
 
     #[test]
+    fn gel_buttons_paint_the_tint_and_give_the_label_contrasting_ink() {
+        use crate::settings::Accent;
+        use crate::ui::shade::{rect, render_control};
+        use gpui::{linear_color_stop, linear_gradient, point};
+
+        let aqua = |accent, dark, tint_backgrounds| {
+            let scheme = Scheme {
+                style: Style::Aqua,
+                accent,
+                tint_backgrounds,
+                ..Scheme::default()
+            };
+            Skin {
+                scheme,
+                palette: Palette::of(scheme, dark),
+            }
+        };
+        let green = aqua(Accent::Green, false, true);
+        let navy = aqua(Accent::Navy, false, false);
+        let dark = aqua(Accent::Blue, true, false);
+        // Sample both halves of the split. A navy face needs white ink even
+        // on a light window, while a green face needs black.
+        let tinted = [0xf5f7f6, 0xe8ecea, 0xd6ddd9, 0xf7f8f7];
+        let green_face = [0x83b699, 0x4a956b, 0x1d7a46, 0xa5cab5];
+        let navy_face = [0x7373b9, 0x333399, 0x000080, 0x9999cc];
+        let charcoal = [0x757575, 0x656565, 0x4d4d4d, 0x787878];
+        for (skin, primary, colors, edge, ink) in [
+            (green, false, tinted, 0x8c8c8c, 0x000000),
+            (green, true, green_face, 0x104327, 0x000000),
+            (navy, true, navy_face, 0x000046, 0xffffff),
+            (dark, false, charcoal, 0x101010, 0xe6e6e6),
+        ] {
+            let [top, light, shade, bottom] = colors.map(rgb);
+            render_control(
+                move || {
+                    skin.button(primary).child(art(move |_, w| {
+                        // GPUI's test font has no pixels. Read the inherited label colour.
+                        let label = w.text_style().color;
+                        assert_eq!(label, rgb(ink));
+                        for face in [light, shade] {
+                            assert!(theme::contrast(label, face) >= 3.);
+                        }
+                    }))
+                },
+                |w| {
+                    let scale = w.scale_factor();
+                    let bounds = rect(0., 0., 80., 24.).scale(scale);
+                    let quads = &w.rendered_scene().quads;
+                    for (y, from, to, start, end) in
+                        [(11., top, light, 0., 0.5), (13., shade, bottom, 0.5, 1.)]
+                    {
+                        let at = point(px(40.), px(y)).scale(scale);
+                        let band = quads
+                            .iter()
+                            .find(|q| q.bounds == bounds && q.content_mask.bounds.contains(&at))
+                            .expect("gel face under the label");
+                        assert_eq!(
+                            band.background,
+                            linear_gradient(
+                                180.,
+                                linear_color_stop(from, start),
+                                linear_color_stop(to, end)
+                            )
+                        );
+                    }
+                    let rim = quads
+                        .iter()
+                        .find(|q| q.bounds == bounds && q.border_widths.top.0 > 0.)
+                        .expect("pill outline");
+                    assert_eq!(rim.border_color, rgb(edge));
+                    assert_eq!(rim.border_widths.top, px(1.).scale(scale));
+                    assert_eq!(rim.corner_radii.top_left, px(12.).scale(scale));
+                },
+            );
+        }
+    }
+
+    #[test]
     fn ink_takes_whichever_of_white_and_black_reads_better() {
         assert_eq!(ink_on(rgb(0x000080)), Hsla::white());
         assert_eq!(ink_on(rgb(0x7f9cff)), Hsla::black());
