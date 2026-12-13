@@ -13659,6 +13659,10 @@ fn shutdown_refuses_late_file_and_refresh_requests() {
     controller
         .as_mut()
         .load("Installed".into(), "".into(), "[]".into(), false, true);
+    let before = controller.report_state().to_string();
+    controller.as_mut().check_for_updates("apt".into());
+    assert_eq!(controller.report_state().to_string(), before);
+    assert!(controller.rust().prefetch.is_empty());
     assert!(controller.rust().worker.is_none());
     assert!(controller.rust().queued.is_none());
     assert!(!*controller.busy());
@@ -18544,7 +18548,7 @@ fn reopening_a_window_resumes_a_quiet_preload_of_a_stale_snapshot() {
 }
 #[test]
 fn reopening_unsupported_updates_does_not_turn_them_into_a_successful_check() {
-    let mut controller = idle_controller();
+    let mut controller = synthetic_controller();
     let mut controller = controller.pin_mut();
     let key = cache_key("Updates", "", &[], false);
     let report = PackageReport {
@@ -18575,6 +18579,23 @@ fn reopening_unsupported_updates_does_not_turn_them_into_a_successful_check() {
         assert!(state["checked_at"].as_u64().is_some());
         assert!(!*controller.busy());
     }
+    // During a write the saved rows stay visible until the deferred load
+    // runs. An empty, unsupported section must not look up to date.
+    let (worker, gate) = held_worker(
+        Job::Write(Operation::Install(fixture_row().id), None, None),
+        vec![],
+    );
+    controller.as_mut().rust_mut().worker = Some(worker);
+    controller.as_mut().set_writing(true);
+    controller
+        .as_mut()
+        .load("Updates".into(), "".into(), "".into(), false, false);
+    let state: Value =
+        serde_json::from_str(controller.report_state().as_str()).expect("deferred update report");
+    assert_eq!(state["phase"], "unsupported");
+    assert!(controller.rust().deferred_load.is_some());
+    drop(gate);
+    settle(&mut controller);
     controller.as_mut().set_phase("loading");
     let state: Value =
         serde_json::from_str(&controller.report_state().to_string()).expect("new update report");
