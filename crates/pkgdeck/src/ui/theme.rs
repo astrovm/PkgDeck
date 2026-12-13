@@ -943,6 +943,23 @@ mod tests {
                 assert!(green.tint_amount > 0.0, "{at}");
                 assert_ne!(green.canvas, blue.canvas, "{at}");
                 assert_ne!(green.surface, blue.surface, "{at}");
+                let (_, surface, _, _) = Palette::family_colors(
+                    Scheme {
+                        style,
+                        ..Scheme::default()
+                    },
+                    dark,
+                );
+                let share = if dark && matches!(style.family(), Family::Glass | Family::Luna) {
+                    1.
+                } else {
+                    0.5
+                };
+                assert_eq!(
+                    blue.surface,
+                    lerp(rgb(surface), blue.tint, blue.tint_amount * share),
+                    "{at}"
+                );
                 assert_eq!(
                     green.tone(Hsla::white()),
                     lerp(Hsla::white(), green.tint, green.tint_amount)

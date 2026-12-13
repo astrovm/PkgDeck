@@ -1,0 +1,214 @@
+use super::*;
+use crate::ui::shade::{rect, render_control};
+use gpui::{linear_color_stop, linear_gradient, point, Corners, Edges, Quad};
+
+fn light(style: Style) -> Skin {
+    let scheme = Scheme {
+        style,
+        ..Scheme::default()
+    };
+    Skin {
+        scheme,
+        palette: Palette::of(scheme, false),
+    }
+}
+
+// Sample the centre column of render_control's 80 × 24 window, away from
+// antialiased corners. A clipped gradient can share bounds with another band.
+fn middle(w: &Window, y: f32) -> &Quad {
+    let at = point(px(40.), px(y)).scale(w.scale_factor());
+    w.rendered_scene()
+        .quads
+        .iter()
+        .rev()
+        .find(|q| q.bounds.contains(&at) && q.content_mask.bounds.contains(&at))
+        .unwrap_or_else(|| panic!("no paint at {at:?}"))
+}
+
+#[test]
+fn light_panels_and_idle_fields_keep_their_desktop_edges() {
+    let adwaita = rgb(0x323237);
+    for (style, panel, field) in [
+        (Style::Luna, rgb(0x6d87b9), rgb(0x6d87b9)),
+        (Style::Glass, rgb(0xc0c1cd), gray(0xab)),
+        (Style::Aqua, gray(0x9e), gray(0x8e)),
+        (Style::Breeze, rgb(0xb2b3b5), rgb(0xb2b3b5)),
+        (Style::Adwaita, adwaita.alpha(0.07), adwaita.alpha(0.08)),
+    ] {
+        let skin = light(style);
+        for (is_panel, expected) in [(true, panel), (false, field)] {
+            render_control(
+                move || {
+                    if is_panel {
+                        skin.panel()
+                    } else {
+                        skin.field(false)
+                    }
+                },
+                |w| {
+                    // GPUI paints square borders as clipped fills. Adwaita
+                    // leaves the field fill visible all the way to the edge.
+                    let edge = middle(w, 0.5);
+                    let color = if edge.border_widths == Edges::default() {
+                        edge.background.as_solid()
+                    } else {
+                        assert_eq!(
+                            edge.border_widths,
+                            Edges::all(px(1.).scale(w.scale_factor()))
+                        );
+                        Some(edge.border_color)
+                    };
+                    assert_eq!(color, Some(expected), "{style:?} panel={is_panel}");
+                },
+            );
+        }
+    }
+}
+
+#[test]
+fn only_focused_fields_cast_a_three_pixel_glow() {
+    for (style, focused_width, glow) in [
+        (Style::Modern, 2., rgb(0x2f68d8).alpha(0.18)),
+        (Style::Liquid, 2., rgb(0x2f68d8).alpha(0.18)),
+        (Style::Aqua, 1., rgb(0x82a4e8).alpha(0.8)),
+    ] {
+        let skin = light(style);
+        for focused in [false, true] {
+            render_control(
+                move || div().p(px(4.)).child(skin.field(focused).size_full()),
+                |w| {
+                    let scale = w.scale_factor();
+                    let edge = middle(w, 4.5);
+                    let width = if focused { focused_width } else { 1. };
+                    assert_eq!(edge.border_widths, Edges::all(px(width).scale(scale)));
+                    let shadows = &w.rendered_scene().shadows;
+                    assert_eq!(
+                        shadows.len(),
+                        usize::from(focused),
+                        "{style:?} focused={focused}"
+                    );
+                    if focused {
+                        assert_eq!(edge.border_color, skin.palette.accent);
+                        assert_eq!(shadows[0].color, glow);
+                        assert_eq!(shadows[0].shape_bounds, rect(1., 1., 78., 22.).scale(scale));
+                    }
+                },
+            );
+        }
+    }
+}
+
+#[test]
+fn liquid_button_highlight_follows_the_inside_of_the_pill() {
+    let skin = light(Style::Liquid);
+    for (primary, height) in [(true, 24.), (false, 16.)] {
+        render_control(
+            move || div().child(skin.button(primary).w_full().h(px(height))),
+            |w| {
+                let scale = w.scale_factor();
+                let rim = w
+                    .rendered_scene()
+                    .quads
+                    .iter()
+                    .find(|q| q.border_color == Hsla::white().alpha(0.47))
+                    .expect("white inner highlight");
+                let inner = rect(0., 0., 80., height).inset(px(1.));
+                assert_eq!(rim.bounds, inner.scale(scale));
+                assert_eq!(rim.border_widths, Edges::all(px(1.).scale(scale)));
+                assert_eq!(
+                    rim.corner_radii,
+                    Corners::all((inner.size.height / 2.).scale(scale))
+                );
+            },
+        );
+    }
+}
+
+#[test]
+fn selected_icons_share_the_label_ink_in_every_style() {
+    for style in Style::ALL {
+        let skin = light(style);
+        render_control(
+            move || {
+                div()
+                    .text_size(px(12.))
+                    .line_height(px(16.))
+                    .text_color(skin.palette.ink)
+                    .child(skin.selection().size_full().underline().child("Row"))
+            },
+            |w| {
+                // The test font has no glyph pixels. Its underline inherits the label ink.
+                let lines = w.painted_underlines();
+                assert_eq!(lines.len(), 1, "{style:?}");
+                let selected = matches!(
+                    style,
+                    Style::Retro | Style::Luna | Style::Liquid | Style::Aqua
+                )
+                .then_some(Hsla::white());
+                assert_eq!(skin.selected_ink(), selected, "{style:?}");
+                assert_eq!(
+                    lines[0].color,
+                    selected.unwrap_or(skin.palette.ink),
+                    "{style:?}"
+                );
+            },
+        );
+    }
+}
+
+#[test]
+fn luna_and_glass_headers_end_in_a_one_pixel_separator() {
+    for (style, bottom, separator) in [
+        (Style::Luna, 0xebeadb, 0xcbc7b8),
+        (Style::Glass, 0xf4f6f9, 0xd1d1d1),
+    ] {
+        let skin = light(style);
+        render_control(
+            move || skin.header(),
+            |w| {
+                let face = gradient(Hsla::white(), rgb(bottom));
+                assert_eq!(middle(w, 22.5).background, face, "{style:?}");
+                assert_eq!(
+                    middle(w, 23.5).background.as_solid(),
+                    Some(rgb(separator)),
+                    "{style:?}"
+                );
+            },
+        );
+    }
+}
+
+#[test]
+fn retro_header_raises_both_edges_above_the_separator() {
+    render_control(
+        || light(Style::Retro).header(),
+        |w| {
+            for (y, level) in [(0.5, 255), (1.5, 223), (12., 192), (21.5, 128), (22.5, 0)] {
+                assert_eq!(
+                    middle(w, y).background.as_solid(),
+                    Some(gray(level)),
+                    "y={y}"
+                );
+            }
+        },
+    );
+}
+
+#[test]
+fn aqua_header_shine_breaks_at_the_midpoint() {
+    render_control(
+        || light(Style::Aqua).header(),
+        |w| {
+            for (y, from, to, start, end) in [(10., 217, 212, 0., 0.5), (13., 206, 216, 0.5, 1.)] {
+                assert_eq!(
+                    middle(w, y).background,
+                    linear_gradient(
+                        180.,
+                        linear_color_stop(gray(from), start),
+                        linear_color_stop(gray(to), end)
+                    )
+                );
+            }
+        },
+    );
+}

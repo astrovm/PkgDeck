@@ -283,7 +283,7 @@ mod tests {
     #[test]
     fn activating_the_window_restores_the_frame_and_lights_the_close_button() {
         use crate::model::Page;
-        use crate::settings::{Appearance, Style};
+        use crate::settings::{Accent, Appearance, Style};
         use crate::ui::scene::{app_with, Fixture};
         use gpui::{Modifiers, MouseButton};
 
@@ -294,11 +294,10 @@ mod tests {
             serde_json::json!([]),
         );
         let mut view = Fixture::new(app, [800., 600.]);
-        let close = view
-            .cx
-            .debug_bounds("Close window")
-            .expect("Luna close button");
-        let face = |view: &mut Fixture, opacity| {
+        let close = view.control("Close window");
+        let minimize = view.control("Minimize window");
+        let maximize = view.control("Maximize window");
+        let faces = |view: &mut Fixture, opacity| {
             view.draw();
             view.cx.update(|w, _| {
                 let scale = w.scale_factor();
@@ -310,30 +309,32 @@ mod tests {
                     .expect("white caption rim");
                 assert_eq!(rim.border_color, Hsla::white().opacity(opacity));
                 assert_eq!(rim.corner_radii.top_left, px(3.).scale(scale));
-                let inside = close.inset(px(1.));
-                let sprite = scene
-                    .polychrome_sprites
-                    .iter()
-                    .find(|s| s.bounds == inside.scale(scale))
-                    .expect("face just inside the rim");
-                assert_eq!(sprite.corner_radii.top_left, px(2.).scale(scale));
-                assert_eq!(sprite.tile.bounds.size, inside.size.to_device_pixels(scale));
-                sprite.tile.texture_id
+                [close, minimize, maximize].map(|button| {
+                    let inside = button.inset(px(1.));
+                    let sprite = scene
+                        .polychrome_sprites
+                        .iter()
+                        .find(|s| s.bounds == inside.scale(scale))
+                        .expect("face just inside the rim");
+                    assert_eq!(sprite.corner_radii.top_left, px(2.).scale(scale));
+                    assert_eq!(sprite.tile.bounds.size, inside.size.to_device_pixels(scale));
+                    sprite.tile.texture_id
+                })
             })
         };
 
         view.cx
             .simulate_mouse_move(close.center(), None, Modifiers::none());
-        let inactive_hover = face(&mut view, 1.);
+        let inactive_hover = faces(&mut view, 1.)[0];
         view.cx
             .simulate_mouse_move(gpui::point(px(100.), px(100.)), None, Modifiers::none());
-        let inactive = face(&mut view, 0.78);
+        let inactive = faces(&mut view, 0.78)[0];
         assert_ne!(inactive, inactive_hover);
         view.cx.update(|w, _| w.activate_window());
         view.cx.run_until_parked();
-        let active = face(&mut view, 1.);
+        let [active, blue_min, blue_max] = faces(&mut view, 1.);
         assert_ne!(active, inactive);
-        assert_eq!(face(&mut view, 1.), active, "reuse an unchanged face");
+        assert_eq!(faces(&mut view, 1.)[0], active, "reuse an unchanged face");
         view.cx.update(|w, _| {
             let full = Rect::new(Default::default(), w.viewport_size());
             for (i, color) in FRAME.into_iter().enumerate() {
@@ -346,13 +347,19 @@ mod tests {
                 );
             }
         });
+        // Only minimize and maximize take the new accent. Close keeps its red face.
+        view.change_app(|app| app.settings.accent = Accent::Green);
+        let [red, green_min, green_max] = faces(&mut view, 1.);
+        assert_eq!(red, active);
+        assert_ne!(green_min, blue_min);
+        assert_ne!(green_max, blue_max);
         view.cx
             .simulate_mouse_move(close.center(), None, Modifiers::none());
-        let hovered = face(&mut view, 1.);
+        let hovered = faces(&mut view, 1.)[0];
         assert_ne!(hovered, active);
         view.cx
             .simulate_mouse_down(close.center(), MouseButton::Left, Modifiers::none());
-        assert_ne!(face(&mut view, 1.), hovered, "pressed overrides hover");
+        assert_ne!(faces(&mut view, 1.)[0], hovered, "pressed overrides hover");
     }
 
     #[test]
@@ -366,6 +373,15 @@ mod tests {
         ] {
             let face = image(true, light, Some(rgb(0x1d7a46)), false, 19);
             assert_eq!(face[(5, 9)].0, expected, "{light:?}");
+        }
+    }
+
+    #[test]
+    fn tripling_the_scale_preserves_the_centers_of_measured_face_pixels() {
+        // At 3x the center of the sample at (5, 9) lands at (16, 28).
+        for (close, expected) in [(false, [82, 129, 246, 255]), (true, [230, 110, 82, 255])] {
+            let face = image(close, Light::Rest, None, false, 57);
+            assert_eq!(face[(16, 28)].0, expected, "close={close}");
         }
     }
 

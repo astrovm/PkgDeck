@@ -727,6 +727,8 @@ mod tests {
     use super::*;
     use crate::settings::Style;
 
+    mod paint;
+
     #[test]
     fn bevels_keep_the_four_windows_98_greys() {
         let raised = bevel_colors(gray(192), false);

@@ -1161,6 +1161,61 @@ mod tests {
         });
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_x11_server_frame_keeps_the_content_square() {
+        use std::io::{BufRead, BufReader};
+        use std::process::{Child, Command, Stdio};
+
+        // GPUI consumes process-wide display settings at startup.
+        if !crate::platform::private_events(
+            "ui::frame::tests::an_x11_server_frame_keeps_the_content_square",
+        ) {
+            return;
+        }
+        struct Server(Child);
+        impl Drop for Server {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let mut server = Server(
+            Command::new("Xvfb")
+                .args(["-displayfd", "1", "-nolisten", "tcp"])
+                .stdout(Stdio::piped())
+                .spawn()
+                .expect("start private X server"),
+        );
+        let mut number = String::new();
+        BufReader::new(server.0.stdout.take().expect("display pipe"))
+            .read_line(&mut number)
+            .expect("read display number");
+        let number: u32 = number.trim().parse().expect("Xvfb display number");
+        let display = gpui::GraphicalEnvironment {
+            x11_display: Some(format!(":{number}").into()),
+            ..Default::default()
+        };
+        let radius = Rc::new(Cell::new(None));
+        let observed = radius.clone();
+        gpui_platform::linux(gpui::WindowingModes::X11)
+            .with_windowing(gpui::WindowingRequest::Windowed(display))
+            .run(move |cx| {
+                cx.spawn(async move |cx| {
+                    cx.open_window(Default::default(), move |w, cx| {
+                        assert_eq!(w.window_decorations(), Decorations::Server);
+                        observed.set(Some(content_radius(sample(Style::Adwaita, false).0, w)));
+                        cx.new(|_| gpui::Empty)
+                    })
+                    .await
+                    .expect("open X11 window");
+                    cx.update(|cx| cx.quit());
+                })
+                .detach();
+            });
+        assert_eq!(radius.get(), Some(px(0.)));
+    }
+
     struct LinuxWindow(Style);
 
     impl gpui::Render for LinuxWindow {
@@ -1208,6 +1263,39 @@ mod tests {
         captures_press(cx, x, 100., MouseButton::Left)
     }
 
+    #[test]
+    fn fluent_places_the_title_after_the_logo_and_breeze_centers_it() {
+        for style in [Style::Fluent, Style::Breeze] {
+            let skin = sample(style, false).0;
+            shade::render_control(
+                move || {
+                    div().underline().child(title_bar(
+                        rect(0., 0., 96., 24.),
+                        skin,
+                        WindowState::default(),
+                        WindowControls::default(),
+                        false,
+                        Window::start_window_move,
+                        Window::show_window_menu,
+                    ))
+                },
+                |w| {
+                    let lines = w.painted_underlines();
+                    assert_eq!(lines.len(), 1);
+                    assert_eq!(lines[0].color, skin.palette.muted);
+                    let label = lines[0].bounds;
+                    if style == Style::Fluent {
+                        // 12 px inset, 16 px logo and 5 px gap.
+                        assert_eq!(label.left(), px(33.).scale(w.scale_factor()));
+                    } else {
+                        // GPUI snaps the underline origin and width to device pixels.
+                        assert!((label.center().x.0 - 48. * w.scale_factor()).abs() <= 1.);
+                    }
+                },
+            );
+        }
+    }
+
     #[gpui::test]
     fn luna_respects_the_selected_font_and_a_disabled_window_menu(cx: &mut TestAppContext) {
         struct Title;
@@ -1230,9 +1318,17 @@ mod tests {
                     )
                 };
                 let mut skin = sample(Style::Luna, false).0;
+                let installed = [
+                    "/usr/share/fonts/truetype/msttcorefonts/trebucbd.ttf",
+                    "/usr/share/fonts/truetype/msttcorefonts/Trebuchet_MS_Bold.ttf",
+                    "/usr/share/fonts/msttcore/trebucbd.ttf",
+                    "/System/Library/Fonts/Supplemental/Trebuchet MS Bold.ttf",
+                ]
+                .iter()
+                .any(|path| std::fs::metadata(path).is_ok_and(|file| file.is_file()));
                 assert_eq!(
                     bar(skin).text_style().font_family,
-                    trebuchet_installed().then(|| gpui::SharedString::from("Trebuchet MS"))
+                    installed.then(|| gpui::SharedString::from("Trebuchet MS"))
                 );
                 assert!(bar(sample(Style::Breeze, false).0)
                     .text_style()

@@ -1857,3 +1857,15 @@ fn settings_say_when_cua_driver_waits_to_go_idle() {
         Some("APT updates wait for builds to finish. Cua Driver updates wait until it's idle")
     );
 }
+
+#[test]
+fn only_cleanup_tasks_with_a_key_use_it_as_their_identity() {
+    let package = row(json!({})).identity();
+    let key = "project:/a/demo";
+    assert_eq!(row(json!({"kind":"cleanup"})).identity(), package);
+    assert_eq!(row(json!({"cleanup_key":key})).identity(), package);
+    assert_eq!(
+        row(json!({"kind":"cleanup","cleanup_key":key})).identity(),
+        cleanup_row_key("apt", key)
+    );
+}

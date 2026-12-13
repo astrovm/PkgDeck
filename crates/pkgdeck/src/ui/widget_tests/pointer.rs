@@ -150,6 +150,79 @@ fn sidebar_snaps_to_the_rail_below_120_and_expands_to_at_least_168() {
 }
 
 #[test]
+fn the_title_bar_extends_only_an_available_seamless_sidebar_divider() {
+    const HANDLE: &str = "Resize sidebar in title bar";
+    let mut app = installed(1);
+    app.settings.style = Style::Fluent;
+    app.settings.text_size = TextSize::Larger;
+    let mut f = Fixture::new(app, [1024., 800.]);
+    assert!(f.cx.debug_bounds(HANDLE).is_none());
+    f.cx.simulate_resize(gpui::size(px(1025.), px(800.)));
+    f.draw();
+    // At 125% the sidebar first expands at 1025px. The title bar and
+    // page should both resize from the same point on the divider.
+    let sidebar = f.control("Resize sidebar");
+    let title = f.control(HANDLE);
+    assert_eq!(title.center().x, sidebar.center().x);
+    assert_eq!(title.bottom(), sidebar.top());
+    f.change_app(|app| app.ui.open_dialog = true);
+    assert!(f.cx.debug_bounds(HANDLE).is_none());
+    f.change_app(|app| {
+        app.ui.open_dialog = false;
+        app.settings.style = Style::Aqua;
+    });
+    assert!(f.cx.debug_bounds(HANDLE).is_none());
+    assert!(f.cx.debug_bounds("Resize sidebar").is_some());
+}
+
+#[test]
+fn the_sidebar_logo_scales_with_text_and_keeps_its_inset() {
+    let mut app = installed(1);
+    app.settings.text_size = TextSize::Small;
+    let mut f = Fixture::new(app, SIZE);
+    let nav = f.control("Installed");
+    f.cx.update(|window, _| {
+        let (mut paints, mut curves, mut tiles) = (Vec::new(), Vec::new(), Vec::new());
+        for path in &window.rendered_scene().paths {
+            path.append_to(&mut paints, &mut curves, &mut tiles);
+        }
+        let top = paints
+            .iter()
+            .find(|p| p.color.as_solid() == Some(gpui::Hsla::from(gpui::rgb(0x60a5fa))))
+            .expect("top of the sidebar cube")
+            .bounds;
+        // The top face spans 3/4 of a 30px square inset 4px from the buttons.
+        let scale = window.scale_factor();
+        let center = f32::from(nav.left()) + (4. + 15.) * 0.9;
+        assert!((top.center().x.0 / scale - center).abs() <= 1.);
+        assert!((top.size.width.0 / scale - 30. * 0.9 * 0.75).abs() < 0.01);
+    });
+}
+
+#[test]
+fn sidebar_hover_preserves_the_selected_page_highlight() {
+    let mut f = Fixture::new(installed(1), SIZE);
+    let palette = f
+        .root
+        .read_with(&f.cx, |view, _| view.skin.palette)
+        .expect("sidebar palette");
+    for (name, fill) in [("Updates", palette.hover), ("Installed", palette.selection)] {
+        let button = f.control(name);
+        f.cx.simulate_mouse_move(button.center(), None, Modifiers::default());
+        f.draw();
+        f.cx.update(|window, _| {
+            let bounds = button.scale(window.scale_factor());
+            assert!(
+                window.painted_quads().iter().any(|quad| {
+                    quad.bounds == bounds && quad.background.as_solid() == Some(fill)
+                }),
+                "{name}"
+            );
+        });
+    }
+}
+
+#[test]
 fn updates_badge_overhangs_only_the_rail_and_moves_with_the_button() {
     let mut app = installed(1);
     app.background.available = 7;
@@ -200,6 +273,30 @@ fn the_header_and_filter_gain_space_at_540_pixels() {
         f.control("Filter installed packages").top(),
         filter.top() + px(15.)
     );
+}
+
+#[test]
+fn the_page_shows_write_progress_only_outside_update_checks_and_activity() {
+    const LABEL: &str = "Installing tool";
+    let mut app = installed(1);
+    app.busy = true;
+    app.progress.label = LABEL.into();
+    app.progress.fraction = Some(0.375);
+    let mut f = Fixture::new(app, SIZE);
+    let progress = |f: &mut Fixture| f.aria("ProgressIndicator", LABEL);
+    assert!(progress(&mut f).is_none());
+    f.change_app(|app| app.writing = true);
+    assert_eq!(
+        progress(&mut f).expect("write progress")["numeric_value"],
+        0.375
+    );
+    f.change_app(|app| app.checking_updates = true);
+    assert!(progress(&mut f).is_none());
+    f.change_app(|app| {
+        app.checking_updates = false;
+        app.drawer_open = true;
+    });
+    assert!(progress(&mut f).is_none());
 }
 
 #[test]

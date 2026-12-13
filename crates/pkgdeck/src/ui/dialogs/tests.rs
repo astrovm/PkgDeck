@@ -172,17 +172,43 @@ fn dismissing_the_top_dialog_reveals_the_previous_one_and_preserves_its_draft() 
 fn screenshot_closes_on_the_veil_and_the_finished_animation_matches_reduced_motion() {
     let mut app = app(Page::Installed);
     app.ui.screenshot = Some((String::new(), "Package settings".into()));
+    app.platform.set_system_motion(false);
     let mut f = Fixture::new(app, [410., 620.]);
     let settled = f.cx.debug_bounds("Close").expect("close");
     assert!(frame(&mut f).text("Package settings"));
+    let opacity = |f: &mut Fixture| {
+        f.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let quads = &window.rendered_scene().quads;
+            // The card spans the viewport except for two 16-pixel margins.
+            let width = (window.viewport_size().width - px(32.)).scale(scale);
+            let card = quads
+                .iter()
+                .filter(|q| q.bounds.size.width == width)
+                .filter_map(|q| q.background.as_solid())
+                .find(|color| !color.is_transparent())
+                .expect("screenshot card");
+            // GPUI omits a fully transparent veil from the scene.
+            let veil = quads
+                .iter()
+                .filter(|q| q.bounds.size == window.viewport_size().scale(scale))
+                .filter_map(|q| q.background.as_solid())
+                .find(|color| color.l == 0.)
+                .map_or(0., |color| color.a);
+            (card.a, veil)
+        })
+    };
+    assert_eq!(opacity(&mut f), (1., 0.28));
     f.root
         .update(&mut f.cx, |view, _, cx| {
             view.app.settings.reduce_motion = false;
-            view.modal_started = Instant::now();
+            view.modal_started = Instant::now() + Duration::from_secs(60);
             cx.notify();
         })
         .expect("start motion");
     f.draw();
+    assert_eq!(f.control("Close").top(), settled.top() + px(12.));
+    assert_eq!(opacity(&mut f), (0.25, 0.));
     f.root
         .update(&mut f.cx, |view, _, cx| {
             view.modal_started = Instant::now() - Duration::from_secs(1);
@@ -191,6 +217,7 @@ fn screenshot_closes_on_the_veil_and_the_finished_animation_matches_reduced_moti
         .expect("finish motion");
     f.draw();
     assert_eq!(f.cx.debug_bounds("Close"), Some(settled));
+    assert_eq!(opacity(&mut f), (1., 0.28));
     f.cx.simulate_click(point(px(8.), px(280.)), Modifiers::default());
     f.draw();
     assert_eq!(read(&f, Dialog::current), None);
@@ -682,6 +709,33 @@ fn checks(page: Page, kind: &str) -> App {
         detail: Some("First error\nSecond error".into()),
     });
     app
+}
+
+#[test]
+fn long_diagnostics_keep_the_dialog_controls_inset_at_the_compact_width_boundary() {
+    let mut app = checks(Page::Installed, "partial");
+    app.report.failures[0].detail = Some("Reading index\n".repeat(32));
+    let mut f = Fixture::new(app, [461., 480.]);
+    let scroll = f
+        .root
+        .read_with(&f.cx, |view, _| view.modal_scroll.clone())
+        .expect("diagnostics");
+    // The card leaves 16 pixels on either side and 45 above and below.
+    // Its one-pixel border sits outside the content padding.
+    for (width, padding) in [(461., 12.), (462., 20.), (463., 20.)] {
+        f.cx.simulate_resize(size(px(width), px(480.)));
+        f.draw();
+        let body = scroll.bounds();
+        let close = f.control("Close");
+        let copy = f.control("Copy diagnostics");
+        let inset = px(1. + padding);
+        assert_eq!(body.left(), px(16.) + inset);
+        assert_eq!(body.right(), px(width - 16.) - inset);
+        assert_eq!(close.top(), px(45.) + inset);
+        assert_eq!(copy.bottom(), px(480. - 45.) - inset);
+        assert!(close.bottom() < body.top() && body.bottom() < copy.top());
+        assert!(scroll.max_offset().y > px(0.));
+    }
 }
 
 #[test]

@@ -115,6 +115,8 @@ fn return_with_no_filter_results_never_inserts_a_line_break() {
     press(&mut f, "enter", true);
     assert_field(&mut f, Field::Filter);
     assert_eq!(f.read_app(|app| app.filter.clone()), "missing");
+    press(&mut f, "secondary-l", false);
+    assert_field(&mut f, Field::Filter);
     press(&mut f, "down", false);
     press(&mut f, "escape", true);
     assert!(f.read_app(|app| app.filter == "missing" && app.selected.is_none()));
@@ -148,6 +150,8 @@ fn a_field_can_move_the_selection_from_the_last_result_to_the_first() {
             })
             .expect("last result selected without the keyboard");
         assert_eq!(f.read_app(|app| app.selected_index()), Some(59));
+        press(&mut f, "f8", false);
+        assert_field(&mut f, field);
         press(&mut f, key, true);
         f.root
             .update(&mut f.cx, |view, window, _| {
@@ -291,6 +295,23 @@ fn modified_shortcuts_do_not_cycle_focus_or_quit_the_app() {
         assert!(app.force_quit);
         assert_eq!(app.window_request, WindowRequest::Quit);
     });
+}
+
+#[test]
+fn shutdown_consumes_keys_on_the_last_interactive_frame() {
+    for key in ["secondary-5", "f8"] {
+        let mut f = Fixture::new(installed(1), SIZE);
+        // Switching to keyboard input dirties the window. GPUI redraws dirty
+        // windows before dispatch, so settle that change before quitting.
+        press(&mut f, "f8", false);
+        f.cx.update(|window, cx| window.draw(cx).clear(cx));
+        f.root
+            .update(&mut f.cx, |view, _, _| view.app.quit())
+            .expect("quit before the next frame");
+        press(&mut f, key, true);
+        assert_eq!(f.read_app(|app| app.page), Page::Installed);
+        assert!(f.aria("Status", "Closing PkgDeck…").is_some());
+    }
 }
 
 #[test]
@@ -447,6 +468,9 @@ fn back_shortcuts_only_leave_details_with_the_platform_modifiers() {
     assert_eq!(f.read_app(|app| app.page_open), !mac);
     if mac {
         f.keys("space");
+    } else {
+        press(&mut f, "secondary-f", true);
+        assert_field(&mut f, Field::Filter);
     }
     press(&mut f, "alt-left", true);
     f.read_app(|app| {
@@ -780,6 +804,19 @@ fn similar_projects() -> crate::App {
 }
 
 #[test]
+fn cleanup_selection_previews_only_when_the_list_can_stay_visible() {
+    let mut f = Fixture::new(similar_projects(), [879., 700.]);
+    f.keys("ctrl-l end");
+    for (width, preview) in [(879., false), (880., true), (879., false)] {
+        f.cx.simulate_resize(gpui::size(px(width), px(700.)));
+        f.draw();
+        assert_eq!(f.cx.debug_bounds("Resize details").is_some(), preview);
+        assert!(f.aria("List", "Packages").is_some());
+        assert!(f.read_app(|app| app.selected_index() == Some(1) && !app.page_open));
+    }
+}
+
+#[test]
 fn same_title_cleanup_selection_and_action_stay_on_the_second_project() {
     let mut f = Fixture::new(similar_projects(), SIZE);
     f.keys("ctrl-l end space");
@@ -879,6 +916,9 @@ fn screen_reader_focus_tracks_the_selected_package_without_moving_keyboard_focus
     for (key, title) in [
         ("down", "tool-0000"),
         ("down", "tool-0001"),
+        ("pagedown", "tool-0011"),
+        ("up", "tool-0010"),
+        ("pageup", "tool-0000"),
         ("end", "tool-0099"),
         ("home", "tool-0000"),
     ] {

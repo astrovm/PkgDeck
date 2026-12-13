@@ -422,3 +422,14 @@ fn local_and_cached_pictures_replace_the_scaled_monogram_and_keep_their_names(
         assert!(!image.is_asset_cached(cx));
     });
 }
+
+#[gpui::test]
+fn toolbar_symbols_grow_with_the_text_scale(cx: &mut TestAppContext) {
+    view(cx).update(cx, |view, _| {
+        view.scale = 1.25;
+        let mut symbol = view.symbol("settings", 16., Hsla::white());
+        let size = &symbol.style().size;
+        assert_eq!(size.width, Some(px(20.).into()));
+        assert_eq!(size.height, Some(px(20.).into()));
+    });
+}

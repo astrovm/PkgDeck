@@ -653,6 +653,18 @@ fn same(actual: &str, expected: &str) -> bool {
         })
 }
 
+#[test]
+fn scene_comparison_accepts_subpixel_drift_but_preserves_labels_and_structure() {
+    assert!(same("Title 2,0..4/8", "Title 2 0 4 8"));
+    assert!(same("Title 0,10", "Title 0.25,9.75"));
+    assert!(!same("Title 0", "Title 0.26"));
+    assert!(!same("Title -0.26", "Title 0"));
+    assert!(!same("Title 1", "Menu 1"));
+    assert!(!same("1", "1 2"));
+    assert!(!same("1 2", "1"));
+    assert!(!same("1", "Menu"));
+}
+
 /// Compares the scenes with the reviewed copy named `name`.
 pub fn check(name: &str, scenes: &BTreeMap<String, Vec<String>>) {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

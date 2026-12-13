@@ -540,10 +540,12 @@ fn stale_manage_and_scope_buttons_ignore_a_disappearing_selection() {
     );
     let mut pane = Pane::new(app);
     let selected = pane.read(|app| app.selected.clone());
+    assert!(pane.has("Label", "Flatpak, User and system"));
     pane.focus("User");
     pane.activate_after(|app| app.items[0].variants.retain(|&raw| raw == 0));
     assert_eq!(pane.read(|app| app.selected.clone()), selected);
     assert!(pane.nodes("RadioButton").is_empty());
+    assert!(pane.has("Label", "Flatpak, System"));
 }
 
 #[test]
@@ -699,6 +701,40 @@ fn button_emphasis_depends_on_the_action_and_the_presence_of_launch() {
             );
             assert_eq!(button.style().border_color, expected.style().border_color);
         }
+    });
+}
+
+#[test]
+fn a_held_remove_button_cannot_follow_selection_across_a_redraw() {
+    use gpui::MouseButton;
+
+    let mut pane = Pane::new(selected(
+        Page::Installed,
+        json!([
+            {"kind":"package","source":"apt","name":"alpha","installed":"1"},
+            {"kind":"package","source":"apt","name":"beta","installed":"1"}
+        ]),
+    ));
+    assert!(pane.has("Heading", "alpha"));
+    let at = pane.bounds("Remove").center();
+    pane.cx.simulate_mouse_move(at, None, Modifiers::none());
+    pane.cx
+        .simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    pane.change(|app| app.choose(1, true));
+    assert!(pane.has("Heading", "beta"));
+    assert_eq!(pane.bounds("Remove").center(), at);
+    pane.cx
+        .simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    pane.read(|app| {
+        assert!(app.active_rows.is_empty());
+        assert_eq!(app.review_on, ReviewOn::Dialog);
+    });
+
+    // A new click at exactly the same position must still work.
+    pane.click("Remove");
+    pane.read(|app| {
+        assert_eq!(app.active_rows.len(), 1);
+        assert!(app.active_rows.contains(&app.rows[1].identity()));
     });
 }
 

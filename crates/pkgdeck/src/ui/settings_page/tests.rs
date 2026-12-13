@@ -457,6 +457,8 @@ fn interval_supports_pointer_keyboard_and_text_input(cx: &mut TestAppContext) {
 
 #[cfg(debug_assertions)]
 mod interaction;
+#[cfg(debug_assertions)]
+mod layout;
 
 #[test]
 fn duration_counts_keep_only_five_ascii_digits_and_respect_each_units_limit() {

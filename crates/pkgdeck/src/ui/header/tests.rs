@@ -151,11 +151,16 @@ fn manage_all_applies_only_to_unmanaged_appimages_and_waits_for_fresh_rows() {
     let manage = "Manage 2 AppImages";
     assert!(f.aria("Button", manage).is_none());
     assert!(f.aria("Button", "Manage 1 AppImages").is_none());
+    // At this width three controls fit with labels, but four need icons.
+    resize(&mut f, 668., 544.);
+    assert!(f.control("Refresh").size.width > px(36.));
     f.change_app(|app| {
         app.rows[1].adopt_with = Some("appimage".into());
         app.retained = Some(app.rows.clone());
     });
     assert!(!f.button_enabled(manage));
+    assert_eq!(f.control("Refresh").size.width, px(36.));
+    resize(&mut f, 1200., 920.);
     f.change_app(|app| {
         app.retained = None;
         app.checking_updates = true;
@@ -191,7 +196,10 @@ fn duplicate_and_source_filters_share_the_caption_and_clear_together() {
         let bounds = f.control(label);
         assert_eq!(bounds.size.width == bounds.size.height, icons, "{label}");
     }
+    resize(&mut f, 668., 544.);
+    assert_eq!(f.control("Activity").size.width, px(36.));
     f.click("Clear filter");
+    assert!(f.control("Activity").size.width > px(36.));
     assert!(
         f.read_app(|app| !app.duplicates_only && !app.page_sources.contains_key(&Page::Installed))
     );
@@ -340,6 +348,54 @@ fn update_all_can_queue_during_a_write_but_waits_for_a_check() {
 }
 
 #[test]
+fn the_subtitle_spins_only_while_reading_over_visible_results() {
+    let mut f = Fixture::new(updates(), WIDE);
+    let accent = f
+        .root
+        .read_with(&f.cx, |view, _| view.skin.palette.accent)
+        .expect("spinner ink");
+    for (busy, writing, refreshing, empty, spinning) in [
+        (false, false, false, false, false),
+        (false, false, true, false, true),
+        (true, true, false, false, false),
+        (true, false, false, false, true),
+        (true, false, false, true, false),
+    ] {
+        f.change_app(|app| {
+            app.busy = busy;
+            app.writing = writing;
+            app.refreshing = refreshing;
+            if empty {
+                app.rows.clear();
+                app.invalidate();
+            }
+        });
+        let first = f.control(if busy && !writing {
+            "Cancel"
+        } else {
+            "Refresh"
+        });
+        f.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let mut paths = Vec::new();
+            for path in &window.rendered_scene().paths {
+                path.append_to(&mut paths, &mut Vec::new(), &mut Vec::new());
+            }
+            // Between the sidebar and the first button, below the page title.
+            let visible = paths.iter().any(|path| {
+                let at = path.bounds.center().map(|v| px(v.0 / scale));
+                at.x > px(252.)
+                    && at.x < first.left()
+                    && at.y > first.center().y
+                    && at.y < first.bottom() + px(12.)
+                    && path.color.as_solid() == Some(accent)
+            });
+            assert_eq!(visible, spinning, "{busy} {writing} {refreshing} {empty}");
+        });
+    }
+}
+
+#[test]
 fn clean_keeps_size_in_the_tooltip_and_shows_it_in_the_button_from_320() {
     let mut f = Fixture::new(
         app(
@@ -364,6 +420,14 @@ fn clean_keeps_size_in_the_tooltip_and_shows_it_in_the_button_from_320() {
     }
     f.click("Select files");
     assert!(f.button_enabled("Clean selected (222 bytes)"));
+    resize(&mut f, 1200., 920.);
+    f.click("Select logs");
+    assert!(f.aria("Button", "Clean selected").is_none());
+    assert_eq!(
+        f.aria("CheckBox", "Select all tasks").expect("unchecked")["toggled"],
+        "False"
+    );
+    f.click("Select logs");
     f.change_app(|app| app.retained = Some(app.rows.clone()));
     assert!(!f.button_enabled("Clean selected (222 bytes)"));
     f.change_app(|app| {
@@ -396,6 +460,7 @@ fn opt_in_cleanup_never_offers_to_select_itself() {
         "False"
     );
     assert!(f.aria("Button", "Clean all").is_none());
+    assert!(f.aria("Button", "Select none").is_none());
 }
 
 fn check_activity_mark(
@@ -800,6 +865,7 @@ fn an_urgent_notice_replaces_the_old_toast_and_its_undo() {
     app.react();
     let mut f = Fixture::new(app, WIDE);
     assert!(f.button_enabled("Undo"));
+    assert!(f.aria("Button", "Dismiss").is_none());
     f.change_app(|app| {
         app.c().set_notice(
             json!({

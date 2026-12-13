@@ -3214,3 +3214,160 @@ fn shutdown_waits_for_an_approval_already_requested_without_a_package_job() {
         "PkgDeck's system helper is not installed"
     );
 }
+
+#[test]
+fn closing_polls_a_busy_job_at_the_deadline_and_stops_after_quit() {
+    let mut app = app();
+    app.settings.background_mode = false;
+    app.c().set_busy(true);
+    app.react();
+    assert!(!app.close_requested());
+    app.handle(Event::Open);
+    assert_eq!(app.window_request, WindowRequest::None);
+
+    let start = app.last_poll;
+    let due = start + POLL_BUSY;
+    app.tick(due - Duration::from_millis(1));
+    assert_eq!(app.last_poll, start);
+    app.tick(due);
+    assert_eq!(app.last_poll, due);
+
+    app.c().set_busy(false);
+    app.react();
+    assert_eq!(app.window_request, WindowRequest::Quit);
+    app.handle(Event::Open);
+    assert_eq!(app.window_request, WindowRequest::Quit);
+    app.c().set_needs_poll(true);
+    app.tick(due + POLL_BUSY);
+    assert_eq!(app.last_poll, due);
+}
+
+#[test]
+fn a_quiet_read_or_write_replaces_the_cancel_target_even_within_one_poll() {
+    let mut app = app();
+    app.c().set_reading(true);
+    app.react();
+    let read = app.ui.job_id;
+    // The old job ends and another starts before the window reacts.
+    app.c().set_reading(false);
+    app.c().set_reading(true);
+    app.react();
+    assert!(app.reading && !app.busy);
+    assert_ne!(app.ui.job_id, read);
+
+    app.c().set_reading(false);
+    app.c().set_writing(true);
+    app.react();
+    let write = app.ui.job_id;
+    app.c().set_writing(false);
+    app.c().set_writing(true);
+    app.react();
+    assert!(app.writing && !app.busy);
+    assert_ne!(app.ui.job_id, write);
+}
+
+#[test]
+fn progress_keeps_the_cancel_target_until_the_activity_changes() {
+    let mut app = app();
+    app.c().set_writing(true);
+    app.c().set_progress(r#"{"activity_id":7,"done":1}"#.into());
+    app.react();
+    let job = app.ui.job_id;
+    app.c().set_progress(r#"{"activity_id":7,"done":2}"#.into());
+    app.react();
+    assert_eq!(app.ui.job_id, job);
+    app.c().set_progress(r#"{"activity_id":8,"done":0}"#.into());
+    app.react();
+    assert_ne!(app.ui.job_id, job);
+}
+
+#[test]
+fn filtering_cancels_a_row_review_only_when_the_row_disappears() {
+    let mut app = app();
+    app.page = Page::Installed;
+    rows(
+        &mut app,
+        json!([row("gimp", json!({})), row("htop", json!({}))]),
+    );
+    app.choose(0, true);
+    app.propose("remove");
+    app.c().set_confirmation("Remove GIMP?".into());
+    app.react();
+    assert!(app.review_on_page);
+    assert!(!app.can_propose());
+
+    app.filter = "gim".into();
+    app.invalidate();
+    app.refresh_items();
+    assert!(app.review_on_page);
+    assert_eq!(app.confirmation_text(), "Remove GIMP?");
+    assert_eq!(app.active_rows, HashSet::from([app.rows[0].identity()]));
+
+    app.filter = "htop".into();
+    app.invalidate();
+    app.refresh_items();
+    assert!(app.selected.is_none() && !app.page_open);
+    assert!(!app.review_on_page && app.confirmation_text().is_empty());
+    assert!(app.active_rows.is_empty());
+    assert!(app.can_propose());
+}
+
+#[test]
+fn a_file_preview_blocks_list_proposals_and_keeps_its_review_when_filtered() {
+    let mut app = app();
+    app.page = Page::Installed;
+    rows(&mut app, json!([row("htop", json!({}))]));
+    let package = row("archive", json!({"installed": null, "candidate": "1"}));
+    app.c().set_opened(
+        json!({"package": package, "action": "Install"})
+            .to_string()
+            .into(),
+    );
+    app.react();
+    assert!(!app.can_propose());
+    app.run_page_action();
+    app.c().set_confirmation("Install archive?".into());
+    app.react();
+    assert!(app.review_on_page);
+
+    app.filter = "missing".into();
+    app.invalidate();
+    app.refresh_items();
+    assert!(app.items.is_empty() && app.selected.is_none());
+    assert!(app.review_on_page);
+    assert_eq!(app.confirmation_text(), "Install archive?");
+}
+
+#[test]
+fn updating_checked_packages_waits_for_the_check_and_stops_at_shutdown() {
+    let mut app = app();
+    app.page = Page::Updates;
+    rows(
+        &mut app,
+        json!([
+            row("a", json!({"update": "available", "candidate": "2"})),
+            row("b", json!({"update": "available", "candidate": "2"}))
+        ]),
+    );
+    // A partial selection bypasses the separate guards in propose("upgrade-all").
+    let skipped = app.rows[0].clone();
+    app.set_row_checked(&skipped, false);
+    assert_eq!(app.updates_to_run(), 1);
+    app.c().set_busy(true);
+    app.c().set_writing(true);
+    app.checking_updates = true;
+    app.react();
+    app.upgrade_updates();
+    assert!(app.active_rows.is_empty());
+
+    app.c().set_writing(false);
+    app.c().set_busy(false);
+    app.react();
+    app.upgrade_updates();
+    assert_eq!(app.active_rows, HashSet::from([app.rows[1].identity()]));
+    app.confirm(false);
+    app.quit();
+    assert_eq!(app.updates_to_run(), 1);
+    app.upgrade_updates();
+    assert!(app.active_rows.is_empty());
+}

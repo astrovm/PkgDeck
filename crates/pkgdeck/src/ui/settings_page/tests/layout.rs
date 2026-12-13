@@ -1,0 +1,130 @@
+use super::*;
+use crate::ui::scene::Fixture;
+use gpui::px;
+
+fn settings(tab: Tab) -> App {
+    let mut app = app();
+    app.page = model::Page::Settings;
+    app.ui.settings_tab = tab;
+    app.settings.setup_asked = true;
+    app.settings.automatic_style = false;
+    app.settings.style = Style::Modern;
+    app.settings.appearance = Appearance::Light;
+    app.settings.reduce_motion = true;
+    app.settings.background_mode = true;
+    app
+}
+
+// The test font paints no glyphs. Its underline spans the shaped line, so
+// this checks the actual label width and also catches a wrap onto two lines.
+fn check_labels(mut f: Fixture, labels: &[(&'static str, f32)]) {
+    struct Underlined(gpui::Entity<Window>);
+    impl Render for Underlined {
+        fn render(&mut self, _: &mut NativeWindow, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().underline().child(self.0.clone())
+        }
+    }
+    let view = f.root.root(&mut f.cx).expect("settings view");
+    f.cx.replace_root_view(|_, _| Underlined(view));
+    f.draw();
+    for &(name, expected) in labels {
+        let control = f.control(name);
+        f.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let area = control.scale(scale);
+            let mut lines = window
+                .painted_underlines()
+                .into_iter()
+                .filter(|line| area.contains(&line.bounds.center()));
+            let line = lines.next().unwrap_or_else(|| panic!("no label in {name}"));
+            assert!(lines.next().is_none(), "{name} wrapped");
+            let width = line.bounds.size.width.0 / scale;
+            assert!((width - expected).abs() < 0.6, "{name} spans {width}");
+        });
+    }
+}
+
+#[test]
+fn style_previews_only_shrink_the_name_that_exceeds_the_card_inset() {
+    let mut app = settings(Tab::Appearance);
+    app.settings.text_size = TextSize::Larger;
+    let mut f = Fixture::new(app, [1200., 1600.]);
+    let tiger = f.control("style-Mac OS X Tiger");
+    assert!((tiger.size.width - px(137.5)).abs() < px(1.));
+    // At 125% the long name gets 108 points times the zoom. The six
+    // letters of Modern keep their full 0.6 em advance at 13 points.
+    check_labels(f, &[("style-Mac OS X Tiger", 135.), ("style-Modern", 58.5)]);
+}
+
+#[test]
+fn density_scales_section_padding_and_row_spacing_together() {
+    let mut f = Fixture::new(settings(Tab::Appearance), [1200., 1600.]);
+    for (density, padding, gap) in [
+        (Density::Compact, 13.44, 11.76),
+        (Density::Roomy, 18.88, 16.52),
+    ] {
+        f.change_app(|app| app.settings.density = density);
+        let last_card = f.control("style-GNOME 51");
+        let theme = f.control("Theme-Light");
+        let colours = f.control("Colours-Classic");
+        // Between sections are two one-point borders, a 14-point gap
+        // and the next section's 20-point heading.
+        let between = theme.top() - last_card.bottom() - px(36.);
+        assert!(
+            (between - px(2. * padding + gap)).abs() < px(1.5),
+            "{density:?}"
+        );
+        assert!((colours.top() - theme.bottom() - px(gap)).abs() < px(1.));
+    }
+}
+
+#[test]
+fn narrow_settings_reserve_space_for_the_number_field_and_shrink_long_labels() {
+    let mut f = Fixture::new(settings(Tab::Updates), [390., 1800.]);
+    let first = f.control("Check every-Minutes");
+    let last = f.control("Check every-Weeks");
+    assert!((last.right() - f.control("Check every-slider").right()).abs() < px(1.));
+    assert!((first.size.width - px(53.25)).abs() < px(1.));
+    // Of the 294 points inside the page, the unit labels share 164
+    // after the editor and margins. Short labels stay at full size.
+    check_labels(
+        f,
+        &[
+            ("Check every-Minutes", 45.4),
+            ("Settings-Appearance", 66.5),
+            ("Settings-About", 40.5),
+        ],
+    );
+}
+
+#[test]
+fn disabling_checks_dims_the_login_switch_and_locks_the_interval_units() {
+    let mut app = settings(Tab::Updates);
+    app.settings.check_interval = 10080;
+    let mut f = Fixture::new(app, [1200., 1600.]);
+    f.click("Check every-Weeks");
+    f.keys("right down");
+    assert_eq!(f.read_app(|app| app.settings.check_interval), 10080);
+    f.keys("left");
+    f.draw();
+    assert_eq!(f.read_app(|app| app.settings.check_interval), 1440);
+    assert_eq!(aria(&mut f.cx, "RadioButton", "Days")["toggled"], "True");
+    assert!(aria(&mut f.cx, "Tab", "Updates").get("toggled").is_none());
+    for (enabled, opacity, minutes) in [(false, 0.5, 1440), (true, 1., 10080)] {
+        f.click("Background checks");
+        assert_eq!(f.read_app(|app| app.settings.background_mode), enabled);
+        let login = f.control("Start at login");
+        f.cx.update(|window, _| {
+            let area = login.scale(window.scale_factor());
+            assert!(
+                window.painted_quads().iter().any(|q| {
+                    area.contains(&q.bounds.center())
+                        && q.background.as_solid() == Some(gpui::white().opacity(opacity))
+                }),
+                "login switch thumb at {opacity}"
+            );
+        });
+        f.click("Check every-Weeks");
+        assert_eq!(f.read_app(|app| app.settings.check_interval), minutes);
+    }
+}

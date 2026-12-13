@@ -615,4 +615,34 @@ mod tests {
             },
         );
     }
+
+    #[test]
+    fn a_failed_image_upload_keeps_luna_caption_symbols_on_their_own_faces() {
+        use crate::settings::Style;
+        use crate::ui::{
+            adwaita::paint_tests::{skin, state, REST},
+            luna,
+        };
+        let skin = skin(Style::Luna, false);
+        let b = shade::rect(8., 2., 20., 20.);
+        for (caption, color) in [
+            (Caption::Close, rgb(0xe55f3a)),
+            (Caption::Minimize, skin.palette.bar),
+        ] {
+            render_light(
+                true,
+                move |w| luna::paint(w, b, caption, REST, state(true, false), skin),
+                |w, _| {
+                    assert!(w.rendered_scene().polychrome_sprites.is_empty());
+                    let area = b.inset(gpui::px(1.)).scale(w.scale_factor());
+                    assert!(
+                        w.painted_quads().iter().any(|q| {
+                            q.bounds == area && q.background.as_solid() == Some(color)
+                        }),
+                        "{caption:?}"
+                    );
+                },
+            );
+        }
+    }
 }

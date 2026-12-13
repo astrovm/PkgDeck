@@ -2,6 +2,10 @@ use super::*;
 use crate::model::{Cleanup, Screenshot};
 
 impl Pane {
+    fn run_frame_callbacks(&mut self) -> usize {
+        self.cx.update(|window, cx| window.simulate_next_frame(cx))
+    }
+
     fn fills(&mut self, height: f32) -> Vec<(Bounds<Pixels>, f32)> {
         self.cx.update(|window, _| {
             let scale = window.scale_factor();
@@ -322,6 +326,13 @@ fn source_badge_overlaps_the_lower_right_corner_at_each_picture_size() {
         app.opened = open.then(|| app.details.clone());
         let mut pane = Pane::at(app, width, 850., true);
         let slot = pane.square(edge);
+        // Without artwork the APT box should leave a broad gutter on both
+        // sides. Measure the painted strokes, not just the background tile.
+        let ink = pane.icon_width(slot);
+        assert!(
+            (px(edge * 0.4)..=px(edge * 0.5)).contains(&ink),
+            "{edge}: {ink:?}"
+        );
         pane.change(|app| {
             app.rows[0].icon = Some("https://example.invalid/icon.png".into());
             if let Some(data) = &mut app.opened {
@@ -502,7 +513,9 @@ fn headers_scroll_below_both_size_limits_and_stay_pinned_at_the_limits() {
         (337., 640., false),
         (338., 639., false),
         (338., 640., true),
+        (339., 640., true),
         // The larger side padding needs a wider pane for the same header.
+        (340., 640., false),
         (353., 640., false),
         (354., 640., true),
         (480., 800., true),
@@ -571,11 +584,13 @@ fn loaded_screenshots_fade_in_unless_motion_is_reduced() {
     assert!(full > 0.);
     pane.change(|app| app.settings.reduce_motion = false);
     assert!((alpha(&mut pane) / full - 0.55).abs() < 0.001);
+    assert!(pane.run_frame_callbacks() > 0);
     // The page uses Instant. A late frame can already be fully visible.
     pane.change(|app| app.details_loaded = Instant::now() - Duration::from_millis(70));
     assert!((0.774..=1.).contains(&(alpha(&mut pane) / full)));
-    pane.change(|app| app.details_loaded = Instant::now() - Duration::from_secs(1));
+    pane.change(|app| app.details_loaded = Instant::now() - Duration::from_millis(140));
     assert_eq!(alpha(&mut pane), full);
+    assert_eq!(pane.run_frame_callbacks(), 0);
 }
 
 #[test]
@@ -596,11 +611,12 @@ fn opened_animation_advances_from_the_right_and_stops_at_the_static_position() {
     // Instant::elapsed saturates at zero for a future start. This samples
     // both ends without sleeping or assuming a particular frame duration.
     entered.update(&mut pane.cx, |start, _| {
-        *start = Instant::now() - Duration::from_secs(1)
+        *start = Instant::now() - Duration::from_millis(180)
     });
     pane.draw();
     let end = pane.scroll().bounds().left();
     let slot = pane.square(52.);
+    assert_eq!(pane.run_frame_callbacks(), 0);
     // Halfway through the slide, at most four pixels of travel remain.
     entered.update(&mut pane.cx, |start, _| {
         *start = Instant::now() - Duration::from_millis(90)
@@ -613,9 +629,11 @@ fn opened_animation_advances_from_the_right_and_stops_at_the_static_position() {
     pane.draw();
     assert_eq!(pane.scroll().bounds().left(), end + px(32.));
     assert!(pane.fills(52.).is_empty(), "the icon starts transparent");
+    assert!(pane.run_frame_callbacks() > 0);
     pane.change(|app| app.settings.reduce_motion = true);
     assert_eq!(pane.scroll().bounds().left(), end);
     assert_eq!(pane.square(52.), slot);
+    assert_eq!(pane.run_frame_callbacks(), 0);
 }
 
 #[test]

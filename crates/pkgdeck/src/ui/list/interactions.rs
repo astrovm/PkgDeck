@@ -67,6 +67,48 @@ fn paint_list<R>(
         .update(|window, cx| check(view.read(cx), window))
 }
 
+fn icons(window: &gpui::Window) -> Vec<gpui::PathPaint> {
+    let mut paints = Vec::new();
+    for path in &window.rendered_scene().paths {
+        path.append_to(&mut paints, &mut Vec::new(), &mut Vec::new());
+    }
+    paints
+}
+
+#[test]
+fn empty_results_distinguish_a_search_miss_from_a_failed_check() {
+    for failed in [false, true] {
+        let mut app = app(Page::Search, json!([]));
+        app.query = "editor".into();
+        if failed {
+            app.report.failures = serde_json::from_value(json!([
+                {"source":"apt","kind":"failed","detail":"Offline"}
+            ]))
+            .expect("failed search");
+        }
+        paint_list(
+            app,
+            WIDE,
+            |view, _, cx| view.empty(cx),
+            |view, window| {
+                let p = view.skin.palette;
+                let icon = icons(window)
+                    .into_iter()
+                    .find(|i| i.bounds.size.width.0 > 20. * window.scale_factor())
+                    .expect("large empty-state icon");
+                let size = icon.bounds.size;
+                if failed {
+                    assert_eq!(icon.color.as_solid(), Some(p.warning));
+                    assert!(size.width > size.height, "warning triangle");
+                } else {
+                    assert_eq!(icon.color.as_solid(), Some(p.muted));
+                    assert!((size.width.0 - size.height.0).abs() < 0.2, "magnifier");
+                }
+            },
+        );
+    }
+}
+
 #[test]
 fn a_busy_list_fills_the_viewport_with_repeating_placeholder_widths() {
     // Start at one pixel so a multiplication in place of division fails
@@ -186,6 +228,26 @@ fn clicking_a_heading_orders_the_rows_and_switching_columns_restarts_ascending()
         f.draw();
         assert!(f.aria("Label", label).is_some(), "{label}");
         assert!(f.row(first).top() < f.row(if first == "alpha" { "beta" } else { "alpha" }).top());
+    }
+}
+
+#[test]
+fn the_last_heading_sorts_up_to_the_action_column() {
+    for (width, heading) in [(1200., Column::Summary), (696., Column::Version)] {
+        let mut f = Fixture::new(packages(Page::Installed), [width, 740.]);
+        let divider = f.control("Resize version").center();
+        let right = f.row("alpha").right();
+        // The rightmost 76px plus padding belong to row actions. The divider
+        // must precede the last column, even when Summary disappears.
+        for (x, ascending) in [
+            (divider.x + px(24.), true),
+            (right - px(100.), false),
+            (right - px(64.), false),
+        ] {
+            f.cx.simulate_click(point(x, divider.y), Modifiers::default());
+            f.draw();
+            assert_eq!(f.read_app(|app| app.sort), Some((heading, ascending)));
+        }
     }
 }
 
@@ -339,10 +401,7 @@ fn a_waiting_update_shows_one_clock_in_the_checkbox_or_action_column() {
         f.cx.update(|window, _| {
             let scale = window.scale_factor();
             let row = row.scale(scale);
-            let mut paints = Vec::new();
-            for path in &window.rendered_scene().paths {
-                path.append_to(&mut paints, &mut Vec::new(), &mut Vec::new());
-            }
+            let paints = icons(window);
             // A 16px clock has a circular outline about 14.5px across.
             let clocks: Vec<_> = paints
                 .iter()
@@ -521,6 +580,11 @@ fn compact_rows_keep_update_and_cleanup_information_without_repeating_cache() {
     assert!(f.aria("Label", "Kept back").is_some());
     assert!(f.aria("Label", "3 from 2").is_some());
     assert!(f.aria("CheckBox", "Select kernel").is_none());
+    f.cx.simulate_resize(gpui::size(px(WIDE[0]), px(WIDE[1])));
+    f.draw();
+    assert!(f.aria("Label", "3").is_some());
+    assert!(f.aria("Label", "from 2").is_some());
+    assert!(f.aria("Label", "3 from 2").is_none());
     let mut f = Fixture::new(
         app(
             Page::Clean,
@@ -539,6 +603,47 @@ fn compact_rows_keep_update_and_cleanup_information_without_repeating_cache() {
     f.click("downloads");
     f.click("downloads");
     assert!(f.read_app(|app| app.page_open && app.selected_index() == Some(0)));
+}
+
+#[test]
+fn a_long_version_leaves_room_for_the_summary_and_wide_rows_show_two_lines() {
+    use gpui::{div, ParentElement};
+    for width in [400., 800.] {
+        let mut app = packages(Page::Installed);
+        app.rows[0].installed = Some("1.2.3-pre-release-with-a-long-build-identifier".into());
+        app.rows[0].summary = "Editor for documents and spreadsheets. ".repeat(4);
+        paint_list(
+            app,
+            [width, 120.],
+            move |view, window, cx| {
+                let cols = Columns::new(&view.app, width);
+                div()
+                    .size_full()
+                    .child(view.package_row(0, cols, 78., None, window, cx))
+            },
+            |_, window| {
+                let lines = window.painted_underlines();
+                let scale = window.scale_factor();
+                // At both widths only the summary starts in the right half
+                // of the space before the actions.
+                let summary: Vec<_> = lines
+                    .iter()
+                    .filter(|l| l.bounds.left().0 / scale > width * 0.4)
+                    .collect();
+                if width == 400. {
+                    // The name column has 297px. Version can use up to 55%,
+                    // leaving over 120px of summary after the gap.
+                    assert_eq!(summary.len(), 1);
+                    assert!(summary[0].bounds.left().0 / scale < 190.);
+                    assert!(summary[0].bounds.size.width.0 / scale > 115.);
+                } else {
+                    assert_eq!(summary.len(), 2);
+                    let gap = summary[1].bounds.top().0 - summary[0].bounds.top().0;
+                    assert!((gap.abs() / scale - 18.).abs() < 1.);
+                }
+            },
+        );
+    }
 }
 
 #[test]
@@ -648,6 +753,33 @@ fn only_a_package_picture_gets_a_source_badge_and_batch_marks_replace_it() {
                     }
                 })
         });
+    }
+}
+
+#[test]
+fn a_missing_picture_uses_the_source_glyph_or_a_warning_for_a_failure() {
+    for kind in ["package", "failure"] {
+        let app = app(
+            Page::Installed,
+            json!([{"kind":kind,"source":"apt","name":"alpha"}]),
+        );
+        paint_list(
+            app,
+            [36., 36.],
+            |view, _, _| view.package_icon(&view.app.rows[0], None),
+            |view, window| {
+                let p = view.skin.palette;
+                let icon = icons(window).into_iter().next().expect("fallback icon");
+                let width = icon.bounds.size.width.0 / window.scale_factor();
+                if kind == "failure" {
+                    assert_eq!(icon.color.as_solid(), Some(p.warning));
+                    assert!(width > 20., "warning triangle");
+                } else {
+                    assert_eq!(icon.color.as_solid(), Some(p.accent));
+                    assert!(width < 20., "APT box");
+                }
+            },
+        );
     }
 }
 
@@ -980,6 +1112,85 @@ fn a_write_starting_before_release_blocks_a_second_remove_or_pull() {
 }
 
 #[test]
+fn only_an_actionable_selection_highlights_remove() {
+    let mut f = Fixture::new(packages(Page::Installed), WIDE);
+    f.keys("ctrl-l home");
+    f.draw();
+    let p = f
+        .root
+        .read_with(&f.cx, |view, _| view.skin.palette)
+        .expect("action colors");
+    for (checking, retained) in [(false, false), (true, false), (false, true)] {
+        f.change_app(|app| {
+            app.checking_updates = checking;
+            app.retained = retained.then(|| app.rows.clone());
+        });
+        let button = "Remove alpha from APT";
+        let enabled = !checking && !retained;
+        assert_eq!(f.button_enabled(button), enabled);
+        let area = f.control(button);
+        f.cx.update(|window, _| {
+            let bounds = area.scale(window.scale_factor());
+            let ink = icons(window)
+                .into_iter()
+                .find(|i| bounds.contains(&i.bounds.center()))
+                .and_then(|i| i.color.as_solid())
+                .expect("remove icon");
+            // Disabled controls also dim the whole button.
+            assert_eq!(ink.alpha(1.), if enabled { p.danger } else { p.muted });
+        });
+    }
+}
+
+#[test]
+fn matching_package_identities_do_not_highlight_two_rows() {
+    let mut f = Fixture::new(
+        app(
+            Page::Installed,
+            json!([
+                {"kind":"package","source":"apt","name":"editor","installed":"1","summary":"First"},
+                {"kind":"package","source":"apt","name":"editor","installed":"2","summary":"Second"}
+            ]),
+        ),
+        WIDE,
+    );
+    f.keys("ctrl-l home");
+    f.draw();
+    for (summary, selected) in [("First", true), ("Second", false)] {
+        let label = format!("Installed. editor, APT, {summary}");
+        let row = f.aria("Button", &label).expect("package row");
+        assert_eq!(row["selected"], selected, "{label}");
+    }
+}
+
+#[test]
+fn the_list_focus_border_follows_keyboard_navigation() {
+    let mut f = Fixture::new(packages(Page::Installed), WIDE);
+    let p = f
+        .root
+        .read_with(&f.cx, |view, _| view.skin.palette)
+        .expect("border colors");
+    for (keys, expected) in [("ctrl-l", p.line), ("home", p.accent), ("ctrl-f", p.line)] {
+        f.keys(keys);
+        f.draw();
+        let first = f.row("alpha");
+        f.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let panel = window
+                .painted_quads()
+                .into_iter()
+                .find(|q| {
+                    q.bounds.contains(&first.center().scale(scale))
+                        && q.bounds.size.width == (first.size.width + px(2.)).scale(scale)
+                        && q.border_widths.left.0 > 0.
+                })
+                .expect("list panel around the rows");
+            assert_eq!(panel.border_color, expected, "{keys}");
+        });
+    }
+}
+
+#[test]
 fn releasing_cancel_after_the_update_finishes_leaves_the_new_search_running() {
     for control in ["Cancel updating alpha", "Cancel"] {
         let result = |version: &str| {
@@ -1114,6 +1325,17 @@ fn row_height_changes_update_the_whole_scroll_range_and_keep_the_anchor() {
             px(100. * height)
         );
     }
+    // Keep the zoom and viewport fixed. A width change would replace all
+    // the height estimates before the new scrollbar range could be read.
+    f.change_app(|app| {
+        app.rows.truncate(80);
+        app.invalidate();
+    });
+    assert_eq!(list.logical_scroll_top(), anchor);
+    assert_eq!(
+        list.max_offset_for_scrollbar().y + list.viewport_bounds().size.height,
+        px(80. * 75.)
+    );
 }
 
 #[test]
