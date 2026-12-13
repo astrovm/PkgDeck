@@ -135,6 +135,11 @@ BREW
     # An unreadable receipt can be missing from a successful inventory.
     printf 'broken' >"$installed"
     expect_receipt 1 pkgdeck/fixtures/app false <<<'{"casks":[]}'
+    (
+        trap 'chmod 700 "$PKGDECK_CASKROOM/app/.metadata"' EXIT
+        chmod 000 "$PKGDECK_CASKROOM/app/.metadata"
+        expect_receipt 1 pkgdeck/fixtures/app false <<<'{"casks":[]}'
+    )
     rm "$installed"
     expect_receipt 1 pkgdeck/fixtures/app true <<<"$receipt"
     expect_receipt 0 pkgdeck/fixtures/app false <<<'{"casks":[]}'
@@ -144,6 +149,12 @@ BREW
         expect_receipt 1 pkgdeck/fixtures/app false <<<"$invalid"
     done
     PKGDECK_BREW_STATUS=28 expect_receipt 28 pkgdeck/fixtures/app false <<<'{"casks":[]}'
+    # Homebrew can remove the metadata folder or the entire cask directory.
+    for folder in "$PKGDECK_CASKROOM/app/.metadata" "$PKGDECK_CASKROOM/app"; do
+        rmdir "$folder"
+        expect_receipt 0 pkgdeck/fixtures/app false <<<'{"casks":[]}'
+        expect_receipt 1 pkgdeck/fixtures/app true <<<"$receipt"
+    done
 )
 (
     source scripts/ci/snap-store-retry.sh
