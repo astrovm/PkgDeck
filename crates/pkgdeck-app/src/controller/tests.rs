@@ -18400,3 +18400,71 @@ fn shutdown_cancels_a_preload_and_never_retries_it_as_a_foreground_load() {
     assert!(!*controller.busy());
     assert!(controller.rust().worker.is_none());
 }
+
+fn open_preloading_installed(controller: &mut Pin<&mut ffi::PackageController>) {
+    // Start the preload without collecting any worker replies until after navigation.
+    controller.as_mut().poll_prefetch();
+    controller
+        .as_mut()
+        .load("Installed".into(), "".into(), "".into(), false, false);
+    assert!(controller.rust().awaiting_prefetch);
+    assert!(*controller.busy());
+}
+
+#[test]
+fn invalidating_a_preload_on_close_allows_quit_from_the_tray() {
+    let mut controller = ffi::create_synthetic_controller(fixture_engine);
+    let mut controller = controller.pin_mut();
+    open_preloading_installed(&mut controller);
+    assert!(controller.rust().worker.is_none());
+
+    controller.as_mut().set_window_open(false);
+    assert!(!controller.rust().awaiting_prefetch);
+    assert!(*controller.needs_poll());
+    let busy_in_tray = *controller.busy();
+    controller.as_mut().shutdown();
+    wait_until(&mut controller, |c| !*c.needs_poll());
+    assert!(!*controller.busy());
+    assert!(!busy_in_tray);
+    assert!(controller.rust().worker.is_none());
+    assert!(controller.rust().prefetched.is_empty());
+}
+
+#[test]
+fn invalidating_a_preload_when_forgetting_updates_releases_busy() {
+    let mut controller = ffi::create_synthetic_controller(fixture_engine);
+    let mut controller = controller.pin_mut();
+    open_preloading_installed(&mut controller);
+    controller.as_mut().forget_update_list();
+    assert!(!controller.rust().awaiting_prefetch);
+    assert!(!*controller.busy());
+}
+
+#[test]
+fn invalidating_a_preload_keeps_active_and_queued_update_checks_busy() {
+    for queued in [false, true] {
+        let mut controller = ffi::create_synthetic_controller(fixture_engine);
+        let mut controller = controller.pin_mut();
+        if queued {
+            // Opening Installed cancels this search. The check waits for it to exit.
+            controller
+                .as_mut()
+                .load("Search".into(), "synthetic".into(), "".into(), false, false);
+        }
+        open_preloading_installed(&mut controller);
+        controller.as_mut().check_for_updates("apt".into());
+        assert!(controller.rust().awaiting_prefetch);
+        controller.as_mut().set_window_open(false);
+        assert!(*controller.busy());
+        if queued {
+            assert!(matches!(
+                controller.rust().queued,
+                Some(Job::CheckUpdates(..))
+            ));
+        } else {
+            assert!(controller.checking_updates());
+        }
+        wait_until(&mut controller, |c| !*c.needs_poll());
+        assert!(!*controller.busy());
+    }
+}
