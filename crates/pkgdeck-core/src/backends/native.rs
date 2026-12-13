@@ -26,16 +26,23 @@ pub(super) fn apt_query_executable(
 /// Everything the APT helper's answers depend on: installed state (dpkg
 /// status and its pending journal), package lists, APT configuration,
 /// sources, pins, and the machine id that phased updates use. Inside the
-/// Flatpak, the host's /etc is under /run/host.
-pub(super) fn apt_watches(host: &Host, copy: Option<PathBuf>) -> Vec<crate::cache::Watch> {
+/// Flatpak, the host's /etc is under /run/host. They are below `root`:
+/// `/`, or a folder of fixtures in a test.
+pub(super) fn apt_watches(
+    host: &Host,
+    root: &std::path::Path,
+    copy: Option<PathBuf>,
+) -> Vec<crate::cache::Watch> {
     use crate::cache::Watch;
-    let etc = |path: &str| host.filesystem_path(std::path::Path::new(path));
+    let below = |path: PathBuf| root.join(path.strip_prefix("/").unwrap());
+    let var = |path: &str| below(path.into());
+    let etc = |path: &str| below(host.filesystem_path(std::path::Path::new(path)));
     vec![
-        Watch::file("/var/lib/dpkg/status"),
-        Watch::tree("/var/lib/dpkg/updates", 1),
-        Watch::file("/var/lib/dpkg/arch"),
-        Watch::tree("/var/lib/apt/lists", 1),
-        Watch::file("/var/lib/apt/extended_states"),
+        Watch::file(var("/var/lib/dpkg/status")),
+        Watch::tree(var("/var/lib/dpkg/updates"), 1),
+        Watch::file(var("/var/lib/dpkg/arch")),
+        Watch::tree(var("/var/lib/apt/lists"), 1),
+        Watch::file(var("/var/lib/apt/extended_states")),
         Watch::tree(etc("/etc/apt"), 2),
         Watch::file(etc("/etc/machine-id")),
     ]
@@ -131,6 +138,17 @@ fn pacman_search_watches(root: &std::path::Path) -> Option<Vec<crate::cache::Wat
     })
 }
 
+/// Where a lookup with the APT helper finds what it needs. A test gives
+/// its own places.
+struct AptPlaces<S> {
+    /// The helper program.
+    helper: PathBuf,
+    /// The folder that holds the system's `var` and `etc`.
+    root: PathBuf,
+    /// Opens the cache that keeps the answers.
+    store: S,
+}
+
 impl NativeTransport {
     fn apt_query_from_lists(
         &self,
@@ -148,26 +166,28 @@ impl NativeTransport {
             &std::env::current_exe().map_err(|e| ExecutionError::Io(e.to_string()))?,
             option_env!("PKGDECK_BUILT_APT_QUERY"),
         )?;
-        self.apt_query_with(
-            &executable,
-            [mode, query, arch],
-            cancel,
-            copy,
-            use_cache,
-            crate::cache::Store::user,
-        )
+        let places = AptPlaces {
+            helper: executable,
+            root: "/".into(),
+            store: crate::cache::Store::user,
+        };
+        self.apt_query_with(places, [mode, query, arch], cancel, copy, use_cache)
     }
-    /// One lookup with the APT helper at `executable`. `store` keeps the
-    /// answer while the APT and dpkg databases stay as they are.
+    /// One lookup with the APT helper. The cache keeps the answer while the
+    /// APT and dpkg databases stay as they are.
     fn apt_query_with(
         &self,
-        executable: &std::path::Path,
+        places: AptPlaces<impl FnOnce() -> Option<crate::cache::Store>>,
         [mode, query, arch]: [&str; 3],
         cancel: &Cancellation,
         copy: Option<PathBuf>,
         use_cache: bool,
-        store: impl FnOnce() -> Option<crate::cache::Store>,
     ) -> Result<Completion, ExecutionError> {
+        let AptPlaces {
+            helper: executable,
+            root,
+            store,
+        } = places;
         // Inside the Flatpak the bundled helper reads the host's /var as is,
         // and its /etc under /run/host.
         let env = apt_helper_env(
@@ -183,7 +203,7 @@ impl NativeTransport {
         // never passes the user's APT_CONFIG on to its tools.
         let cacheable = use_cache && mode != "detect";
         let store = cacheable.then(store).flatten();
-        let helper = crate::cache::fingerprint(&[crate::cache::Watch::file(executable)], &[]);
+        let helper = crate::cache::fingerprint(&[crate::cache::Watch::file(&executable)], &[]);
         let result = crate::cache::completion(
             store.as_ref(),
             "apt",
@@ -193,11 +213,11 @@ impl NativeTransport {
                 arch,
                 if copy.is_some() { "private" } else { "system" },
             ],
-            &apt_watches(&self.host, copy),
+            &apt_watches(&self.host, &root, copy),
             &[helper.as_deref().unwrap_or_default()],
             || {
                 self.host.read_bundled(
-                    executable,
+                    &executable,
                     &[mode.into(), query.into(), arch.into()],
                     &env,
                     Limits {
@@ -705,14 +725,19 @@ mod tests {
         };
         let native = with_env(Runtime::Native);
         let cancel = Cancellation::default();
+        // The system's APT and dpkg files are fixtures below `base`.
         let ask = |native: &NativeTransport, mode: &str, copy: Option<&PathBuf>, use_cache| {
+            let places = AptPlaces {
+                helper: helper.clone(),
+                root: base.clone(),
+                store: &store,
+            };
             native.apt_query_with(
-                &helper,
+                places,
                 [mode, "query", "amd64"],
                 &cancel,
                 copy.cloned(),
                 use_cache,
-                &store,
             )
         };
         let runs = || {
@@ -755,13 +780,34 @@ mod tests {
             ["detect query amd64||", "detect query amd64||"]
         );
         assert_eq!(asked.get(), 4);
-        // Inside the Flatpak the helper is told where the host's /etc is.
+        // An install changes dpkg's status, and the user changes a source:
+        // each time the next lookup runs, and the one after it does not.
+        for changed in ["var/lib/dpkg/status", "etc/apt/sources.list.d/new.list"] {
+            let changed = base.join(changed);
+            std::fs::create_dir_all(changed.parent().unwrap()).unwrap();
+            std::fs::write(changed, "").unwrap();
+            let before = runs().len();
+            for _ in 0..2 {
+                ask(&native, "installed", None, true).unwrap();
+            }
+            assert_eq!(runs().len(), before + 1);
+        }
+        // Inside the Flatpak the helper is told where the host's /etc is,
+        // and that is the /etc whose changes count.
         let flatpak = with_env(Runtime::Flatpak);
+        let before = runs().len();
         ask(&flatpak, "installed", Some(&copy), false).unwrap();
         assert_eq!(
-            runs()[7..],
+            runs()[before..],
             [format!("installed query amd64|/run/host|{lists}")]
         );
+        ask(&flatpak, "installed", None, true).unwrap();
+        std::fs::write(base.join("etc/apt/sources.list.d/other.list"), "").unwrap();
+        ask(&flatpak, "installed", None, true).unwrap();
+        assert_eq!(runs().len(), before + 2);
+        std::fs::create_dir_all(base.join("run/host/etc/apt")).unwrap();
+        ask(&flatpak, "installed", None, true).unwrap();
+        assert_eq!(runs().len(), before + 3);
         // A helper that fails is an error with what it said.
         assert!(matches!(
             ask(&native, "broken", None, true),

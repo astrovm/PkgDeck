@@ -1294,7 +1294,8 @@ fn cache_keys_cover_relocations_and_locale() {
             .any(|watch| watch.path.ends_with("appstream"))
     );
     let host = Host::new(crate::host::Runtime::Native, Default::default());
-    let watches = apt_watches(&host, None);
+    let root = std::path::Path::new("/");
+    let watches = apt_watches(&host, root, None);
     for path in ["/var/lib/dpkg/status", "/etc/apt", "/etc/machine-id"] {
         assert!(watches
             .iter()
@@ -1302,10 +1303,33 @@ fn cache_keys_cover_relocations_and_locale() {
     }
     // A check's own copy of the lists changes the answers too.
     assert!(!watches.iter().any(|watch| watch.path.starts_with("/c")));
-    let watches = apt_watches(&host, Some("/c/apt".into()));
+    let watches = apt_watches(&host, root, Some("/c/apt".into()));
     assert!(watches
         .iter()
         .any(|watch| watch.path == std::path::Path::new("/c/apt/lists")));
+    // Fixtures live below another folder. Inside the Flatpak the host's
+    // /etc is under /run/host there too, and the copy stays where it is.
+    let flatpak = Host::new(crate::host::Runtime::Flatpak, Default::default());
+    let paths = |host: &Host| {
+        apt_watches(host, std::path::Path::new("/r"), Some("/c/apt".into()))
+            .into_iter()
+            .map(|watch| watch.path.display().to_string())
+            .collect::<Vec<_>>()
+    };
+    let expected = |etc: &str| {
+        [
+            "/r/var/lib/dpkg/status".to_owned(),
+            "/r/var/lib/dpkg/updates".to_owned(),
+            "/r/var/lib/dpkg/arch".to_owned(),
+            "/r/var/lib/apt/lists".to_owned(),
+            "/r/var/lib/apt/extended_states".to_owned(),
+            format!("/r{etc}/etc/apt"),
+            format!("/r{etc}/etc/machine-id"),
+            "/c/apt/lists".to_owned(),
+        ]
+    };
+    assert_eq!(paths(&host), expected(""));
+    assert_eq!(paths(&flatpak), expected("/run/host"));
 }
 
 #[test]

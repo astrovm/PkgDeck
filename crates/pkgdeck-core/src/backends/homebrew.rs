@@ -140,12 +140,17 @@ impl<T: Transport> HomebrewCask<T> {
     /// Casks can take over apps someone installed themselves (macOS only).
     pub fn with_adoption(self) -> Self {
         #[cfg(target_os = "macos")]
-        return Self {
-            adoption: Some(Box::new(adopt::NativeAdopt(Host::current()))),
-            ..self
-        };
+        return self.adopting(Box::new(adopt::NativeAdopt(Host::current())));
         #[cfg(not(target_os = "macos"))]
         self
+    }
+    /// These casks take over apps with `adoption`.
+    #[cfg(any(target_os = "macos", test))]
+    fn adopting(self, adoption: Box<dyn adopt::AdoptIo>) -> Self {
+        Self {
+            adoption: Some(adoption),
+            ..self
+        }
     }
 }
 
@@ -1447,9 +1452,17 @@ mod tests {
         let home = std::env::temp_dir().join(format!("pkgdeck-cask-home-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(home.join("Applications")).unwrap();
+        // A name that no /Applications folder holds: that folder is looked
+        // in first.
+        let app = format!("PkgDeck Fixture {}.app", std::process::id());
+        let report = serde_json::json!({"casks": [{
+            "full_token": "fixture-cask", "name": ["Fixture app"], "desc": "Fixture",
+            "homepage": null, "version": "2.0", "installed": "2.0", "outdated": false,
+            "artifacts": [{"app": [app]}]
+        }]});
         let mut casks = HomebrewCask::new(InstalledCask {
             home: home.clone(),
-            report: br#"{"casks":[{"full_token":"firefox","name":["Firefox"],"desc":"Web browser","homepage":null,"version":"2.0","installed":"2.0","outdated":false,"artifacts":[{"app":["Firefox.app"]}]}]}"#.to_vec(),
+            report: serde_json::to_vec(&report).unwrap(),
         });
         casks.prefix = Some(PREFIX.into());
         // The reader of icons says which bundle it was given.
@@ -1457,7 +1470,7 @@ mod tests {
         // The folder holds no app yet: nothing is read.
         let rows = casks.installed(&Cancellation::default()).unwrap();
         assert_eq!(rows[0].icon, None);
-        let bundle = home.join("Applications/Firefox.app");
+        let bundle = home.join("Applications").join(&app);
         std::fs::create_dir(&bundle).unwrap();
         let rows = casks.installed(&Cancellation::default()).unwrap();
         assert_eq!(rows[0].icon, Some(bundle.join("icon.png")));
@@ -1543,9 +1556,9 @@ mod tests {
 
     #[test]
     fn cask_info_that_is_not_json_blocks_adoption() {
-        let mut casks = HomebrewCask::new(Brew(|_| b"not json"));
+        let mut casks =
+            HomebrewCask::new(Brew(|_| b"not json")).adopting(Box::new(adopt::tests::fake()));
         casks.prefix = Some(PREFIX.into());
-        casks.adoption = Some(Box::new(adopt::tests::fake()));
         let id = PackageId {
             backend: "homebrew-cask".into(),
             name: "visual-studio-code".into(),

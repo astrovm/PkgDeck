@@ -2775,6 +2775,8 @@ mod tests {
         ));
         let rows = backend.installed(&cancel).unwrap();
         assert_eq!(rows.len(), 1);
+        // No icon is read either.
+        assert_eq!(app_icon(&bundle, &cancel), None);
         // The rows carry the name the backend is registered under.
         assert_eq!(backend.id(), "macos-apps");
         assert_eq!(rows[0].id.backend, backend.id());
