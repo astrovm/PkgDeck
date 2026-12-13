@@ -16,6 +16,8 @@ mod list;
 mod luna;
 mod page;
 #[cfg(test)]
+mod paint_tests;
+#[cfg(test)]
 mod scene;
 #[cfg(all(test, target_os = "linux"))]
 mod scene_tests;
@@ -456,11 +458,11 @@ impl Window {
             } else {
                 div().rounded(skin.round(9.))
             };
-            let selected_ink = skin.selected_ink();
-            let ink = if active {
-                selected_ink.unwrap_or(p.ink)
-            } else {
-                p.ink
+            let selected_ink = active.then(|| skin.selected_ink()).flatten();
+            let ink = selected_ink.unwrap_or(p.ink);
+            let icon = match selected_ink {
+                Some(ink) => self.symbol(page.icon(), 20., ink),
+                None => self.icon(page.icon(), 20., if active { p.accent } else { p.muted }),
             };
             let mut item = item
                 .id(("nav", index))
@@ -482,15 +484,7 @@ impl Window {
                 .focus_visible(|d| d.border_2().border_color(p.accent))
                 .when(rail, |d| d.justify_center())
                 .when(!rail, |d| d.px(unit(12.)))
-                .child(self.icon(
-                    page.icon(),
-                    20.,
-                    if active {
-                        selected_ink.unwrap_or(p.accent)
-                    } else {
-                        p.muted
-                    },
-                ))
+                .child(icon)
                 .when(!rail, |d| {
                     d.child(
                         label(page.name())

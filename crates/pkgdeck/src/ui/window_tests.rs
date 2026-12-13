@@ -455,3 +455,58 @@ fn a_smoke_launch_reports_ready_and_quits_only_on_frame_three(cx: &mut TestAppCo
     });
     cx.update(|window, _| window.refresh());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_inherited_socket_selects_wayland_immediately_even_without_a_display_name() {
+    use gpui::{GraphicalEnvironment, WindowingRequest::*};
+    for (name, expected) in [
+        (None, "wayland-0"),
+        (Some(""), "wayland-0"),
+        (Some("custom"), "custom"),
+    ] {
+        let env = GraphicalEnvironment {
+            wayland_display: name.map(Into::into),
+            x11_display: Some(":1".into()),
+            ..Default::default()
+        };
+        let (Windowed(env), None) = super::linux_windowing(env, true, Some("first".into())) else {
+            panic!("a headless start would discard the socket")
+        };
+        assert_eq!(
+            env.wayland_display.as_deref(),
+            Some(std::ffi::OsStr::new(expected))
+        );
+        assert_eq!(env.x11_display.as_deref(), Some(std::ffi::OsStr::new(":1")));
+        assert!(
+            env.activation_token.is_none(),
+            "GPUI consumes the initial token"
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn named_displays_connect_fallibly_and_keep_the_launchers_activation_token() {
+    use gpui::{GraphicalEnvironment, WindowingRequest::*};
+    for (token, expected) in [
+        (None, None),
+        (Some(""), None),
+        (Some("launch"), Some("launch")),
+    ] {
+        let env = GraphicalEnvironment {
+            wayland_display: Some("real-display".into()),
+            ..Default::default()
+        };
+        let (Headless, Some(Windowed(env))) =
+            super::linux_windowing(env, false, token.map(Into::into))
+        else {
+            panic!("connect after GPUI starts")
+        };
+        assert_eq!(
+            env.wayland_display.as_deref(),
+            Some(std::ffi::OsStr::new("real-display"))
+        );
+        assert_eq!(env.activation_token.as_deref(), expected);
+    }
+}

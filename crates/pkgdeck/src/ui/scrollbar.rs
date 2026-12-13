@@ -218,6 +218,9 @@ impl Window {
             .w(unit(width))
             .h_full()
             .occlude()
+            // The bar occludes the package rows and the window hitbox.
+            // Forward movement here until the pointer leaves the bar.
+            .on_mouse_move(cx.listener(Self::mouse_move))
             .id("scrollbar")
             .role(Role::ScrollBar)
             .aria_label("Scroll")
@@ -298,7 +301,8 @@ mod tests {
                 assert_eq!(begin.start, begin.top);
                 assert!((end.start + end.length - end.end).abs() < 0.001);
                 assert_eq!(begin.step(begin.start + begin.length / 2.), None);
-                assert!(begin.length > 0. && begin.travel >= 0.);
+                assert!(begin.length > 0.);
+                assert!(begin.travel >= 0.);
             }
         }
         assert!(Geometry::new(400., 0., 0., Family::Retro, 1.).is_none());
@@ -313,6 +317,36 @@ mod tests {
         assert_eq!(xp.step(1.), Some(-40.));
         assert_eq!(xp.step(270.), Some(40.));
     }
+
+    #[test]
+    fn arrow_hits_include_the_first_pixel_and_exclude_the_next_button() {
+        let gel = Geometry::new(200., 200., 100., Family::Gel, 1.).expect("Aqua");
+        assert_eq!(gel.step(167.5), Some(168.));
+        assert_eq!(gel.step(168.), Some(-40.));
+        assert_eq!(gel.step(183.5), Some(-40.));
+        assert_eq!(gel.step(184.), Some(40.));
+
+        let classic = Geometry::new(200., 200., 100., Family::Retro, 1.).expect("classic");
+        assert_eq!(classic.step(15.5), Some(-40.));
+        assert_eq!(classic.step(16.), Some(-168.));
+        assert_eq!(classic.step(183.5), Some(168.));
+        assert_eq!(classic.step(184.), Some(40.));
+    }
+
+    #[test]
+    fn a_thumb_filling_the_track_cannot_move_the_content() {
+        let area = ScrollHandle::new();
+        let original = point(px(-4.), px(-30.));
+        area.set_offset(original);
+        let g = Geometry::new(24., 100., 30., Family::Modern, 1.).expect("overflow");
+        assert_eq!(g.travel, 0.);
+        let thumb = Thumb::begin(Track::Area(area.clone()), g, px(12.));
+        for pointer in [12., 20., -5.] {
+            thumb.update(px(pointer));
+            assert_eq!(area.offset(), original);
+        }
+    }
+
     #[test]
     fn thumb_length_and_position_scale_with_both_content_and_viewport() {
         for family in [
@@ -393,3 +427,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod interaction_tests;

@@ -772,9 +772,7 @@ impl Window {
         let title = package.title();
         let line = model::source_line(package, item.variants.len() > 1);
         let selected = app.selected.as_ref() == Some(&identity);
-        let running = app.writing
-            && (app.active_rows.contains(&identity)
-                || app.progress.for_row(&identity, &package.source).is_some());
+        let running = row_running(app, &identity, &package.source);
         let batch = batch_mark(
             app.writing,
             &app.progress,
@@ -782,10 +780,10 @@ impl Window {
             &identity,
             &package.source,
         );
-        let pull = matches!(package.source.as_str(), "docker" | "podman")
-            && package.is_installed()
-            && package.reference.is_some()
-            && app.page != Page::Updates;
+        let pull = can_pull(package, app.page);
+        let action = model::row_action(package, app.page, &app.catalog)
+            .filter(|_| !(selected && app.page_open) && batch.is_none());
+        let operation = action.map_or("", model::Action::key);
         let p = self.skin.palette;
         let solid = if selected {
             self.skin.selected_ink()
@@ -812,9 +810,12 @@ impl Window {
             }
         }
         let mut cell = surface
-            // GPUI carries a mouse press between frames by element ID. A
-            // refresh can put a different package under the same pointer.
-            .id(format!("package-{index}-{identity}"))
+            // GPUI carries a press between frames by element ID. Invalidate
+            // both the row and its buttons if the operation changes. Otherwise
+            // releasing a stale button can activate the row underneath it.
+            .id(format!(
+                "package-{index}-{identity}-{operation}-{running}-{pull}"
+            ))
             .group("package-row")
             .flex()
             .flex_row()
@@ -1004,7 +1005,11 @@ impl Window {
                     .plain(true)
                     .enabled(app.can_act() && !retaining)
                     .show(self, cx, move |app| {
-                        if !current(app, index, &id) {
+                        if !current(app, index, &id) || !app.can_act() {
+                            return;
+                        }
+                        let row = &app.rows[app.items[index].raw];
+                        if !can_pull(row, app.page) || row_running(app, &id, &row.source) {
                             return;
                         }
                         app.review_on = crate::app::ReviewOn::Dialog;
@@ -1015,9 +1020,7 @@ impl Window {
                     }),
             );
         }
-        if let Some(action) = model::row_action(package, app.page, &app.catalog)
-            .filter(|_| !(selected && app.page_open) && batch.is_none())
-        {
+        if let Some(action) = action {
             let tip = if running {
                 cancel_tip(&app.progress.label)
             } else {
@@ -1029,20 +1032,15 @@ impl Window {
             let icon = if running {
                 self.icon("cancel", 15., muted)
             } else if !enabled {
-                self.icon(action.icon(), 15., muted)
+                self.symbol(action.icon(), 15., muted)
             } else {
                 let active = solid.unwrap_or_else(|| tone(&p, action.tone()));
-                let resting = if selected {
-                    active
-                } else {
-                    muted.opacity(0.45)
-                };
-                self.icon(action.icon(), 15., resting)
+                let resting = if selected { active } else { muted };
+                self.symbol(action.icon(), 15., resting)
                     .group_hover("package-row", |d| d.text_color(active))
             };
             actions = actions.child(
                 Button::new(tip)
-                    .id(("act", index))
                     .icon_only(true)
                     .compact(true)
                     .plain(true)
@@ -1051,9 +1049,14 @@ impl Window {
                         if !current(app, index, &identity) {
                             return;
                         }
+                        // The old listener can also run before the next repaint.
+                        let row = &app.rows[app.items[index].raw];
+                        if row_running(app, &identity, &row.source) != running {
+                            return;
+                        }
                         if running {
                             app.cancel();
-                        } else {
+                        } else if model::row_action(row, app.page, &app.catalog) == Some(action) {
                             app.run_row_action(index);
                         }
                     })
@@ -1087,6 +1090,18 @@ impl Window {
             .child(cell.child(actions))
             .into_any_element()
     }
+}
+
+fn row_running(app: &App, identity: &str, source: &str) -> bool {
+    app.writing
+        && (app.active_rows.contains(identity) || app.progress.for_row(identity, source).is_some())
+}
+
+fn can_pull(row: &Row, page: Page) -> bool {
+    matches!(row.source.as_str(), "docker" | "podman")
+        && row.is_installed()
+        && row.reference.is_some()
+        && page != Page::Updates
 }
 
 /// An event for the old row can arrive after a refresh or sort. Never apply
@@ -1317,3 +1332,6 @@ mod tests {
         assert_eq!(cancel_tip(""), "Cancel the change");
     }
 }
+
+#[cfg(test)]
+mod interactions;

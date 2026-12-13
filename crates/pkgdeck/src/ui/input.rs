@@ -731,11 +731,14 @@ impl Render for Input {
 }
 
 #[cfg(test)]
+mod paint_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 
-    fn editor<'a>(
+    pub(super) fn editor<'a>(
         cx: &'a mut TestAppContext,
         text: &str,
     ) -> (Entity<Input>, &'a mut VisualTestContext) {
@@ -774,6 +777,127 @@ mod tests {
         });
         cx.simulate_keystrokes("secondary-z");
         view.read_with(cx, |input, _| assert_eq!(input.text(), "🐧abc"));
+    }
+
+    #[gpui::test]
+    fn native_queries_use_utf16_and_wait_for_fresh_geometry(cx: &mut TestAppContext) {
+        let (view, cx) = editor(cx, "a🐧éz");
+        view.update_in(cx, |input, window, cx| {
+            assert_eq!(input.text_length_utf16(window, cx), Some(5));
+            let bounds = input.layout.as_ref().expect("field").bounds;
+            let start = input
+                .bounds_for_range(1..1, bounds, window, cx)
+                .expect("start");
+            let end = input
+                .bounds_for_range(3..3, bounds, window, cx)
+                .expect("end");
+            assert_eq!(start.size.width, px(0.));
+            assert!(end.left() > start.left());
+            let selection = input.selection_bounds_for_range(1..2, bounds, window, cx);
+            assert_eq!(selection.len(), 1);
+            assert_eq!(selection[0].origin, start.origin);
+            assert_eq!(selection[0].size.height, start.size.height);
+            assert_eq!(selection[0].size.width, end.left() - start.left());
+            assert_eq!(
+                input.character_index_for_point(end.center(), window, cx),
+                Some(3)
+            );
+            let outside = point(bounds.left() - px(1.), bounds.center().y);
+            assert_eq!(input.character_index_for_point(outside, window, cx), None);
+
+            input.set_selected_text_range(2..4, window, cx);
+            let selected = input.selected_text_range(false, window, cx).expect("range");
+            assert_eq!(selected.range, 3..4);
+            assert!(!selected.reversed);
+            input.replace_text_in_range(None, "xy", window, cx);
+            assert_eq!(input.text(), "a🐧xyz");
+            let caret = input.selected_text_range(false, window, cx).expect("caret");
+            assert_eq!(caret.range, 5..5);
+            assert!(!caret.reversed);
+            assert!(input
+                .selection_bounds_for_range(1..3, bounds, window, cx)
+                .is_empty());
+            assert_eq!(
+                input.character_index_for_point(start.center(), window, cx),
+                None
+            );
+            assert_eq!(input.index_at(start.center()), "a🐧xy".len());
+        });
+        cx.run_until_parked();
+        view.update_in(cx, |input, window, cx| {
+            let caret = input
+                .bounds_for_range(5..5, Bounds::default(), window, cx)
+                .expect("repaint");
+            assert_eq!(
+                input.character_index_for_point(caret.center(), window, cx),
+                Some(5)
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn mac_shortcuts_extend_by_word_and_delete_to_the_start(cx: &mut TestAppContext) {
+        cx.set_platform_info(gpui::PlatformInfo {
+            os: gpui::OperatingSystem::Mac,
+            target: gpui::PlatformTarget::Native,
+        });
+        let (view, cx) = editor(cx, "one café");
+        cx.simulate_keystrokes("cmd-left alt-shift-right cmd-c");
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some("one")
+        );
+        cx.simulate_keystrokes("cmd-right alt-left cmd-backspace");
+        view.read_with(cx, |input, _| assert_eq!(input.text(), "café"));
+        cx.simulate_keystrokes("cmd-z cmd-shift-left");
+        view.read_with(cx, |input, _| assert_eq!(input.buffer.selection(), 0..4));
+        cx.simulate_keystrokes("cmd-shift-right");
+        view.read_with(cx, |input, _| assert_eq!(input.buffer.selection(), 4..9));
+    }
+
+    #[gpui::test]
+    fn empty_clipboard_and_no_op_edits_preserve_redo(cx: &mut TestAppContext) {
+        cx.set_platform_info(gpui::PlatformInfo {
+            os: gpui::OperatingSystem::Linux,
+            target: gpui::PlatformTarget::Native,
+        });
+        let (view, cx) = editor(cx, "ab");
+        cx.simulate_keystrokes("c ctrl-z");
+        let mut edits = cx.events::<Changed, _>(&view);
+        cx.simulate_keystrokes("ctrl-v ctrl-c ctrl-x delete");
+        assert!(cx.read_from_clipboard().is_none());
+        cx.simulate_keystrokes("ctrl-a ctrl-c ctrl-v");
+        view.read_with(cx, |input, _| {
+            assert_eq!(input.text(), "ab");
+            assert_eq!(input.buffer.selection(), 2..2);
+        });
+        assert!(edits.try_recv().is_err());
+        cx.simulate_keystrokes("ctrl-y");
+        assert_eq!(edits.try_recv().ok(), Some(Changed("abc".into())));
+        assert!(edits.try_recv().is_err());
+    }
+
+    #[gpui::test]
+    fn arrow_keys_cross_the_anchor_and_collapse_at_the_requested_edge(cx: &mut TestAppContext) {
+        let (view, cx) = editor(cx, "abcd");
+        for (keys, anchor, caret) in [
+            ("home right shift-right shift-right", 1, 3),
+            ("shift-left shift-left shift-left", 1, 0),
+            ("right", 1, 1),
+            ("shift-right shift-right left", 1, 1),
+            ("right right", 3, 3),
+        ] {
+            cx.simulate_keystrokes(keys);
+            view.read_with(cx, |input, _| {
+                assert_eq!(
+                    (input.buffer.anchor, input.buffer.caret),
+                    (anchor, caret),
+                    "{keys}"
+                );
+            });
+        }
     }
 
     #[gpui::test]
@@ -818,6 +942,71 @@ mod tests {
         assert!(edits.try_recv().is_err());
         cx.simulate_keystrokes("secondary-z secondary-shift-z");
         view.read_with(cx, |input, _| assert_eq!(input.text(), "a b c d"));
+    }
+
+    #[gpui::test]
+    fn clicks_select_words_and_shift_extends_from_the_word_start(cx: &mut TestAppContext) {
+        let (view, cx) = editor(cx, "go café");
+        let (start, past_end) = view.read_with(cx, |input, _| {
+            let layout = input.layout.as_ref().expect("field");
+            (layout.origin, layout.bounds.center())
+        });
+        let click = |cx: &mut VisualTestContext, click_count| {
+            cx.simulate_event(MouseDownEvent {
+                position: past_end,
+                button: MouseButton::Left,
+                click_count,
+                modifiers: Modifiers::none(),
+                first_mouse: false,
+            });
+            cx.simulate_mouse_up(past_end, MouseButton::Left, Modifiers::none());
+        };
+        click(cx, 2);
+        view.read_with(cx, |input, _| assert_eq!(input.buffer.selection(), 3..8));
+        cx.simulate_click(start, Modifiers::shift());
+        view.read_with(cx, |input, _| assert_eq!(input.buffer.selection(), 0..3));
+        click(cx, 3);
+        view.read_with(cx, |input, _| assert_eq!(input.buffer.selection(), 0..8));
+        cx.simulate_keystrokes("delete");
+        click(cx, 2);
+        view.read_with(cx, |input, _| assert_eq!(input.buffer.selection(), 0..0));
+    }
+
+    #[gpui::test]
+    fn dragging_snaps_a_split_grapheme_and_stops_on_release_outside(cx: &mut TestAppContext) {
+        let (view, cx) = editor(cx, "e\u{301}x");
+        let (first, last, outside, beyond) = view.update_in(cx, |input, window, cx| {
+            let bounds = input.layout.as_ref().expect("field").bounds;
+            let first = input
+                .bounds_for_range(0..2, bounds, window, cx)
+                .expect("grapheme");
+            let last = input
+                .bounds_for_range(2..3, bounds, window, cx)
+                .expect("last glyph");
+            (
+                first,
+                last,
+                point(bounds.left() - px(1.), bounds.center().y),
+                point(bounds.right() + px(1.), bounds.center().y),
+            )
+        });
+        let left = first.center() - point(first.size.width / 4., px(0.));
+        cx.simulate_mouse_down(left, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(left, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(beyond, None, Modifiers::none());
+        view.read_with(cx, |input, _| assert_eq!(input.buffer.selection(), 0..0));
+        cx.simulate_mouse_move(first.center(), MouseButton::Left, Modifiers::none());
+        view.read_with(cx, |input, _| assert_eq!(input.buffer.selection(), 0..3));
+        for (fraction, end) in [(0.75, 4), (0.25, 3)] {
+            let hit = point(last.left() + last.size.width * fraction, last.center().y);
+            cx.simulate_mouse_move(hit, MouseButton::Left, Modifiers::none());
+            view.read_with(cx, |input, _| assert_eq!(input.buffer.selection(), 0..end));
+        }
+        cx.simulate_mouse_move(beyond, MouseButton::Left, Modifiers::none());
+        view.read_with(cx, |input, _| assert_eq!(input.buffer.selection(), 0..4));
+        cx.simulate_mouse_up(beyond, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(outside, MouseButton::Left, Modifiers::none());
+        view.read_with(cx, |input, _| assert_eq!(input.buffer.selection(), 0..4));
     }
 
     #[gpui::test]
@@ -869,6 +1058,25 @@ mod tests {
             assert!(tree.contains(&format!("\"{field}\"")), "{tree}");
         }
     }
+
+    #[test]
+    fn adjacent_line_breaks_each_become_a_space_except_crlf() {
+        let breaks = [
+            '\r', '\n', '\t', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
+        ];
+        for a in breaks {
+            for b in breaks {
+                let original = format!("é{a}{b}🏔");
+                let expected = if (a, b) == ('\r', '\n') {
+                    "é 🏔"
+                } else {
+                    "é  🏔"
+                };
+                assert_eq!(single_line(&original), expected, "{original:?}");
+            }
+        }
+    }
+
     #[test]
     fn native_ranges_round_up_to_scalar_boundaries_and_never_reverse() {
         // Exercise all pairs of native offsets in mixed one- and two-unit

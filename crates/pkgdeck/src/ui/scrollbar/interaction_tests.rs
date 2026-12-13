@@ -1,0 +1,191 @@
+use super::*;
+use crate::{
+    model::Page,
+    settings::{Appearance, Style, TextSize},
+    ui::scene::{app_with, Fixture},
+};
+use gpui::{AppContext, Entity, Modifiers, TestAppContext};
+use serde_json::json;
+
+#[test]
+fn dragging_straight_along_the_scrollbar_reaches_both_ends() {
+    drag_list(0.);
+}
+
+#[test]
+fn dragging_off_the_scrollbar_keeps_scrolling_and_does_not_open_a_package() {
+    drag_list(36.);
+}
+
+fn drag_list(horizontal_drift: f32) {
+    let rows = (0..100)
+        .map(|index| {
+            json!({
+                "kind": "package", "source": "apt", "name": format!("tool-{index:03}"),
+                "installed": "1", "update": "current", "architecture": "all",
+                "scope": "system", "scope_label": "System"
+            })
+        })
+        .collect::<Vec<_>>();
+    let mut app = app_with(
+        Page::Installed,
+        Style::Modern,
+        Appearance::Dark,
+        rows.into(),
+    );
+    app.settings.text_size = TextSize::Larger;
+    let mut f = Fixture::new(app, [1280., 720.]);
+    let (list, height) = f
+        .root
+        .read_with(&f.cx, |view, _| (view.list.clone(), view.list_height))
+        .expect("package list");
+    let area = list.viewport_bounds();
+    let max = list.max_offset_for_scrollbar().y;
+    assert_eq!(max, px(100. * height) - area.size.height);
+    assert!(list.bounds_for_item(99).is_none());
+
+    let x = area.right() - px(4.);
+    let top = point(x, area.top() + px(10.));
+    let bottom = point(x, area.bottom() - px(10.));
+    for (from, to, expected, row) in [(top, bottom, -max, 99), (bottom, top, px(0.), 0)] {
+        f.cx.simulate_mouse_move(from, None, Modifiers::default());
+        f.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        assert!(list.is_scrollbar_dragging());
+        f.root
+            .read_with(&f.cx, |view, _| assert!(view.app.dragging))
+            .expect("begin drag");
+        let to = point(to.x - px(horizontal_drift), to.y);
+        f.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
+        f.draw();
+        assert_eq!(list.scroll_px_offset_for_scrollbar().y, expected);
+        assert!(list.bounds_for_item(row).is_some());
+        f.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+        assert!(!list.is_scrollbar_dragging());
+        f.root
+            .read_with(&f.cx, |view, _| {
+                assert!(!view.app.dragging);
+                assert!(view.drag.is_none());
+                assert!(view.app.selected.is_none());
+                assert!(!view.app.page_open);
+            })
+            .expect("release scroll thumb");
+    }
+}
+
+// request_animation_frame needs a rendered view. Deliver one repeat per
+// deadline, even if the test platform draws extra frames.
+struct Held {
+    thumb: Thumb,
+    deadline: Option<Instant>,
+}
+
+impl Render for Held {
+    fn render(&mut self, window: &mut NativeWindow, _: &mut Context<Self>) -> impl IntoElement {
+        if let Some(deadline) = self.deadline.take() {
+            self.thumb.next = deadline;
+            self.thumb.repeat(window);
+        }
+        div()
+    }
+}
+
+#[gpui::test]
+fn holding_an_arrow_waits_then_catches_up_from_the_current_offset(cx: &mut TestAppContext) {
+    let g = Geometry::new(200., 4000., 2000., Family::Retro, 1.).expect("overflow");
+    for (y, direction) in [(0., -1.), (199., 1.)] {
+        let area = ScrollHandle::new();
+        let delay = Duration::from_millis(400);
+        let before = Instant::now();
+        let thumb = Thumb::begin(Track::Area(area.clone()), g, px(y));
+        assert!((before + delay..=Instant::now() + delay).contains(&thumb.next));
+        let future = Instant::now() + Duration::from_secs(60);
+        let (held, cx) = cx.add_window_view(|_, _| Held {
+            thumb,
+            deadline: Some(future),
+        });
+        assert_eq!(area.offset().y, px(-(2000. + direction * 40.)));
+        assert_eq!(held.read_with(cx, |held, _| held.thumb.next), future);
+
+        area.set_offset(point(px(-7.), px(-1500.)));
+        let start = Instant::now();
+        let deadline = start - Duration::from_millis(125);
+        held.update(cx, |held, cx| {
+            held.deadline = Some(deadline);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let frame = Duration::from_secs_f32(1. / 60.);
+        let next = held.read_with(cx, |held, _| held.thumb.next);
+        assert!((start + frame..=Instant::now() + frame).contains(&next));
+        // The new deadline is one frame beyond the render time. Its
+        // distance from the old one includes the missed frames exactly.
+        let distance = (next - deadline).as_secs_f32() * 640.;
+        let expected = (1500. + direction * distance).clamp(0., 4000.);
+        assert!((f32::from(area.offset().y) + expected).abs() < 0.001);
+        assert_eq!(area.offset().x, px(-7.));
+    }
+}
+
+struct Pane {
+    view: Entity<Window>,
+    height: f32,
+}
+
+impl Render for Pane {
+    fn render(&mut self, window: &mut NativeWindow, cx: &mut Context<Self>) -> impl IntoElement {
+        self.view.update(cx, |view, cx| {
+            let body = div()
+                .id("content")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&view.modal_scroll)
+                .child(div().h(px(2. * self.height)));
+            let pane = view.scrolling(Track::Area(view.modal_scroll.clone()), body, window, cx);
+            column().w(px(200.)).h(px(self.height)).child(pane)
+        })
+    }
+}
+
+#[gpui::test]
+fn only_arrow_tracks_with_thumbs_longer_than_26_pixels_have_grips(cx: &mut TestAppContext) {
+    // The content is twice the viewport height. Taking off the two 16px
+    // arrows leaves a 26px thumb at 84px and a 28px thumb at 88px.
+    for (style, height, expected) in [
+        (Style::Retro, 84., vec![]),
+        (Style::Retro, 88., vec![27., 30., 33.]),
+        (Style::Modern, 88., vec![]),
+    ] {
+        let app = app_with(Page::Installed, style, Appearance::Light, json!([]));
+        let view = cx.new(|cx| Window::new(app, cx));
+        let palette = view.read_with(cx, |view, _| view.skin.palette);
+        let (_, cx) = cx.add_window_view(|_, _| Pane { view, height });
+        cx.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.refresh();
+        });
+        cx.run_until_parked();
+        cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let quads = window.painted_quads();
+            let rail = shade::rect(184., 0., 16., height).scale(scale);
+            let has_rail = quads.iter().any(|q| q.bounds == rail);
+            assert_eq!(has_rail, style == Style::Retro);
+            let thumb = match style {
+                Style::Retro => shade::rect(184., 16., 16., (height - 32.) / 2.),
+                _ => shade::rect(193., 0., 5., height / 2.),
+            };
+            assert!(quads.iter().any(|q| q.bounds == thumb.scale(scale)));
+            let mut marks = quads
+                .iter()
+                .filter(|q| q.background.as_solid() == Some(palette.muted))
+                .map(|q| q.bounds)
+                .collect::<Vec<_>>();
+            marks.sort_by_key(|bounds| bounds.top());
+            let expected = expected
+                .into_iter()
+                .map(|y| shade::rect(188., y, 8., 1.).scale(scale))
+                .collect::<Vec<_>>();
+            assert_eq!(marks, expected, "{style:?} at {height}");
+        });
+    }
+}

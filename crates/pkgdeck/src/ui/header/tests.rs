@@ -1,0 +1,449 @@
+//! Interactions between header controls, controller state and available width.
+use crate::{
+    app::{App, Toast, ToastAction},
+    model::{Page, Tone},
+    settings::{Appearance, Style},
+    ui::scene::{app_with, Fixture},
+};
+use gpui::{px, size};
+use serde_json::{json, Value};
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
+
+const WIDE: [f32; 2] = [1200., 800.];
+
+fn app(page: Page, rows: Value) -> App {
+    app_with(page, Style::Modern, Appearance::Light, rows)
+}
+
+fn updates() -> App {
+    app(
+        Page::Updates,
+        json!([
+            {"kind":"package","name":"alpha","source":"apt","installed":"1","candidate":"2","update":"available"},
+            {"kind":"package","name":"beta","source":"apt","installed":"1","candidate":"2","update":"available"},
+            {"kind":"package","name":"kernel","source":"apt","installed":"1","candidate":"2","update":"kept_back"}
+        ]),
+    )
+}
+
+// Use the real sidebar and margins. Check the resulting content width before
+// testing a breakpoint so a change to the window layout cannot mask a miss.
+fn resize(f: &mut Fixture, window: f32, content: f32) {
+    f.cx.simulate_resize(size(px(window), px(720.)));
+    f.draw();
+    let width = f
+        .root
+        .read_with(&f.cx, |view, _| view.content_width())
+        .expect("content width");
+    assert_eq!(width, content);
+}
+
+#[test]
+fn the_three_header_controls_stack_then_grow_then_show_their_names() {
+    let mut f = Fixture::new(updates(), WIDE);
+    for (window, content, stacked, height, icons) in [
+        (358., 270., true, 36., true),
+        (359., 271., false, 30., true),
+        (411., 315., false, 30., true),
+        (412., 316., false, 36., true),
+        (667., 543., false, 36., true),
+        (668., 544., false, 36., false),
+    ] {
+        resize(&mut f, window, content);
+        let refresh = f.control("Refresh");
+        let activity = f.control("Activity");
+        assert_eq!(refresh.top() > px(60.), stacked, "{content}");
+        assert_eq!(refresh.size.height, px(height), "{content}");
+        assert_eq!(
+            refresh.size.width == refresh.size.height,
+            icons,
+            "{content}"
+        );
+        assert_eq!(
+            activity.left() - refresh.right(),
+            px(if height == 30. { 3. } else { 8. })
+        );
+    }
+}
+
+#[test]
+fn only_failures_with_visible_results_get_a_header_button() {
+    let mut app = updates();
+    app.report.failures = serde_json::from_value(json!([
+        {"source":"flatpak","kind":"failed","detail":"Remote is offline"}
+    ]))
+    .expect("failure");
+    let mut f = Fixture::new(app, WIDE);
+    let name = "Couldn't check Flatpak";
+    assert_eq!(
+        f.aria("Button", name).expect("warning")["description"],
+        "Couldn't check Flatpak. Update all will retry the check."
+    );
+    for (width, icon) in [(1119., true), (1120., false)] {
+        resize(&mut f, width, width - 280.);
+        let button = f.control(name);
+        assert_eq!(button.size.width == button.size.height, icon);
+    }
+    f.change_app(|app| {
+        app.page = Page::Installed;
+        app.invalidate();
+    });
+    assert_eq!(
+        f.aria("Button", name).expect("warning")["description"],
+        name
+    );
+    f.change_app(|app| {
+        app.rows.clear();
+        app.invalidate();
+    });
+    assert!(f.aria("Button", name).is_none());
+    assert!(f.button_enabled("Details"));
+}
+
+#[test]
+fn installing_from_file_starts_with_a_fresh_link_and_closes_list_controls_on_preview() {
+    let mut app = app(Page::Search, json!([]));
+    app.ui.open_link = "https://example.invalid/old".into();
+    let mut f = Fixture::new(app, WIDE);
+    f.click("Install from file…");
+    f.read_app(|app| {
+        assert!(app.ui.open_dialog);
+        assert!(app.ui.open_link.is_empty());
+    });
+    assert!(f.button_enabled("Choose file…"));
+    f.keys("escape");
+    f.change_app(|app| app.writing = true);
+    assert!(!f.button_enabled("Install from file…"));
+    f.change_app(|app| {
+        app.writing = false;
+        app.c().set_opened(
+            json!({
+                "package":{"kind":"package","source":"apt","name":"alpha","candidate":"1"},
+                "action":"Install","description":"Package preview"
+            })
+            .to_string()
+            .into(),
+        );
+        app.react();
+    });
+    for label in ["Refresh", "All sources", "Install from file…"] {
+        assert!(f.aria("Button", label).is_none(), "{label}");
+    }
+    assert!(f.button_enabled("Activity"));
+}
+
+#[test]
+fn manage_all_applies_only_to_unmanaged_appimages_and_waits_for_fresh_rows() {
+    let app = app(
+        Page::Installed,
+        json!([
+            {"kind":"package","source":"appimage","name":"one","installed":"1","adopt_with":"appimage"},
+            {"kind":"package","source":"appimage","name":"two","installed":"2"},
+            {"kind":"package","source":"appimage","name":"managed","installed":"3"},
+            {"kind":"package","source":"apt","name":"unrelated","installed":"4","adopt_with":"apt"}
+        ]),
+    );
+    let expected = HashSet::from([app.rows[0].identity(), app.rows[1].identity()]);
+    let mut f = Fixture::new(app, WIDE);
+    let manage = "Manage 2 AppImages";
+    assert!(f.aria("Button", manage).is_none());
+    assert!(f.aria("Button", "Manage 1 AppImages").is_none());
+    f.change_app(|app| {
+        app.rows[1].adopt_with = Some("appimage".into());
+        app.retained = Some(app.rows.clone());
+    });
+    assert!(!f.button_enabled(manage));
+    f.change_app(|app| {
+        app.retained = None;
+        app.checking_updates = true;
+    });
+    assert!(!f.button_enabled(manage));
+    f.change_app(|app| app.checking_updates = false);
+    assert!(f.button_enabled(manage));
+    f.click(manage);
+    assert_eq!(f.read_app(|app| app.active_rows.clone()), expected);
+    f.change_app(|app| app.opened = Some(Default::default()));
+    assert!(f.aria("Button", manage).is_none());
+}
+
+#[test]
+fn duplicate_and_source_filters_share_the_caption_and_clear_together() {
+    let mut app = app(Page::Installed, json!([]));
+    app.duplicates_only = true;
+    let mut f = Fixture::new(app, WIDE);
+    assert_eq!(
+        f.aria("Button", "Duplicates").expect("filter")["selected"],
+        true
+    );
+    for (source, label, icons) in [
+        ("apt", "APT, duplicates", false),
+        ("dotnet", ".NET tools, duplicates", false),
+        ("system-image", "System image, duplicates", true),
+    ] {
+        f.change_app(|app| {
+            app.page_sources
+                .insert(Page::Installed, [source.to_owned()].into());
+            app.invalidate();
+        });
+        let bounds = f.control(label);
+        assert_eq!(bounds.size.width == bounds.size.height, icons, "{label}");
+    }
+    f.click("Clear filter");
+    assert!(
+        f.read_app(|app| !app.duplicates_only && !app.page_sources.contains_key(&Page::Installed))
+    );
+    assert!(f.aria("Button", "Clear filter").is_none());
+}
+
+#[test]
+fn urgent_notices_show_output_only_on_request_and_dismiss_it_with_the_notice() {
+    let mut app = app(Page::Installed, json!([]));
+    app.c().set_notice(
+        json!({
+            "title":"Upgrade stopped","kind":"warning","urgent":true,
+            "detail":"Check the mirror","output":"E: mirror unavailable","retry":true
+        })
+        .to_string()
+        .into(),
+    );
+    app.react();
+    let mut f = Fixture::new(app, WIDE);
+    assert!(f.aria("Label", "Check the mirror").is_some());
+    assert!(f.cx.debug_bounds("E: mirror unavailable").is_none());
+    // The synthetic controller has no pending retry. The notice must survive
+    // an obsolete Retry, and the user must still be able to dismiss it.
+    f.click("Retry");
+    assert!(f.read_app(|app| !app.notice.is_empty()));
+    f.click("Show details");
+    assert_eq!(
+        f.aria("Button", "Hide details").expect("expanded")["expanded"],
+        true
+    );
+    assert!(f.cx.debug_bounds("E: mirror unavailable").is_some());
+    f.click("Hide details");
+    assert_eq!(
+        f.aria("Button", "Show details").expect("collapsed")["expanded"],
+        false
+    );
+    assert!(f.cx.debug_bounds("E: mirror unavailable").is_none());
+    f.click("Show details");
+    f.click("Dismiss");
+    assert!(f.read_app(|app| app.notice.is_empty() && !app.ui.notice_output));
+    assert!(f.aria("Label", "Upgrade stopped").is_none());
+}
+
+#[test]
+fn a_minimal_urgent_notice_is_scoped_to_its_page() {
+    let mut app = app(Page::Updates, json!([]));
+    app.c()
+        .set_notice(r#"{"title":"Disk full","kind":"error","urgent":true}"#.into());
+    app.react();
+    let mut f = Fixture::new(app, WIDE);
+    assert!(f.aria("Label", "Disk full").is_some());
+    assert!(f.button_enabled("Dismiss"));
+    assert!(f.aria("Button", "Retry").is_none());
+    assert!(f.aria("Button", "Show details").is_none());
+    f.change_app(|app| app.page = Page::Installed);
+    assert!(f.aria("Label", "Disk full").is_none());
+    assert!(f.aria("Button", "Dismiss").is_none());
+}
+
+#[test]
+fn update_selection_excludes_kept_back_rows_and_changes_caption_at_560() {
+    let mut f = Fixture::new(updates(), WIDE);
+    assert!(f.button_enabled("Update all"));
+    f.click("Select alpha");
+    assert_eq!(
+        f.aria("CheckBox", "Select all tasks").expect("mixed")["toggled"],
+        "Mixed"
+    );
+    assert!(f.button_enabled("Update selected (1)"));
+    resize(&mut f, 683., 559.);
+    assert!(f.button_enabled("Update"));
+    resize(&mut f, 684., 560.);
+    assert!(f.button_enabled("Update selected (1)"));
+    f.click("Select beta");
+    assert!(f.aria("Button", "Update selected (0)").is_none());
+    assert!(f.aria("Button", "Update all").is_none());
+    f.click("Select all");
+    assert!(f.button_enabled("Update all"));
+    f.click("Select none");
+    f.read_app(|app| {
+        assert_eq!(
+            app.unchecked,
+            HashSet::from([app.rows[0].identity(), app.rows[1].identity()])
+        );
+        assert_eq!(app.updates_to_run(), 0);
+    });
+}
+
+#[test]
+fn update_all_can_queue_during_a_write_but_waits_for_a_check() {
+    let mut f = Fixture::new(updates(), WIDE);
+    for (busy, writing, checking, enabled) in [
+        (true, false, false, false),
+        (true, true, false, true),
+        (true, true, true, false),
+        (false, false, true, false),
+        (false, false, false, true),
+    ] {
+        f.change_app(|app| {
+            app.busy = busy;
+            app.writing = writing;
+            app.checking_updates = checking;
+        });
+        assert_eq!(f.button_enabled("Update all"), enabled);
+        if busy && (!writing || checking) {
+            assert!(f.button_enabled("Cancel"));
+        } else {
+            assert_eq!(f.button_enabled("Refresh"), !busy);
+        }
+    }
+}
+
+#[test]
+fn clean_keeps_size_in_the_tooltip_and_shows_it_in_the_button_from_320() {
+    let mut f = Fixture::new(
+        app(
+            Page::Clean,
+            json!([
+                {"kind":"cleanup","name":"files","source":"apt","cleanup_key":"files","bytes":123},
+                {"kind":"cleanup","name":"logs","source":"apt","cleanup_key":"logs","bytes":222}
+            ]),
+        ),
+        WIDE,
+    );
+    for (window, content) in [(415., 319.), (416., 320.), (515., 419.), (516., 420.)] {
+        resize(&mut f, window, content);
+        let toggle = f.control("Select none");
+        assert_eq!(toggle.size.width == toggle.size.height, content < 420.);
+        let full = "Clean all (345 bytes)";
+        let name = if content < 320. { "Clean all" } else { full };
+        assert_eq!(
+            f.aria("Button", name).expect("clean action")["description"],
+            full
+        );
+    }
+    f.click("Select files");
+    assert!(f.button_enabled("Clean selected (222 bytes)"));
+    f.change_app(|app| app.retained = Some(app.rows.clone()));
+    assert!(!f.button_enabled("Clean selected (222 bytes)"));
+    f.change_app(|app| {
+        app.retained = None;
+        app.busy = true;
+    });
+    assert!(!f.button_enabled("Clean selected (222 bytes)"));
+}
+
+#[test]
+fn opt_in_cleanup_never_offers_to_select_itself() {
+    let mut f = Fixture::new(
+        app(
+            Page::Clean,
+            json!([
+                {"kind":"cleanup","name":"archives","source":"apt","cleanup_key":"archives","cleanup_opt_in":true}
+            ]),
+        ),
+        WIDE,
+    );
+    assert!(f.aria("Button", "Select all").is_none());
+    assert!(f.aria("Button", "Select none").is_none());
+    assert!(f.aria("CheckBox", "Select all tasks").is_none());
+    f.click("Select archives");
+    assert!(f.button_enabled("Clean all"));
+    assert!(f.button_enabled("Select none"));
+    f.click("Select none");
+    assert_eq!(
+        f.aria("CheckBox", "Select archives").expect("opt in")["toggled"],
+        "False"
+    );
+    assert!(f.aria("Button", "Clean all").is_none());
+}
+
+#[test]
+fn a_running_update_keeps_its_count_and_a_reachable_cancel_button() {
+    let mut app = updates();
+    app.failure_unseen = true;
+    let mut f = Fixture::new(app, WIDE);
+    assert!(f.aria("Status", "Change failed").is_some());
+    f.change_app(|app| {
+        app.writing = true;
+        app.busy = true;
+        app.progress.label = "Updating packages".into();
+        app.progress.done = 1;
+        app.progress.total = 4;
+        app.activity =
+            serde_json::from_value(json!([{"state":"queued"},{"state":"queued"}])).expect("queue");
+    });
+    assert!(f.aria("Status", "Change failed").is_none());
+    assert!(f.aria("Label", "1 of 4").is_some());
+    assert_eq!(
+        f.aria("ProgressIndicator", "Updating packages")
+            .expect("progress")["numeric_value"],
+        0.25
+    );
+    for (window, content, icon) in [(445., 349., true), (446., 350., false)] {
+        resize(&mut f, window, content);
+        let cancel = f.control("Cancel");
+        assert_eq!(cancel.size.width == cancel.size.height, icon);
+    }
+}
+
+#[test]
+fn hover_holds_only_its_own_toast_and_closing_a_notice_leaves_restart_available() {
+    let mut app = app(Page::Installed, json!([]));
+    app.c()
+        .set_notice(r#"{"kind":"success","title":"Installed alpha"}"#.into());
+    app.react();
+    let now = Instant::now();
+    app.restart_toast = Some(Toast {
+        text: "Restart to finish".into(),
+        tone: Tone::Accent,
+        action: Some(ToastAction::Restart),
+        shown: now,
+        lasts: Duration::from_secs(15),
+        from_notice: false,
+    });
+    let mut f = Fixture::new(app, WIDE);
+    assert!(f.button_enabled("Restart"));
+    f.root
+        .update(&mut f.cx, |view, _, _| {
+            let later = now + Duration::from_secs(2);
+            view.toast_hovered = [true, false];
+            view.hold_toasts(later);
+            assert_eq!(view.app.toast.as_ref().expect("notice").shown, later);
+            assert_eq!(view.app.restart_toast.as_ref().expect("restart").shown, now);
+        })
+        .expect("hold notice");
+    // Both cards have a Close button. Dismiss the restart card separately
+    // to give the notice control an unambiguous selector.
+    let restart = f
+        .root
+        .update(&mut f.cx, |view, _, cx| {
+            cx.notify();
+            view.app.restart_toast.take()
+        })
+        .expect("remove restart");
+    f.draw();
+    assert!(f.aria("Label", "Installed alpha").is_some());
+    f.click("Close");
+    assert!(f.read_app(|app| app.toast.is_none() && app.notice.is_empty()));
+    f.change_app(|app| app.restart_toast = restart);
+    f.root
+        .update(&mut f.cx, |view, _, _| {
+            view.toast_hovered = [true, true];
+            let later = now + Duration::from_secs(3);
+            view.hold_toasts(later);
+            assert_eq!(view.toast_hovered, [false, true]);
+            assert_eq!(
+                view.app.restart_toast.as_ref().expect("restart").shown,
+                later
+            );
+        })
+        .expect("hold restart");
+    f.click("Close");
+    assert!(f.read_app(|app| app.restart_toast.is_none()));
+}

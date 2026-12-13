@@ -135,3 +135,119 @@ pub(super) fn selectable(
         .child(text);
     column().child(selectable)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::{test_app, Launch};
+    use gpui::{
+        point, px, AppContext, Entity, Modifiers, MouseDownEvent, TestAppContext, VisualTestContext,
+    };
+
+    const TEXT: &str = "café\n東京\nlast";
+
+    // Render just the output so scrolling and global shortcuts cannot intercept events.
+    struct Output {
+        owner: Entity<Window>,
+        value: &'static str,
+    }
+
+    impl Render for Output {
+        fn render(
+            &mut self,
+            window: &mut NativeWindow,
+            cx: &mut Context<Self>,
+        ) -> impl IntoElement {
+            self.owner.update(cx, |view, cx| {
+                selectable("output", self.value.to_owned(), view.skin, window, cx)
+            })
+        }
+    }
+
+    fn output(cx: &mut TestAppContext) -> (Entity<Output>, &mut VisualTestContext) {
+        let owner = cx.new(|cx| Window::new(test_app(Launch::default()), cx));
+        cx.add_window_view(|_, _| Output { owner, value: TEXT })
+    }
+
+    fn copy(cx: &mut VisualTestContext, expected: &str) {
+        cx.write_to_clipboard(ClipboardItem::new_string("unchanged".into()));
+        cx.simulate_keystrokes("secondary-c");
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some(expected)
+        );
+    }
+
+    #[gpui::test]
+    fn dragging_backwards_and_shift_clicking_copy_whole_unicode_lines(cx: &mut TestAppContext) {
+        let (view, cx) = output(cx);
+        let color = view.read_with(cx, |output, cx| {
+            output.owner.read(cx).skin.palette.accent.opacity(0.28)
+        });
+        let highlighted = |cx: &mut VisualTestContext| {
+            cx.update(|window, _| {
+                window
+                    .painted_quads()
+                    .iter()
+                    .any(|q| q.background.as_solid() == Some(color))
+            })
+        };
+        let row = cx.debug_bounds(TEXT).expect("output");
+        let first = point(row.left() + px(2.), row.top() + px(4.));
+        let second = point(first.x, row.center().y);
+        let third = point(first.x, row.bottom() - px(4.));
+        cx.simulate_mouse_down(third, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(third, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(first, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(first, MouseButton::Left, Modifiers::none());
+        assert!(highlighted(cx));
+        cx.simulate_mouse_move(second, None, Modifiers::none());
+        copy(cx, "café\n東京\n");
+        cx.simulate_click(second, Modifiers::shift());
+        copy(cx, "東京\n");
+
+        cx.update(|window, cx| window.blur(cx));
+        cx.run_until_parked();
+        assert!(!highlighted(cx));
+        cx.simulate_mouse_move(first, MouseButton::Left, Modifiers::none());
+        cx.update(|window, cx| window.focus_next(cx));
+        cx.run_until_parked();
+        copy(cx, "東京\n");
+        cx.simulate_keystrokes("secondary-a");
+        copy(cx, TEXT);
+
+        view.update(cx, |output, cx| {
+            output.value = "ok";
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(!highlighted(cx));
+        copy(cx, "ok");
+    }
+
+    #[gpui::test]
+    fn copy_uses_all_text_without_a_selection_and_ignores_unrelated_keys(cx: &mut TestAppContext) {
+        let (_view, cx) = output(cx);
+        let row = cx.debug_bounds(TEXT).expect("output");
+        let middle = point(row.left() + px(2.), row.center().y);
+        cx.simulate_click(middle, Modifiers::none());
+        cx.simulate_keystrokes("c secondary-alt-c secondary-x");
+        assert!(cx.read_from_clipboard().is_none());
+        copy(cx, TEXT);
+
+        cx.simulate_event(MouseDownEvent {
+            position: middle,
+            button: MouseButton::Left,
+            click_count: 2,
+            modifiers: Modifiers::none(),
+            first_mouse: false,
+        });
+        cx.simulate_mouse_up(middle, MouseButton::Left, Modifiers::none());
+        copy(cx, TEXT);
+        // A double click moves the anchor to the beginning of the entire output.
+        cx.simulate_click(middle, Modifiers::shift());
+        copy(cx, "café\n");
+    }
+}

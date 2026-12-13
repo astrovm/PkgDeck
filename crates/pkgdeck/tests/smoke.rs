@@ -61,7 +61,7 @@ fn the_window_opens_on_a_real_display() {
         );
         thread::sleep(Duration::from_millis(10));
     };
-    let output = launch(&dir, Some(&display), None);
+    let output = launch(&dir, Some(&display), None, None);
     drop(server);
     let _ = fs::remove_dir_all(&dir);
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -75,18 +75,20 @@ fn a_missing_or_unreachable_display_reports_an_error_without_panicking() {
     let dir = std::env::temp_dir().join(format!("pkgdeck-no-display-{}", std::process::id()));
     fs::create_dir_all(&dir).expect("private runtime folder");
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).expect("secure runtime folder");
-    for (x11, wayland) in [
-        (None, None),
-        (Some("invalid"), None),
-        (None, Some("pkgdeck-no-such-compositor")),
+    for (x11, wayland, socket) in [
+        (None, None, None),
+        (Some("invalid"), None, None),
+        (None, Some("pkgdeck-no-such-compositor"), None),
+        (None, Some("missing"), Some("invalid")),
+        (None, Some("missing"), Some("2147483647")),
     ] {
-        let output = launch(&dir, x11, wayland);
+        let output = launch(&dir, x11, wayland, socket);
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(
             output.status.code(),
             Some(1),
-            "{x11:?} {wayland:?}: {stdout}{stderr}"
+            "{x11:?} {wayland:?} {socket:?}: {stdout}{stderr}"
         );
         assert!(
             stderr.contains("pkgdeck: ") && stderr.contains("display"),
@@ -98,9 +100,13 @@ fn a_missing_or_unreachable_display_reports_an_error_without_panicking() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-fn launch(dir: &Path, x11: Option<&str>, wayland: Option<&str>) -> Output {
+fn launch(dir: &Path, x11: Option<&str>, wayland: Option<&str>, socket: Option<&str>) -> Output {
     let mut cmd = Command::new("timeout");
-    for (name, value) in [("DISPLAY", x11), ("WAYLAND_DISPLAY", wayland)] {
+    for (name, value) in [
+        ("DISPLAY", x11),
+        ("WAYLAND_DISPLAY", wayland),
+        ("WAYLAND_SOCKET", socket),
+    ] {
         if let Some(value) = value {
             cmd.env(name, value);
         } else {
@@ -113,7 +119,6 @@ fn launch(dir: &Path, x11: Option<&str>, wayland: Option<&str>) -> Output {
         env!("CARGO_BIN_EXE_pkgdeck"),
         "--smoke-test",
     ])
-    .env_remove("WAYLAND_SOCKET")
     .env_remove("GPUI_HEADLESS")
     .env("XDG_RUNTIME_DIR", dir)
     // Never the real home: it would read and save the real settings,

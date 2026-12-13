@@ -553,10 +553,10 @@ fn icon_tones(family: Family, hue: Hsla) -> (Hsla, Hsla, Hsla) {
 /// Icons retain the old toolbar colours on the four period desktops.
 /// Unknown sources get their own initials instead of sharing a package glyph.
 pub fn icon(name: &str, size: f32, color: Hsla, style: Style) -> Div {
-    icon_at(name, size, color, style, 0.)
+    icon_at(name, size, color, Some(style), 0.)
 }
 
-pub(super) fn icon_at(name: &str, size: f32, color: Hsla, style: Style, turn: f32) -> Div {
+pub(super) fn icon_at(name: &str, size: f32, color: Hsla, style: Option<Style>, turn: f32) -> Div {
     let view = div().size(px(size)).flex_none();
     if !icons::drawn(name) {
         let letters = icons::monogram(name);
@@ -579,7 +579,7 @@ pub(super) fn icon_at(name: &str, size: f32, color: Hsla, style: Style, turn: f3
             view.rounded(px(size * 0.21)).border_1().border_color(color)
         };
     }
-    let family = style.family();
+    let period = style.map(Style::family).filter(|family| !family.flat());
     let name = name.to_owned();
     // Resolve the ink during paint so GPUI can apply focus and group-hover
     // styles to vector icons in the same pass as text.
@@ -600,7 +600,7 @@ pub(super) fn icon_at(name: &str, size: f32, color: Hsla, style: Style, turn: f3
         }
         let mut ink = color;
         let mut width = 1.7;
-        if !family.flat() {
+        if let Some(family) = period {
             let polygons = icons::closed_shapes(&name);
             let rings = icons::rings(&name);
             let hue = icon_hue(&name);
@@ -677,6 +677,9 @@ pub(super) fn icon_at(name: &str, size: f32, color: Hsla, style: Style, turn: f3
     }))
 }
 #[cfg(test)]
+mod text_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -727,6 +730,8 @@ mod tests {
             of(Style::Retro, Accent::Navy, false).deep,
         );
         // Graphite, a grey as dark as the window, lifts off it in the dark.
+        // On Retro's #3a3a3a, the first step (#474747) is still below 1.25.
+        assert_eq!(of(Style::Retro, Accent::Graphite, true).deep, gray(80));
         for style in Style::ALL {
             let graphite = of(style, Accent::Graphite, true);
             assert!(
@@ -820,6 +825,54 @@ mod tests {
     }
 
     #[test]
+    fn glass_keeps_the_swatch_intensity_when_the_title_bar_loses_its_hue() {
+        let mut settings = crate::settings::Settings {
+            style: Style::Glass,
+            accent: Accent::Blue,
+            custom_accent: "#19a04e".into(),
+            ..Default::default()
+        };
+        let glass = |settings: &crate::settings::Settings, dark| {
+            channels(Palette::of(Scheme::of(settings), dark).glass)
+        };
+        // Windows 7 starts with a neutral bar. White darkens to 102,
+        // and the dark canvas (#0e0f11) averages to 15 before lifting.
+        assert_eq!(glass(&settings, false), [102, 102, 102, 0x6b]);
+        assert_eq!(glass(&settings, true), [75, 75, 75, 0xa8]);
+        settings.set_window_bar_tint(Style::Glass, true);
+        assert_eq!(glass(&settings, false), [0x74, 0xb8, 0xfc, 0x6b]);
+        assert_eq!(glass(&settings, true), [0, 0x46, 0xad, 0xa8]);
+        settings.accent = Accent::Custom;
+        assert_eq!(glass(&settings, true), [0x19, 0xa0, 0x4e, 0x80]);
+    }
+
+    #[test]
+    fn solid_controls_contrast_with_their_card_and_the_window_behind_it() {
+        // Retro's white fields are lighter than its grey window. Its
+        // dark fields are darker. In both modes the rail needs the window.
+        for (dark, hover, line, rail) in [(false, 242, 194, 146), (true, 45, 89, 108)] {
+            let palette = Palette::of(
+                Scheme {
+                    style: Style::Retro,
+                    ..Scheme::default()
+                },
+                dark,
+            );
+            assert_eq!(palette.hover_solid(), gray(hover));
+            assert_eq!(palette.strong_line_solid(), gray(line));
+            assert_eq!(palette.rail(), gray(rail));
+            // Reversing the two backgrounds must keep the same rail.
+            let reversed = Palette {
+                canvas: palette.surface,
+                surface: palette.canvas,
+                ..palette
+            };
+            assert_eq!(reversed.rail(), palette.rail());
+            assert_eq!(reversed.rail(), reversed.strong_line_solid());
+        }
+    }
+
+    #[test]
     fn modern_keeps_its_colours_whatever_the_new_choices() {
         let tinted = Scheme {
             tint_backgrounds: true,
@@ -829,6 +882,14 @@ mod tests {
         // Modern's greys, tinted with its blue.
         let blue = rgb(accent_colors(Accent::Blue).0);
         assert_eq!(modern.canvas, lerp(rgb(0x121212), blue, 0.05));
+        // Modern's cards take half the tint. Dark XP and 7 take all of it.
+        assert_eq!(modern.surface, rgb(0x1d1f22));
+        for (style, surface) in [(Style::Luna, 0x2a2f39), (Style::Glass, 0x181e27)] {
+            assert_eq!(
+                Palette::of(Scheme { style, ..tinted }, true).surface,
+                rgb(surface)
+            );
+        }
         assert_eq!(modern.accent, rgb(0x7aa7ff));
         let light = Palette::of(tinted, false);
         assert_eq!(light.canvas, lerp(rgb(0xe8edf5), blue, 0.04));
@@ -900,11 +961,13 @@ mod tests {
             Scheme {
                 dark: DarkTheme::Black,
                 accent: Accent::Purple,
+                tint_backgrounds: true,
                 ..Scheme::default()
             },
             true,
         );
         assert_eq!(black.canvas, Hsla::black());
+        assert_ne!(black.surface, gray(0x11));
         // Windows 7's dark blue gives way to near black.
         let glass = |accent| {
             Palette::of(
@@ -1087,7 +1150,11 @@ mod tests {
         let yellow = readable_accent(rgb(0xffff00), Hsla::white(), false);
         assert!(luminance(yellow) < luminance(rgb(0xffff00)));
         let black = readable_accent(Hsla::black(), Hsla::black(), true);
-        assert!(luminance(black) > 0.0);
+        assert_eq!(black, gray(102));
+        assert_eq!(
+            readable_accent(Hsla::white(), Hsla::white(), false),
+            gray(133)
+        );
         // Custom without a colour is the blue it starts from.
         let unset = Palette::of(
             Scheme {
@@ -1211,11 +1278,34 @@ mod tests {
 
     #[test]
     fn style_faces_honour_the_typeface_override() {
+        let tahoma = cfg!(target_os = "macos")
+            || ["/usr/share/wine/fonts", "/usr/share/fonts/truetype/wine"]
+                .iter()
+                .any(|dir| std::path::Path::new(dir).join("tahoma.ttf").is_file());
         for (style, name) in [
             (Style::Retro, "W95FA"),
+            (
+                Style::Luna,
+                if tahoma {
+                    "Tahoma"
+                } else {
+                    "DejaVu Sans Condensed"
+                },
+            ),
+            (
+                Style::Aqua,
+                if cfg!(target_os = "macos") {
+                    "Lucida Grande"
+                } else {
+                    "DejaVu Sans"
+                },
+            ),
             (Style::Glass, "Selawik"),
             (Style::Fluent, "Selawik"),
             (Style::Modern, "Inter"),
+            (Style::Liquid, "Inter"),
+            (Style::Adwaita, "Inter"),
+            (Style::Breeze, "Noto Sans"),
         ] {
             let family = |typeface| {
                 font_family(Scheme {
@@ -1231,7 +1321,69 @@ mod tests {
     }
 
     #[test]
+    fn only_period_styles_fill_the_search_lens_and_respect_disabled_opacity() {
+        struct Lenses;
+        impl gpui::Render for Lenses {
+            fn render(
+                &mut self,
+                _: &mut gpui::Window,
+                _: &mut gpui::Context<Self>,
+            ) -> impl gpui::IntoElement {
+                let ink = Hsla::black().opacity(0.5);
+                // A control symbol without a desktop style keeps its text ink.
+                let control = icon_at("search", 48., ink, Default::default(), 0.);
+                let mut row = div().flex().pl(px(7.)).pt(px(11.)).child(control);
+                for style in Style::ALL {
+                    row = row.child(icon("search", 48., ink, style));
+                }
+                row
+            }
+        }
+
+        let mut app = gpui::TestAppContext::single();
+        let (_, cx) = app.add_window_view(|_, _| Lenses);
+        cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let quads = window.painted_quads();
+            let lens_at = |x| {
+                quads.iter().find(|q| {
+                    q.bounds.left() >= px(x).scale(scale)
+                        && q.bounds.left() < px(x + 48.).scale(scale)
+                        && q.corner_radii.top_left.0 > 0.
+                })
+            };
+            assert!(lens_at(7.).is_none(), "control symbols have no fill");
+            // The 24-unit drawing has its lens at (10,10) with radius 7.
+            // At double size the upper left corner is six pixels in.
+            for (i, style) in Style::ALL.into_iter().enumerate() {
+                let x = 7. + (i + 1) as f32 * 48.;
+                let lens = lens_at(x);
+                let (top, bottom) = match style {
+                    Style::Retro => (0x6998cf, 0x6998cf),
+                    Style::Luna | Style::Glass | Style::Aqua => (0xb0c9e5, 0x4f86c6),
+                    _ => {
+                        assert!(lens.is_none(), "{style:?} must stay monochrome");
+                        continue;
+                    }
+                };
+                let lens = lens.unwrap_or_else(|| panic!("missing {style:?} lens"));
+                assert_eq!(lens.bounds, shade::rect(x + 6., 17., 28., 28.).scale(scale));
+                assert_eq!(lens.corner_radii.top_left, px(14.).scale(scale));
+                assert_eq!(
+                    lens.background,
+                    shade::gradient(rgb(top).alpha(0.5), rgb(bottom).alpha(0.5)),
+                    "{style:?}"
+                );
+            }
+        });
+        app.quit();
+    }
+
+    #[test]
     fn period_icons_keep_their_shading_and_outline() {
+        assert_eq!(icon_hue("macos-updates"), Some(rgb(0x2e9b3a)));
+        assert_eq!(icon_hue("cancel"), None);
+        assert_eq!(icon_hue("spinner"), None);
         let hue = icon_hue("package").expect("the package has a colour");
         for family in [Family::Retro, Family::Gel, Family::Glass, Family::Luna] {
             let (top, bottom, line) = icon_tones(family, hue);

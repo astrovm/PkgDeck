@@ -266,6 +266,11 @@ impl Window {
             .line_height(unit(18.))
     }
 
+    /// Use the surrounding control's ink even on desktops with coloured toolbar icons.
+    pub(super) fn symbol(&self, name: &str, size: f32, ink: Hsla) -> Div {
+        theme::icon_at(name, size * self.scale, ink, None, 0.)
+    }
+
     pub(super) fn icon(&self, name: &str, size: f32, color: Hsla) -> Div {
         let size = size * self.scale;
         let style = self.skin.scheme.style;
@@ -275,7 +280,7 @@ impl Window {
                 .flex_none()
                 .child(
                     div().with_animation("spin", repeating(1100), move |_, turn| {
-                        theme::icon_at("spinner", size, color, style, turn)
+                        theme::icon_at("spinner", size, color, Some(style), turn)
                     }),
                 );
         }
@@ -644,3 +649,6 @@ pub(super) trait FocusScrolling: ParentElement + InteractiveElement {
     }
 }
 impl<T: ParentElement + InteractiveElement> FocusScrolling for T {}
+
+#[cfg(test)]
+mod tests;

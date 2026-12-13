@@ -1,0 +1,730 @@
+//! Package rows and their controls on GPUI's test display.
+use super::{current, Columns};
+use crate::{
+    app::{App, ReviewOn},
+    model::{Column, Page},
+    settings::{Appearance, Style},
+    ui::scene::{app_with, Fixture},
+};
+use gpui::{point, px, Bounds, Modifiers, MouseButton, MouseUpEvent, Pixels};
+use serde_json::{json, Value};
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
+
+// The list and the page header share the same window and accessibility tree.
+impl Fixture {
+    pub(in crate::ui) fn read_app<R>(&self, read: impl FnOnce(&App) -> R) -> R {
+        self.root
+            .read_with(&self.cx, |view, _| read(&view.app))
+            .expect("open window")
+    }
+
+    pub(in crate::ui) fn change_app(&mut self, change: impl FnOnce(&mut App)) {
+        self.root
+            .update(&mut self.cx, |view, _, cx| {
+                change(&mut view.app);
+                cx.notify();
+            })
+            .expect("update window");
+        self.draw();
+    }
+
+    #[track_caller]
+    pub(in crate::ui) fn control(&mut self, name: &'static str) -> Bounds<Pixels> {
+        self.cx
+            .debug_bounds(name)
+            .unwrap_or_else(|| panic!("missing {name}"))
+    }
+
+    pub(in crate::ui) fn click(&mut self, name: &'static str) {
+        let position = self.control(name).center();
+        self.cx
+            .simulate_mouse_move(position, None, Modifiers::default());
+        self.cx.simulate_click(position, Modifiers::default());
+        self.draw();
+    }
+
+    pub(in crate::ui) fn aria(&mut self, role: &str, name: &str) -> Option<Value> {
+        let tree = self
+            .cx
+            .update(|window, _| window.debug_a11y_tree_json())
+            .expect("accessibility active");
+        let tree: Value = serde_json::from_str(&tree).expect("GPUI frame");
+        tree["nodes"]
+            .as_object()
+            .expect("nodes")
+            .values()
+            .map(|node| &node["aria"])
+            .find(|node| node["role"] == role && (node["label"] == name || node["value"] == name))
+            .cloned()
+    }
+
+    #[track_caller]
+    pub(in crate::ui) fn button_enabled(&mut self, name: &str) -> bool {
+        let node = self
+            .aria("Button", name)
+            .unwrap_or_else(|| panic!("missing button {name}"));
+        node["on_action"]
+            .as_array()
+            .is_some_and(|actions| actions.iter().any(|a| a == "Click"))
+    }
+}
+
+const WIDE: [f32; 2] = [1200., 800.];
+
+fn app(page: Page, rows: Value) -> App {
+    app_with(page, Style::Modern, Appearance::Dark, rows)
+}
+
+fn packages(page: Page) -> App {
+    app(
+        page,
+        json!([
+            {"kind":"package", "source":"apt", "name":"alpha", "installed":"2", "architecture":"all"},
+            {"kind":"package", "source":"apt", "name":"beta", "installed":"1", "architecture":"all"}
+        ]),
+    )
+}
+
+#[test]
+fn columns_reserve_the_controls_at_each_breakpoint() {
+    for page in [Page::Installed, Page::Updates, Page::Clean] {
+        let app = packages(page);
+        let check = page != Page::Installed;
+        for width in 300..=1000 {
+            let cols = Columns::new(&app, width as f32);
+            assert_eq!(cols.check, check);
+            assert_eq!(cols.icon, width >= 420);
+            assert_eq!(cols.compact(), width < 560);
+            assert_eq!(cols.summary, width >= 640);
+            assert_eq!(cols.action, if width < 360 { 62. } else { 76. });
+            let controls =
+                cols.action + if check { 32. } else { 0. } + if cols.icon { 48. } else { 0. };
+            assert_eq!(cols.available + controls + 27., width as f32);
+            let remainder = cols.available - cols.name - cols.version;
+            match width {
+                ..560 => assert_eq!(remainder, 0.),
+                560..640 => assert!((remainder - 12.).abs() < 0.001),
+                _ => assert!(remainder > 64.),
+            }
+        }
+    }
+}
+
+#[test]
+fn clicking_a_heading_orders_the_rows_and_switching_columns_restarts_ascending() {
+    let mut f = Fixture::new(packages(Page::Installed), WIDE);
+    for (divider, label, first) in [
+        ("Resize name", "Name  ▲", "alpha"),
+        ("Resize name", "Name  ▼", "beta"),
+        ("Resize version", "Version  ▲", "beta"),
+        ("Resize version", "Version  ▼", "alpha"),
+    ] {
+        let at = f.control(divider).center();
+        f.cx.simulate_click(point(at.x - px(24.), at.y), Modifiers::default());
+        f.draw();
+        assert!(f.aria("Label", label).is_some(), "{label}");
+        assert!(f.row(first).top() < f.row(if first == "alpha" { "beta" } else { "alpha" }).top());
+    }
+}
+
+#[test]
+fn moving_a_divider_sets_its_share_of_the_space_available_to_columns() {
+    // 1200 minus sidebar, margins, fixed columns and controls leaves 737.
+    // At 696, the rail replaces the sidebar and the summary disappears.
+    for (width, divider, x, expected) in [
+        (1200., "Resize name", 535.25, 0.25),
+        (1200., "Resize version", 812.57, 0.25),
+        (696., "Resize version", 474.75, 0.25),
+    ] {
+        let mut f = Fixture::new(packages(Page::Updates), [width, 740.]);
+        let from = f.control(divider).center();
+        let to = point(px(x), from.y);
+        f.cx.simulate_mouse_move(from, None, Modifiers::default());
+        f.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        f.cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+        f.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+        let share = f.read_app(|app| {
+            if divider == "Resize name" {
+                app.settings.name_column
+            } else {
+                app.settings.version_column
+            }
+        });
+        assert!(
+            (share - expected).abs() < 0.0001,
+            "{width} {divider}: {share}"
+        );
+    }
+}
+
+#[test]
+fn partial_checks_name_only_successful_sources_and_keep_failure_details() {
+    for (page, phase, answered, message) in [
+        (
+            Page::Updates,
+            "partial",
+            vec!["apt"],
+            Some("APT is up to date"),
+        ),
+        (
+            Page::Updates,
+            "partial",
+            vec!["apt", "snap"],
+            Some("APT and Snap are up to date"),
+        ),
+        (
+            Page::Clean,
+            "partial",
+            vec!["apt", "snap", "dnf"],
+            Some("Nothing to clean in 3 other sources"),
+        ),
+        (Page::Installed, "partial", vec!["apt"], None),
+        (Page::Updates, "failed", vec!["apt"], None),
+        (Page::Updates, "partial", vec![], None),
+    ] {
+        let mut app = app(page, json!([]));
+        app.report.phase = phase.into();
+        app.report.successful_sources = answered.into_iter().map(str::to_owned).collect();
+        app.report.failures = serde_json::from_value(json!([
+            {"source":"flatpak","kind":"failed","detail":"Remote is offline"}
+        ]))
+        .expect("failure");
+        let mut f = Fixture::new(app, WIDE);
+        assert!(f.aria("Label", "Couldn't check Flatpak").is_some());
+        for candidate in [
+            "APT is up to date",
+            "APT and Snap are up to date",
+            "Nothing to clean in 3 other sources",
+        ] {
+            assert_eq!(
+                f.aria("Label", candidate).is_some(),
+                message == Some(candidate),
+                "{page:?} {phase}"
+            );
+        }
+        f.click("Details");
+        assert!(f.read_app(|app| app.ui.checks_open));
+        assert!(f.button_enabled("Copy diagnostics"));
+    }
+}
+
+#[test]
+fn empty_search_distinguishes_opening_writing_and_stopping() {
+    let mut search = app(Page::Search, json!([]));
+    search.opening = true;
+    let mut f = Fixture::new(search, WIDE);
+    assert!(f.aria("Label", "Find apps and packages").is_none());
+    f.change_app(|app| {
+        app.opening = false;
+        app.query = "alpha".into();
+        app.busy = true;
+        app.writing = true;
+    });
+    assert!(f.aria("Label", "Search will resume shortly").is_some());
+    f.change_app(|app| {
+        app.writing = false;
+        app.busy = false;
+        app.report.phase = "cancelled".into();
+        app.page_sources
+            .insert(Page::Search, ["apt".to_owned()].into());
+    });
+    assert!(f.aria("Label", "Search stopped").is_some());
+    assert!(f.aria("Button", "Clear filters").is_none());
+}
+
+#[test]
+fn clearing_filters_restores_local_rows_and_reloads_only_for_a_source_filter() {
+    for by_source in [false, true] {
+        let mut app = packages(Page::Installed);
+        let message = if by_source {
+            app.page_sources
+                .insert(Page::Installed, ["flatpak".to_owned()].into());
+            "No results from selected sources"
+        } else {
+            app.filter = "missing".into();
+            app.duplicates_only = true;
+            "No packages match these filters"
+        };
+        let mut f = Fixture::new(app, WIDE);
+        assert!(f.aria("Label", message).is_some());
+        f.click("Clear filters");
+        f.read_app(|app| {
+            assert!(app.filter.is_empty() && !app.duplicates_only);
+            assert!(!app.page_sources.contains_key(&Page::Installed));
+            assert_eq!(app.busy, by_source);
+            assert_eq!(app.items.len(), 2);
+        });
+    }
+}
+
+#[test]
+fn only_current_rows_can_receive_an_action() {
+    let mut app = packages(Page::Installed);
+    let first = app.rows[0].identity();
+    let second = app.rows[1].identity();
+    assert!(current(&mut app, 0, &first));
+    assert!(!current(&mut app, 2, &first));
+    app.retained = Some(app.rows.clone());
+    assert!(!current(&mut app, 0, &first));
+    app.retained = None;
+    app.filter = "beta".into();
+    app.invalidate();
+    assert!(!current(&mut app, 0, &first));
+    assert!(current(&mut app, 0, &second));
+}
+
+fn images() -> App {
+    let mut app = app(
+        Page::Installed,
+        json!([
+            {"kind":"package","name":"alpha","source":"docker","installed":"latest","reference":"org/alpha:latest"},
+            {"kind":"package","name":"beta","source":"podman","installed":"1","reference":"org/beta:1"}
+        ]),
+    );
+    app.enabled
+        .extend(["docker".to_owned(), "podman".to_owned()]);
+    app
+}
+
+const PULL: &str = "Pull alpha from Docker images, User";
+
+#[test]
+fn a_sort_before_the_next_frame_invalidates_every_pressed_row_control() {
+    for (page, target) in [
+        (Page::Installed, "alpha"),
+        (Page::Updates, "Select alpha"),
+        (Page::Installed, "Remove alpha from APT"),
+        (Page::Installed, PULL),
+    ] {
+        let app = if target == PULL {
+            images()
+        } else {
+            packages(page)
+        };
+        let mut f = Fixture::new(app, WIDE);
+        let at = f.control(target).center();
+        f.cx.simulate_mouse_move(at, None, Modifiers::default());
+        f.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        // Change the model without drawing. The release still reaches the old listener.
+        f.root
+            .update(&mut f.cx, |view, _, _| {
+                view.app.sort = Some((Column::Name, false));
+                view.app.invalidate();
+            })
+            .expect("sort while pressed");
+        f.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        f.read_app(|app| {
+            assert_eq!(app.items[0].raw, 1, "{target}");
+            assert!(app.selected.is_none() && !app.page_open, "{target}");
+            assert!(
+                app.unchecked.is_empty() && app.active_rows.is_empty(),
+                "{target}"
+            );
+        });
+    }
+}
+
+#[test]
+fn a_second_single_click_closes_package_details_but_a_double_click_keeps_them_open() {
+    let mut f = Fixture::new(packages(Page::Installed), WIDE);
+    f.click("alpha");
+    assert!(f.read_app(|app| app.page_open));
+    let position = f.control("alpha").center();
+    f.cx.simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
+    f.cx.simulate_event(MouseUpEvent {
+        button: MouseButton::Left,
+        position,
+        modifiers: Modifiers::default(),
+        click_count: 2,
+    });
+    f.draw();
+    assert!(f.read_app(|app| app.page_open));
+    f.click("alpha");
+    assert!(f.read_app(|app| !app.page_open && app.selected_index() == Some(0)));
+    f.click("alpha");
+    assert!(f.read_app(|app| app.page_open));
+    f.click("beta");
+    assert!(f.read_app(|app| app.page_open && app.selected_index() == Some(1)));
+}
+
+#[test]
+fn pull_requires_an_installed_reference_and_targets_the_image_under_the_pointer() {
+    let mut f = Fixture::new(images(), WIDE);
+    assert!(f.button_enabled(PULL));
+    assert!(f.button_enabled("Pull beta from Podman images, User"));
+    f.change_app(|app| {
+        app.rows[0].installed = None;
+        app.rows[1].reference = None;
+    });
+    assert!(f.aria("Button", PULL).is_none());
+    assert!(f
+        .aria("Button", "Pull beta from Podman images, User")
+        .is_none());
+    f.change_app(|app| {
+        app.rows[0].installed = Some("latest".into());
+        app.page = Page::Updates;
+        app.invalidate();
+    });
+    assert!(f.aria("Button", PULL).is_none());
+    f.change_app(|app| {
+        app.page = Page::Installed;
+        app.invalidate();
+        app.busy = true;
+    });
+    assert!(!f.button_enabled(PULL));
+    f.change_app(|app| {
+        app.busy = false;
+        app.retained = Some(app.rows.clone());
+    });
+    assert!(!f.button_enabled(PULL));
+    f.change_app(|app| {
+        app.retained = None;
+        app.review_on = ReviewOn::Page(app.rows[1].identity());
+    });
+    f.click(PULL);
+    f.read_app(|app| {
+        assert_eq!(app.review_on, ReviewOn::Dialog);
+        assert_eq!(app.active_rows, HashSet::from([app.rows[0].identity()]));
+        assert!(app.selected.is_none());
+    });
+    f.change_app(|app| {
+        app.writing = true;
+        app.busy = true;
+        app.progress.label = "Pulling alpha…".into();
+        app.opening = true;
+    });
+    assert!(f.aria("Button", PULL).is_none());
+    f.click("Cancel pulling alpha");
+    assert!(!f.read_app(|app| app.opening));
+}
+
+#[test]
+fn compact_rows_keep_update_and_cleanup_information_without_repeating_cache() {
+    let mut f = Fixture::new(
+        app(
+            Page::Updates,
+            json!([
+                {"kind":"package","name":"kernel","source":"apt","installed":"1","candidate":"2","update":"kept_back"},
+                {"kind":"package","name":"editor","source":"apt","installed":"2","candidate":"3","update":"available"}
+            ]),
+        ),
+        [480., 700.],
+    );
+    assert!(f.aria("Label", "Kept back").is_some());
+    assert!(f.aria("Label", "3 from 2").is_some());
+    assert!(f.aria("CheckBox", "Select kernel").is_none());
+    let mut f = Fixture::new(
+        app(
+            Page::Clean,
+            json!([
+                {"kind":"cleanup","source":"apt","name":"downloads","cleanup_key":"downloads","summary":"Old archives"},
+                {"kind":"cleanup","source":"apt","name":"orphans","cleanup_key":"orphans","cleanup_kind":"orphan_dependencies"}
+            ]),
+        ),
+        [480., 700.],
+    );
+    assert!(f.aria("Label", "Old archives").is_some());
+    assert!(f.aria("Label", "Cache").is_none());
+    assert!(f.aria("Label", "Dependencies").is_some());
+    f.cx.simulate_resize(gpui::size(px(WIDE[0]), px(WIDE[1])));
+    f.draw();
+    f.click("downloads");
+    f.click("downloads");
+    assert!(f.read_app(|app| app.page_open && app.selected_index() == Some(0)));
+}
+
+#[test]
+fn waiting_failed_and_held_updates_explain_the_status_before_the_summary() {
+    let mut app = packages(Page::Installed);
+    let until = pkgdeck_core::release_wait::now() + 86400;
+    app.rows[0].update = "available".into();
+    app.rows[0].waiting_until = Some(until);
+    app.rows[0].summary = "Editor".into();
+    app.failed_rows
+        .insert(app.rows[0].identity(), "Disk full".into());
+    app.held.push(crate::model::Held {
+        source: "apt".into(),
+        name: "alpha".into(),
+        reason: "password".into(),
+        identity: None,
+    });
+    let mut f = Fixture::new(app, WIDE);
+    let reason = "Update available. alpha, APT, Failed: Disk full";
+    let waiting = crate::model::waiting_text(until);
+    assert!(f.aria("Button", &format!("{waiting} {reason}")).is_some());
+    assert!(f.aria("Label", "Disk full").is_some());
+    assert!(f.aria("Label", "Editor").is_none());
+    f.change_app(|app| {
+        app.page = Page::Updates;
+        app.invalidate();
+    });
+    assert!(f
+        .aria(
+            "Button",
+            &format!("Needs your password. Automatic updates skip it. {reason}")
+        )
+        .is_some());
+    assert!(f.aria("CheckBox", "Select alpha").is_none());
+}
+
+#[test]
+fn batch_rows_replace_actions_with_marks_but_leave_other_packages_alone() {
+    let rows = ["done", "passed", "running", "queued", "outside"].map(|name| {
+        json!({
+            "kind":"package", "name":name, "architecture":"all", "source":"apt", "installed":"1"
+        })
+    });
+    let mut app = app(Page::Installed, json!(rows));
+    app.busy = true;
+    app.writing = true;
+    app.progress = serde_json::from_value(json!({
+        "label":"Updating running", "total":4, "done":1, "targets": &rows[..4],
+        "finished":[rows[0]],"passed":[rows[1]],"current":rows[2]
+    }))
+    .expect("batch");
+    let mut f = Fixture::new(app, WIDE);
+    for name in ["done", "passed", "running", "queued"] {
+        assert!(f
+            .aria("Button", &format!("Remove {name} from APT"))
+            .is_none());
+        assert!(f.aria("Label", name).is_some());
+    }
+    assert!(f.button_enabled("Remove outside from APT"));
+    assert!(f.aria("Button", "Cancel updating running").is_none());
+    f.change_app(|app| {
+        app.progress.total = 1;
+        app.progress.targets = vec![rows[2].clone()];
+    });
+    assert!(f.button_enabled("Cancel updating running"));
+    assert!(f.button_enabled("Remove queued from APT"));
+}
+
+#[test]
+fn only_a_package_picture_gets_a_source_badge_and_batch_marks_replace_it() {
+    use crate::model::{Row, RowState};
+    use gpui::{size, AppContext};
+    let mut test = gpui::TestAppContext::single();
+    test.update(crate::setup);
+    let root = test.new(|cx| crate::Window::new(packages(Page::Installed), cx));
+    let cx = test.add_empty_window();
+    cx.update(|window, _| window.set_rem_size(px(16.)));
+    for (kind, picture, batch, badge) in [
+        ("failure", false, None, false),
+        ("cleanup", true, None, false),
+        ("package", false, None, false),
+        ("package", true, None, true),
+        ("package", true, Some(RowState::Running), true),
+        ("package", false, Some(RowState::Done), true),
+    ] {
+        let row: Row = serde_json::from_value(json!({
+            "source":"apt","kind":kind,"name":"alpha","icon":picture.then_some("https://example.invalid/alpha.png")
+        })).expect("icon row");
+        assert_eq!(
+            super::source_badge_shown(&row, 32., batch.is_some()),
+            kind == "package" && batch.is_none()
+        );
+        cx.draw(point(px(0.), px(0.)), size(px(36.), px(36.)), |_, cx| {
+            root.read(cx)
+                .package_icon(&row, batch)
+                .on_children_prepainted(move |children, _, _| {
+                    assert_eq!(
+                        children.len(),
+                        if badge { 2 } else { 1 },
+                        "{kind} {picture} {batch:?}"
+                    );
+                    if badge {
+                        let corner = children[1];
+                        assert_eq!(corner.size, size(px(18.), px(18.)));
+                        assert_eq!(corner.right(), px(39.));
+                        assert_eq!(corner.bottom(), px(39.));
+                    }
+                })
+        });
+    }
+}
+
+#[test]
+fn obsolete_virtual_rows_take_no_space_after_a_result_disappears() {
+    use gpui::{div, size, ParentElement, Styled};
+    let mut test = gpui::TestAppContext::single();
+    test.update(crate::setup);
+    let (root, cx) = test.add_window_view(|_, cx| crate::Window::new(packages(Page::Updates), cx));
+    cx.draw(
+        point(px(0.), px(0.)),
+        size(px(800.), px(100.)),
+        |window, cx| {
+            root.update(cx, |view, cx| {
+                let cols = Columns::new(&view.app, 800.);
+                // A list callback can already have a position when the model shrinks.
+                view.app.items.pop();
+                view.app.rows.clear();
+                view.app.invalidate();
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(view.package_row(1, cols, 60., window, cx))
+                    .child(view.package_row(0, cols, 60., window, cx))
+                    .on_children_prepainted(|children, _, _| {
+                        assert_eq!(children.len(), 2);
+                        assert_eq!(children[0].size.height, px(0.));
+                        assert_eq!(children[1].size.height, px(0.));
+                    })
+            })
+        },
+    );
+}
+
+#[test]
+fn only_fresh_changes_flash_and_reduced_motion_disables_the_flash() {
+    let mut app = packages(Page::Installed);
+    app.platform.set_system_motion(false);
+    app.settings.reduce_motion = false;
+    app.ui.reveal_selection = true;
+    app.page_changed -= Duration::from_secs(2);
+    let mut f = Fixture::new(app, WIDE);
+    assert!(!f.read_app(|app| app.ui.reveal_selection));
+    let flash = |f: &mut Fixture| {
+        let success = f
+            .root
+            .read_with(&f.cx, |view, _| view.skin.palette.success)
+            .expect("palette");
+        f.cx.update(|window, _| {
+            window
+                .painted_quads()
+                .into_iter()
+                .filter(|quad| quad.bounds.size.width.0 > 800. * window.scale_factor())
+                .filter_map(|quad| quad.background.as_solid())
+                .find(|color| {
+                    color.h == success.h
+                        && color.s == success.s
+                        && color.l == success.l
+                        && color.a > 0.
+                })
+                .map(|color| color.a)
+        })
+    };
+    f.change_app(|app| {
+        let now = Instant::now();
+        app.flashes
+            .insert(app.rows[0].identity(), now - Duration::from_millis(250));
+        app.flashes
+            .insert(app.rows[1].identity(), now - Duration::from_secs(2));
+    });
+    let alpha = flash(&mut f).expect("fresh change");
+    assert!(alpha > 0. && alpha <= 0.151, "{alpha}");
+    f.change_app(|app| app.settings.reduce_motion = true);
+    assert_eq!(flash(&mut f), None);
+    f.change_app(|app| {
+        app.settings.reduce_motion = false;
+        app.flashes.remove(&app.rows[0].identity());
+    });
+    assert_eq!(flash(&mut f), None);
+}
+
+// Installed state can change while the identity stays the same. Before a
+// redraw the old listener runs. After a redraw GPUI carries the pending press
+// to the new listener if the control still has the same element ID.
+fn refresh_during_install_press(redraw: bool) {
+    let mut app = app(
+        Page::Search,
+        json!([
+            {"kind":"package","name":"alpha","source":"apt","candidate":"2"}
+        ]),
+    );
+    app.query = "alpha".into();
+    app.result_query = app.query.clone();
+    let mut f = Fixture::new(app, WIDE);
+    let at = f.control("Install alpha from APT").center();
+    f.cx.simulate_mouse_move(at, None, Modifiers::default());
+    f.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    f.root
+        .update(&mut f.cx, |view, _, _| {
+            // A refresh now reports this same package as installed.
+            view.app.c().set_rows(
+                json!([
+                    {"kind":"package","name":"alpha","source":"apt","candidate":"2","installed":"2"}
+                ])
+                .to_string()
+                .into(),
+            );
+            view.app.react();
+        })
+        .expect("new installed version");
+    if redraw {
+        f.draw();
+        assert!(f.button_enabled("Remove alpha from APT"));
+    }
+    f.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    assert!(
+        f.read_app(|app| app.active_rows.is_empty() && !app.page_open && app.selected.is_none()),
+        "release must not propose removal or open the row underneath"
+    );
+    f.draw();
+    f.click("Remove alpha from APT");
+    f.read_app(|app| assert!(app.active_rows.contains(&app.rows[0].identity())));
+}
+
+#[test]
+fn an_install_press_cannot_become_a_remove_before_repaint() {
+    refresh_during_install_press(false);
+}
+
+#[test]
+fn an_install_press_cannot_become_a_remove_after_repaint() {
+    refresh_during_install_press(true);
+}
+
+#[test]
+fn a_filtered_check_without_rows_keeps_the_empty_result_and_last_check() {
+    let mut app = app(Page::Clean, json!([]));
+    app.page_sources
+        .insert(Page::Clean, ["apt".to_owned()].into());
+    app.report.checked_at = Some(crate::model::now());
+    app.writing = true;
+    app.busy = true;
+    let mut f = Fixture::new(app, WIDE);
+    assert!(f.aria("Label", "Nothing to clean").is_some());
+    assert!(f.aria("Label", "Checked just now").is_some());
+    assert!(f.button_enabled("Clear filters"));
+}
+
+#[test]
+fn a_cleanup_position_that_no_longer_points_to_a_task_cannot_be_checked() {
+    let mut app = app(
+        Page::Clean,
+        json!([
+            {"kind":"cleanup","name":"cache","source":"apt","cleanup_key":"cache"}
+        ]),
+    );
+    app.refresh_items();
+    // Exercise the row renderer with the old item mapping and a failure in
+    // the new report. A fresh visible list would filter out that failure.
+    app.rows[0].kind = "failure".into();
+    let mut f = Fixture::new(app, WIDE);
+    let check = f.aria("CheckBox", "Select cache").expect("old position");
+    assert_eq!(check["toggled"], "False");
+    assert!(check["on_action"].is_null());
+    assert!(f.aria("Button", "Clean all").is_none());
+}
+
+#[test]
+fn a_pull_press_expires_when_the_image_disappears_or_another_job_starts() {
+    for change in ["reference", "uninstalled", "busy"] {
+        let mut f = Fixture::new(images(), WIDE);
+        let at = f.control(PULL).center();
+        f.cx.simulate_mouse_move(at, None, Modifiers::default());
+        f.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        f.root
+            .update(&mut f.cx, |view, _, _| match change {
+                "reference" => view.app.rows[0].reference = None,
+                "uninstalled" => view.app.rows[0].installed = None,
+                _ => view.app.busy = true,
+            })
+            .expect("image was updated");
+        f.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        assert!(f.read_app(|app| app.active_rows.is_empty()), "{change}");
+    }
+}

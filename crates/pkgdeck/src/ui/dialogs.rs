@@ -1260,3 +1260,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "dialogs/tests.rs"]
+mod interactions;

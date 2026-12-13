@@ -412,6 +412,33 @@ fn wallpaper_cache(
     Some(dir.join("pkgdeck"))
 }
 
+// GPUI consumes WAYLAND_SOCKET at startup, even when it starts headless.
+// For a named display its mode-switch API reports errors to the caller,
+// whereas connecting during startup would panic on an unreachable display.
+#[cfg(target_os = "linux")]
+fn linux_windowing(
+    mut env: gpui::GraphicalEnvironment,
+    inherited: bool,
+    token: Option<String>,
+) -> (gpui::WindowingRequest, Option<gpui::WindowingRequest>) {
+    use gpui::WindowingRequest::{Headless, Windowed};
+    if inherited {
+        // The backend selector needs a nonempty display name. With an
+        // inherited socket it uses the descriptor and never opens this path.
+        if env
+            .wayland_display
+            .as_ref()
+            .is_none_or(|name| name.is_empty())
+        {
+            env.wayland_display = Some("wayland-0".into());
+        }
+        (Windowed(env), None)
+    } else {
+        env.activation_token = token.filter(|token| !token.is_empty());
+        (Headless, Some(Windowed(env)))
+    }
+}
+
 pub fn run(
     mut app: App,
     media: Option<PathBuf>,
@@ -426,30 +453,26 @@ pub fn run(
         return;
     }
     let hidden = hidden && cfg!(target_os = "macos");
-    // On Linux an initial display connection failure panics inside GPUI.
-    // Its mode-switch API instead reports the error to the application.
-    // An inherited Wayland socket is the exception: only the initial
-    // connection can consume that already-open file descriptor.
     #[cfg(target_os = "linux")]
-    let display = std::env::var_os("WAYLAND_SOCKET").is_none().then(|| {
-        gpui::WindowingRequest::Windowed(gpui::GraphicalEnvironment {
-            // GPUI consumes the launcher's token when creating the platform.
-            activation_token: std::env::var("XDG_ACTIVATION_TOKEN")
-                .ok()
-                .filter(|token| !token.is_empty()),
-            ..gpui::GraphicalEnvironment::detect()
-        })
-    });
-    #[cfg(not(target_os = "linux"))]
-    let display: Option<gpui::WindowingRequest> = None;
-    let application = gpui_platform::application().with_quit_mode(QuitMode::Explicit);
+    let (initial, display) = linux_windowing(
+        gpui::GraphicalEnvironment::detect(),
+        std::env::var_os("WAYLAND_SOCKET").is_some(),
+        std::env::var("XDG_ACTIVATION_TOKEN").ok(),
+    );
     // GPUI must create its own NSApplication subclass first. Starting with
     // the accessory policy also avoids flashing a Dock icon at login.
-    let application = if hidden || display.is_some() {
-        application.with_windowing(gpui::WindowingRequest::Headless)
-    } else {
-        application
-    };
+    #[cfg(not(target_os = "linux"))]
+    let (initial, display) = (
+        if hidden {
+            gpui::WindowingRequest::Headless
+        } else {
+            gpui::WindowingRequest::Windowed(gpui::GraphicalEnvironment::detect())
+        },
+        None,
+    );
+    let application = gpui_platform::application()
+        .with_quit_mode(QuitMode::Explicit)
+        .with_windowing(initial);
     application.on_reopen(|_| crate::platform::send(crate::platform::Event::Open));
     application.run(move |cx| {
         if hidden && app.launch.smoke_test {

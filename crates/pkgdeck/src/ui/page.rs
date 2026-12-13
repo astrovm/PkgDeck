@@ -127,6 +127,60 @@ fn variant_for_scope(rows: &[Row], variants: &[usize], system: bool) -> Option<u
     })
 }
 
+// A refresh, a second launch or a keyboard selection can change a button's
+// target while it is held. Check the target again on release, including
+// releases delivered before the next frame has replaced the listener.
+#[derive(Debug, PartialEq)]
+enum PackageTarget {
+    File {
+        location: String,
+        action: String,
+        scope: String,
+    },
+    Selected {
+        identity: String,
+        raw: usize,
+        action: Option<Action>,
+        update: bool,
+    },
+}
+
+impl PackageTarget {
+    fn of(app: &App) -> Option<Self> {
+        if let Some(data) = &app.opened {
+            return Some(Self::File {
+                location: data.location.clone(),
+                action: data.action.clone(),
+                scope: data.flatpak_scope.clone(),
+            });
+        }
+        let row = app.selected_row()?;
+        Some(Self::Selected {
+            identity: row.identity(),
+            raw: app.selected_item()?.raw,
+            action: model::row_action(row, app.page, &app.catalog),
+            update: row.has_update(),
+        })
+    }
+}
+
+impl Button {
+    fn for_package(
+        self,
+        view: &Window,
+        cx: &mut Context<Window>,
+        action: impl Fn(&mut App) + 'static,
+    ) -> Stateful<Div> {
+        let target = PackageTarget::of(&view.app);
+        self.show(view, cx, move |app| {
+            app.refresh_items();
+            if PackageTarget::of(app) == target {
+                action(app);
+            }
+        })
+    }
+}
+
 fn may_change(app: &App) -> bool {
     app.can_act() && app.retained.is_none() && !app.review_on_page
 }
@@ -561,7 +615,7 @@ impl Window {
         };
         let mut below = None;
         if !buttons.is_empty() {
-            let mut group = controls();
+            let mut group = controls().id(format!("package-actions-{:?}", PackageTarget::of(app)));
             for action in buttons {
                 group = group.child(
                     self.page_button(action, origin, launchable, cx)
@@ -635,7 +689,7 @@ impl Window {
                     Origin::Selected { raw, .. } => Some(raw),
                     Origin::Opened(_) => None,
                 };
-                button.show(self, cx, move |app| {
+                button.for_package(self, cx, move |app| {
                     app.launch_error = match raw {
                         Some(raw) => app.c().launch_app(raw as i32).to_string(),
                         None => app.c().launch_opened().to_string(),
@@ -647,13 +701,11 @@ impl Window {
                 .icon("updates")
                 .tooltip(super::settings_page::keys("Ctrl+U"))
                 .enabled(enabled)
-                .show(self, cx, |app| app.propose("upgrade")),
-            PageAction::Cancel => {
-                Button::new("Cancel")
-                    .id("cancel-page")
-                    .icon("cancel")
-                    .show(self, cx, App::cancel)
-            }
+                .for_package(self, cx, |app| app.propose("upgrade")),
+            PageAction::Cancel => Button::new("Cancel")
+                .id("cancel-page")
+                .icon("cancel")
+                .for_package(self, cx, App::cancel),
             PageAction::Opened(action) => Button::new(action.to_owned())
                 .id("opened-action")
                 .icon(if action == "Update" {
@@ -663,7 +715,7 @@ impl Window {
                 })
                 .primary(true)
                 .enabled(enabled)
-                .show(self, cx, App::run_page_action),
+                .for_package(self, cx, App::run_page_action),
             PageAction::Main(action) => {
                 let remove = action == Action::Remove;
                 Button::new(action.label())
@@ -673,18 +725,16 @@ impl Window {
                     .icon_only(remove && launchable)
                     .primary(!remove && (!launchable || action == Action::Upgrade))
                     .enabled(enabled)
-                    .show(self, cx, App::run_page_action)
+                    .for_package(self, cx, App::run_page_action)
             }
-            PageAction::Manage => {
-                Button::new("Manage")
-                    .icon("install")
-                    .enabled(enabled)
-                    .show(self, cx, |app| {
-                        if let Some(index) = app.selected_index() {
-                            app.run_adopt(index);
-                        }
-                    })
-            }
+            PageAction::Manage => Button::new("Manage")
+                .icon("install")
+                .enabled(enabled)
+                .for_package(self, cx, |app| {
+                    if let Some(index) = app.selected_index() {
+                        app.run_adopt(index);
+                    }
+                }),
             PageAction::Scope(system) => {
                 let opened = origin.opened();
                 let mut choices = line()
@@ -703,7 +753,7 @@ impl Window {
                             .plain(true)
                             .selected(selected)
                             .enabled(enabled)
-                            .show(self, cx, move |app| {
+                            .for_package(self, cx, move |app| {
                                 if selected {
                                     return;
                                 }

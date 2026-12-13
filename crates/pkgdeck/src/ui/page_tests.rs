@@ -308,3 +308,222 @@ fn cleanup_reviews_keep_the_undo_warning_without_a_changes_array() {
     data.changes = vec!["Install A".into(), "Install B".into()];
     assert_eq!(review_changes(&data), "Install A\nInstall B");
 }
+
+#[path = "page_tests/interaction.rs"]
+mod interaction;
+
+#[test]
+fn opened_launch_priority_depends_on_the_opened_copy_and_its_update() {
+    for source in ["apt", "flatpak", "appimage"] {
+        for installed in [false, true] {
+            for update in [false, true] {
+                let mut row = package(source);
+                row.installed = installed.then(|| "1.0".into());
+                if update {
+                    row.update = "available".into();
+                }
+                assert_eq!(
+                    SELECTED.appimage(&row),
+                    (source == "appimage" && installed).then_some(7)
+                );
+                for (launchable, runnable) in [(true, false), (false, true), (false, false)] {
+                    for action in ["", "Install"] {
+                        let data = Details {
+                            launchable,
+                            runnable,
+                            action: action.into(),
+                            ..Default::default()
+                        };
+                        let origin = Origin::Opened(&data);
+                        assert!(origin.opened());
+                        assert!(!SELECTED.opened());
+                        let mut expected = vec![];
+                        match (launchable, source, installed) {
+                            (true, _, _) | (_, "appimage", true) => {
+                                let replace = source == "flatpak" && action == "Install";
+                                expected.push(PageAction::Launch {
+                                    temporary: false,
+                                    primary: !(update || replace),
+                                });
+                                if replace {
+                                    expected.push(PageAction::Opened("Install"));
+                                }
+                            }
+                            _ => {
+                                if runnable {
+                                    expected.push(PageAction::Launch {
+                                        temporary: true,
+                                        primary: false,
+                                    });
+                                }
+                                if action == "Install" {
+                                    expected.push(PageAction::Opened("Install"));
+                                }
+                            }
+                        }
+                        assert_eq!(
+                            actions(&row, origin, Page::Installed, &[], true, true),
+                            expected,
+                            "{row:?}, {data:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn manage_is_not_duplicated_when_it_is_the_main_action() {
+    let mut row = package("macos-apps");
+    row.adopt_with = Some("fixture".into());
+    let catalog = [Source {
+        source: "homebrew-cask".into(),
+        available: true,
+        ..Default::default()
+    }];
+    let expected = if cfg!(target_os = "macos") {
+        vec![PageAction::Main(Action::Adopt)]
+    } else {
+        vec![]
+    };
+    assert_eq!(
+        actions(&row, SELECTED, Page::Installed, &catalog, false, false),
+        expected
+    );
+}
+
+#[test]
+fn status_and_facts_follow_the_current_copy_and_saved_file_metadata() {
+    let mut row = package("appimage");
+    let source = UpdateSource {
+        builtin: true,
+        github: Some("fixture/demo".into()),
+        ..Default::default()
+    };
+    let mut data = Details {
+        license: "MIT".into(),
+        publisher: "Example Inc.".into(),
+        location: "https://example.invalid/demo".into(),
+        ..Default::default()
+    };
+    let mut file = AppFile::default();
+    assert_eq!(
+        facts(&row, &data, Some((&file, &source))),
+        [
+            ("Updates", "From GitHub, fixture/demo".into()),
+            ("Publisher", data.publisher.clone()),
+            ("License", "MIT".into()),
+            ("Link", data.location.clone())
+        ]
+    );
+    row.update = "kept_back".into();
+    assert_eq!(update_state(&source, &row), "Update kept back by APT");
+    row.update = "available".into();
+    let until = 4_102_444_800;
+    row.waiting_until = Some(until);
+    assert_eq!(
+        update_state(&source, &row),
+        format!("Update available. {}", model::waiting_text(until))
+    );
+    row.update.clear();
+    data = Details::default();
+    assert!(facts(&row, &data, Some((&file, &UpdateSource::default()))).is_empty());
+    file.modified = Some(1_700_000_000);
+    file.bytes = Some(0);
+    assert_eq!(
+        facts(&row, &data, Some((&file, &UpdateSource::default()))),
+        [
+            ("Size", model::size(0)),
+            ("Updated", model::short_datetime(1_700_000_000))
+        ]
+    );
+}
+
+#[test]
+fn review_with_notes_uses_separate_details_and_never_repeats_the_body() {
+    let mut review = model::Confirmation::default();
+    assert_eq!(review_changes(&review), "");
+    review.details = "plan".into();
+    assert_eq!(review_changes(&review), "plan");
+    review.summary = "short".into();
+    assert_eq!(review_changes(&review), "short");
+    review.body = "full".into();
+    assert_eq!(review_changes(&review), "full");
+    review.notes.push("risk".into());
+    assert_eq!(review_changes(&review), "plan");
+    review.changes = vec!["one".into(), "two".into()];
+    assert_eq!(review_changes(&review), "one\ntwo");
+    assert_eq!(review_title("Install???"), "Install?");
+    assert_eq!(review_title("?"), "Apply?");
+}
+
+#[test]
+fn drafts_track_saved_arguments_and_ordered_variables_independently() {
+    let variables = vec![
+        Variable {
+            name: "ONE".into(),
+            value: "a=b".into(),
+        },
+        Variable {
+            name: "TWO".into(),
+            value: "🦀\n\"quoted\"".into(),
+        },
+    ];
+    let settings = LaunchSettings {
+        arguments: "--start".into(),
+        environment: variables.clone(),
+        ..Default::default()
+    };
+    for change_id in [false, true] {
+        for change_args in [false, true] {
+            for change_vars in [false, true] {
+                let mut other = settings.clone();
+                if change_args {
+                    other.arguments.clear();
+                }
+                if change_vars {
+                    other.environment.reverse();
+                }
+                let mut draft = LaunchDraft::new("app", &settings);
+                let id = if change_id { "other" } else { "app" };
+                assert_eq!(
+                    draft.current(id, &other),
+                    !(change_id || change_args || change_vars)
+                );
+                assert_eq!(
+                    draft.variables_json(),
+                    json!([
+                        {"name":"ONE","value":"a=b"}, {"name":"TWO","value":"🦀\n\"quoted\""}
+                    ])
+                    .to_string()
+                );
+                draft.arguments = other.arguments;
+                draft.environment = other.environment;
+                assert_eq!(draft.edited(), change_args || change_vars);
+                assert!(draft.current("app", &settings));
+            }
+        }
+    }
+}
+
+#[test]
+fn folder_links_preserve_only_unreserved_bytes_and_path_separators() {
+    for byte in 0..=127u8 {
+        let c = char::from(byte);
+        let encoded = if c.is_ascii_alphanumeric() || "-._~/".contains(c) {
+            c.to_string()
+        } else {
+            format!("%{byte:02X}")
+        };
+        assert_eq!(
+            folder_url(&format!("/a/{c}/b")),
+            format!("file:///a/{encoded}/b")
+        );
+    }
+    assert_eq!(homepage_label("http:////"), None);
+    assert_eq!(
+        homepage_label("https://host/a?x=1&y=2///").as_deref(),
+        Some("host/a?x=1&y=2 ↗")
+    );
+}

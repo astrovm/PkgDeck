@@ -454,3 +454,84 @@ fn interval_supports_pointer_keyboard_and_text_input(cx: &mut TestAppContext) {
         assert_eq!(view.app.settings.check_interval, 42)
     });
 }
+
+#[cfg(debug_assertions)]
+mod interaction;
+
+#[test]
+fn duration_counts_keep_only_five_ascii_digits_and_respect_each_units_limit() {
+    let mut app = app();
+    app.release_wait.enabled = true;
+    let wait = DurationSetting::Release;
+    app.release_wait.hours = 1;
+    for (text, hours) in [
+        (" a３0x0_4h2!0９7", 420),
+        ("00000", 420),
+        ("8760", 8760),
+        ("8761", 8760),
+        ("1", 1),
+    ] {
+        wait.type_count(&mut app, text);
+        assert_eq!(app.release_wait.hours, hours, "{text}");
+        assert_eq!(app.ui.settings.units, [None, Some(0), None]);
+    }
+    wait.select(&mut app, 2);
+    wait.type_count(&mut app, "52");
+    assert_eq!(app.release_wait.hours, 8736);
+    wait.type_count(&mut app, "53");
+    assert_eq!(app.release_wait.hours, 8736);
+    wait.slide(&mut app, 5);
+    assert_eq!(app.release_wait.hours, 48);
+    assert_eq!(app.ui.settings.units, [None; 3]);
+
+    let interval = DurationSetting::Interval;
+    app.settings.background_mode = true;
+    app.settings.check_interval = 15;
+    for (text, minutes) in [("10080", 10080), ("10081", 10080), ("1", 15), ("16", 16)] {
+        interval.type_count(&mut app, text);
+        assert_eq!(app.settings.check_interval, minutes);
+    }
+    app.release_wait.enabled = false;
+    for setting in [wait, DurationSetting::Projects] {
+        setting.type_count(&mut app, "123");
+        setting.select(&mut app, 1);
+        setting.slide(&mut app, 0);
+    }
+    assert_eq!(app.release_wait.hours, 48);
+    assert_eq!(app.ui.settings.projects, None);
+    assert_eq!(app.ui.settings.units, [Some(0), None, None]);
+}
+
+#[test]
+fn slider_stops_round_at_half_steps_even_with_a_collapsed_track() {
+    use controls::{slider_key, slider_position};
+    for (x, stop) in [(4.99, 0), (5., 1), (14.99, 1), (15., 2), (35., 4)] {
+        assert_eq!(slider_position(x, 40., 4), stop);
+    }
+    assert_eq!(slider_position(0.4, 0., 10), 4);
+    assert_eq!(slider_position(8., 10., 0), 0);
+    assert_eq!(slider_key("right", 0, 4), Some(1));
+    assert_eq!(slider_key("down", 4, 4), Some(3));
+}
+
+#[test]
+fn a_failed_check_without_capabilities_can_be_retried_but_cannot_update() {
+    let catalog = sources(serde_json::json!([
+        {"source":"snap", "available":false, "check_failed":true, "capabilities":[]},
+        {"source":"apt", "available":true, "capabilities":["clean","upgrade"]},
+        {"source":"flatpak", "available":false, "capabilities":[]},
+        {"source":"macos-apps", "available":true, "capabilities":["upgrade"]},
+        {"source":"fwupd", "available":true, "capabilities":["upgrade"]},
+        {"source":"projects", "available":true, "capabilities":["clean"]}
+    ]));
+    let enabled = catalog.iter().map(|entry| entry.source.clone()).collect();
+    assert_eq!(
+        shown_sources(&catalog)
+            .into_iter()
+            .map(|entry| entry.source)
+            .collect::<Vec<_>>(),
+        ["apt", "fwupd", "macos-apps", "snap"]
+    );
+    assert_eq!(automatic_sources(&catalog, &enabled), ["apt"]);
+    assert!(waiting_sources(&catalog, &enabled).is_empty());
+}
