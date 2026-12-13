@@ -252,8 +252,7 @@ jobs:
       - name: Set up Rust and JSON assertions
         run: |
           rustup show
-          brew install jq coreutils
-          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+          jq --version
       - name: Cache Rust build outputs
         uses: ./.github/actions/rust-cache
         with:
@@ -313,10 +312,7 @@ jobs:
       # development managers on every pull request.
       - name: Run backend lifecycle tests
         if: ${{ !cancelled() && steps.build-cli.outcome == 'success' && ((github.event_name != 'push' && matrix.arch == 'aarch64') || (startsWith(github.ref, 'refs/tags/v') && needs.release-proof.outputs.tested != 'true')) }}
-        run: |
-          # These ran with the macOS tools, not the GNU coreutils added above.
-          PATH=$(tr ':' '\n' <<<"$PATH" | grep -v '/coreutils/libexec/gnubin$' | paste -sd: -)
-          scripts/tests/backends.sh dev "$PWD/target/debug/pkd"
+        run: scripts/tests/backends.sh dev "$PWD/target/debug/pkd"
       - name: Upload MacPorts logs
         # Diagnostics only: an upload outage must not fail a passing build.
         continue-on-error: true
@@ -509,7 +505,8 @@ jobs:
         run: |
           # Only what the image does not have. Homebrew has no new bottles
           # for Intel Macs, so there an upgrade is a build from source.
-          for formula in coreutils jq pkgconf openssl@3; do
+          jq --version
+          for formula in pkgconf openssl@3; do
             brew list --versions "$formula" >/dev/null || brew install "$formula"
           done
           # Xcode 26 ships the Metal shader compiler as a separate component.
@@ -559,7 +556,7 @@ jobs:
         env:
           TESTED: ${{ needs.reviewed.outputs.tested }}
         run: |
-          PATH="$(brew --prefix coreutils)/libexec/gnubin:$(brew --prefix openssl@3)/bin:$PATH"
+          PATH="$(brew --prefix openssl@3)/bin:$PATH"
           export PATH
           # GPUI records test hit rectangles under debug assertions. Its
           # macro crate must also export the corresponding derive macros.

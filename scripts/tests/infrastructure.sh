@@ -3,6 +3,13 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 scripts/tests/release-packages.sh
 scripts/tests/homebrew-style.sh
+# Both Mac jobs must run on Intel without building GNU coreutils from source.
+# The terminal fixtures enforce their own deadline.
+if sed -n '/^  test-macos:$/,/^  [a-z-]*:$/p; /^  package-macos:$/,/^  [a-z-]*:$/p' .github/workflows/ci.yml |
+    grep -E 'coreutils|/libexec/gnubin'; then
+    echo 'The macOS jobs must not depend on Homebrew coreutils.' >&2
+    exit 1
+fi
 # KDE opens links and package files with the highest InitialPreference
 # when nobody picked an app. Discover's Flatpak link handler has 5.
 preference=$(sed -n 's/^InitialPreference=//p' assets/io.github.astrovm.PkgDeck.desktop)
@@ -95,6 +102,35 @@ expect_code() {
         exit 1
     }
 }
+(
+    source scripts/ci/cask-receipt.sh
+    # Homebrew can refuse to load an untrusted tap's recipe after uninstall.
+    # Only a successful read of the installed casks proves absence.
+    mkdir "$work/brew-bin"
+    cat >"$work/brew-bin/brew" <<'BREW'
+#!/bin/sh
+[ "$*" = 'info --json=v2 --cask --installed' ] || exit 2
+cat
+exit "${PKGDECK_BREW_STATUS:-0}"
+BREW
+    chmod +x "$work/brew-bin/brew"
+    expect_receipt() {
+        local status=$1
+        shift
+        PATH="$work/brew-bin:$PATH" expect_code "$status" check_cask_receipt "$@"
+    }
+    receipt='{"casks":[{"full_token":"pkgdeck/fixtures/app","installed":"1.2.3"}]}'
+    expect_receipt 0 pkgdeck/fixtures/app true "$work/receipt" <<<"$receipt"
+    [[ $(cat "$work/receipt") == "$receipt" ]]
+    expect_receipt 1 pkgdeck/fixtures/app false <<<"$receipt"
+    expect_receipt 0 other/tap/app false <<<"$receipt"
+    expect_receipt 0 pkgdeck/fixtures/app false <<<'{"casks":[]}'
+    expect_receipt 1 pkgdeck/fixtures/app true <<<'{"casks":[]}'
+    for invalid in '' '{}' '{"casks":[{}]}' '{"casks":[{"full_token":"app"}]}' '{"casks":[]} {"casks":[]}'; do
+        expect_receipt 1 pkgdeck/fixtures/app false <<<"$invalid"
+    done
+    PKGDECK_BREW_STATUS=28 expect_receipt 28 pkgdeck/fixtures/app false <<<'{"casks":[]}'
+)
 (
     source scripts/ci/snap-store-retry.sh
     mkdir "$work/snap-bin"
