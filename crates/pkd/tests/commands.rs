@@ -268,9 +268,28 @@ fn a_terminal_command_ignoring_hangup_is_reaped_at_the_deadline() {
     )
     .expect_err("sleep must time out");
     assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
-    let pid = fs::read_to_string(fixture.0.join("pid")).expect("shell started");
-    let pid = rustix::process::Pid::from_raw(pid.trim().parse().expect("shell PID"))
-        .expect("positive shell PID");
+    assert_stopped(fixture.0.join("pid"));
+}
+
+#[test]
+fn a_terminal_timeout_also_stops_the_manager_in_its_own_process_group() {
+    let fixture = Fixture::new();
+    fs::write(fixture.0.join("slow-update"), "6").expect("slow fixture");
+    let error = terminal::run_with_limit(
+        &fixture.0,
+        terminal::command(r#"exec "$PKGDECK_TEST_CLI" --from homebrew refresh"#),
+        "",
+        std::time::Duration::from_secs(2),
+    )
+    .expect_err("the slow refresh must time out");
+    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+    assert_stopped(fixture.0.join("update-pid"));
+}
+
+fn assert_stopped(path: PathBuf) {
+    let pid = fs::read_to_string(path).expect("command started");
+    let pid = rustix::process::Pid::from_raw(pid.trim().parse().expect("command PID"))
+        .expect("positive command PID");
     assert_eq!(
         rustix::process::test_kill_process(pid),
         Err(rustix::io::Errno::SRCH)

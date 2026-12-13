@@ -2,7 +2,7 @@
 use rustix::{
     fs::{fcntl_setfl, open, Mode, OFlags},
     io::{fcntl_setfd, FdFlags},
-    process::{kill_process_group, Pid, Signal},
+    process::{getpgid, kill_process_group, Pid, Signal},
     pty::{grantpt, openpt, ptsname, unlockpt, OpenptFlags},
 };
 use std::{
@@ -62,10 +62,53 @@ pub fn run_with_limit(
     let mut terminal = File::from(terminal);
     let output = communicate(&mut child, &mut terminal, answer, limit);
     if output.is_err() && child.try_wait()?.is_none() {
-        kill_process_group(Pid::from_child(&child), Signal::KILL)?;
+        let pid = Pid::from_child(&child);
+        let cleanup = stop_managers(pid);
+        if matches!(cleanup, Ok(true)) {
+            // Let pkd reap the manager and finish handling the interrupt.
+            for _ in 0..50 {
+                if child.try_wait()?.is_some() {
+                    return output;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+        kill_process_group(pid, Signal::KILL)?;
         child.wait()?;
+        cleanup?;
     }
     output
+}
+
+fn stop_managers(cli: Pid) -> io::Result<bool> {
+    // pkd starts each manager in a separate group. Pause pkd while
+    // looking up its children so their IDs cannot be reused after a wait.
+    kill_process_group(cli, Signal::STOP)?;
+    let children = Command::new("/usr/bin/pgrep")
+        .args(["-P", &cli.to_string()])
+        .output()?;
+    if children.status.code() == Some(1) {
+        return Ok(false);
+    }
+    if !children.status.success() {
+        return Err(io::Error::other(
+            String::from_utf8_lossy(&children.stderr).into_owned(),
+        ));
+    }
+    for id in String::from_utf8_lossy(&children.stdout).lines() {
+        let pid = id
+            .parse()
+            .ok()
+            .filter(|id| *id > 1)
+            .and_then(Pid::from_raw)
+            .ok_or(io::ErrorKind::InvalidData)?;
+        if getpgid(Some(pid))? == pid {
+            kill_process_group(pid, Signal::KILL)?;
+        }
+    }
+    kill_process_group(cli, Signal::INT)?;
+    kill_process_group(cli, Signal::CONT)?;
+    Ok(true)
 }
 
 fn communicate(
