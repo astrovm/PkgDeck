@@ -18575,3 +18575,88 @@ fn reopening_unsupported_updates_does_not_turn_them_into_a_successful_check() {
         serde_json::from_str(&controller.report_state().to_string()).expect("new update report");
     assert_eq!(state["phase"], "loading");
 }
+
+#[test]
+fn an_explicit_check_supersedes_the_quiet_updates_preload() {
+    for queued in [true, false] {
+        let mut controller = ffi::create_synthetic_controller(fixture_engine);
+        let mut controller = controller.pin_mut();
+        // A cancelled search can take longer to finish than the preload.
+        let gate = queued.then(|| {
+            let (worker, gate) = held_worker(Job::Load("Search".into(), "abc".into()), vec![]);
+            controller.as_mut().rust_mut().worker = Some(worker);
+            gate
+        });
+        let sources = vec!["apt".into()];
+        let key = cache_key("Updates", "", &sources, false);
+        let mut cached = cached_view("old update");
+        cached.updates_view = true;
+        cached.expired = true;
+        let rust = controller.as_mut().rust_mut();
+        rust.source_filter = sources;
+        rust.view_cache.insert(key.clone(), cached);
+        controller.as_mut().start_prefetch("Updates".into(), key);
+        controller
+            .as_mut()
+            .load("Updates".into(), "".into(), "apt".into(), false, false);
+        assert!(controller.rust().awaiting_prefetch);
+        assert!(*controller.refreshing());
+        assert!(!*controller.busy());
+
+        controller.as_mut().check_for_updates("apt".into());
+        if queued {
+            wait_until(&mut controller, |c| c.rust().prefetch_worker.is_none());
+            assert!(matches!(
+                controller.rust().queued,
+                Some(Job::CheckUpdates(..))
+            ));
+            assert!(controller.rust().prefetched.is_empty());
+        } else {
+            assert!(controller.checking_updates());
+        }
+        assert!(*controller.busy());
+        assert!(!*controller.refreshing());
+        assert!(!controller.rust().awaiting_prefetch);
+        drop(gate);
+        wait_until(&mut controller, |c| !*c.needs_poll());
+        assert!(!*controller.busy());
+        assert!(!*controller.refreshing());
+    }
+}
+
+#[test]
+fn closing_during_a_preload_leaves_the_cancelled_search_busy_until_it_stops() {
+    let mut controller = ffi::create_synthetic_controller(fixture_engine);
+    let mut controller = controller.pin_mut();
+    controller
+        .as_mut()
+        .load("Search".into(), "abc".into(), "".into(), false, false);
+    open_preloading_installed(&mut controller);
+    controller.as_mut().set_window_open(false);
+    assert!(*controller.busy());
+    assert!(!controller.rust().awaiting_prefetch);
+    wait_until(&mut controller, |c| !*c.needs_poll());
+    assert!(!*controller.busy());
+}
+
+#[test]
+fn a_reply_from_another_section_does_not_finish_the_visible_preload() {
+    let mut controller = idle_controller();
+    let mut controller = controller.pin_mut();
+    let rust = controller.as_mut().rust_mut();
+    rust.active_view = "Updates".into();
+    rust.awaiting_prefetch = true;
+    rust.prefetch_worker = Some(fake_prefetch(
+        "Installed",
+        cache_key("Installed", "", &[], false),
+        vec![],
+        false,
+    ));
+    controller.as_mut().set_busy(true);
+    wait_until(&mut controller, |c| c.rust().prefetch_worker.is_none());
+    assert!(controller.rust().awaiting_prefetch);
+    assert!(controller.rust().worker.is_none());
+    assert!(*controller.busy());
+    controller.as_mut().set_window_open(false);
+    assert!(!*controller.busy());
+}
