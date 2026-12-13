@@ -320,7 +320,7 @@ impl Window {
         window: &mut NativeWindow,
         cx: &mut Context<Self>,
     ) {
-        if self.shortcut(event, window, cx) {
+        if self.app.shutting_down() || self.shortcut(event, window, cx) {
             cx.stop_propagation();
             window.prevent_default();
             self.changed(cx);
@@ -726,12 +726,58 @@ impl Window {
 impl Render for Window {
     fn render(&mut self, window: &mut NativeWindow, cx: &mut Context<Self>) -> impl IntoElement {
         self.prepare(window);
+        let p = self.skin.palette;
+        let native_linux = frame::native_linux(window);
+        let root = div()
+            .id("pkgdeck")
+            .size_full()
+            .overflow_hidden()
+            .track_focus(&self.focus)
+            .text_size(unit(14.))
+            .line_height(unit(20.))
+            .text_color(p.ink)
+            .font_family(theme::font_family(self.skin.scheme))
+            .when(self.app.window_visible, |root| {
+                root.on_action(|_: &MinimizeWindow, window, _| window.minimize_window())
+                    .on_action(|_: &MaximizeWindow, window, _| window.zoom_window())
+            })
+            .on_action(cx.listener(|view, _: &CloseWindow, _, cx| view.close(cx)));
+        // Keep the native window and current status visible until the
+        // worker's final reply, without offering actions that cannot run.
+        if self.app.shutting_down() {
+            self.focus.focus(window, cx);
+            let message = "Closing PkgDeck…";
+            let body = column()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .bg(self.skin.palette.canvas)
+                .p(unit(24.))
+                .gap(unit(10.))
+                .text_center()
+                .child(self.icon("spinner", 24., self.skin.palette.accent))
+                .child(
+                    label(message)
+                        .id("closing-status")
+                        .role(Role::Status)
+                        .aria_label(message),
+                )
+                .child(self.muted(self.app.ctl.status().to_string()));
+            return root.child(frame::wrap(
+                body.into_any_element(),
+                self.skin,
+                self.sidebar_width * self.scale,
+                window,
+                native_linux,
+                None,
+                None,
+            ));
+        }
         if let Some(Drag::Scroll(thumb)) = &mut self.drag {
             thumb.repeat(window);
         }
         self.app.refresh_items();
         self.fields_in_use.clear();
-        let p = self.skin.palette;
         let stored = self
             .app
             .settings
@@ -772,7 +818,6 @@ impl Render for Window {
         } else {
             None
         };
-        let native_linux = frame::native_linux(window);
         let mut content = self.content(window, cx);
         if !self.app.reduce_motion() {
             let t = (self.app.page_changed.elapsed().as_secs_f32() / 0.16).clamp(0., 1.);
@@ -815,16 +860,7 @@ impl Render for Window {
         self.inputs
             .retain(|key, _| self.fields_in_use.contains(key));
         self.smoke_frame(window);
-        div()
-            .id("pkgdeck")
-            .size_full()
-            .overflow_hidden()
-            .track_focus(&self.focus)
-            .text_size(unit(14.))
-            .line_height(unit(20.))
-            .text_color(p.ink)
-            .font_family(theme::font_family(self.skin.scheme))
-            .capture_key_down(cx.listener(Self::key_down))
+        root.capture_key_down(cx.listener(Self::key_down))
             // Leave Return to the enclosing form first. GPUI sends any
             // remaining key to the input handler as a line break.
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
@@ -838,11 +874,6 @@ impl Render for Window {
                     window.prevent_default();
                 }
             }))
-            .when(self.app.window_visible, |root| {
-                root.on_action(|_: &MinimizeWindow, window, _| window.minimize_window())
-                    .on_action(|_: &MaximizeWindow, window, _| window.zoom_window())
-            })
-            .on_action(cx.listener(|view, _: &CloseWindow, _, cx| view.close(cx)))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
@@ -856,7 +887,7 @@ impl Render for Window {
                 }),
             )
             .on_drop(cx.listener(|view, paths: &ExternalPaths, _, cx| {
-                if view.modal.is_none() {
+                if !view.app.shutting_down() && view.modal.is_none() {
                     if let [path] = paths.0.as_slice() {
                         if !path.as_os_str().is_empty() {
                             view.app.open_file(path);

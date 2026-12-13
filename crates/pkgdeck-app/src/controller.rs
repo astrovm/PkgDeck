@@ -1960,6 +1960,7 @@ pub struct Controller {
     busy: bool,
     writing: bool,
     reading: bool,
+    shutting_down: bool,
     needs_poll: bool,
     refreshing: bool,
     updates_view: bool,
@@ -2125,6 +2126,7 @@ impl Default for Controller {
             busy: false,
             writing: false,
             reading: false,
+            shutting_down: false,
             // Sections preload from startup, which poll() starts.
             needs_poll: true,
             refreshing: false,
@@ -5736,6 +5738,11 @@ impl ffi::PackageController {
         self.start(entry.job);
     }
     fn accept_confirmed(mut self: Pin<&mut Self>, job: Job) {
+        // A Retry delivered from the last frame must not create a new
+        // activity record or join the queue behind the cancelled worker.
+        if self.rust().shutting_down {
+            return;
+        }
         let active = self.rust().worker.as_ref().map(|worker| &worker.job);
         if let Some(message) = queue_conflict(
             &job,
@@ -5935,6 +5942,9 @@ impl ffi::PackageController {
         self.sync_needs_poll();
     }
     fn start_job(mut self: Pin<&mut Self>, job: Job) {
+        if self.rust().shutting_down {
+            return;
+        }
         if matches!(&job, Job::Load(view, _) if view == "Search") {
             self.as_mut().rust_mut().search_matches = 0;
         }
@@ -7080,6 +7090,13 @@ impl ffi::PackageController {
         // Declining lets held-back preloads run.
         self.sync_needs_poll();
     }
+    /// Stop accepting work, then cancel. Poll still delivers the last
+    /// worker reply and records the outcome of the active operation.
+    pub fn shutdown(mut self: Pin<&mut Self>) {
+        self.as_mut().rust_mut().shutting_down = true;
+        self.cancel();
+    }
+
     pub fn cancel(mut self: Pin<&mut Self>) {
         self.as_mut().rust_mut().prefetch.clear();
         self.as_mut().cancel_queued();

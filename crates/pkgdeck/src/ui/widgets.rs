@@ -255,7 +255,9 @@ impl Button {
                     .focus_visible(|d| d.border_2().border_color(p.accent))
                     .on_click(cx.listener(move |view, _, window, cx| {
                         cx.stop_propagation();
-                        if self.job.is_none_or(|(_, id)| id == view.app.ui.job_id) {
+                        if !view.app.shutting_down()
+                            && self.job.is_none_or(|(_, id)| id == view.app.ui.job_id)
+                        {
                             action(view, window, cx);
                             view.changed(cx);
                         }

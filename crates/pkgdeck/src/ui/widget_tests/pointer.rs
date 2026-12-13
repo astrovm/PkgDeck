@@ -365,3 +365,26 @@ fn dropping_files_opens_only_one_nonempty_path_outside_a_dialog() {
     assert!(f.read_app(|app| app.opening && app.busy && !app.writing));
     assert!(f.aria("Label", "Opening…").is_some());
 }
+
+#[test]
+fn a_file_drop_cannot_interrupt_shutdown_before_the_last_frame() {
+    let mut f = Fixture::new(installed(2), SIZE);
+    let position = title_bar();
+    let paths = ExternalPaths(
+        ["/nonexistent/pkgdeck/dropped.deb".into()]
+            .into_iter()
+            .collect(),
+    );
+    f.cx.simulate_mouse_move(position, None, Modifiers::default());
+    f.cx.simulate_event(FileDropEvent::Entered { position, paths });
+    f.cx.simulate_event(FileDropEvent::Pending { position });
+    f.root
+        .update(&mut f.cx, |view, _, _| view.app.quit())
+        .expect("quit with a drop in progress");
+    f.cx.simulate_event(FileDropEvent::Submit { position });
+    f.cx.simulate_event(FileDropEvent::Ended);
+    f.read_app(|app| {
+        assert!(!app.opening && !app.busy);
+        assert!(app.opened.is_none());
+    });
+}

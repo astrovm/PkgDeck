@@ -13632,6 +13632,39 @@ fn retried_update_sources_plan_the_update_they_were_retried_for() {
     ));
 }
 #[test]
+fn shutdown_refuses_a_retry_behind_the_cancelling_worker() {
+    let mut controller = synthetic_controller();
+    let mut controller = controller.pin_mut();
+    let row = fixture_row();
+    let retry = Job::Write(Operation::Upgrade(row.id), None, None);
+    controller.as_mut().rust_mut().retry_job = Some(retry);
+    controller.as_mut().rust_mut().worker = Some(fake_worker(
+        Job::Load("Installed".into(), String::new()),
+        vec![Reply::Done(Err(EngineError::Cancelled))],
+    ));
+    controller.as_mut().shutdown();
+    controller.as_mut().retry_change();
+    assert!(controller.rust().confirmed_queue.is_empty());
+    controller.as_mut().poll();
+    assert!(controller.rust().worker.is_none());
+    assert!(!*controller.busy());
+}
+
+#[test]
+fn shutdown_refuses_late_file_and_refresh_requests() {
+    let mut controller = synthetic_controller();
+    let mut controller = controller.pin_mut();
+    controller.as_mut().shutdown();
+    controller.as_mut().open_input("/test/incoming.deb".into());
+    controller
+        .as_mut()
+        .load("Installed".into(), "".into(), "[]".into(), false, true);
+    assert!(controller.rust().worker.is_none());
+    assert!(controller.rust().queued.is_none());
+    assert!(!*controller.busy());
+}
+
+#[test]
 fn finished_workers_start_confirmed_reviewed_and_deferred_jobs() {
     let mut controller = synthetic_controller();
     let mut controller = controller.pin_mut();

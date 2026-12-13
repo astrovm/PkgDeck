@@ -463,7 +463,7 @@ impl Window {
         } else {
             toggle
         };
-        buttons = buttons.child(toggle.show(
+        let toggle = toggle.show(
             self,
             cx,
             selection.guard(move |app| {
@@ -481,7 +481,8 @@ impl Window {
                         .collect();
                 }
             }),
-        ));
+        );
+        buttons = buttons.child(toggle.track_focus(&self.batch_footer_focus));
         if clean && selected > 0 {
             let action = if selected == total {
                 "Clean all"

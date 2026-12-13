@@ -1018,3 +1018,95 @@ fn selecting_none_on_updates_never_switches_to_clean_or_selects_all() {
         }
     }
 }
+
+#[test]
+fn the_heading_toggle_keeps_keyboard_focus_between_presses() {
+    toggle_twice_with_the_keyboard("Select all tasks", "Select all tasks");
+}
+
+#[test]
+fn the_footer_toggle_keeps_keyboard_focus_between_presses() {
+    toggle_twice_with_the_keyboard("Select none", "Select all");
+}
+
+fn toggle_twice_with_the_keyboard(initial: &str, toggled: &str) {
+    let mut f = Fixture::new(updates(), WIDE);
+    let focused = |f: &mut Fixture| {
+        f.cx.update(|window, _| {
+            let tree: Value =
+                serde_json::from_str(&window.debug_a11y_tree_json().expect("accessibility"))
+                    .expect("frame");
+            let id = tree["gpui_focus"].as_str().unwrap_or_default();
+            tree["nodes"][id]["aria"]["label"].clone()
+        })
+    };
+    for _ in 0..48 {
+        f.keys("tab");
+        f.draw();
+        if focused(&mut f) == initial {
+            break;
+        }
+    }
+    assert_eq!(focused(&mut f), initial);
+    for (remaining, label) in [(0, toggled), (2, initial)] {
+        f.keys("space");
+        f.cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse("space").expect("Space"),
+        });
+        f.draw();
+        assert_eq!(f.read_app(App::updates_to_run), remaining);
+        assert_eq!(focused(&mut f), label);
+    }
+}
+
+#[test]
+fn closing_during_a_quiet_read_prevents_refresh_and_retry() {
+    let mut app = app(Page::Search, json!([]));
+    app.open_page(Page::Installed);
+    app.c().set_notice(
+        json!({"kind":"error","urgent":true,"title":"Update failed","retry":true})
+            .to_string()
+            .into(),
+    );
+    app.c().set_busy(false);
+    app.react();
+    let mut f = Fixture::new(app, WIDE);
+    assert!(f.button_enabled("Retry"));
+    f.change_app(App::quit);
+    f.read_app(|app| assert!(app.force_quit && app.reading && !app.busy));
+    f.keys("ctrl-r");
+    f.draw();
+    f.read_app(|app| assert!(!app.busy, "refresh started while quitting"));
+    assert!(f.aria("Button", "Retry").is_none());
+}
+
+#[test]
+fn quitting_between_press_and_release_does_not_propose_undo() {
+    let row = json!({"kind":"package","name":"editor","installed":"1","source":"apt"});
+    let mut app = app(Page::Installed, json!([row]));
+    app.c().set_notice(
+        json!({
+            "kind":"success","title":"Installed editor","undo":true,
+            "undo_action":"remove","target":row
+        })
+        .to_string()
+        .into(),
+    );
+    app.c().set_busy(true);
+    app.react();
+    let mut f = Fixture::new(app, WIDE);
+    let position = f.control("Undo").center();
+    let left = gpui::MouseButton::Left;
+    let mods = gpui::Modifiers::default();
+    f.cx.simulate_mouse_down(position, left, mods);
+    f.root
+        .update(&mut f.cx, |view, _, _| view.app.quit())
+        .expect("quit before repaint");
+    f.cx.simulate_mouse_up(position, left, mods);
+    f.draw();
+    f.read_app(|app| {
+        assert!(app.active_rows.is_empty());
+        assert!(app.toast.is_some());
+    });
+    assert!(f.aria("Status", "Closing PkgDeck…").is_some());
+}

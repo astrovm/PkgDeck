@@ -247,12 +247,23 @@ pub(super) fn content_radius(skin: Skin, window: &Window) -> Pixels {
 
 impl WindowState {
     fn of(window: &Window, tiling: Tiling) -> Self {
+        Self::from_platform(window, tiling, window.is_maximized())
+    }
+
+    fn from_platform(window: &Window, tiling: Tiling, maximized: bool) -> Self {
         Self {
             active: window.is_window_active(),
-            maximized: window.is_maximized() || window.is_fullscreen(),
+            maximized: maximized || window.is_fullscreen(),
             tiling,
         }
     }
+}
+
+fn available_controls(window: &Window, mut controls: WindowControls) -> WindowControls {
+    controls.minimize &= window.is_minimizable();
+    // In fullscreen the restore action exits fullscreen instead of zooming.
+    controls.maximize = window.is_fullscreen() || (controls.maximize && window.is_resizable());
+    controls
 }
 
 pub(super) fn corners(skin: Skin, state: WindowState) -> Corners<Pixels> {
@@ -490,18 +501,21 @@ pub fn wrap(
     } else {
         content.bg(p.canvas)
     };
-    let mut controls = if native_linux {
+    let controls = if native_linux {
         window.window_controls()
     } else {
         WindowControls::default()
     };
-    controls.minimize &= window.is_minimizable();
-    // In fullscreen the restore action exits fullscreen instead of zooming.
-    controls.maximize = window.is_fullscreen() || (controls.maximize && window.is_resizable());
-    outer =
-        outer
-            .child(content.child(body))
-            .child(title_bar(bar, skin, state, controls, native_linux));
+    let controls = available_controls(window, controls);
+    outer = outer.child(content.child(body)).child(title_bar(
+        bar,
+        skin,
+        state,
+        controls,
+        native_linux,
+        Window::start_window_move,
+        Window::show_window_menu,
+    ));
     // A seamless header extends the divider through the drag region.
     // The native window's outer resize handles still take precedence.
     if let Some(splitter) = title_splitter {
@@ -661,6 +675,8 @@ fn title_bar(
     state: WindowState,
     controls: WindowControls,
     native_linux: bool,
+    start_move: impl Fn(&Window) + 'static,
+    show_menu: impl Fn(&Window, gpui::Point<Pixels>) + 'static,
 ) -> Div {
     let p = skin.palette;
     let family = skin.scheme.style.family();
@@ -670,7 +686,7 @@ fn title_bar(
         .whitespace_nowrap()
         .window_control_area(WindowControlArea::Drag);
     if native_linux {
-        title = title.child(linux_drag(controls.maximize, Window::start_window_move));
+        title = title.child(linux_drag(controls.maximize, start_move));
     } else {
         title = title.on_mouse_down(MouseButton::Left, move |event, w, cx| {
             cx.stop_propagation();
@@ -679,14 +695,14 @@ fn title_bar(
                     zoom(w, cx);
                 }
             } else {
-                w.start_window_move();
+                start_move(w);
             }
         });
     }
     if controls.window_menu {
-        title = title.on_mouse_down(MouseButton::Right, |event, w, cx| {
+        title = title.on_mouse_down(MouseButton::Right, move |event, w, cx| {
             cx.stop_propagation();
-            w.show_window_menu(event.position);
+            show_menu(w, event.position);
         });
     }
     let ink = if state.active { p.ink } else { p.muted };
@@ -990,6 +1006,7 @@ mod tests {
     use super::*;
     use gpui::{AppContext, IntoElement, Modifiers, TestAppContext, VisualTestContext};
 
+    mod input;
     mod paint;
 
     struct Sample(Skin);
@@ -1162,16 +1179,26 @@ mod tests {
 
     fn captures_press(cx: &mut VisualTestContext, x: f32, y: f32, button: MouseButton) -> bool {
         let position = point(px(x), px(y));
+        let captured = captures_down(cx, position, button, 1);
+        cx.simulate_mouse_up(position, button, Modifiers::default());
+        captured
+    }
+
+    fn captures_down(
+        cx: &mut VisualTestContext,
+        position: gpui::Point<Pixels>,
+        button: MouseButton,
+        click_count: usize,
+    ) -> bool {
         let down = MouseDownEvent {
             position,
             button,
             modifiers: Modifiers::default(),
-            click_count: 1,
+            click_count,
             first_mouse: false,
         };
         let result =
             cx.update(|w, app| w.dispatch_event(gpui::PlatformInput::MouseDown(down), app));
-        cx.simulate_mouse_up(position, button, Modifiers::default());
         !result.propagate
     }
 
@@ -1191,7 +1218,17 @@ mod tests {
                     ..Default::default()
                 };
                 let state = WindowState::of(w, Tiling::default());
-                let bar = |skin| title_bar(rect(0., 0., 400., 30.), skin, state, controls, true);
+                let bar = |skin| {
+                    title_bar(
+                        rect(0., 0., 400., 30.),
+                        skin,
+                        state,
+                        controls,
+                        true,
+                        Window::start_window_move,
+                        Window::show_window_menu,
+                    )
+                };
                 let mut skin = sample(Style::Luna, false).0;
                 assert_eq!(
                     bar(skin).text_style().font_family,
@@ -1842,7 +1879,11 @@ mod tests {
         };
         for (x, y, want) in [
             (1., 1., TopLeft),
+            (14., 2., TopLeft),
+            (15., 2., Top),
             (798., 6., TopRight),
+            (798., 14., TopRight),
+            (798., 15., Right),
             (2., 598., BottomLeft),
             (790., 598., BottomRight),
             (400., 2., Top),

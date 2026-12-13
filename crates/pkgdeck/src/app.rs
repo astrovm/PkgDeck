@@ -2145,7 +2145,7 @@ impl App {
         self.begin_shutdown();
     }
 
-    fn shutting_down(&self) -> bool {
+    pub(crate) fn shutting_down(&self) -> bool {
         self.force_quit || self.close_pending || self.window_request == WindowRequest::Quit
     }
 
@@ -2153,9 +2153,10 @@ impl App {
         self.window_request = WindowRequest::None;
         self.close_pending = true;
         self.post_write_reload = false;
-        // Drop queued work before the next poll can start it. cancel()
-        // reacts immediately, so an idle app can exit in this same step.
-        self.cancel();
+        // Freeze the queue before the next poll can start another job.
+        self.c().shutdown();
+        self.react();
+        self.opening = false;
     }
 
     /// Nothing running, queued, or waiting for an answer.

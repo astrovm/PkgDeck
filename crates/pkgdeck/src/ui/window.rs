@@ -130,6 +130,10 @@ pub struct Window {
     pub(super) last_focus: Option<gpui::WeakFocusHandle>,
     pub(super) focus_watch: Option<gpui::Subscription>,
     pub(super) list_focus: FocusHandle,
+    // A toggle's element ID changes with its target to discard old pointer
+    // presses. Its tab stop must survive changing the check marks.
+    pub(super) batch_heading_focus: FocusHandle,
+    pub(super) batch_footer_focus: FocusHandle,
     pub(super) modal_focus: FocusHandle,
     pub(super) modal_end: FocusHandle,
     pub(super) previous_focus: Option<FocusHandle>,
@@ -174,6 +178,8 @@ impl Window {
             last_focus: None,
             focus_watch: None,
             list_focus: cx.focus_handle().tab_stop(true),
+            batch_heading_focus: cx.focus_handle().tab_stop(true),
+            batch_footer_focus: cx.focus_handle().tab_stop(true),
             modal_focus: cx.focus_handle(),
             modal_end: cx.focus_handle(),
             previous_focus: None,

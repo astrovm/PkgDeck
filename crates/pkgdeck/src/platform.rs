@@ -1122,9 +1122,14 @@ pub(crate) fn private_events(test: &str) -> bool {
         .expect("run with a private desktop event queue");
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        output.status.success() && stdout.contains(test),
-        "{stdout}\n{}",
+        output.status.success(),
+        "{test} exited with {}\n{stdout}\n{}",
+        output.status,
         String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        stdout.contains(test),
+        "the child did not run {test}: {stdout}"
     );
     false
 }
@@ -1207,6 +1212,55 @@ mod tests {
         assert!(platform.tray_available());
         platform.set_badge("");
         platform.refresh_permission();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_notification_controls_do_not_request_permission_or_open_settings() {
+        if !private_events(
+            "platform::tests::linux_notification_controls_do_not_request_permission_or_open_settings",
+        ) {
+            return;
+        }
+        let (wake, wakes) = mpsc::channel();
+        let mut platform = Platform::start(move || wake.send(()).expect("wake the window"));
+        assert!(platform.notifications_available());
+        assert!(!platform.permission_needed());
+        platform.record_notifications();
+        platform.record_links();
+        platform.request_permission();
+        platform.open_notification_settings();
+        platform.refresh_permission();
+        assert!(platform.events().is_empty());
+        assert_eq!(wakes.try_recv(), Err(mpsc::TryRecvError::Empty));
+        assert!(platform.opened().is_empty());
+        assert!(platform.recorded().is_empty());
+        assert!(!platform.permission_needed());
+        send(Event::NotificationClicked);
+        assert_eq!(wakes.try_recv(), Ok(()));
+        assert_eq!(platform.events(), [Event::NotificationClicked]);
+
+        // The simulated desktop counts each action independently.
+        platform.notification_fixture = Some(NotificationFixture {
+            tray: false,
+            available: false,
+            needs_permission: true,
+            requests: Cell::new(0),
+            settings_opened: Cell::new(0),
+        });
+        assert!(!platform.tray_available());
+        assert!(!platform.notifications_available());
+        assert!(platform.permission_needed());
+        let fixture = platform.notification_fixture.as_ref().expect("desktop");
+        platform.request_permission();
+        platform.request_permission();
+        assert_eq!(fixture.requests.get(), 2);
+        assert_eq!(fixture.settings_opened.get(), 0);
+        platform.open_notification_settings();
+        assert_eq!(fixture.requests.get(), 2);
+        assert_eq!(fixture.settings_opened.get(), 1);
+        platform.open_notification_settings();
+        assert_eq!(fixture.settings_opened.get(), 2);
     }
 
     #[cfg(target_os = "linux")]
@@ -1705,6 +1759,46 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn x11_leaves_the_icon_alone_when_the_atom_lookup_fails() {
+        use std::io::Read as _;
+        use std::net::Shutdown;
+        use std::os::unix::net::UnixStream;
+        use x11rb::connection::Connection as _;
+        use x11rb::protocol::xproto::{InternAtomRequest, Setup};
+        use x11rb::rust_connection::{DefaultStream, RustConnection};
+
+        // The server accepts requests but disconnects before replying. Keep
+        // its read half open to observe every request, including buffered ones.
+        let (client, mut server) = UnixStream::pair().expect("private X11 socket");
+        server.shutdown(Shutdown::Write).expect("stop X11 replies");
+        let (stream, _) = DefaultStream::from_unix_stream(client).expect("X11 stream");
+        let setup = Setup {
+            resource_id_mask: 0x1f_ffff,
+            ..Default::default()
+        };
+        let connection = RustConnection::for_connected_stream(stream, setup).expect("X11 client");
+        set_window_icon(&connection, 42, blue());
+        connection.flush().expect("flush all X11 requests");
+        drop(connection);
+
+        let mut requests = Vec::new();
+        server
+            .read_to_end(&mut requests)
+            .expect("read X11 requests");
+        let (lookup, _) = InternAtomRequest {
+            only_if_exists: false,
+            name: b"_NET_WM_ICON".as_slice().into(),
+        }
+        .serialize();
+        assert_eq!(
+            requests,
+            lookup.concat(),
+            "only InternAtom, no ChangeProperty"
+        );
+    }
+
     /// KWin blurs behind a window that has the blur region property; an
     /// empty region means the whole window. Checked on a private X server.
     #[cfg(target_os = "linux")]
@@ -1712,7 +1806,10 @@ mod tests {
     fn x11_tracks_blur_and_accent_changes() {
         use std::io::Read as _;
         use x11rb::connection::Connection as _;
-        use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, CreateWindowAux, WindowClass};
+        use x11rb::protocol::xproto::{
+            AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, CreateWindowAux, EventMask,
+            WindowClass, PROPERTY_NOTIFY_EVENT,
+        };
 
         // set_x11_appearance asks on its own connection to the display DISPLAY names,
         // so it runs in a child that has the private display there.
@@ -1751,10 +1848,29 @@ mod tests {
                     .map(|values| values.collect::<Vec<_>>())
                     .unwrap_or_default()
             };
-            for (blur, hue) in [
+            let updates = [
                 (true, gpui::rgb(0x2374c0).into()),
                 (false, gpui::rgb(0xe03b72).into()),
-            ] {
+            ];
+            // Subscribe before the worker writes. Wait for both properties
+            // on each update, even when the worker finishes before we read.
+            let (observer, _) = x11rb::connect(None).expect("watch the private display");
+            observer
+                .change_window_attributes(
+                    window,
+                    &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
+                )
+                .expect("subscribe to window properties")
+                .check()
+                .expect("X11 registered the subscription");
+            let (publish, changes) = mpsc::channel();
+            let watcher = std::thread::spawn(move || {
+                for _ in 0..2 * updates.len() {
+                    let event = observer.wait_for_event().expect("window property event");
+                    publish.send(event.response_type()).expect("report change");
+                }
+            });
+            for (blur, hue) in updates {
                 let rgba = crate::theme::logo_rgba(hue, 64);
                 let mut expected = vec![64, 64];
                 expected.extend(
@@ -1764,11 +1880,12 @@ mod tests {
                         .map(|pixel| u32::from_be_bytes([pixel[3], pixel[0], pixel[1], pixel[2]])),
                 );
                 set_x11_appearance(window, blur, hue);
-                let deadline = std::time::Instant::now() + Duration::from_secs(10);
-                while (blurred() != blur || icon() != expected)
-                    && std::time::Instant::now() < deadline
-                {
-                    std::thread::sleep(Duration::from_millis(10));
+                for _ in 0..2 {
+                    assert_eq!(
+                        changes.recv_timeout(Duration::from_secs(10)),
+                        Ok(PROPERTY_NOTIFY_EVENT),
+                        "waiting for blur and icon changes"
+                    );
                 }
                 assert_eq!(blurred(), blur);
                 let actual = icon();
@@ -1782,6 +1899,7 @@ mod tests {
                     "the window icon follows the current accent"
                 );
             }
+            watcher.join().expect("finish watching the window");
             return;
         }
         struct Server(std::process::Child);

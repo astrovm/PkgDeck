@@ -298,14 +298,16 @@ impl Window {
                 let all = !selection.missing;
                 let some = selection.selected > 0;
                 let toggle = selection.guard(move |app| app.set_all_checked(!all));
-                let check = self.checkbox(
-                    ("check-all", selection.key),
-                    "Select all tasks",
-                    all,
-                    true,
-                    cx,
-                    move |app, _| toggle(app),
-                );
+                let check = self
+                    .checkbox(
+                        ("check-all", selection.key),
+                        "Select all tasks",
+                        all,
+                        true,
+                        cx,
+                        move |app, _| toggle(app),
+                    )
+                    .track_focus(&self.batch_heading_focus);
                 let check = if some && !all {
                     check
                         .aria_toggled(Toggled::Mixed)
