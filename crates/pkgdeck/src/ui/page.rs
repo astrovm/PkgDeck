@@ -441,7 +441,7 @@ impl Window {
                     .icon("remove")
                     .danger(true)
                     .enabled(may_change(&self.app))
-                    .show(self, cx, App::run_page_action)
+                    .for_package(self, cx, App::run_page_action)
             });
         let (beside, below) = if width >= 380. {
             (clean, None)
@@ -955,7 +955,7 @@ impl Window {
                             .icon("remove")
                             .danger(true)
                             .enabled(may_change(&self.app))
-                            .show(self, cx, |app| app.propose("trash-data"))
+                            .for_package(self, cx, |app| app.propose("trash-data"))
                             .max_w_full(),
                     ),
             );

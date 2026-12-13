@@ -294,14 +294,19 @@ cat "$MUTANT_INVENTORY"
 CARGO
 chmod +x "$checker/bin/cargo-mutants"
 inventory="$checker/names"
-echo "crates/test.rs:42:1: replace f#x" >"$inventory"
-expect_code 1 env PATH="$checker/bin:$PATH" MUTANT_INVENTORY="$inventory" "$checker/scripts/check-mutant-exclusions.sh"
-grep -Fq "Field<'a>::show" "$work/output"
-echo "crates/test.rs:43:2: replace Field<'a>::show" >>"$inventory"
-expect_code 0 env PATH="$checker/bin:$PATH" MUTANT_INVENTORY="$inventory" "$checker/scripts/check-mutant-exclusions.sh"
-echo "crates/test.rs:43:2: replace Field<'a>::show" >"$inventory"
-expect_code 1 env PATH="$checker/bin:$PATH" MUTANT_INVENTORY="$inventory" "$checker/scripts/check-mutant-exclusions.sh"
-grep -Fq 'replace f#x' "$work/output"
+(
+    # Cargo checks CARGO_HOME/bin before PATH for subcommands. Keep an
+    # installed cargo-mutants from taking precedence over this fixture.
+    export CARGO_HOME="$checker" MUTANT_INVENTORY="$inventory"
+    echo "crates/test.rs:42:1: replace f#x" >"$inventory"
+    expect_code 1 "$checker/scripts/check-mutant-exclusions.sh"
+    grep -Fq "Field<'a>::show" "$work/output"
+    echo "crates/test.rs:43:2: replace Field<'a>::show" >>"$inventory"
+    expect_code 0 "$checker/scripts/check-mutant-exclusions.sh"
+    echo "crates/test.rs:43:2: replace Field<'a>::show" >"$inventory"
+    expect_code 1 "$checker/scripts/check-mutant-exclusions.sh"
+    grep -Fq 'replace f#x' "$work/output"
+)
 # Mutation results keep one comment on the pull request, gone once every
 # mutant is caught, through a synthetic GitHub API.
 cat >"$work/bin/gh" <<'GH'

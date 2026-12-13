@@ -19,3 +19,6 @@ pub(super) fn paint(w: &mut Window, b: Rect, press: Press, p: Palette, active: b
     let ink = if active { p.ink } else { p.ink.opacity(0.5) };
     shade::cross(w, b, 3.75, 1.6, ink);
 }
+
+#[cfg(test)]
+pub(super) mod paint_tests;

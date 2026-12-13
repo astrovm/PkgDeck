@@ -904,25 +904,25 @@ node {"role":"Label","value":"GIMP"}
 node {"role":"Label","value":"APT, System"}
 node {"role":"Label","value":"2.10"}
 node {"role":"Label","value":"GIMP summary"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"Remove GIMP from APT, System","description":"Remove GIMP from APT, System"}
+node {"role":"Button","label":"Remove GIMP from APT, System","description":"Remove GIMP from APT, System"}
 node {"role":"Button","on_action":["Click"],"label":"Installed. GIMP, APT, System, GIMP summary","selected":false,"position_in_set":1,"size_of_set":4}
 node {"role":"Label","value":"htop"}
 node {"role":"Label","value":"APT, System"}
 node {"role":"Label","value":"3.4 from 3.3"}
 node {"role":"Label","value":"htop summary"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"Remove htop from APT, System","description":"Remove htop from APT, System"}
+node {"role":"Button","label":"Remove htop from APT, System","description":"Remove htop from APT, System"}
 node {"role":"Button","on_action":["Click"],"label":"Update available. htop, APT, System, htop summary","selected":false,"position_in_set":2,"size_of_set":4}
 node {"role":"Label","value":"Maps"}
 node {"role":"Label","value":"Flatpak, User and system"}
 node {"role":"Label","value":"46"}
 node {"role":"Label","value":"Maps summary"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"Remove Maps from Flatpak, User and system","description":"Remove Maps from Flatpak, User and system"}
+node {"role":"Button","label":"Remove Maps from Flatpak, User and system","description":"Remove Maps from Flatpak, User and system"}
 node {"role":"Button","on_action":["Click"],"label":"Installed. Maps, Flatpak, User and system, Maps summary","selected":false,"position_in_set":3,"size_of_set":4}
 node {"role":"Label","value":"Tool"}
 node {"role":"Label","value":"AppImage, System"}
 node {"role":"Label","value":"0.4"}
 node {"role":"Label","value":""}
-node {"role":"Button","on_action":["Click","Focus"],"label":"Remove Tool from AppImage, System","description":"Remove Tool from AppImage, System"}
+node {"role":"Button","label":"Remove Tool from AppImage, System","description":"Remove Tool from AppImage, System"}
 node {"role":"Button","on_action":["Click"],"label":"Installed. Tool, AppImage, System, ","selected":false,"position_in_set":4,"size_of_set":4}
 node {"role":"List","on_action":["Focus"],"label":"Packages"}
 node {"role":"Group"}
@@ -1240,26 +1240,26 @@ node {"role":"Label","value":"GIMP"}
 node {"role":"Label","value":"APT, System"}
 node {"role":"Label","value":"2.10"}
 node {"role":"Label","value":"GIMP summary"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"Remove GIMP from APT, System","description":"Remove GIMP from APT, System"}
+node {"role":"Button","label":"Remove GIMP from APT, System","description":"Remove GIMP from APT, System"}
 node {"role":"Button","on_action":["Click"],"label":"Installed. GIMP, APT, System, GIMP summary","selected":false,"position_in_set":1,"size_of_set":4}
 node {"role":"Label","value":"htop"}
 node {"role":"Label","value":"APT, System"}
 node {"role":"Label","value":"3.4"}
 node {"role":"Label","value":"from 3.3"}
 node {"role":"Label","value":"htop summary"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"Remove htop from APT, System","description":"Remove htop from APT, System"}
+node {"role":"Button","label":"Remove htop from APT, System","description":"Remove htop from APT, System"}
 node {"role":"Button","on_action":["Click"],"label":"Update available. htop, APT, System, htop summary","selected":false,"position_in_set":2,"size_of_set":4}
 node {"role":"Label","value":"Maps"}
 node {"role":"Label","value":"Flatpak, User and system"}
 node {"role":"Label","value":"46"}
 node {"role":"Label","value":"Maps summary"}
-node {"role":"Button","on_action":["Click","Focus"],"label":"Remove Maps from Flatpak, User and system","description":"Remove Maps from Flatpak, User and system"}
+node {"role":"Button","label":"Remove Maps from Flatpak, User and system","description":"Remove Maps from Flatpak, User and system"}
 node {"role":"Button","on_action":["Click"],"label":"Installed. Maps, Flatpak, User and system, Maps summary","selected":false,"position_in_set":3,"size_of_set":4}
 node {"role":"Label","value":"Tool"}
 node {"role":"Label","value":"AppImage, System"}
 node {"role":"Label","value":"0.4"}
 node {"role":"Label","value":""}
-node {"role":"Button","on_action":["Click","Focus"],"label":"Remove Tool from AppImage, System","description":"Remove Tool from AppImage, System"}
+node {"role":"Button","label":"Remove Tool from AppImage, System","description":"Remove Tool from AppImage, System"}
 node {"role":"Button","on_action":["Click"],"label":"Installed. Tool, AppImage, System, ","selected":false,"position_in_set":4,"size_of_set":4}
 node {"role":"List","on_action":["Focus"],"label":"Packages"}
 node {"role":"Group"}

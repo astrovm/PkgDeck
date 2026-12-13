@@ -608,6 +608,36 @@ pub(super) fn hint(item: Stateful<Div>, skin: Skin, tip: impl Into<SharedString>
         .tooltip(move |_, cx| cx.new(|_| Tooltip(skin, tip.clone())).into())
 }
 
+const OUTPUT_LINE: f32 = 17.;
+
+#[derive(Clone, Copy, PartialEq, gpui::Action)]
+#[action(namespace = pkgdeck, no_json)]
+enum ScrollOutput {
+    Home,
+    End,
+    Line(f32),
+    Page(f32),
+}
+
+// The root captures navigation keys before the dialog or its children.
+// Only an output pane on the focused element's path handles this action.
+pub(super) fn scroll_output(key: &str, window: &mut NativeWindow, cx: &mut gpui::App) -> bool {
+    let action = match key {
+        "home" => ScrollOutput::Home,
+        "end" => ScrollOutput::End,
+        "up" => ScrollOutput::Line(-1.),
+        "down" => ScrollOutput::Line(1.),
+        "pageup" => ScrollOutput::Page(-0.9),
+        "pagedown" => ScrollOutput::Page(0.9),
+        _ => return false,
+    };
+    if !window.is_action_available(&action, cx) {
+        return false;
+    }
+    window.dispatch_action(Box::new(action), cx);
+    true
+}
+
 impl Window {
     pub(super) fn output(
         &self,
@@ -617,15 +647,43 @@ impl Window {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let id = id.into();
+        let state = window.use_keyed_state(format!("output-scroll-{id}"), cx, |_, _| {
+            gpui::ScrollHandle::new()
+        });
+        let scroll = state.read(cx).clone();
+        let viewport = scroll.clone();
+        let line = gpui::px(OUTPUT_LINE * self.scale);
+        // Reserve the focus border so Tab cannot change the log's height and
+        // leave the final line below the viewport when focus returns.
+        let label = super::text::selectable_label(id.clone(), text, self.skin, window, cx)
+            .border_1()
+            .border_color(gpui::transparent_black());
         div()
-            .id(id.clone())
+            .id(id)
             .max_h(unit(162.))
+            .track_scroll(&scroll)
+            .on_action(move |action: &ScrollOutput, window, _| {
+                let mut offset = scroll.offset();
+                offset.y = match *action {
+                    ScrollOutput::Home => gpui::px(0.),
+                    ScrollOutput::End => -scroll.max_offset().y,
+                    ScrollOutput::Line(lines) => offset.y - line * lines,
+                    ScrollOutput::Page(pages) => offset.y - scroll.bounds().size.height * pages,
+                };
+                scroll.set_offset(offset);
+                window.refresh();
+            })
+            .on_action(move |action: &RevealFocus, _, cx| {
+                // Reveal the pane, even if the text inside it is much taller.
+                action.target.set(Some(viewport.bounds()));
+                cx.propagate();
+            })
             .overflow_y_scroll()
             .p(unit(10.))
             .font_family("monospace")
             .text_size(unit(12.))
-            .line_height(unit(17.))
-            .child(super::text::selectable(id, text, self.skin, window, cx))
+            .line_height(unit(OUTPUT_LINE))
+            .child(column().child(label))
     }
 }
 
@@ -635,6 +693,19 @@ impl Window {
 #[action(namespace = pkgdeck, no_json)]
 pub(super) struct RevealFocus {
     target: std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>,
+}
+
+// The measurement canvas sits inside the control's border. Include its
+// focus outline when there is room, and show the start of oversized text.
+fn reveal_offset(
+    area: gpui::Bounds<gpui::Pixels>,
+    target: &mut gpui::Bounds<gpui::Pixels>,
+    margin: gpui::Pixels,
+) -> gpui::Pixels {
+    target.size.height = target.size.height.min(area.size.height);
+    let padding = margin.min((area.size.height - target.size.height) / 2.);
+    (area.top() + padding - target.top()).max(gpui::px(0.))
+        + (area.bottom() - padding - target.bottom()).min(gpui::px(0.))
 }
 
 pub(super) trait FocusScrolling: ParentElement + InteractiveElement {
@@ -660,6 +731,25 @@ pub(super) trait FocusScrolling: ParentElement + InteractiveElement {
         self.focusable().tab_stop(true).focus_target()
     }
 
+    fn follow_list_focus(self, list: &gpui::ListState) -> Self {
+        let list = list.clone();
+        self.on_action(move |action: &RevealFocus, window, cx| {
+            // Clicking in a long preview must not move the text under the pointer.
+            if !window.last_input_was_keyboard() {
+                return;
+            }
+            let revealed = action.target.get().map(|mut target| {
+                let change = reveal_offset(list.viewport_bounds(), &mut target, window.rem_size());
+                list.scroll_by(-change);
+                target.origin.y += change;
+                window.refresh();
+                target
+            });
+            action.target.set(revealed);
+            cx.propagate();
+        })
+    }
+
     fn follow_focus(self, scroll: &gpui::ScrollHandle) -> Self
     where
         Self: StatefulInteractiveElement,
@@ -668,14 +758,8 @@ pub(super) trait FocusScrolling: ParentElement + InteractiveElement {
         self.track_scroll(&scroll)
             .on_action(move |action: &RevealFocus, window, cx| {
                 if let Some(mut target) = action.target.get() {
-                    let area = scroll.bounds();
+                    let change = reveal_offset(scroll.bounds(), &mut target, window.rem_size());
                     let mut offset = scroll.offset();
-                    // Leave room for the focus outline and the surrounding row.
-                    let padding = window
-                        .rem_size()
-                        .min(((area.size.height - target.size.height) / 2.).max(gpui::px(0.)));
-                    let change = (area.top() + padding - target.top()).max(gpui::px(0.))
-                        + (area.bottom() - padding - target.bottom()).min(gpui::px(0.));
                     if change != gpui::px(0.) {
                         let next = (offset.y + change).clamp(-scroll.max_offset().y, gpui::px(0.));
                         target.origin.y += next - offset.y;

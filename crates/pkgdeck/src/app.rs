@@ -1065,7 +1065,7 @@ impl App {
         if self.failed_rows.is_empty() {
             return None;
         }
-        self.failed_rows.get(&row.failure_key()).map(String::as_str)
+        self.failed_rows.get(&row.identity()).map(String::as_str)
     }
 
     pub fn hide_toast(&mut self) {
@@ -1615,6 +1615,11 @@ impl App {
             });
         }
         self.items = items;
+        // A filter can remove the reviewed item without a navigation event.
+        // Cancel that proposal before its controls disappear.
+        if self.review_on_page && self.opened.is_none() && self.selected_index().is_none() {
+            self.deselect();
+        }
     }
 
     pub fn invalidate(&mut self) {
@@ -1881,6 +1886,9 @@ impl App {
             return;
         }
         let whole_page = matches!(action, "upgrade-all" | "adopt-all");
+        if !whole_page && !self.selected_row().is_some_and(Row::is_package) {
+            return;
+        }
         let selected = self.selected_item().cloned();
         if whole_page {
             self.review_on = ReviewOn::Dialog;

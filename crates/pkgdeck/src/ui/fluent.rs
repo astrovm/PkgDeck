@@ -75,3 +75,6 @@ pub(super) fn paint(
         ),
     }
 }
+
+#[cfg(test)]
+mod tests;

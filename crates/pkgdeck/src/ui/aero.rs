@@ -425,6 +425,22 @@ mod tests {
                     (!blur && !wallpaper).then_some(full)
                 );
                 if let Some(sky) = painted {
+                    let light = Hsla::white().opacity(if dark { 10. / 255. } else { 40. / 255. });
+                    let shade = Hsla::black().opacity(20. / 255.);
+                    for (left, right, start, end) in [
+                        (light, Hsla::white().opacity(0.), 0., 0.5),
+                        (Hsla::black().opacity(0.), shade, 0.5, 1.),
+                    ] {
+                        let tint = linear_gradient(
+                            90.,
+                            linear_color_stop(left, start),
+                            linear_color_stop(right, end),
+                        );
+                        assert!(quads
+                            .iter()
+                            .any(|q| q.bounds == full && q.background == tint));
+                    }
+
                     assert_eq!(sky.corner_radii.top_left, px(6.).scale(w.scale_factor()));
                     assert_eq!(sky.corner_radii.bottom_left, px(0.).scale(w.scale_factor()));
                 }
@@ -484,3 +500,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod paint_tests;

@@ -633,6 +633,9 @@ pub fn gui_lifecycle(args: &[String]) {
         if matches!(mode, "success" | "slow") {
             expected["fixture-a"] = json!("2");
             expected["fixture-b"] = json!("2");
+            // The slow upgrade sleeps for the full idle timeout before
+            // publishing its result. Wait for the fixture's atomic rename.
+            until(|| state(&dir.0) == expected, 10);
         }
         assert_eq!(state(&dir.0), expected, "mode {mode}: {}", gui.logs());
         if matches!(mode, "success" | "slow") {

@@ -190,7 +190,7 @@ fn failed_rows_match_their_package_or_cleanup_task() {
     let row: Row = serde_json::from_value(json!({"kind": "package", "name": "htop",
         "source": "apt", "architecture": "x86_64", "scope": "system"}))
     .unwrap();
-    assert_eq!(package.key(), row.failure_key());
+    assert_eq!(package.key(), row.identity());
     let task: FailedRow = serde_json::from_value(
         json!({"target": {"source": "projects", "cleanup_key": "worktrees:/a"}, "reason": "busy"}),
     )
@@ -198,8 +198,8 @@ fn failed_rows_match_their_package_or_cleanup_task() {
     let cleanup: Row = serde_json::from_value(json!({"kind": "cleanup", "name": "a worktrees",
         "source": "projects", "cleanup_key": "worktrees:/a"}))
     .unwrap();
-    assert_eq!(task.key(), cleanup.failure_key());
-    assert_ne!(task.key(), row.failure_key());
+    assert_eq!(task.key(), cleanup.identity());
+    assert_ne!(task.key(), row.identity());
 }
 
 #[test]

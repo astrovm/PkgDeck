@@ -5,8 +5,8 @@ use crate::{
     model::{self, Column, Page, Row, RowState},
 };
 use gpui::{
-    div, list, prelude::*, px, AnyElement, ClickEvent, Div, FontWeight, Role, Toggled,
-    Window as NativeWindow,
+    div, list, prelude::*, px, AnimationExt, AnyElement, ClickEvent, Div, FontWeight, Role,
+    SpringAnimation, SpringConfig, Toggled, Window as NativeWindow,
 };
 use std::collections::HashSet;
 
@@ -549,8 +549,7 @@ impl Window {
                     Page::Updates => "You're up to date",
                     Page::Clean => "Nothing to clean",
                     Page::Installed => "No installed packages",
-                    Page::Search => "No matching packages",
-                    Page::Settings => "No results to show",
+                    Page::Search | Page::Settings => "No matching packages",
                 }
                 .into()
             }
@@ -679,13 +678,35 @@ impl Window {
                 self.list.scroll_to_reveal_item(index);
             }
         }
-        let rows = list(
-            self.list.clone(),
-            cx.processor(move |view, index, window, cx| {
-                view.package_row(index, cols, height, window, cx)
-            }),
-        )
-        .size_full();
+        let paint = cx.processor(move |view, (index, position), window, cx| {
+            view.package_row(index, cols, height, position, window, cx)
+        });
+        let state = self.list.clone();
+        let render = move |position| {
+            list(state, move |index, window, cx| {
+                paint((index, position), window, cx)
+            })
+            .size_full()
+        };
+        let rows = if let Some(index) = self
+            .app
+            .selected_index()
+            .filter(|_| !self.app.reduce_motion())
+        {
+            let target = index as f32;
+            div()
+                .size_full()
+                .with_spring(
+                    "list-selection",
+                    SpringAnimation::new(SpringConfig::new(1600., 80., 1.)).to(target),
+                    move |body, position| {
+                        body.child(render((position != target).then_some(position)))
+                    },
+                )
+                .into_any_element()
+        } else {
+            render(None).into_any_element()
+        };
         panel.child(self.scrolling_list(self.list.clone(), rows, height, window, cx))
     }
 
@@ -751,6 +772,7 @@ impl Window {
         index: usize,
         cols: Columns,
         height: f32,
+        moving: Option<f32>,
         window: &mut NativeWindow,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -771,7 +793,8 @@ impl Window {
         let waiting = package.waiting_until();
         let title = package.title();
         let line = model::source_line(package, item.variants.len() > 1);
-        let selected = app.selected.as_ref() == Some(&identity);
+        let selected =
+            app.selected.as_ref() == Some(&identity) && app.selected_index() == Some(index);
         let running = row_running(app, &identity, &package.source);
         let batch = batch_mark(
             app.writing,
@@ -785,7 +808,8 @@ impl Window {
             .filter(|_| !(selected && app.page_open) && batch.is_none());
         let operation = action.map_or("", model::Action::key);
         let p = self.skin.palette;
-        let solid = if selected {
+        let offset = moving.map(|position| position - index as f32);
+        let solid = if offset.map_or(selected, |delta| delta.abs() < 0.5) {
             self.skin.selected_ink()
         } else {
             None
@@ -797,11 +821,26 @@ impl Window {
         let version_ink = if package.has_update() { accent } else { muted };
         let version = model::version_text(package);
         let accessible = accessible_name(package, &line, held, waiting, failed);
-        let mut surface = if selected {
+        let mut surface = if selected && moving.is_none() {
             self.skin.selection()
         } else {
-            div().rounded(self.skin.round(9.))
+            div()
+                .rounded(self.skin.round(9.))
+                .when_some(self.skin.row_stripe(index), |d, stripe| d.bg(stripe))
         };
+        // Clip the moving selection to each row. The highlight stays under
+        // its text even as GPUI recycles offscreen rows during a long jump.
+        if let Some(delta) = offset.filter(|d| d.abs() < 1.) {
+            surface = surface.child(
+                div().absolute().inset_0().overflow_hidden().child(
+                    self.skin
+                        .selection()
+                        .absolute()
+                        .size_full()
+                        .top(gpui::relative(delta)),
+                ),
+            );
+        }
         if let Some(at) = app.flashes.get(&identity) {
             let alpha = (1. - at.elapsed().as_secs_f32()).max(0.);
             if alpha > 0. && !app.reduce_motion() {
@@ -831,6 +870,9 @@ impl Window {
             .debug_selector(|| title.to_owned())
             .aria_label(accessible)
             .aria_selected(selected)
+            .when(selected && self.list_focus.is_focused(window), |d| {
+                d.aria_active_descendant()
+            })
             .aria_position_in_set(index + 1)
             .aria_size_of_set(app.items.len())
             .text_color(ink)

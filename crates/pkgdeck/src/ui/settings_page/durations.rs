@@ -97,7 +97,7 @@ impl DurationSetting {
         value.clamp(*range.start(), *range.end())
     }
     fn save(self, app: &mut App, value: u32) {
-        if !self.enabled(app) || self.value(app) == value {
+        if self.value(app) == value {
             return;
         }
         match self {

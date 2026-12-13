@@ -217,6 +217,7 @@ fn effective(style: Style, desktop: Desktop, linux: Option<Decorations>) -> Opti
 }
 
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(test, derive(Default))]
 pub(super) struct WindowState {
     pub active: bool,
     pub maximized: bool,

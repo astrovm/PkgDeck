@@ -329,3 +329,82 @@ fn dragging_the_wait_across_the_interval_updates_only_the_wait_and_saves_on_rele
     );
     assert_eq!(read(&f, |app| app.settings.check_interval), 360);
 }
+
+fn notification_window(tray: bool, available: bool, needs_permission: bool) -> Fixture {
+    let mut app = settings(Tab::Updates);
+    app.settings.background_mode = true;
+    app.platform.notification_fixture = Some(crate::platform::NotificationFixture {
+        tray,
+        available,
+        needs_permission,
+        requests: Default::default(),
+        settings_opened: Default::default(),
+    });
+    fixture(app)
+}
+
+#[test]
+fn missing_desktop_services_explain_why_notifications_are_unavailable() {
+    let mac = cfg!(target_os = "macos");
+    for (tray, warning) in [
+        (
+            false,
+            if mac {
+                "No menu bar icon, so no notifications"
+            } else {
+                "No system tray, so no notifications"
+            },
+        ),
+        (
+            true,
+            if mac {
+                "Off in System Settings"
+            } else {
+                "This system tray can't show notifications"
+            },
+        ),
+    ] {
+        let mut f = notification_window(tray, false, false);
+        assert!(has(&mut f, "Status", warning));
+        assert!(!has(&mut f, "Button", "Notification settings"));
+        assert_eq!(
+            actionable(&aria(&mut f.cx, "CheckBox", "Start at login"), "Click"),
+            tray
+        );
+        let name = "Test notification";
+        assert!(!actionable(&aria(&mut f.cx, "Button", name), "Click"));
+        click(&mut f, name);
+        assert!(read(&f, |app| app.platform.recorded().is_empty()));
+        if !tray {
+            let login = Scratch::new("no-tray");
+            update(&mut f, |app| {
+                app.c().use_autostart_path(login.0.join("denied.desktop"));
+                policies::set_login(app, true);
+            });
+            assert!(!read(&f, |app| app.settings.autostart));
+        }
+    }
+}
+
+#[test]
+fn permission_controls_send_the_requested_action_to_the_desktop() {
+    let mut f = notification_window(true, true, true);
+    let warning = "Allow PkgDeck to show its own icon";
+    assert!(has(&mut f, "Status", warning));
+    click(&mut f, "Notification settings");
+    click(&mut f, "Test notification");
+    update(&mut f, |app| {
+        let desktop = app.platform.notification_fixture.as_mut().expect("desktop");
+        assert_eq!(desktop.settings_opened.get(), 1);
+        assert_eq!(desktop.requests.get(), 1);
+        desktop.needs_permission = false;
+    });
+    assert!(!has(&mut f, "Status", warning));
+    assert!(!has(&mut f, "Button", "Notification settings"));
+    click(&mut f, "Test notification");
+    read(&f, |app| {
+        let desktop = app.platform.notification_fixture.as_ref().expect("desktop");
+        assert_eq!(desktop.requests.get(), 1);
+        assert_eq!(app.platform.recorded().len(), 2);
+    });
+}

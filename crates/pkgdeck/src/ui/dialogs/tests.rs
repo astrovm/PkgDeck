@@ -320,6 +320,8 @@ fn short_review_exposes_versions_notes_and_trimmed_preview_and_handles_scope() {
             {"title":"Image", "icon":"", "from":"12", "to":"12", "size":"8 MB"},
             {"title":"Command", "icon_name":"apt", "from":"4", "to":"5", "note":"New dependencies", "preview":"  dry run  "},
             {"title":"Unversioned"},
+            {"title":"New install","to":"9.7"},
+            {"title":"Removal","from":"6.3"},
         ]
     }));
     app.settings.opened_flatpaks_for_system = false;
@@ -337,6 +339,8 @@ fn short_review_exposes_versions_notes_and_trimmed_preview_and_handles_scope() {
         "New dependencies",
         "dry run",
         "Unversioned",
+        "9.7",
+        "6.3",
     ] {
         assert!(shown.text(value), "missing {value}");
     }
@@ -633,8 +637,12 @@ fn repository_grid_switches_to_pairs_only_above_690_and_omits_repeated_addresses
     let mut second = remote("apt", "system", Some(500));
     second.url.clear();
     app.repositories.repositories = vec![first, second];
+    app.repositories
+        .errors
+        .push("Could not read the test mirror".into());
     let mut f = Fixture::new(app, [690., 740.]);
     let grid = frame(&mut f);
+    assert!(grid.text("Could not read the test mirror"));
     assert!(grid.text("Mirror at https://example.invalid/beta"));
     assert!(!grid.text("https://example.invalid/beta"));
     assert!(!grid.enabled("Lower priority"));

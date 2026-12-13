@@ -29,6 +29,16 @@ pub(super) fn selectable(
     window: &mut NativeWindow,
     cx: &mut Context<Window>,
 ) -> Div {
+    column().child(selectable_label(id, value, skin, window, cx))
+}
+
+pub(super) fn selectable_label(
+    id: impl Into<SharedString>,
+    value: String,
+    skin: Skin,
+    window: &mut NativeWindow,
+    cx: &mut Context<Window>,
+) -> gpui::Stateful<Div> {
     let id = id.into();
     let value = SharedString::from(value);
     let state = window.use_keyed_state(format!("selection-{id}"), cx, |_, cx| Selection {
@@ -61,7 +71,7 @@ pub(super) fn selectable(
     let drag = start.clone();
     let press = state.clone();
     let movement = state.clone();
-    let selectable = div()
+    div()
         .id(id)
         .min_w_0()
         .role(Role::Label)
@@ -132,8 +142,7 @@ pub(super) fn selectable(
             window.prevent_default();
             cx.stop_propagation();
         })
-        .child(text);
-    column().child(selectable)
+        .child(text)
 }
 
 #[cfg(test)]

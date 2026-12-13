@@ -506,8 +506,8 @@ fn obsolete_virtual_rows_take_no_space_after_a_result_disappears() {
                 div()
                     .flex()
                     .flex_col()
-                    .child(view.package_row(1, cols, 60., window, cx))
-                    .child(view.package_row(0, cols, 60., window, cx))
+                    .child(view.package_row(1, cols, 60., None, window, cx))
+                    .child(view.package_row(0, cols, 60., None, window, cx))
                     .on_children_prepainted(|children, _, _| {
                         assert_eq!(children.len(), 2);
                         assert_eq!(children[0].size.height, px(0.));
@@ -947,4 +947,100 @@ fn shrinking_past_the_anchor_shows_the_tail_but_a_new_page_starts_at_the_top() {
     assert_eq!(list.logical_scroll_top(), gpui::ListOffset::default());
     assert_eq!(f.row("tool-00").top(), list.viewport_bounds().top());
     assert!(f.button_enabled("Update all"));
+}
+
+fn row_fill(f: &mut Fixture, name: &str, ink: gpui::Hsla) -> f32 {
+    let row = f.row(name);
+    f.cx.update(|window, _| {
+        let row = row.scale(window.scale_factor());
+        window
+            .painted_quads()
+            .iter()
+            .filter(|q| {
+                q.background.as_solid() == Some(ink)
+                    && q.bounds.size.width.0 > row.size.width.0 * 0.8
+            })
+            .map(|q| {
+                let top = q
+                    .bounds
+                    .top()
+                    .0
+                    .max(q.content_mask.bounds.top().0)
+                    .max(row.top().0);
+                let bottom = q
+                    .bounds
+                    .bottom()
+                    .0
+                    .min(q.content_mask.bounds.bottom().0)
+                    .min(row.bottom().0);
+                (bottom - top).max(0.) / row.size.height.0
+            })
+            .fold(0., f32::max)
+    })
+}
+
+#[test]
+fn tiger_alternates_unselected_rows_in_both_appearances_and_follows_the_accent() {
+    use crate::ui::skin::{lerp, lighter, rgb};
+    for (appearance, tinted) in [
+        (Appearance::Light, false),
+        (Appearance::Dark, false),
+        (Appearance::Light, true),
+    ] {
+        let mut app = packages(Page::Installed);
+        app.settings.style = Style::Aqua;
+        app.settings.appearance = appearance;
+        app.settings.tint_backgrounds = tinted;
+        let mut f = Fixture::new(app, WIDE);
+        let p = f
+            .root
+            .read_with(&f.cx, |v, _| v.skin.palette)
+            .expect("Tiger palette");
+        let stripe = match (appearance, tinted) {
+            (Appearance::Dark, _) => lighter(p.surface, 0.05),
+            (_, true) => lerp(gpui::Hsla::white(), p.tint, 0.08),
+            _ => rgb(0xedf3fe),
+        };
+        assert_eq!(row_fill(&mut f, "alpha", stripe), 0.);
+        assert!(
+            row_fill(&mut f, "beta", stripe) > 0.8,
+            "{appearance:?}, tinted {tinted}"
+        );
+        f.keys("ctrl-l end");
+        f.draw();
+        assert_eq!(row_fill(&mut f, "beta", stripe), 0.);
+    }
+}
+
+#[test]
+fn selection_glides_between_rows_and_snaps_when_motion_is_reduced() {
+    let mut app = packages(Page::Installed);
+    app.settings.style = Style::Retro;
+    app.settings.reduce_motion = false;
+    app.platform.set_system_motion(false);
+    app.page_changed -= Duration::from_secs(1);
+    let mut f = Fixture::new(app, WIDE);
+    let ink = f
+        .root
+        .read_with(&f.cx, |v, _| v.skin.palette.deep)
+        .expect("selection ink");
+    f.keys("ctrl-l home");
+    f.draw();
+    assert!(row_fill(&mut f, "alpha", ink) > 0.8);
+    f.keys("down");
+    f.draw();
+    f.cx.cx.executor().advance_clock(Duration::from_millis(35));
+    f.draw();
+    let old = row_fill(&mut f, "alpha", ink);
+    let new = row_fill(&mut f, "beta", ink);
+    assert!(old > 0.05 && new > 0.05 && old + new < 1.05, "{old}, {new}");
+    f.cx.cx.executor().advance_clock(Duration::from_secs(1));
+    f.draw();
+    assert_eq!(row_fill(&mut f, "alpha", ink), 0.);
+    assert!(row_fill(&mut f, "beta", ink) > 0.8);
+    f.change_app(|app| app.settings.reduce_motion = true);
+    f.keys("home");
+    f.draw();
+    assert!(row_fill(&mut f, "alpha", ink) > 0.8);
+    assert_eq!(row_fill(&mut f, "beta", ink), 0.);
 }

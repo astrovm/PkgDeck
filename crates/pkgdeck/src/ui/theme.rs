@@ -677,6 +677,8 @@ pub(super) fn icon_at(name: &str, size: f32, color: Hsla, style: Option<Style>, 
     }))
 }
 #[cfg(test)]
+mod paint_tests;
+#[cfg(test)]
 mod text_tests;
 
 #[cfg(test)]

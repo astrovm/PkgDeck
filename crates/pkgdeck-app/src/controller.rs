@@ -236,7 +236,9 @@ enum Job {
     RetryFailedUpdates(Vec<String>),
     RefreshSources(Vec<String>),
     Details(PackageId),
-    PlanOperation(Operation),
+    /// Keep the file or link that requested an install through planning,
+    /// review and execution. It may share an ID with a different list row.
+    PlanOperation(Operation, Option<Box<Package>>),
     /// Resolve the Homebrew cask that can take over a macOS app row and
     /// preview that adoption.
     PlanAdoption(Box<Package>),
@@ -247,7 +249,11 @@ enum Job {
     /// Preview one cleanup task outside the Clean page, such as an app's
     /// own data from its page.
     PlanCleanup(CleanupId),
-    Write(Operation, Option<Box<TransactionPlan>>),
+    Write(
+        Operation,
+        Option<Box<TransactionPlan>>,
+        Option<Box<Package>>,
+    ),
     /// Carries the Updates rows if the plan waits while another page loads.
     PlanUpgrade(Vec<Operation>, usize, Option<Vec<Package>>),
     UpgradeAll(Vec<Operation>, Option<AptUpgradePlan>),
@@ -290,15 +296,21 @@ impl Job {
     fn reviews(&self) -> bool {
         matches!(
             self,
-            Self::PlanOperation(_)
+            Self::PlanOperation(..)
                 | Self::PlanUpgrade(..)
                 | Self::PlanCleanAll(_)
                 | Self::PlanCleanup(_)
         )
     }
+    fn opened(&self) -> Option<&Package> {
+        match self {
+            Self::PlanOperation(_, opened) | Self::Write(_, _, opened) => opened.as_deref(),
+            _ => None,
+        }
+    }
     fn operations(&self) -> Vec<Operation> {
         match self {
-            Self::Write(operation, _) => vec![operation.clone()],
+            Self::Write(operation, ..) => vec![operation.clone()],
             Self::UpgradeAll(operations, _)
             | Self::AutoUpgrade(operations, _)
             | Self::CleanAll(operations)
@@ -434,7 +446,11 @@ enum Payload {
         Option<AptUpgradePlan>,
         Option<Vec<Package>>,
     ),
-    OperationPreview(Operation, Option<Box<TransactionPlan>>),
+    OperationPreview(
+        Operation,
+        Option<Box<TransactionPlan>>,
+        Option<Box<Package>>,
+    ),
     /// The cask package that adopts an app, its install and the adoption plan.
     AdoptionPreview(Box<Package>, Operation, Box<TransactionPlan>),
     /// The AppImages that can be moved in, each with its plan, and the
@@ -1030,11 +1046,16 @@ fn plan_appimage_adoption(
     if let Some(failure) = report.failures.pop() {
         return Err(failure.error);
     }
-    let package = report
+    let mut package = report
         .packages
         .into_iter()
         .find(|package| package.id.backend == "appimage" && package.id.name == app.id.name)
         .ok_or(EngineError::NotFound)?;
+    // The lookup supplies the install identity. Keep the name the person
+    // saw when choosing Manage, even if that page is already closed.
+    if !app.display_name.is_empty() {
+        package.display_name.clone_from(&app.display_name);
+    }
     let operation = Operation::Install(package.id.clone());
     match engine.plan_operation(&operation, cancel)? {
         Some(plan) if plan.adopts.is_some() => Ok(Payload::AdoptionPreview(
@@ -1245,9 +1266,9 @@ fn execute(engine: &mut Engine, job: Job, cancel: &Cancellation, send: &mut dyn 
                 Ok(Payload::UpgradePreview(operations, count, None, rows))
             }
         }
-        Job::PlanOperation(operation) => engine
+        Job::PlanOperation(operation, opened) => engine
             .plan_operation(&operation, cancel)
-            .map(|plan| Payload::OperationPreview(operation, plan.map(Box::new))),
+            .map(|plan| Payload::OperationPreview(operation, plan.map(Box::new), opened)),
         Job::PlanAdoption(app) => plan_adoption(engine, &app, cancel),
         Job::PlanAdoptAll(apps) => {
             let mut plans = Vec::new();
@@ -1375,7 +1396,7 @@ fn execute(engine: &mut Engine, job: Job, cancel: &Cancellation, send: &mut dyn 
                 .unwrap_or_default();
             Ok(run_batch(engine, &operations, held, cancel, send))
         }
-        Job::Write(op, _) => engine
+        Job::Write(op, ..) => engine
             .execute(&op, cancel, &mut |event| {
                 if let Event::Progress { progress, .. } = &event {
                     send(Reply::Progress(match progress {
@@ -2206,6 +2227,12 @@ impl Default for Controller {
     }
 }
 impl Controller {
+    /// A single install can target the first file in an earlier Manage all
+    /// review. Its confirmation must never include the other files.
+    fn review_one(&mut self, job: Job) {
+        self.pending_more = Default::default();
+        self.pending = Some(job);
+    }
     /// Forget cached details, and drop a details lookup still running so
     /// its older reply can't refill the cache after a reload or a write.
     fn invalidate_details(&mut self) {
@@ -2296,6 +2323,12 @@ impl Controller {
     /// behind cached rows, or background work, gives way to a new request.
     fn foreground_worker(&self) -> bool {
         self.worker.is_some() && !self.background && !self.refreshing
+    }
+    fn job_names(&self, job: &Job) -> Names {
+        match job.opened() {
+            Some(package) => Names::from([(package.id.clone(), package.display_name.clone())]),
+            None => self.names_for(&job.operations()),
+        }
     }
     /// Names for what these operations change: remembered from
     /// confirmation, else from the rows on screen.
@@ -2554,12 +2587,12 @@ fn engine_source(job: &Job, filter: &[String]) -> Vec<String> {
         Job::OpenInput(_) | Job::ImportRepository(_) | Job::AutoClean { .. } => vec![],
         Job::RetrySource(_, _, source) => vec![source.clone()],
         Job::RetryFailedUpdates(sources) | Job::RefreshSources(sources) => sources.clone(),
-        Job::PlanOperation(operation) => vec![operation.backend().into()],
+        Job::PlanOperation(operation, _) => vec![operation.backend().into()],
         // AppImages are taken over by the AppImage source itself.
         Job::PlanAdoption(app) if app.id.backend == "appimage" => vec!["appimage".into()],
         Job::PlanAdoptAll(_) => vec!["appimage".into()],
         Job::PlanAdoption(_) => vec!["homebrew-cask".into()],
-        Job::Write(operation, _) => vec![operation.backend().into()],
+        Job::Write(operation, ..) => vec![operation.backend().into()],
         Job::BackgroundUpdates(sources) => sources.clone(),
         Job::CheckUpdates(_, sources) => sources.clone(),
         Job::UpgradeAll(operations, _) | Job::AutoUpgrade(operations, _) | Job::CleanAll(operations) => operations.iter().map(|op| op.backend().to_owned()).collect(),
@@ -2632,7 +2665,9 @@ fn repreview_changed_plan(
         return None;
     }
     match job {
-        Job::Write(operation, Some(_)) => Some(Job::PlanOperation(operation.clone())),
+        Job::Write(operation, Some(_), opened) => {
+            Some(Job::PlanOperation(operation.clone(), opened.clone()))
+        }
         Job::UpgradeAll(operations, Some(_)) => {
             let count = packages
                 .iter()
@@ -2975,7 +3010,7 @@ fn job_backend(operations: &[Operation]) -> Option<&str> {
 /// APT's dry run fails before the confirmation opens.
 fn preflight_notice(job: &Job, error: &EngineError, sudo: bool, names: &Names) -> Option<Value> {
     let (title, operations) = match job {
-        Job::PlanOperation(operation) => (
+        Job::PlanOperation(operation, _) => (
             operation_title_named(operation, names),
             vec![operation.clone()],
         ),
@@ -3255,7 +3290,7 @@ fn write_notice(
     let mut subject = notice_subject(&operations, names, succeeded);
     // Removing an adopted cask would delete the app the user already had,
     // so a finished adoption offers no Undo.
-    if matches!(job, Job::Write(_, Some(plan)) if plan.adopts.is_some()) {
+    if matches!(job, Job::Write(_, Some(plan), _) if plan.adopts.is_some()) {
         subject["undo"] = json!(false);
         subject["undo_action"] = json!("");
     }
@@ -4566,10 +4601,13 @@ impl ffi::PackageController {
         }
         let operation = Operation::Install(package.id.clone());
         if package.id.backend == "apt" {
-            self.as_mut().start(Job::PlanOperation(operation));
+            self.start(Job::PlanOperation(operation, Some(Box::new(package))));
         } else {
-            self.as_mut()
-                .apply(Ok(Payload::OperationPreview(operation, None)));
+            self.apply(Ok(Payload::OperationPreview(
+                operation,
+                None,
+                Some(Box::new(package)),
+            )));
         }
     }
     /// Once the open page's own install finished, it shows the app as
@@ -4579,31 +4617,32 @@ impl ffi::PackageController {
         job: &Job,
         result: &Result<Payload, EngineError>,
     ) {
-        let Some(package) = self.rust().opened_package.clone() else {
+        let Some(mut package) = self.rust().opened_package.clone() else {
             return;
         };
-        let installed = result.is_ok()
-            && job
-                .operations()
-                .iter()
-                .any(|operation| matches!(operation, Operation::Install(id) if *id == package.id));
-        if !installed {
+        // A row can have the same ID but offer a different version. An
+        // adoption has a checked plan and the resolved install identity.
+        let installed = match job {
+            Job::Write(Operation::Install(_), _, Some(file)) => **file == package,
+            Job::Write(Operation::Install(id), Some(plan), None) => {
+                *id == package.id && plan.adopts.is_some()
+            }
+            _ => false,
+        };
+        if result.is_err() || !installed {
             return;
         }
         // The page was written from this same package just before.
         let mut data: Value = serde_json::from_str(&self.opened().to_string()).unwrap_or_default();
         data["action"] = json!("");
         // A reference names no version, but the app is installed all the same.
-        let version = data["package"]["candidate"].clone();
-        data["package"]["installed"] = if version.is_null() {
-            json!("")
-        } else {
-            version
-        };
+        package.installed_version = Some(package.candidate_version.clone().unwrap_or_default());
+        data["package"]["installed"] = json!(package.installed_version);
         data["launchable"] = json!(launchable_flatpak(&package));
         data["flatpak_scope"] = json!("");
         // The installed copy starts instead.
         data["runnable"] = json!(false);
+        self.as_mut().rust_mut().opened_package = Some(package);
         self.as_mut().set_opened(encoded(data));
     }
     pub fn close_opened(mut self: Pin<&mut Self>) {
@@ -4613,13 +4652,12 @@ impl ffi::PackageController {
     /// Choose where the opened Flatpak installs: from its page, or from the
     /// review of its install, which then shows the new place.
     pub fn set_open_flatpak_scope(mut self: Pin<&mut Self>, system: bool) {
-        let previous = match (&self.rust().pending, &self.rust().opened_package) {
-            (Some(Job::Write(Operation::Install(id), None)), _) => id.clone(),
-            (None, Some(package)) => package.id.clone(),
+        let mut package = match (&self.rust().pending, &self.rust().opened_package) {
+            (Some(Job::Write(Operation::Install(_), None, Some(file))), _) => (**file).clone(),
+            (None, Some(file)) => file.clone(),
             _ => return,
         };
-        let reviewing = self.rust().pending.is_some();
-        if opened_flatpak_scope(&previous).is_empty() {
+        if package.installed_version.is_some() || opened_flatpak_scope(&package.id).is_empty() {
             return;
         }
         let scope = if system {
@@ -4629,44 +4667,27 @@ impl ffi::PackageController {
                 uid: rustix::process::getuid().as_raw(),
             }
         };
-        if previous.scope == scope {
+        if package.id.scope == scope {
             return;
         }
-        {
-            let rust = self.as_mut().rust_mut();
-            let Some(package) = rust
-                .packages
-                .iter_mut()
-                .find(|package| package.id == previous && package.installed_version.is_none())
-            else {
-                return;
-            };
-            package.id.scope = scope.clone();
-            // The open page installs where the review now says, so it must
-            // know the install it waits for when that finishes.
-            if let Some(opened) = rust.opened_package.as_mut().filter(|p| p.id == previous) {
-                opened.id.scope = scope.clone();
-            }
-        }
-        let mut selected = previous;
-        selected.scope = scope;
-        if self
-            .rust()
-            .opened_package
-            .as_ref()
-            .is_some_and(|p| p.id == selected)
-        {
+        // The review survives closing its page. Update that page only if
+        // it still shows the file the review belongs to.
+        let shown = self.rust().opened_package.as_ref() == Some(&package);
+        package.id.scope = scope;
+        if shown {
             let mut data: Value =
                 serde_json::from_str(&self.opened().to_string()).unwrap_or_default();
-            data["package"]["scope"] = json!(selected.scope);
-            data["package"]["scope_label"] = json!(scope_label(&selected.scope));
-            data["flatpak_scope"] = json!(opened_flatpak_scope(&selected));
+            data["package"]["scope"] = json!(package.id.scope);
+            data["package"]["scope_label"] = json!(scope_label(&package.id.scope));
+            data["flatpak_scope"] = json!(opened_flatpak_scope(&package.id));
+            self.as_mut().rust_mut().opened_package = Some(package.clone());
             self.as_mut().set_opened(encoded(data));
         }
-        if reviewing {
-            self.as_mut().apply(Ok(Payload::OperationPreview(
-                Operation::Install(selected),
+        if self.rust().pending.is_some() {
+            self.apply(Ok(Payload::OperationPreview(
+                Operation::Install(package.id.clone()),
                 None,
+                Some(Box::new(package)),
             )));
         }
     }
@@ -5734,12 +5755,16 @@ impl ffi::PackageController {
             return;
         }
         let operations = job.operations();
-        let names = self.rust().names_for(&operations);
+        let names = self.rust().job_names(&job);
         let saved = names.of(&operations);
-        if self.rust().names.len() > 256 {
-            self.as_mut().rust_mut().names.clear();
+        // File jobs carry their own name. Putting it in the row cache
+        // would rename later changes to a listed package with the same ID.
+        if job.opened().is_none() {
+            if self.rust().names.len() > 256 {
+                self.as_mut().rust_mut().names.clear();
+            }
+            self.as_mut().rust_mut().names.extend(names);
         }
-        self.as_mut().rust_mut().names.extend(names);
         let activity_id = self
             .rust()
             .activity_store
@@ -5777,7 +5802,9 @@ impl ffi::PackageController {
     }
     fn validate_confirmed(mut self: Pin<&mut Self>, entry: Confirmed) {
         let plan = match &entry.job {
-            Job::Write(operation, _) => Job::PlanOperation(operation.clone()),
+            Job::Write(operation, _, opened) => {
+                Job::PlanOperation(operation.clone(), opened.clone())
+            }
             Job::UpgradeAll(operations, _) => Job::PlanUpgrade(
                 operations.clone(),
                 operations.len(),
@@ -6107,7 +6134,7 @@ impl ffi::PackageController {
                         Job::AutoUpgrade(..) | Job::AutoClean { .. }
                     ));
                     engine.set_joins_cask_updates(joins_cask_updates(&job, authorization));
-                    if let Job::Write(_, Some(plan)) = &job {
+                    if let Job::Write(_, Some(plan), _) = &job {
                         engine.remember_operation_plan((**plan).clone());
                     }
                     execute(&mut engine, job, &token, &mut send);
@@ -6121,7 +6148,7 @@ impl ffi::PackageController {
             ProgressState::new(
                 &worker_job,
                 self.rust().active_activity_id,
-                &self.rust().names_for(&worker_job.operations()),
+                &self.rust().job_names(&worker_job),
             )
             .with_rows(&self.rust().packages)
         });
@@ -6954,9 +6981,11 @@ impl ffi::PackageController {
                         Operation::Install(_) | Operation::Remove(_) | Operation::Upgrade(_)
                     ) =>
             {
-                self.start(Job::PlanOperation(op));
+                self.start(Job::PlanOperation(op, None));
             }
-            Some(op) => self.as_mut().apply(Ok(Payload::OperationPreview(op, None))),
+            Some(op) => self
+                .as_mut()
+                .apply(Ok(Payload::OperationPreview(op, None, None))),
             None => {
                 self.as_mut().set_confirmation(QString::default());
                 self.as_mut().set_confirmation_data("{}".into());
@@ -7147,19 +7176,14 @@ impl ffi::PackageController {
                 {
                     details.package.id.scope = Scope::System;
                 }
-                let package = details.package.clone();
-                {
-                    let rust = self.as_mut().rust_mut();
-                    rust.packages.retain(|row| row.id != package.id);
-                    rust.packages.push(package.clone());
-                    rust.opened_package = Some(package.clone());
-                }
-                let action = if package.adopt_with.as_deref() == Some("appimage") {
+                let action = if details.package.adopt_with.as_deref() == Some("appimage") {
                     "Manage"
                 } else {
-                    pkgdeck_core::installed_copy::action(&package)
+                    pkgdeck_core::installed_copy::action(&details.package)
                 };
                 let data = opened_page(&details, action);
+                // Only the published rows may be addressed by a list index.
+                self.as_mut().rust_mut().opened_package = Some(details.package);
                 self.as_mut().set_opened(encoded(data));
             }
             Ok(Payload::OpenRepository(import)) => {
@@ -7285,9 +7309,9 @@ impl ffi::PackageController {
                 );
                 self.rust_mut().pending = Some(Job::UpgradeAll(operations, apt_plan));
             }
-            Ok(Payload::OperationPreview(operation, plan)) => {
+            Ok(Payload::OperationPreview(operation, plan, opened)) => {
                 if let Some(entry) = self.as_mut().rust_mut().revalidating.take() {
-                    if matches!(&entry.job, Job::Write(previous, reviewed) if previous == &operation && reviewed == &plan)
+                    if matches!(&entry.job, Job::Write(previous, reviewed, file) if previous == &operation && reviewed == &plan && file == &opened)
                     {
                         self.as_mut().rust_mut().validated_confirmed = Some(entry);
                         return;
@@ -7296,14 +7320,18 @@ impl ffi::PackageController {
                 }
                 let data = confirmation_preview(
                     &operation,
-                    &self.rust().packages,
+                    opened
+                        .as_deref()
+                        .map(std::slice::from_ref)
+                        .unwrap_or(&self.rust().packages),
                     &self.rust().cleanup,
                     plan.as_deref(),
                 );
                 let body = data["body"].as_str().unwrap_or_default().to_owned();
                 self.as_mut().set_confirmation_data(encoded(data));
                 self.as_mut().set_confirmation(body.as_str().into());
-                self.rust_mut().pending = Some(Job::Write(operation, plan));
+                self.rust_mut()
+                    .review_one(Job::Write(operation, plan, opened));
             }
             Ok(Payload::AdoptionPreview(cask, operation, plan)) => {
                 let mut data = confirmation_preview(
@@ -7314,21 +7342,22 @@ impl ffi::PackageController {
                 );
                 // Say what happens in people's words: Homebrew takes over the
                 // checked copy where it is; PkgDeck moves an AppImage in.
-                let app = self
-                    .rust()
-                    .packages
-                    .iter()
-                    .find(|row| {
-                        matches!(row.id.backend.as_str(), "macos-apps" | "appimage")
-                            && plan.adopts.as_deref() == Some(std::path::Path::new(&row.id.name))
-                    })
-                    .map(|row| row.display_name.clone())
-                    .filter(|name| !name.is_empty())
-                    .unwrap_or_else(|| cask.display_name.clone());
-                let manager = if cask.id.backend == "appimage" {
-                    "PkgDeck"
+                let (manager, app) = if cask.id.backend == "appimage" {
+                    ("PkgDeck", cask.display_name.clone())
                 } else {
-                    "Homebrew"
+                    let app = self
+                        .rust()
+                        .packages
+                        .iter()
+                        .find(|row| {
+                            row.id.backend == "macos-apps"
+                                && plan.adopts.as_deref()
+                                    == Some(std::path::Path::new(&row.id.name))
+                        })
+                        .map(|row| row.display_name.clone())
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or_else(|| cask.display_name.clone());
+                    ("Homebrew", app)
                 };
                 data["action"] = json!(format!("Manage with {manager}"));
                 data["notes"] = json!([plan.native_preview]);
@@ -7346,7 +7375,8 @@ impl ffi::PackageController {
                 self.as_mut().rust_mut().names.insert(cask.id.clone(), app);
                 self.as_mut().set_confirmation_data(encoded(data));
                 self.as_mut().set_confirmation(body.as_str().into());
-                self.rust_mut().pending = Some(Job::Write(operation, Some(plan)));
+                self.rust_mut()
+                    .review_one(Job::Write(operation, Some(plan), None));
             }
             Ok(Payload::AdoptAllPreview(mut plans, skipped)) => {
                 if plans.len() == 1 && skipped.is_empty() {
@@ -7396,7 +7426,7 @@ impl ffi::PackageController {
                 }
                 let mut writes = plans
                     .into_iter()
-                    .map(|(_, operation, plan)| Job::Write(operation, Some(plan)));
+                    .map(|(_, operation, plan)| Job::Write(operation, Some(plan), None));
                 let first = writes.next();
                 let owner = first.as_ref().map(Job::operations).unwrap_or_default();
                 self.as_mut().rust_mut().pending_more = (owner, writes.collect());
@@ -8393,7 +8423,7 @@ impl ffi::PackageController {
                                 &job,
                                 error,
                                 self.rust().sudo,
-                                &self.rust().names_for(&job.operations()),
+                                &self.rust().job_names(&job),
                             ) {
                                 self.as_mut().rust_mut().retry_job = None;
                                 self.as_mut().set_failure(encoded(notice.clone()));
@@ -8413,17 +8443,13 @@ impl ffi::PackageController {
                             {
                                 json!({"kind": "info", "title": "The planned changes are different now. Review them again."})
                             } else {
-                                let names = self.rust().names_for(&job.operations());
+                                let names = self.rust().job_names(&job);
                                 password_notice(&job, &result, &password_casks, &names)
                                     .unwrap_or_else(|| {
                                         write_notice(&job, &result, self.rust().sudo, &names)
                                     })
                             };
-                            note_replaced_copy(
-                                &mut notice,
-                                &job,
-                                self.rust().opened_package.as_ref(),
-                            );
+                            note_replaced_copy(&mut notice, &job, job.opened());
                             let batch_output =
                                 std::mem::take(&mut self.as_mut().rust_mut().failure_output);
                             let retry = if notice["kind"] == "error" {

@@ -506,6 +506,21 @@ impl Skin {
         }
     }
 
+    /// Tiger alternates unselected rows. Its pale blue follows a custom tint.
+    pub fn row_stripe(&self, index: usize) -> Option<Hsla> {
+        if self.family() != Family::Gel || index.is_multiple_of(2) {
+            return None;
+        }
+        let p = self.palette;
+        Some(if p.dark {
+            lighter(p.surface, 0.05)
+        } else if p.tint_amount > 0. {
+            lerp(Hsla::white(), p.tint, 0.08)
+        } else {
+            rgb(0xedf3fe)
+        })
+    }
+
     pub fn selection(&self) -> Div {
         let p = self.palette;
         match self.family() {

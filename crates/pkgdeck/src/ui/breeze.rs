@@ -78,3 +78,6 @@ mod tests {
         assert_eq!(disc(Caption::Minimize, hover, ink), Some(ink.opacity(0.15)));
     }
 }
+
+#[cfg(test)]
+mod paint_tests;

@@ -632,6 +632,7 @@ fn row_and_batch_actions_cannot_replace_an_inline_review() {
         assert!(!app.can_act());
         app.run_row_action(1);
         app.upgrade_updates();
+        app.clean_selected();
         app.propose("upgrade-all");
         assert_eq!(app.active_rows, original);
         assert_eq!(app.review_on, target);
@@ -651,5 +652,151 @@ fn command_m_is_bound_to_the_visible_window_minimize_action() {
             .expect("Cmd+M");
         let expected = gpui::KeyBinding::new("cmd-m", MinimizeWindow, None);
         assert_eq!(binding.keystrokes(), expected.keystrokes());
+    });
+}
+
+fn similar_projects() -> crate::App {
+    app_with(
+        Page::Clean,
+        Style::Modern,
+        Appearance::Dark,
+        json!([
+            {"kind":"cleanup","name":"demo build files","source":"apt","cleanup_key":"/a/demo","preview":"/a/demo/target"},
+            {"kind":"cleanup","name":"demo build files","source":"apt","cleanup_key":"/b/demo","preview":"/b/demo/target"}
+        ]),
+    )
+}
+
+#[test]
+fn same_title_cleanup_selection_and_action_stay_on_the_second_project() {
+    let mut f = Fixture::new(similar_projects(), SIZE);
+    f.keys("ctrl-l end space");
+    f.read_app(|app| {
+        assert_eq!(app.selected_index(), Some(1));
+        assert_eq!(
+            app.selected_row().expect("a cleanup task").cleanup_key,
+            "/b/demo"
+        );
+        assert_ne!(app.rows[0].identity(), app.rows[1].identity());
+    });
+    f.change_app(|app| {
+        app.rows.swap(0, 1);
+        app.invalidate();
+        app.refresh_items();
+        app.run_page_action();
+        assert_eq!(app.selected_item().expect("kept task").raw, 0);
+        assert_eq!(
+            app.active_rows,
+            HashSet::from([crate::model::cleanup_row_key("apt", "/b/demo")])
+        );
+        assert_eq!(
+            app.review_on,
+            crate::app::ReviewOn::Page(app.rows[0].identity())
+        );
+    });
+}
+
+#[test]
+fn a_cleanup_selection_cannot_invoke_package_shortcuts_after_a_file_preview() {
+    let mut f = Fixture::new(similar_projects(), SIZE);
+    f.change_app(|app| {
+        app.c().set_opened(
+            json!({
+                "package":{"kind":"package","source":"appimage","name":"Tool.AppImage"},
+                "action":"Install"
+            })
+            .to_string()
+            .into(),
+        );
+        app.react();
+    });
+    f.keys("escape ctrl-l home");
+    assert!(f.read_app(|app| app.opened.is_none() && app.selected_row().is_some()));
+    for key in [
+        "secondary-i",
+        "secondary-u",
+        "secondary-d",
+        "secondary-shift-u",
+    ] {
+        press(&mut f, key, false);
+        assert!(f.read_app(|app| app.active_rows.is_empty()));
+    }
+    f.keys("enter");
+    assert!(f.read_app(|app| !app.active_rows.is_empty()));
+}
+
+#[test]
+fn filtering_out_the_reviewed_row_cancels_its_proposal_and_restores_navigation() {
+    for duplicates in [false, true] {
+        let mut f = Fixture::new(installed(3), SIZE);
+        f.keys("ctrl-l home space ctrl-d");
+        f.change_app(|app| {
+            app.c()
+                .set_confirmation_data(json!({"action":"Remove tool-0000?"}).to_string().into());
+            app.c().set_confirmation("Remove tool-0000?".into());
+            app.react();
+            assert!(app.review_on_page);
+        });
+        f.keys("ctrl-f");
+        f.cx.simulate_input("tool-");
+        f.draw();
+        assert!(f.read_app(|app| app.review_on_page));
+        if duplicates {
+            f.change_app(|app| {
+                app.duplicates_only = true;
+                app.invalidate();
+            });
+        } else {
+            f.cx.simulate_input("0002");
+            f.draw();
+        }
+        f.read_app(|app| {
+            assert!(app.selected_row().is_none());
+            assert!(!app.review_on_page && app.confirmation.is_none());
+            assert!(app.ctl.confirmation().is_empty() && app.active_rows.is_empty());
+        });
+        f.keys("ctrl-1");
+        assert_eq!(f.read_app(|app| app.page), Page::Search);
+    }
+}
+
+#[test]
+fn screen_reader_focus_tracks_the_selected_package_without_moving_keyboard_focus() {
+    let mut f = Fixture::new(installed(100), SIZE);
+    f.keys("ctrl-l");
+    for (key, title) in [
+        ("down", "tool-0000"),
+        ("down", "tool-0001"),
+        ("end", "tool-0099"),
+        ("home", "tool-0000"),
+    ] {
+        f.keys(key);
+        f.draw();
+        f.cx.update(|window, _| {
+            let tree: serde_json::Value =
+                serde_json::from_str(&window.debug_a11y_tree_json().expect("active accessibility"))
+                    .expect("accessibility tree");
+            let focus = tree["gpui_focus"].as_str().expect("list focus");
+            assert_eq!(tree["nodes"][focus]["aria"]["label"], "Packages");
+            let row = tree["active_descendant_focus"]
+                .as_str()
+                .expect("selected row announced");
+            let node = &tree["nodes"][row]["aria"];
+            assert!(
+                node["label"]
+                    .as_str()
+                    .is_some_and(|label| label.contains(title)),
+                "{node}"
+            );
+            assert_eq!(node["selected"], true);
+        });
+    }
+    f.keys("escape");
+    f.draw();
+    f.cx.update(|window, _| {
+        let tree: serde_json::Value =
+            serde_json::from_str(&window.debug_a11y_tree_json().expect("accessibility"))
+                .expect("tree");
+        assert!(tree["active_descendant_focus"].is_null());
     });
 }

@@ -683,3 +683,55 @@ fn an_urgent_notice_replaces_the_old_toast_and_its_undo() {
     assert!(f.aria("Button", "Undo").is_none());
     assert!(f.read_app(|app| app.toast.is_none() && !app.notice.is_empty()));
 }
+
+#[test]
+fn undo_waits_for_the_active_review_even_when_the_press_started_earlier() {
+    let row = json!({"kind":"package","name":"editor","installed":"1","source":"apt","architecture":"amd64","scope":"system"});
+    let mut app = app(Page::Installed, json!([row]));
+    app.c().set_notice(
+        json!({
+            "kind":"success","title":"Installed editor","undo":true,
+            "undo_action":"remove","target":row
+        })
+        .to_string()
+        .into(),
+    );
+    app.react();
+    let mut f = Fixture::new(app, WIDE);
+    f.keys("ctrl-l home space ctrl-d");
+    let active = f.read_app(|app| app.active_rows.clone());
+    let at = f.control("Undo").center();
+    f.cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::default());
+    f.root
+        .update(&mut f.cx, |view, _, _| {
+            view.app
+                .c()
+                .set_confirmation_data(json!({"action":"Remove editor?"}).to_string().into());
+            view.app.c().set_confirmation("Remove editor?".into());
+            view.app.react();
+            assert!(view.app.review_on_page);
+        })
+        .expect("start a review before releasing Undo");
+    f.cx.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::default());
+    f.draw();
+    f.read_app(|app| {
+        assert_eq!(
+            app.confirmation.as_ref().expect("review").action,
+            "Remove editor?"
+        );
+        assert_eq!(app.active_rows, active);
+        assert!(app.toast.is_some());
+    });
+    let button = f.aria("Button", "Undo").expect("temporary disabled Undo");
+    assert!(!button["on_action"]
+        .as_array()
+        .is_some_and(|actions| actions.iter().any(|action| action == "Click")));
+    f.click("Undo");
+    assert!(f.read_app(|app| app.confirmation.is_some() && app.toast.is_some()));
+    f.keys("escape");
+    assert!(f.read_app(|app| app.confirmation.is_none() && app.active_rows.is_empty()));
+    f.click("Undo");
+    assert!(
+        f.read_app(|app| app.toast.is_none() && app.active_rows.contains(&app.rows[0].identity()))
+    );
+}

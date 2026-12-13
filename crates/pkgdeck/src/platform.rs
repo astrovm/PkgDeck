@@ -524,6 +524,16 @@ fn reduces_motion(key: &str, value: &Setting) -> Option<bool> {
     }
 }
 
+/// The notification environment and recorded native actions in a window test.
+#[cfg(test)]
+pub(crate) struct NotificationFixture {
+    pub tray: bool,
+    pub available: bool,
+    pub needs_permission: bool,
+    pub requests: std::cell::Cell<usize>,
+    pub settings_opened: std::cell::Cell<usize>,
+}
+
 /// The tray, notifications and badge, and the events they send.
 pub struct Platform {
     events: mpsc::Receiver<Event>,
@@ -534,6 +544,8 @@ pub struct Platform {
     icon: Hsla,
     /// macOS lets PkgDeck post its own notifications.
     authorized: bool,
+    #[cfg(test)]
+    pub(crate) notification_fixture: Option<NotificationFixture>,
     /// Notifications kept instead of shown, for tests.
     recorded: Option<std::cell::RefCell<Vec<(String, String)>>>,
     /// Links kept instead of opened, for tests.
@@ -577,6 +589,8 @@ impl Platform {
             tray: None,
             icon: blue(),
             authorized: false,
+            #[cfg(test)]
+            notification_fixture: None,
             recorded: None,
             opened: None,
             motion: Cell::new(None),
@@ -693,11 +707,19 @@ impl Platform {
 
     /// Whether this desktop can show a menu bar or tray icon.
     pub fn tray_available(&self) -> bool {
+        #[cfg(test)]
+        if let Some(fixture) = &self.notification_fixture {
+            return fixture.tray;
+        }
         cfg!(any(target_os = "macos", target_os = "linux"))
     }
 
     /// Whether notifications can be shown at all.
     pub fn notifications_available(&self) -> bool {
+        #[cfg(test)]
+        if let Some(fixture) = &self.notification_fixture {
+            return fixture.available;
+        }
         if self.recorded.is_some() {
             return true;
         }
@@ -709,6 +731,10 @@ impl Platform {
 
     /// macOS needs the person to allow PkgDeck's own notifications.
     pub fn permission_needed(&self) -> bool {
+        #[cfg(test)]
+        if let Some(fixture) = &self.notification_fixture {
+            return fixture.needs_permission;
+        }
         #[cfg(target_os = "macos")]
         return native::bundled() && !self.authorized;
         #[cfg(not(target_os = "macos"))]
@@ -716,6 +742,11 @@ impl Platform {
     }
 
     pub fn request_permission(&self) {
+        #[cfg(test)]
+        if let Some(fixture) = &self.notification_fixture {
+            fixture.requests.set(fixture.requests.get() + 1);
+            return;
+        }
         #[cfg(target_os = "macos")]
         native::request_permission();
     }
@@ -727,6 +758,13 @@ impl Platform {
     }
 
     pub fn open_notification_settings(&self) {
+        #[cfg(test)]
+        if let Some(fixture) = &self.notification_fixture {
+            fixture
+                .settings_opened
+                .set(fixture.settings_opened.get() + 1);
+            return;
+        }
         #[cfg(target_os = "macos")]
         native::open_notification_settings();
     }

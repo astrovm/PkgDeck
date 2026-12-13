@@ -197,7 +197,7 @@ impl Window {
             );
         }
         controls = controls.child(activity);
-        if lists && page.filters_sources() {
+        if app.opened.is_none() && page.filters_sources() {
             let caption = match (
                 app.page_sources.contains_key(&page),
                 page == Page::Installed && app.duplicates_only,
@@ -527,11 +527,18 @@ impl Window {
                     ToastAction::Restart => "Restart",
                     ToastAction::Details => "Details",
                 };
-                card = card.child(Button::new(text).compact(true).selected(true).show(
-                    self,
-                    cx,
-                    notice_action(notice, move |app| app.toast_action(action)),
-                ));
+                let enabled = action != ToastAction::Undo || self.app.confirmation.is_none();
+                card = card.child(
+                    Button::new(text)
+                        .compact(true)
+                        .selected(true)
+                        .enabled(enabled)
+                        .show(
+                            self,
+                            cx,
+                            notice_action(notice, move |app| app.toast_action(action)),
+                        ),
+                );
             }
             stack = stack.child(
                 card.child(

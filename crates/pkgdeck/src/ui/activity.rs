@@ -86,13 +86,10 @@ impl Window {
                 }),
             )
             .size_full();
-            drawer = drawer.child(self.scrolling_list(
-                self.activity_list.clone(),
-                entries,
-                66.,
-                window,
-                cx,
-            ));
+            drawer = drawer.child(
+                self.scrolling_list(self.activity_list.clone(), entries, 66., window, cx)
+                    .follow_list_focus(&self.activity_list),
+            );
         }
         drawer
     }
@@ -186,8 +183,7 @@ impl Window {
             .aria_label(title.clone())
             .aria_expanded(expanded)
             .when(expandable, |d| {
-                d.focusable()
-                    .tab_stop(true)
+                d.keyboard_control()
                     .cursor_pointer()
                     .hover(|d| d.bg(p.hover))
                     .focus_visible(|d| d.border_1().border_color(p.accent))

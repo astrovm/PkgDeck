@@ -559,7 +559,10 @@ impl Window {
                         .flex()
                         .flex_col()
                         .flex_shrink_0()
-                        .child(self.scrolling_list(state.clone(), rows, 38., window, cx)),
+                        .child(
+                            self.scrolling_list(state.clone(), rows, 38., window, cx)
+                                .follow_list_focus(state),
+                        ),
                 );
             }
         }
@@ -604,6 +607,7 @@ impl Window {
                         window,
                         cx,
                     )
+                    .focus_target()
                     .text_color(p.muted)
                     .text_size(unit(13.))
                     .font_family("monospace"),
@@ -654,6 +658,7 @@ impl Window {
                             window,
                             cx,
                         )
+                        .focus_target()
                         .text_color(p.muted)
                         .text_size(unit(13.))
                         .font_family("monospace"),
@@ -1046,10 +1051,7 @@ impl Window {
         } else {
             app.enabled_sources()
         };
-        let mut sections: Vec<(&str, Vec<String>)> = model::CATEGORIES
-            .iter()
-            .map(|name| (*name, vec![]))
-            .collect();
+        let mut available = std::collections::HashMap::<_, Vec<String>>::new();
         let mut unavailable = vec![];
         for id in model::all_sources(&app.catalog) {
             if !search.is_empty()
@@ -1061,17 +1063,19 @@ impl Window {
             }
             if !app.available(&id) {
                 unavailable.push(id);
-            } else if let Some((_, ids)) = sections
-                .iter_mut()
-                .find(|(name, _)| *name == model::category(&id))
-            {
-                ids.push(id);
+            } else {
+                available.entry(model::category(&id)).or_default().push(id);
             }
         }
         let hidden = unavailable.len();
-        if app.ui.picker_unavailable {
-            sections.push(("Unavailable", unavailable));
-        }
+        let sections = model::CATEGORIES
+            .into_iter()
+            .map(|name| (name, available.remove(name).unwrap_or_default()))
+            .chain(
+                app.ui
+                    .picker_unavailable
+                    .then_some(("Unavailable", unavailable)),
+            );
         let mut sources = column().gap(unit(2.));
         for (name, ids) in sections {
             if ids.is_empty() {

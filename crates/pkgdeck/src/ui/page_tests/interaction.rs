@@ -754,3 +754,50 @@ fn a_new_file_cannot_receive_the_old_files_install_press() {
         });
     }
 }
+
+#[test]
+fn a_cleanup_press_cannot_install_a_file_that_arrives_before_release() {
+    let app = selected(
+        Page::Clean,
+        json!([{
+            "kind":"cleanup","name":"build files","source":"apt","cleanup_key":"/a/demo"
+        }]),
+    );
+    let mut pane = Pane::new(app);
+    pane.focus("Clean");
+    pane.activate_after(|app| {
+        app.opened = Some(Details {
+            location: "/b/Tool.AppImage".into(),
+            action: "Install".into(),
+            ..Default::default()
+        });
+    });
+    pane.read(|app| {
+        assert_eq!(app.review_on, ReviewOn::Dialog);
+        assert!(app.active_rows.is_empty());
+    });
+}
+
+#[test]
+fn a_data_trash_press_cannot_switch_packages_before_release() {
+    let mut app = selected(
+        Page::Installed,
+        json!([
+            {"kind":"package","source":"appimage","name":"alpha","installed":"1"},
+            {"kind":"package","source":"appimage","name":"beta","installed":"1"}
+        ]),
+    );
+    app.details.data = Some(AppData {
+        folder: "/tmp/alpha".into(),
+        shown: "alpha".into(),
+        size: "1 MB".into(),
+    });
+    let mut pane = Pane::new(app);
+    pane.focus("Move data to Trash");
+    pane.activate_after(|app| app.choose(1, true));
+    pane.read(|app| {
+        assert_eq!(app.selected_index(), Some(1));
+        assert!(app.active_rows.is_empty());
+        assert_eq!(app.review_on, ReviewOn::Dialog);
+    });
+}

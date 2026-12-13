@@ -169,6 +169,9 @@ impl Window {
             }
             return true;
         }
+        if !command && !mods.alt && scroll_output(key, window, cx) {
+            return true;
+        }
         if let Some(dialog) = self.modal {
             let link_focused = self
                 .inputs
@@ -215,7 +218,11 @@ impl Window {
                 },
                 ("l", false) if !app.items.is_empty() => app.ui.focus_list = true,
                 ("r", false) if app.page.lists() => app.refresh_page(),
-                ("i", false) if can_change => app.propose("install"),
+                ("i", false)
+                    if can_change && app.selected_row().is_some_and(model::Row::is_package) =>
+                {
+                    app.propose("install")
+                }
                 ("d", false)
                     if can_change
                         && app
@@ -225,7 +232,11 @@ impl Window {
                     app.propose("remove")
                 }
                 ("u", true) if can_change && app.page == Page::Updates => app.upgrade_updates(),
-                ("u", false) if can_change => app.propose("upgrade"),
+                ("u", false)
+                    if can_change && app.selected_row().is_some_and(model::Row::is_package) =>
+                {
+                    app.propose("upgrade")
+                }
                 _ => return false,
             }
             return true;
