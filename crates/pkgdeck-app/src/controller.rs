@@ -4782,11 +4782,22 @@ impl ffi::PackageController {
     pub fn auto_update(&self) -> bool {
         self.rust().auto_update
     }
+    /// Discard preloads outside a load or worker completion. A stale preload
+    /// cannot clear busy when it finishes. A running worker still owns that
+    /// transition, including when another request is queued behind it.
+    fn discard_preloads(mut self: Pin<&mut Self>) {
+        let rust = self.as_mut().rust_mut();
+        let preload_only = rust.awaiting_prefetch && rust.worker.is_none();
+        rust.invalidate_prefetch();
+        if preload_only {
+            self.set_busy(false);
+        }
+    }
     /// Lists kept from earlier say what was waiting under the old choice for
     /// Wait for new releases. They still show at once, and reload behind.
     pub fn forget_update_list(mut self: Pin<&mut Self>) {
         self.as_mut().rust_mut().view_cache.expire();
-        self.as_mut().rust_mut().invalidate_prefetch();
+        self.as_mut().discard_preloads();
         self.as_mut().rust_mut().engine = None;
         self.as_mut().rust_mut().engine_scope = None;
     }
@@ -4875,12 +4886,12 @@ impl ffi::PackageController {
     /// Whether a window shows the sections. Without one, nothing preloads
     /// and what was preloaded goes, so PkgDeck stays small in the tray.
     pub fn set_window_open(mut self: Pin<&mut Self>, open: bool) {
-        let rust = self.as_mut().rust_mut();
-        if rust.window_open == open {
+        if self.rust().window_open == open {
             return;
         }
-        rust.window_open = open;
-        rust.invalidate_prefetch();
+        self.as_mut().rust_mut().window_open = open;
+        self.as_mut().discard_preloads();
+        let rust = self.as_mut().rust_mut();
         if open {
             // Show what was kept at once, while the sections load again.
             if rust.view_cache.entries.is_empty() {
