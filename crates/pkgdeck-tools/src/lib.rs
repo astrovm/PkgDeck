@@ -125,6 +125,12 @@ fn state(dir: &Path) -> Value {
     serde_json::from_slice(&raw).unwrap()
 }
 
+fn update_count(settings: &Path) -> Option<u64> {
+    let window: Value = serde_json::from_slice(&fs::read(settings).ok()?).ok()?;
+    let badge: Value = serde_json::from_str(window["lastBackgroundState"].as_str()?).ok()?;
+    badge["available"].as_u64()
+}
+
 /// CPU ticks used by `pid`, or `None` while one of its child processes is
 /// still running. Linux-only, like the rest of the desktop driver.
 fn settled_cpu(pid: u32) -> Option<u64> {
@@ -617,10 +623,17 @@ pub fn gui_lifecycle(args: &[String]) {
         let mut gui = Desktop::new();
         gui.launch(&call);
         gui.key("ctrl+3");
+        // An idle CPU between queries does not mean the shortcuts are
+        // enabled. The app saves its badge count after Updates has loaded.
+        let settings = gui.dir.0.join("pkgdeck/window.json");
+        let count = if mode == "query-fails" { 0 } else { 2 };
+        until(|| update_count(&settings) == Some(count), 30);
+        let history = gui.dir.0.join("pkgdeck/activity.json");
         gui.key("ctrl+shift+u");
         gui.key("alt+c");
         assert_eq!(state(&dir.0), initial, "{}", gui.logs());
         assert!(!dir.0.join("attempts").exists());
+        assert!(!history.exists(), "Cancel started a batch in {mode}");
         gui.key("ctrl+shift+u");
         if mode == "slow" {
             gui.xdo(&["key", "--clearmodifiers", "alt+u"]);
@@ -629,13 +642,27 @@ pub fn gui_lifecycle(args: &[String]) {
         } else {
             gui.key("alt+u");
         }
+        // A failed write and an ignored shortcut both leave the fixture
+        // unchanged. Only the write leaves a completed Activity entry.
+        if mode == "query-fails" {
+            assert!(!history.exists(), "no updates were available");
+        } else {
+            let entries = || {
+                fs::read(&history)
+                    .ok()
+                    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                    .unwrap_or_default()
+            };
+            until(|| entries()[0]["finished_at"].is_number(), 10);
+            let entries = entries();
+            assert_eq!(entries.as_array().map(Vec::len), Some(1), "{entries}");
+            let outcome = if mode == "fail" { "failed" } else { "finished" };
+            assert_eq!(entries[0]["state"], outcome, "{mode}: {entries}");
+        }
         let mut expected = initial;
         if matches!(mode, "success" | "slow") {
             expected["fixture-a"] = json!("2");
             expected["fixture-b"] = json!("2");
-            // The slow upgrade sleeps for the full idle timeout before
-            // publishing its result. Wait for the fixture's atomic rename.
-            until(|| state(&dir.0) == expected, 10);
         }
         assert_eq!(state(&dir.0), expected, "mode {mode}: {}", gui.logs());
         if matches!(mode, "success" | "slow") {
@@ -727,6 +754,28 @@ pub fn apt_lock_probe() {
 mod tests {
     use super::*;
     use std::time::{Duration, UNIX_EPOCH};
+
+    #[test]
+    fn update_count_distinguishes_a_finished_empty_check_from_startup() {
+        let dir = Temp::new();
+        let settings = dir.0.join("window.json");
+        assert_eq!(update_count(&settings), None);
+        for data in [
+            "{",
+            "{}",
+            r#"{"lastBackgroundState":"{"}"#,
+            r#"{"lastBackgroundState":"{}"}"#,
+        ] {
+            fs::write(&settings, data).expect("write initial settings");
+            assert_eq!(update_count(&settings), None);
+        }
+        for count in [0, 2] {
+            let badge = json!({"available": count});
+            let window = json!({"lastBackgroundState": badge.to_string()});
+            fs::write(&settings, window.to_string()).expect("write completed check");
+            assert_eq!(update_count(&settings), Some(count));
+        }
+    }
 
     fn at(path: &Path, seconds: u64) {
         fs::File::options()
