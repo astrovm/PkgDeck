@@ -18537,3 +18537,41 @@ fn reopening_a_window_resumes_a_quiet_preload_of_a_stale_snapshot() {
     );
     assert!(!*controller.refreshing());
 }
+#[test]
+fn reopening_unsupported_updates_does_not_turn_them_into_a_successful_check() {
+    let mut controller = idle_controller();
+    let mut controller = controller.pin_mut();
+    let key = cache_key("Updates", "", &[], false);
+    let report = PackageReport {
+        failures: vec![BackendFailure {
+            backend: "fixture".into(),
+            error: EngineError::Unsupported {
+                backend: "fixture".into(),
+                capability: Capability::Installed,
+            },
+        }],
+        ..PackageReport::default()
+    };
+    controller
+        .as_mut()
+        .rust_mut()
+        .prefetched
+        .insert(key, (Instant::now(), Payload::Packages(report)));
+
+    // Opening a preload and reopening its saved view must give the same result.
+    for _ in 0..2 {
+        controller
+            .as_mut()
+            .load("Updates".into(), "".into(), "".into(), false, false);
+        let state: Value = serde_json::from_str(&controller.report_state().to_string())
+            .expect("saved update report");
+        assert_eq!(state["phase"], "unsupported");
+        assert_eq!(state["failures"], json!([]));
+        assert!(state["checked_at"].as_u64().is_some());
+        assert!(!*controller.busy());
+    }
+    controller.as_mut().set_phase("loading");
+    let state: Value =
+        serde_json::from_str(&controller.report_state().to_string()).expect("new update report");
+    assert_eq!(state["phase"], "loading");
+}
