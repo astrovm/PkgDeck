@@ -26,15 +26,16 @@ pub(super) fn apt_query_executable(
 /// Everything the APT helper's answers depend on: installed state (dpkg
 /// status and its pending journal), package lists, APT configuration,
 /// sources, pins, and the machine id that phased updates use. Inside the
-/// Flatpak, the host's /etc is under /run/host. They are below `root`:
-/// `/`, or a folder of fixtures in a test.
+/// Flatpak, the host's /etc is under /run/host. The system's files are
+/// below `root`: `/`, or a folder of fixtures in a test. A check's own copy
+/// of the lists stays where it is.
 pub(super) fn apt_watches(
     host: &Host,
     root: &std::path::Path,
     copy: Option<PathBuf>,
 ) -> Vec<crate::cache::Watch> {
     use crate::cache::Watch;
-    let below = |path: PathBuf| root.join(path.strip_prefix("/").unwrap());
+    let below = |path: PathBuf| root.join(path.strip_prefix("/").unwrap_or(&path));
     let var = |path: &str| below(path.into());
     let etc = |path: &str| below(host.filesystem_path(std::path::Path::new(path)));
     vec![
@@ -148,6 +149,16 @@ struct AptPlaces<S> {
     /// Opens the cache that keeps the answers.
     store: S,
 }
+impl AptPlaces<fn() -> Option<crate::cache::Store>> {
+    /// The places of the real system, with the user's cache.
+    fn system(helper: PathBuf) -> Self {
+        Self {
+            helper,
+            root: "/".into(),
+            store: crate::cache::Store::user,
+        }
+    }
+}
 
 impl NativeTransport {
     fn apt_query_from_lists(
@@ -166,11 +177,7 @@ impl NativeTransport {
             &std::env::current_exe().map_err(|e| ExecutionError::Io(e.to_string()))?,
             option_env!("PKGDECK_BUILT_APT_QUERY"),
         )?;
-        let places = AptPlaces {
-            helper: executable,
-            root: "/".into(),
-            store: crate::cache::Store::user,
-        };
+        let places = AptPlaces::system(executable);
         self.apt_query_with(places, [mode, query, arch], cancel, copy, use_cache)
     }
     /// One lookup with the APT helper. The cache keeps the answer while the
@@ -808,6 +815,9 @@ mod tests {
         std::fs::create_dir_all(base.join("run/host/etc/apt")).unwrap();
         ask(&flatpak, "installed", None, true).unwrap();
         assert_eq!(runs().len(), before + 3);
+        // The app itself reads the system's own files.
+        let system = AptPlaces::system(helper.clone());
+        assert_eq!((system.helper, system.root), (helper.clone(), "/".into()));
         // A helper that fails is an error with what it said.
         assert!(matches!(
             ask(&native, "broken", None, true),
