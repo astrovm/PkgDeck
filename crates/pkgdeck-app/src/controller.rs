@@ -273,7 +273,13 @@ enum Job {
     /// reviewed.
     RetryCleans(Vec<CleanupItem>),
     /// Refresh the selected sources, then read their updates in the same worker.
-    CheckUpdates(Vec<Operation>, Vec<String>),
+    CheckUpdates {
+        operations: Vec<Operation>,
+        /// The worker only needs the available sources, in a stable order.
+        sources: Vec<String>,
+        /// The page uses the original filter and authorization mode.
+        view_key: String,
+    },
     ManifestExport(PathBuf, Vec<PackageId>),
     ManifestPreview(PathBuf),
 }
@@ -287,7 +293,7 @@ impl Job {
                 | Self::AutoClean { .. }
                 | Self::RetryCleans(_)
                 | Self::CleanAll(_)
-                | Self::CheckUpdates(..)
+                | Self::CheckUpdates { .. }
                 | Self::Repositories(Some(_))
                 | Self::ImportRepository(_)
         )
@@ -314,7 +320,7 @@ impl Job {
             Self::UpgradeAll(operations, _)
             | Self::AutoUpgrade(operations, _)
             | Self::CleanAll(operations)
-            | Self::CheckUpdates(operations, _) => operations.clone(),
+            | Self::CheckUpdates { operations, .. } => operations.clone(),
             Self::RetryCleans(items) => items
                 .iter()
                 .map(|item| Operation::Clean(item.id.clone()))
@@ -1124,7 +1130,7 @@ fn execute(engine: &mut Engine, job: Job, cancel: &Cancellation, send: &mut dyn 
             filter_updates(&mut report);
             Ok(Payload::BackgroundUpdates(report))
         }
-        Job::CheckUpdates(operations, _) => {
+        Job::CheckUpdates { operations, .. } => {
             // Index-only sources still need a fresh check. Sources with a
             // refresh operation fetch below, so don't fetch them twice.
             let refreshing: Vec<_> = operations
@@ -2331,6 +2337,10 @@ impl Controller {
         !self.confirmed_queue.is_empty()
             || self.worker.is_some() && !self.background && !self.refreshing
     }
+    fn showing_updates(&self, key: &str) -> bool {
+        self.active_view == "Updates"
+            && cache_key("Updates", "", &self.source_filter, self.sudo) == key
+    }
     fn write_pending(&self) -> bool {
         self.worker.as_ref().is_some_and(|w| w.job.writes()) || !self.confirmed_queue.is_empty()
     }
@@ -2604,7 +2614,7 @@ fn engine_source(job: &Job, filter: &[String]) -> Vec<String> {
         Job::PlanAdoption(_) => vec!["homebrew-cask".into()],
         Job::Write(operation, ..) => vec![operation.backend().into()],
         Job::BackgroundUpdates(sources) => sources.clone(),
-        Job::CheckUpdates(_, sources) => sources.clone(),
+        Job::CheckUpdates { sources, .. } => sources.clone(),
         Job::UpgradeAll(operations, _) | Job::AutoUpgrade(operations, _) | Job::CleanAll(operations) => operations.iter().map(|op| op.backend().to_owned()).collect(),
         Job::PlanCleanAll(operations) => operations.iter().map(|op| op.backend().to_owned()).collect(),
         Job::PlanCleanup(id) => vec![id.backend.clone()],
@@ -3205,9 +3215,17 @@ fn retry_job(job: &Job, result: &Result<Payload, EngineError>) -> Option<Job> {
             let retry = keep(operations);
             (!retry.is_empty()).then_some(Job::CleanAll(retry))
         }
-        Job::CheckUpdates(operations, sources) => {
+        Job::CheckUpdates {
+            operations,
+            sources,
+            view_key,
+        } => {
             let retry = keep(operations);
-            (!retry.is_empty()).then(|| Job::CheckUpdates(retry, sources.clone()))
+            (!retry.is_empty()).then(|| Job::CheckUpdates {
+                operations: retry,
+                sources: sources.clone(),
+                view_key: view_key.clone(),
+            })
         }
         _ => None,
     }
@@ -5892,6 +5910,11 @@ impl ffi::PackageController {
             cancelled.push(entry);
         }
         for entry in cancelled {
+            if let Job::CheckUpdates { view_key, .. } = &entry.job {
+                if self.rust().showing_updates(view_key) {
+                    self.as_mut().set_phase("cancelled");
+                }
+            }
             if let (Some(store), Some(id)) = (self.rust().activity_store.clone(), entry.activity_id)
             {
                 let outcomes = entry
@@ -6584,6 +6607,16 @@ impl ffi::PackageController {
         {
             return;
         }
+        // An unfiltered page passes every backend to the worker, but its
+        // snapshot key uses an empty filter. Preserve explicit filters in
+        // display order, including sources unavailable on this host.
+        let filter = if self.rust().source_filter.is_empty()
+            && sources == pkgdeck_core::backends::BACKEND_IDS
+        {
+            Vec::new()
+        } else {
+            sources.clone()
+        };
         sources.sort();
         sources.dedup();
         let catalog: Vec<Value> =
@@ -6626,24 +6659,29 @@ impl ffi::PackageController {
         rust.queued.take_if(|job| matches!(job, Job::Load(..)));
         rust.active_view = "Updates".into();
         rust.resume_preload = false;
-        rust.source_filter = sources.clone();
+        rust.source_filter = filter;
         rust.updates_view = true;
+        let view_key = cache_key("Updates", "", &rust.source_filter, rust.sudo);
         self.as_mut().set_refreshing(false);
         self.as_mut().set_phase("loading");
         // Keep even a read-only check in the operation queue. Navigation
         // replaces queued reads, but must not replace a requested check.
-        self.accept_confirmed(Job::CheckUpdates(operations, sources));
+        self.accept_confirmed(Job::CheckUpdates {
+            operations,
+            sources,
+            view_key,
+        });
     }
     pub fn checking_updates(&self) -> bool {
         self.rust()
             .worker
             .as_ref()
-            .is_some_and(|worker| matches!(worker.job, Job::CheckUpdates(..)))
+            .is_some_and(|worker| matches!(worker.job, Job::CheckUpdates { .. }))
             || self
                 .rust()
                 .confirmed_queue
                 .iter()
-                .any(|entry| matches!(entry.job, Job::CheckUpdates(..)))
+                .any(|entry| matches!(entry.job, Job::CheckUpdates { .. }))
     }
     /// Snapshot the current table under `key`. Called after a terminal view
     /// report lands; the caller guarantees no newer load superseded it.
@@ -8565,7 +8603,8 @@ impl ffi::PackageController {
                                 self.as_mut().set_failure(encoded(notice.clone()));
                             }
                             self.as_mut().remember_failed_rows(&job, &result);
-                            if !matches!(job, Job::CheckUpdates(..)) || notice["kind"] != "success"
+                            if !matches!(job, Job::CheckUpdates { .. })
+                                || notice["kind"] != "success"
                             {
                                 self.as_mut().set_notice(encoded(notice));
                             }
@@ -8637,24 +8676,31 @@ impl ffi::PackageController {
                                 | Ok(Payload::RetrySources(..))
                         );
                         self.as_mut().apply(result);
-                        if let Some(report) = checked {
-                            // A read for another page may have queued while the
-                            // refresh ran. Its rows and source selection win.
-                            if self.rust().active_view == "Updates"
-                                && self.rust().queued.is_none()
-                                && self.rust().deferred_load.is_none()
-                            {
-                                self.as_mut().apply(Ok(Payload::Packages(report)));
-                                let key = cache_key(
-                                    "Updates",
-                                    "",
-                                    &self.rust().source_filter,
-                                    self.rust().sudo,
-                                );
-                                self.as_mut().stash_current(key);
+                        if let Job::CheckUpdates { view_key, .. } = &job {
+                            let visible = self.rust().showing_updates(view_key);
+                            if let Some(report) = checked {
+                                if visible {
+                                    // Returning to the same section during a check
+                                    // postpones a read that this report satisfies.
+                                    self.as_mut().rust_mut().deferred_load = None;
+                                    self.as_mut().rust_mut().updates_view = true;
+                                    self.as_mut().apply(Ok(Payload::Packages(report)));
+                                    self.as_mut().stash_current(view_key.clone());
+                                } else {
+                                    // The page the user picked owns the visible rows.
+                                    // Stage this report like a completed preload.
+                                    let rust = self.as_mut().rust_mut();
+                                    rust.view_cache.entries.retain(|(key, _)| key != view_key);
+                                    if rust.window_open {
+                                        rust.prefetched.insert(
+                                            view_key.clone(),
+                                            (Instant::now(), Payload::Packages(report)),
+                                        );
+                                    }
+                                }
+                            } else if visible && cancel.requested() {
+                                self.as_mut().set_phase("cancelled");
                             }
-                        } else if matches!(job, Job::CheckUpdates(..)) && cancel.requested() {
-                            self.as_mut().set_phase("cancelled");
                         }
                         if stashable {
                             if let Some(key) = key {

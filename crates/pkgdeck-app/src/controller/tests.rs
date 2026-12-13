@@ -13813,6 +13813,14 @@ impl Backend for UpdateCheckFixture {
         Ok(OperationOutcome::default())
     }
 }
+fn check_job(operations: Vec<Operation>, sources: Vec<String>) -> Job {
+    Job::CheckUpdates {
+        view_key: cache_key("Updates", "", &sources, false),
+        operations,
+        sources,
+    }
+}
+
 #[test]
 fn refresh_explicit_update_checks_refresh_before_reading_and_keep_refresh_failures() {
     for failure in [false, true] {
@@ -13838,7 +13846,7 @@ fn refresh_explicit_update_checks_refresh_before_reading_and_keep_refresh_failur
         let mut replies = vec![];
         execute(
             &mut engine,
-            Job::CheckUpdates(operations.clone(), vec!["apt".into(), "npm".into()]),
+            check_job(operations.clone(), vec!["apt".into(), "npm".into()]),
             &Cancellation::default(),
             &mut |r| replies.push(r),
         );
@@ -13864,11 +13872,11 @@ fn refresh_explicit_update_checks_refresh_before_reading_and_keep_refresh_failur
                 EngineError::Execution(ExecutionError::AuthorizationDenied)
             );
             let retry = retry_job(
-                &Job::CheckUpdates(operations, vec!["apt".into(), "npm".into()]),
+                &check_job(operations, vec!["apt".into(), "npm".into()]),
                 &Ok(Payload::Batch(ran)),
             );
             assert!(
-                matches!(retry, Some(Job::CheckUpdates(ops, sources)) if ops.len() == 1 && sources == ["apt", "npm"])
+                matches!(retry, Some(Job::CheckUpdates { operations: ops, sources, .. }) if ops.len() == 1 && sources == ["apt", "npm"])
             );
         }
     }
@@ -13890,7 +13898,7 @@ fn refresh_explicit_update_checks_refresh_before_reading_and_keep_refresh_failur
     let mut replies = vec![];
     execute(
         &mut engine,
-        Job::CheckUpdates(vec![], vec!["npm".into()]),
+        check_job(vec![], vec!["npm".into()]),
         &Cancellation::default(),
         &mut |r| replies.push(r),
     );
@@ -13919,7 +13927,7 @@ fn refresh_explicit_checks_fetch_index_only_sources_once_and_preserve_their_fail
         let mut replies = vec![];
         execute(
             &mut engine,
-            Job::CheckUpdates(vec![], vec!["npm".into()]),
+            check_job(vec![], vec!["npm".into()]),
             &Cancellation::default(),
             &mut |r| replies.push(r),
         );
@@ -13954,7 +13962,7 @@ fn refresh_failures_replace_only_the_same_sources_read_failure() {
     let mut replies = vec![];
     execute(
         &mut engine,
-        Job::CheckUpdates(
+        check_job(
             vec![Operation::Refresh {
                 backend: "apt".into(),
             }],
@@ -13986,7 +13994,7 @@ fn refresh_failed_operations_do_not_claim_a_successful_check_and_keep_the_error_
         .last_success
         .insert("apt".into(), 123);
     ctl.as_mut().rust_mut().worker = Some(fake_worker(
-        Job::CheckUpdates(
+        check_job(
             vec![
                 Operation::Refresh {
                     backend: "apt".into(),
@@ -14015,7 +14023,7 @@ fn refresh_a_failed_check_without_a_report_is_not_reported_as_cancelled() {
     let mut controller = synthetic_controller();
     let mut ctl = controller.pin_mut();
     ctl.as_mut().rust_mut().worker = Some(fake_worker(
-        Job::CheckUpdates(vec![], vec!["apt".into()]),
+        check_job(vec![], vec!["apt".into()]),
         vec![Reply::Done(Err(EngineError::Execution(
             ExecutionError::AuthorizationDenied,
         )))],
@@ -14038,7 +14046,8 @@ fn refresh_checking_snap_and_macports_does_not_apply_their_software_updates() {
     ])));
     ctl.as_mut().check_for_updates("snap,macports,apt".into());
     let job = &ctl.rust().worker.as_ref().unwrap().job;
-    let (ops, sources) = expect!(job, Job::CheckUpdates(ops, sources) => (ops, sources));
+    let (ops, sources) =
+        expect!(job, Job::CheckUpdates { operations: ops, sources, .. } => (ops, sources));
     // Snap's refresh only lists snaps. APT refreshes as the check reads
     // it, without a password, and MacPorts keeps its ports tree: its
     // refresh could update MacPorts.
@@ -14160,7 +14169,7 @@ fn refresh_skips_sources_that_cannot_run_here() {
     ])));
     ctl.as_mut().check_for_updates("macos-apps,npm,pip".into());
     let job = &ctl.rust().worker.as_ref().unwrap().job;
-    let sources = expect!(job, Job::CheckUpdates(_, sources) => sources);
+    let sources = expect!(job, Job::CheckUpdates { sources, .. } => sources);
     assert_eq!(*sources, ["npm"]);
     settle(&mut ctl);
     // Nothing left to check: nothing starts.
@@ -14251,7 +14260,7 @@ fn refresh_cancelling_an_explicit_check_never_reads_or_claims_fresh_results() {
     let mut replies = vec![];
     execute(
         &mut engine,
-        Job::CheckUpdates(
+        check_job(
             vec![Operation::Refresh {
                 backend: "apt".into(),
             }],
@@ -14282,7 +14291,7 @@ fn refresh_cancellation_during_the_read_keeps_the_old_rows_and_marks_the_check_s
         })
         .unwrap();
     let cancel = Cancellation::default();
-    let job = Job::CheckUpdates(vec![], vec!["npm".into()]);
+    let job = check_job(vec![], vec!["npm".into()]);
     let mut replies = vec![];
     execute(&mut engine, job.clone(), &cancel, &mut |r| replies.push(r));
     assert_eq!(*log.lock().unwrap(), ["read:npm"]);
@@ -14291,6 +14300,8 @@ fn refresh_cancellation_during_the_read_keeps_the_old_rows_and_marks_the_check_s
     );
     let mut controller = synthetic_controller();
     let mut ctl = controller.pin_mut();
+    ctl.as_mut().rust_mut().active_view = "Updates".into();
+    ctl.as_mut().rust_mut().source_filter = vec!["npm".into()];
     ctl.as_mut()
         .set_rows("[{\"kind\":\"package\",\"name\":\"known-update\",\"source\":\"npm\"}]".into());
     let before = ctl.rows().to_string();
@@ -14316,7 +14327,7 @@ fn refresh_checked_update_reports_apply_without_an_extra_read_and_refresh_jobs_d
         },
     ];
     assert_eq!(
-        Job::CheckUpdates(operations.clone(), vec![]).operations(),
+        check_job(operations.clone(), vec![]).operations(),
         operations
     );
     let mut controller = synthetic_controller();
@@ -14332,7 +14343,7 @@ fn refresh_checked_update_reports_apply_without_an_extra_read_and_refresh_jobs_d
     assert_eq!(ctl.rust().packages.len(), 1);
     assert!(ctl.rust().worker.is_none());
     assert!(retry_job(
-        &Job::CheckUpdates(vec![], vec!["npm".into()]),
+        &check_job(vec![], vec!["npm".into()]),
         &Ok(Payload::Batch(Batch::default()))
     )
     .is_none());
@@ -14371,8 +14382,7 @@ fn refresh_explicit_check_source_selection_is_deduplicated_skips_unavailable_and
                     continue;
                 };
                 let job = &worker.job;
-                let (ops, selected) =
-                    expect!(job, Job::CheckUpdates(ops, selected) => (ops, selected));
+                let (ops, selected) = expect!(job, Job::CheckUpdates { operations: ops, sources: selected, .. } => (ops, selected));
                 assert_eq!(selected, &checked);
                 let expected: Vec<_> = ids
                     .iter()
@@ -14428,7 +14438,7 @@ fn refresh_an_explicit_check_never_replaces_a_new_pages_rows_or_source_selection
             failures: vec![],
         };
         ctl.as_mut().rust_mut().worker = Some(fake_worker(
-            Job::CheckUpdates(vec![], vec!["apt".into()]),
+            check_job(vec![], vec!["apt".into()]),
             vec![Reply::Done(Ok(Payload::CheckedUpdates(
                 Box::new(report),
                 Batch::default(),
@@ -14527,7 +14537,7 @@ fn refresh_a_finished_explicit_check_publishes_and_caches_its_final_report() {
         failures: vec![],
     };
     ctl.as_mut().rust_mut().worker = Some(fake_worker(
-        Job::CheckUpdates(vec![], vec!["npm".into()]),
+        check_job(vec![], vec!["npm".into()]),
         vec![Reply::Done(Ok(Payload::CheckedUpdates(
             Box::new(report),
             Batch::default(),
@@ -18470,7 +18480,7 @@ fn invalidating_a_preload_keeps_active_and_queued_update_checks_busy() {
                     .confirmed_queue
                     .front()
                     .map(|entry| &entry.job),
-                Some(Job::CheckUpdates(..))
+                Some(Job::CheckUpdates { .. })
             ));
         }
         wait_until(&mut controller, |c| !*c.needs_poll());
@@ -18638,7 +18648,7 @@ fn an_explicit_check_supersedes_the_quiet_updates_preload() {
                     .confirmed_queue
                     .front()
                     .map(|entry| &entry.job),
-                Some(Job::CheckUpdates(..))
+                Some(Job::CheckUpdates { .. })
             ));
             assert!(controller.rust().prefetched.is_empty());
         }
@@ -18737,7 +18747,7 @@ fn switching_sections_keeps_a_check_queued_behind_a_cancelled_search() {
         assert!(
             matches!(
                 controller.rust().worker.as_ref().map(|w| &w.job),
-                Some(Job::CheckUpdates(_, selected)) if selected == &sources
+                Some(Job::CheckUpdates { sources: selected, .. }) if selected == &sources
             ),
             "navigation lost the explicit check (cached: {cached})"
         );
@@ -18753,7 +18763,11 @@ fn switching_sections_keeps_a_check_queued_behind_a_cancelled_search() {
 #[test]
 fn explicit_check_replaces_the_snapshot_the_updates_page_reopens() {
     let all = pkgdeck_core::backends::BACKEND_IDS.join(",");
-    for (filter, requested) in [("", all.as_str()), ("npm,apt", "npm,apt")] {
+    for (filter, requested) in [
+        ("", all.as_str()),
+        ("npm,apt", "npm,apt"),
+        (all.as_str(), all.as_str()),
+    ] {
         let mut app = ffi::create_synthetic_controller(fixture_engine);
         let mut c = app.pin_mut();
         let sources = filter
@@ -18772,6 +18786,7 @@ fn explicit_check_replaces_the_snapshot_the_updates_page_reopens() {
             .load("Updates".into(), "".into(), filter.into(), false, false);
         assert!(c.rows().as_str().contains("previous update"));
         c.as_mut().check_for_updates(requested.into());
+        assert_eq!(c.rust().source_filter, sources);
         settle(&mut c);
         let checked = c.rows().to_string();
         assert!(checked.contains("synthetic"), "{checked}");
@@ -18869,9 +18884,48 @@ fn explicit_check_that_finishes_on_installed_keeps_the_new_snapshot_for_updates(
         .load("Installed".into(), "".into(), "apt".into(), false, false);
     settle(&mut c);
     assert_eq!(c.rust().active_view, "Installed");
+    let updates = cache_key("Updates", "", &["apt".into()], false);
+    assert!(c.rust().view_cache.get(&updates).is_none());
+    assert!(c.rust().prefetched.contains_key(&updates));
     c.as_mut()
         .load("Updates".into(), "".into(), "apt".into(), false, false);
     assert!(c.rows().as_str().contains("synthetic"));
     assert!(!*c.busy());
     assert!(!*c.refreshing());
+}
+
+#[test]
+fn explicit_check_finishing_in_the_tray_keeps_no_hidden_preloads() {
+    let mut app = ffi::create_synthetic_controller(fixture_engine);
+    let mut c = app.pin_mut();
+    c.as_mut().check_for_updates("apt".into());
+    c.as_mut()
+        .load("Installed".into(), "".into(), "apt".into(), false, false);
+    c.as_mut().set_window_open(false);
+    settle(&mut c);
+    assert!(c.rust().prefetched.is_empty());
+    assert!(!c.checking_updates());
+}
+
+#[test]
+fn cancelling_an_explicit_check_does_not_cancel_another_sections_report() {
+    for queued in [false, true] {
+        let mut app = ffi::create_synthetic_controller(fixture_engine);
+        let mut c = app.pin_mut();
+        let gate = queued.then(|| {
+            let (reader, gate) = held_worker(Job::Load("Search".into(), "abc".into()), vec![]);
+            c.as_mut().rust_mut().worker = Some(reader);
+            c.as_mut().rust_mut().background = true;
+            gate
+        });
+        c.as_mut().check_for_updates("apt".into());
+        assert!(c.checking_updates());
+        c.as_mut()
+            .load("Installed".into(), "".into(), "apt".into(), false, false);
+        c.as_mut().cancel();
+        drop(gate);
+        settle(&mut c);
+        assert_eq!(c.rust().active_view, "Installed");
+        assert!(!c.report_state().as_str().contains("cancelled"));
+    }
 }
