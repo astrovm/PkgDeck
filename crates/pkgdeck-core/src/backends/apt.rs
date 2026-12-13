@@ -825,9 +825,8 @@ mod tests {
                 )
                 .as_bytes(),
             )
-            .map(|plan| plan.upgrades)
-            .map_err(|error| error.to_string());
-            assert_eq!(plan, Ok(vec!["tool".to_string()]), "{advisory}");
+            .expect(advisory);
+            assert_eq!(plan.upgrades, ["tool"], "{advisory}");
         }
     }
 
