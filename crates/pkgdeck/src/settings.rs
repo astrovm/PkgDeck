@@ -866,6 +866,20 @@ mod tests {
         );
         let (_, read) = Store::open(Some(dir.clone()), None);
         assert_eq!(read, settings);
+
+        // A directory blocks the temporary write regardless of file permissions.
+        let staging = dir.join("window.json.partial");
+        std::fs::create_dir(&staging).expect("block settings write");
+        settings.auto_update = false;
+        store.save(&settings);
+        assert_eq!(store.saved(), &read);
+        assert_eq!(Store::open(Some(dir.clone()), None).1, read);
+
+        std::fs::remove_dir(staging).expect("unblock settings write");
+        store.save(&settings);
+        assert_eq!(store.saved(), &settings);
+        assert_eq!(Store::open(Some(dir.clone()), None).1, settings);
+
         // A damaged file falls back to the defaults.
         std::fs::write(dir.join("window.json"), "{oops").unwrap();
         assert_eq!(Store::open(Some(dir.clone()), None).1, Settings::default());
