@@ -33,7 +33,10 @@ impl Renderer {
         Self { cx, window }
     }
 
-    pub fn show_app(&mut self, size: [f32; 2], app: pkgdeck::App) -> Entity<pkgdeck::Window> {
+    pub fn show_app(&mut self, size: [f32; 2], mut app: pkgdeck::App) -> Entity<pkgdeck::Window> {
+        // Pages and overlays start separate wall-clock transitions. Advancing
+        // GPUI's test clock cannot finish them, so draw their final states.
+        app.settings.reduce_motion = true;
         self.show(size, |cx| pkgdeck::Window::new(app, cx))
     }
 

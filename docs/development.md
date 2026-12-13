@@ -79,6 +79,9 @@ a broken setup shows before the weekly run.
   checks the menu bar menu.
 - `cargo run -p pkgdeck --example gallery` draws every page to
   `target/gallery/*.png` with no display, so you can check the look by eye.
+  The screenshot examples use reduced motion to show the final frame.
+  Append `-- --check-overlays` to check that Activity and Repositories open
+  fully before capture. This check writes no images.
 
 Coverage skips the drawing code (`crates/pkgdeck/src/ui/`, `platform.rs`,
 `main.rs`) and `pkgdeck-tools`. Everything the window decides is measured.

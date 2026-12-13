@@ -183,6 +183,9 @@ jobs:
       - name: Check native AT-SPI cache signals
         if: matrix.authorization && needs.reviewed.outputs.tested != 'true'
         run: scripts/tests/atspi-cache.sh "${CARGO_TARGET_DIR:-target}/debug/pkgdeck"
+      - name: Check that screenshot overlays are fully open
+        if: matrix.authorization && needs.reviewed.outputs.tested != 'true'
+        run: cargo run --locked -p pkgdeck --example gallery -- --check-overlays
       # A verified passing PR needs only build outputs on main to refresh
       # caches: the same builds a pull request runs, so it compiles only what
       # changed. Test binaries only list their tests.

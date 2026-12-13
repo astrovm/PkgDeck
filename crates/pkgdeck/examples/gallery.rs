@@ -2,7 +2,8 @@
 //! display, so the look can be checked by eye:
 //! `cargo run -p pkgdeck --example gallery`. `--only <text>` renders just
 //! the shots whose name has `text`; `--styles`, `--mixes` and
-//! `--accents` render more.
+//! `--accents` render more. `--check-overlays` checks the first frame of a
+//! drawer and a dialog without writing images.
 
 mod support;
 
@@ -234,8 +235,6 @@ impl Gallery {
         }
         let mut app = sample_app();
         prepare(&mut app);
-        // Past the page's fade-in, which runs on the wall clock.
-        app.page_changed = std::time::Instant::now() - std::time::Duration::from_secs(1);
         app.settings.appearance = if dark {
             pkgdeck::settings::Appearance::Dark
         } else {
@@ -252,11 +251,13 @@ impl Gallery {
     }
 }
 
-#[test]
-fn screenshots_capture_fully_open_drawers_and_dialogs() {
+// Run this on the main thread. On macOS the renderer uses AppKit for fonts.
+fn check_overlays() {
     let mut renderer = Renderer::new();
-    let mut differences = Vec::new();
-    for page in [Page::Installed, Page::Settings] {
+    for (page, name) in [
+        (Page::Installed, "Activity"),
+        (Page::Settings, "Repositories"),
+    ] {
         let mut app = sample_app();
         offline(&mut app, page);
         // Isolate the overlay from the page's own entrance animation.
@@ -274,19 +275,14 @@ fn screenshots_capture_fully_open_drawers_and_dialogs() {
             window.app.drawer_open = false;
             window.app.ui.repos_open = false;
         });
-        assert!(settled != renderer.capture(), "missing overlay on {page:?}");
+        assert!(settled != renderer.capture(), "missing {name} overlay");
         let changed = first
             .pixels()
             .zip(settled.pixels())
             .filter(|(a, b)| a != b)
             .count();
-        differences.push(changed);
+        assert_eq!(changed, 0, "{name} pixels still changing after capture");
     }
-    assert_eq!(
-        differences,
-        [0, 0],
-        "changed pixels in Activity and Repositories"
-    );
 }
 
 /// Each style with the other options pushed to their ends, to see they
@@ -472,6 +468,9 @@ fn accents(gallery: &mut Gallery) {
 }
 
 fn main() {
+    if std::env::args().any(|arg| arg == "--check-overlays") {
+        return check_overlays();
+    }
     let mut gallery = Gallery {
         renderer: None,
         only: std::env::args().skip_while(|arg| arg != "--only").nth(1),
@@ -841,7 +840,6 @@ fn main() {
     gallery.render("build-wait-activity", [1180.0, 780.0], true, |app| {
         offline(app, Page::Installed);
         app.drawer_open = true;
-        app.settings.reduce_motion = true;
         app.expanded.insert(1);
         app.activity = serde_json::from_value(json!([
             {"id": 1, "frontend": "auto", "operations": [

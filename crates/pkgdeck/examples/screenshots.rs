@@ -237,8 +237,6 @@ impl Renderer {
         let mut app = app();
         prepare(&mut app);
         app.invalidate();
-        // Past the page's fade-in, which runs on the wall clock.
-        app.page_changed = std::time::Instant::now() - std::time::Duration::from_secs(1);
 
         let full = [width, height + TITLE_BAR];
         if app.settings.style != Style::Modern {
