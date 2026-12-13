@@ -925,6 +925,10 @@ impl App {
         if self.page != Page::Updates
             || self.busy
             || self.refreshing
+            || matches!(
+                self.report.phase.as_str(),
+                "loading" | "stale" | "cancelled"
+            )
             || self.retained.is_some()
             || self.page_sources.contains_key(&Page::Updates)
         {
@@ -1926,36 +1930,38 @@ impl App {
         if !self.can_propose() || self.retained.is_some() || self.checking_updates {
             return;
         }
-        let whole_page = matches!(action, "upgrade-all" | "adopt-all");
-        if !whole_page && !self.selected_row().is_some_and(Row::is_package) {
-            return;
-        }
-        let selected = self.selected_item().cloned();
-        if whole_page {
-            self.review_on = ReviewOn::Dialog;
-        } else if let Some(identity) = self.selected.clone() {
-            self.review_here(&identity);
-        }
-        match action {
+        let index = match action {
             "upgrade-all" => {
+                self.review_on = ReviewOn::Dialog;
                 let rows = &self.rows;
                 self.active_rows = self.items.iter().map(|i| rows[i.raw].identity()).collect();
+                -1
             }
             "adopt-all" => {
+                self.review_on = ReviewOn::Dialog;
                 let (rows, catalog) = (&self.rows, &self.catalog);
                 self.active_rows = rows
                     .iter()
                     .filter(|row| row.source == "appimage" && can_adopt(row, catalog))
                     .map(Row::identity)
                     .collect();
+                -1
             }
             _ => {
-                if let Some(item) = &selected {
-                    self.active_rows.insert(self.rows[item.raw].identity());
+                let Some(item) = self.selected_item() else {
+                    return;
+                };
+                let raw = item.raw;
+                let row = &self.rows[raw];
+                if !row.is_package() {
+                    return;
                 }
+                let identity = row.identity();
+                self.review_here(&identity);
+                self.active_rows.insert(identity);
+                raw as i32
             }
-        }
-        let index = selected.map_or(-1, |item| item.raw as i32);
+        };
         self.c().propose(action.into(), index);
         self.react();
     }

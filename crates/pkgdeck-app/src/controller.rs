@@ -2001,6 +2001,8 @@ pub struct Controller {
     details_worker: Option<DetailsWorker>,
     /// The visible section is waiting for the prefetch already loading it.
     awaiting_prefetch: bool,
+    /// Closing the window discarded the read that would fill this section.
+    resume_preload: bool,
     /// Rows already on screen stay until the refresh finishes instead of
     /// being replaced by each streamed partial.
     hold_partials: bool,
@@ -2177,6 +2179,7 @@ impl Default for Controller {
             prefetch_worker: None,
             details_worker: None,
             awaiting_prefetch: false,
+            resume_preload: false,
             hold_partials: false,
             failure_output: String::new(),
             password_casks: Vec::new(),
@@ -4889,7 +4892,11 @@ impl ffi::PackageController {
         if self.rust().window_open == open {
             return;
         }
-        self.as_mut().rust_mut().window_open = open;
+        let rust = self.as_mut().rust_mut();
+        rust.window_open = open;
+        if !open {
+            rust.resume_preload = rust.awaiting_prefetch;
+        }
         self.as_mut().discard_preloads();
         let rust = self.as_mut().rust_mut();
         if open {
@@ -4899,6 +4906,9 @@ impl ffi::PackageController {
                 for (key, view) in kept.into_iter().flatten() {
                     rust.view_cache.insert(key, view);
                 }
+            }
+            if rust.resume_preload {
+                self.as_mut().load_active_section();
             }
         } else {
             rust.prefetch.clear();
@@ -6312,6 +6322,7 @@ impl ffi::PackageController {
         self.as_mut().set_refreshing(false);
         self.as_mut().rust_mut().active_view = view.clone();
         self.as_mut().rust_mut().awaiting_prefetch = false;
+        self.as_mut().rust_mut().resume_preload = false;
         self.as_mut().show_pending();
         self.as_mut().rust_mut().hold_partials = refreshing;
         if view == "Search" && query.trim().is_empty() {
@@ -6592,6 +6603,7 @@ impl ffi::PackageController {
             })
             .collect();
         self.as_mut().rust_mut().active_view = "Updates".into();
+        self.as_mut().rust_mut().resume_preload = false;
         self.as_mut().rust_mut().source_filter = sources.clone();
         self.as_mut().rust_mut().updates_view = true;
         self.as_mut().set_phase("loading");
@@ -8111,21 +8123,15 @@ impl ffi::PackageController {
             }
             // Show the result if the visible section was waiting for it,
             // or load it directly if the preload failed.
-            let active = self.rust().active_view.clone();
-            if finished && !stale && self.rust().awaiting_prefetch && active == view {
+            if finished
+                && !stale
+                && self.rust().awaiting_prefetch
+                && self.rust().active_view == view
+            {
                 self.as_mut().rust_mut().awaiting_prefetch = false;
-                let view = active;
-                let sources = self.rust().source_filter.join(",");
-                let sudo = self.rust().sudo;
                 let busy = self.rust().worker.is_some();
                 self.as_mut().set_busy(busy);
-                self.as_mut().load(
-                    view.as_str().into(),
-                    QString::default(),
-                    sources.as_str().into(),
-                    sudo,
-                    false,
-                );
+                self.as_mut().load_active_section();
             }
             if !finished {
                 return;
@@ -8155,6 +8161,19 @@ impl ffi::PackageController {
                 break;
             }
         }
+    }
+    /// Only sections without a search query are preloaded.
+    fn load_active_section(self: Pin<&mut Self>) {
+        let view = self.rust().active_view.as_str().into();
+        let sources = self.rust().source_filter.join(",");
+        let sudo = self.rust().sudo;
+        self.load(
+            view,
+            QString::default(),
+            sources.as_str().into(),
+            sudo,
+            false,
+        );
     }
     /// Keep sections warm while the app stays open: queue preloads of
     /// sections read long ago. poll() runs them. When nothing else is
