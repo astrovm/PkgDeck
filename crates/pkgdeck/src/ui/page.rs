@@ -18,7 +18,7 @@ use gpui::{
     div, prelude::*, relative, AnimationExt, Div, KeyDownEvent, Role, ScrollHandle, Stateful,
     Window as NativeWindow,
 };
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// The launch settings being edited, for one row.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -201,6 +201,11 @@ fn controls() -> Div {
     line().flex_wrap().gap(unit(6.))
 }
 
+/// Once the duration has elapsed, paint the final state without asking for another frame.
+fn transition_progress(elapsed: Duration, duration: Duration) -> Option<f32> {
+    (elapsed < duration).then(|| elapsed.div_duration_f32(duration))
+}
+
 impl Window {
     pub(super) fn detail(
         &mut self,
@@ -209,8 +214,12 @@ impl Window {
         cx: &mut Context<Self>,
     ) -> Div {
         let width = self.content_width() - if narrow { 0. } else { self.list_width + 14. };
-        let pad = if width < 340. { 10. } else { 18. };
-        let inner = (width - 2. * pad - SCROLLBAR_SPACE - 2.).max(1.);
+        // Give the header room before widening the margins. Extra width
+        // must never turn a pinned header back into a scrolling one.
+        const HEADER_WIDTH: f32 = 300.;
+        let available = width - SCROLLBAR_SPACE - 2.;
+        let pad = ((available - HEADER_WIDTH) / 2.).clamp(10., 18.);
+        let inner = (available - 2. * pad).max(1.);
         let mut card = self
             .skin
             .panel()
@@ -253,8 +262,9 @@ impl Window {
         };
         if origin.opened() && !self.app.reduce_motion() {
             let entered = window.use_keyed_state(format!("enter-{key}"), cx, |_, _| Instant::now());
-            let elapsed = entered.read(cx).elapsed().as_secs_f32() / 0.18;
-            if elapsed < 1. {
+            if let Some(elapsed) =
+                transition_progress(entered.read(cx).elapsed(), Duration::from_millis(180))
+            {
                 let remaining = (1. - elapsed).powi(3);
                 card = card
                     .relative()
@@ -282,8 +292,11 @@ impl Window {
             let opened = origin.opened();
             if let Some(data) = details.as_ref().filter(|d| show_body(d, opened)) {
                 let body = self.package_body(&row, data, origin, inner, window, cx);
-                let elapsed = self.app.details_loaded.elapsed().as_secs_f32() / 0.14;
-                if !self.app.reduce_motion() && elapsed < 1. {
+                let fade = transition_progress(
+                    self.app.details_loaded.elapsed(),
+                    Duration::from_millis(140),
+                );
+                if let Some(elapsed) = fade.filter(|_| !self.app.reduce_motion()) {
                     window.request_animation_frame();
                     sections.extend(
                         body.into_iter()
@@ -305,7 +318,7 @@ impl Window {
             .pb(unit(10.));
         // On short screens the header scrolls with the content so that a
         // wrapped action row can never crowd the confirmation off screen.
-        if self.height < 640. || inner < 300. || !row.is_package() {
+        if self.height < 640. || inner < HEADER_WIDTH || !row.is_package() {
             sections.insert(0, header);
         } else {
             card = card.child(header).gap(unit(10.));

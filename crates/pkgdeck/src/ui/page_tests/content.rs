@@ -514,9 +514,8 @@ fn headers_scroll_below_both_size_limits_and_stay_pinned_at_the_limits() {
         (338., 639., false),
         (338., 640., true),
         (339., 640., true),
-        // The larger side padding needs a wider pane for the same header.
-        (340., 640., false),
-        (353., 640., false),
+        (340., 640., true),
+        (353., 640., true),
         (354., 640., true),
         (480., 800., true),
     ] {
@@ -667,4 +666,18 @@ fn partial_text_and_empty_file_info_do_not_create_blank_sections() {
     });
     assert!(pane.has("Label", "Description only"));
     assert!(pane.scroll().bounds_for_item(1).is_none());
+}
+
+#[test]
+fn page_transitions_stop_requesting_frames_at_the_deadline() {
+    for millis in [140, 180] {
+        let duration = Duration::from_millis(millis);
+        assert_eq!(transition_progress(Duration::ZERO, duration), Some(0.));
+        assert_eq!(transition_progress(duration / 2, duration), Some(0.5));
+        assert_eq!(transition_progress(duration, duration), None);
+        assert_eq!(
+            transition_progress(duration + Duration::from_nanos(1), duration),
+            None
+        );
+    }
 }
