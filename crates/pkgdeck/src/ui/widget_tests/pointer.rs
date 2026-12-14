@@ -1,8 +1,14 @@
 //! Pointer input shared by the title bar, sidebar and package list.
-use super::{installed, px, Fixture, Modifiers, MouseButton, Style, TextSize};
-use crate::model::{Column, Confirmation};
+use super::{
+    app_with, installed, px, Appearance, Fixture, Modifiers, MouseButton, Page, Style, TextSize,
+};
+use crate::{
+    model::{Column, Confirmation},
+    ui::skin::Skin,
+};
 use gpui::{
-    point, ExternalPaths, FileDropEvent, MouseDownEvent, NavigationDirection, Pixels, Point,
+    point, ExternalPaths, FileDropEvent, MouseDownEvent, NavigationDirection, PathPaint, Pixels,
+    Point, Underline,
 };
 
 const SIZE: [f32; 2] = [1280., 800.];
@@ -203,6 +209,105 @@ fn the_sidebar_logo_scales_with_text_and_keeps_its_inset() {
     });
 }
 
+// GPUI's test font has no glyph pixels. An inherited underline gives us the
+// position and colour of each real label without changing its layout.
+fn underlined(app: crate::App) -> (Fixture, Skin) {
+    use gpui::{div, prelude::*, Entity, Window};
+
+    struct Underlined(Entity<crate::Window>);
+    impl Render for Underlined {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().underline().child(self.0.clone())
+        }
+    }
+
+    let mut f = Fixture::new(app, SIZE);
+    let skin = f.root.read_with(&f.cx, |view, _| view.skin).expect("skin");
+    let view = f.root.root(&mut f.cx).expect("window");
+    f.cx.replace_root_view(|_, _| Underlined(view));
+    f.draw();
+    (f, skin)
+}
+
+fn icon_and_label(f: &mut Fixture, name: &'static str) -> (PathPaint, Underline) {
+    let button = f.control(name);
+    f.cx.update(|window, _| {
+        let bounds = button.scale(window.scale_factor());
+        let scene = window.rendered_scene();
+        let (mut paints, mut curves, mut tiles) = (Vec::new(), Vec::new(), Vec::new());
+        for path in &scene.paths {
+            path.append_to(&mut paints, &mut curves, &mut tiles);
+        }
+        let mut icons = paints
+            .into_iter()
+            .filter(|p| bounds.contains(&p.bounds.center()));
+        let mut labels = scene
+            .underlines
+            .iter()
+            .filter(|l| bounds.contains(&l.bounds.center()));
+        let icon = icons
+            .next()
+            .unwrap_or_else(|| panic!("missing {name} icon"));
+        let label = labels
+            .next()
+            .unwrap_or_else(|| panic!("missing {name} label"));
+        assert!(icons.next().is_none(), "extra {name} icon strokes");
+        assert!(labels.next().is_none(), "wrapped {name} label");
+        assert!(
+            !icon.bounds.is_empty() && !label.bounds.is_empty(),
+            "{name}"
+        );
+        (icon, *label)
+    })
+}
+
+#[test]
+fn tab_keeps_wide_sidebar_icons_and_labels_in_place_at_each_text_size() {
+    for style in Style::ALL {
+        for text in [
+            TextSize::Small,
+            TextSize::Normal,
+            TextSize::Large,
+            TextSize::Larger,
+        ] {
+            let mut app = installed(1);
+            app.settings.style = style;
+            app.settings.text_size = text;
+            let (mut f, skin) = underlined(app);
+            for (name, ring) in [
+                ("Search", skin.palette.accent),
+                (
+                    "Installed",
+                    skin.selected_ink().unwrap_or(skin.palette.accent),
+                ),
+            ] {
+                let button = f.control(name);
+                let outlined = |f: &mut Fixture| {
+                    f.cx.update(|window, _| {
+                        let bounds = button.scale(window.scale_factor());
+                        window
+                            .rendered_scene()
+                            .quads
+                            .iter()
+                            .any(|q| q.bounds == bounds && q.border_color == ring)
+                    })
+                };
+                let (icon, label) = icon_and_label(&mut f, name);
+                assert!(!outlined(&mut f), "{style:?} {text:?} {name}");
+                f.keys("tab");
+                f.draw();
+                assert!(outlined(&mut f), "{style:?} {text:?} {name}");
+                let (focused_icon, focused_label) = icon_and_label(&mut f, name);
+                assert_eq!(
+                    (focused_icon.bounds, focused_label.bounds),
+                    (icon.bounds, label.bounds),
+                    "{style:?} {text:?} {name}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn sidebar_hover_preserves_the_selected_page_highlight() {
     let mut f = Fixture::new(installed(1), SIZE);
@@ -223,6 +328,71 @@ fn sidebar_hover_preserves_the_selected_page_highlight() {
                 "{name}"
             );
         });
+    }
+}
+
+#[test]
+fn hovering_package_actions_and_the_selected_filter_keeps_icons_in_the_label_ink() {
+    use gpui::Styled;
+    use serde_json::json;
+
+    for style in Style::ALL {
+        for appearance in [Appearance::Light, Appearance::Dark] {
+            let mut app = app_with(
+                Page::Installed,
+                style,
+                appearance,
+                json!([{
+                    "kind":"package", "name":"tool", "source":"apt",
+                    "installed":"1", "candidate":"2", "update":"available"
+                }]),
+            );
+            app.page_sources.insert(
+                Page::Installed,
+                ["apt".to_owned(), "flatpak".to_owned()].into(),
+            );
+            app.refresh_items();
+            app.choose(0, true);
+            let (mut f, skin) = underlined(app);
+            let p = skin.palette;
+            let primary = skin
+                .button(true)
+                .text_style()
+                .color
+                .expect("primary button ink");
+            for (name, ink, opacity, hover_fill) in [
+                ("Update", primary, 0.94, false),
+                (
+                    "2 sources",
+                    skin.selected_ink().unwrap_or(p.accent),
+                    0.94,
+                    false,
+                ),
+                ("Remove", p.danger, 1., true),
+            ] {
+                let button = f.control(name);
+                for (at, expected, fill) in [
+                    (button.center(), ink.opacity(opacity), hover_fill),
+                    (point(px(0.), px(0.)), ink, false),
+                ] {
+                    f.cx.simulate_mouse_move(at, None, Modifiers::none());
+                    f.draw();
+                    let context = format!("{style:?} {appearance:?} {name} at {at:?}");
+                    let (icon, label) = icon_and_label(&mut f, name);
+                    assert_eq!(label.color, expected, "{context}");
+                    assert_eq!(icon.color.as_solid(), Some(expected), "{context}");
+                    let painted = f.cx.update(|window, _| {
+                        let bounds = button.scale(window.scale_factor());
+                        window.rendered_scene().quads.iter().any(|q| {
+                            q.bounds == bounds
+                                && q.content_mask.bounds.contains(&bounds.center())
+                                && q.background.as_solid() == Some(p.hover)
+                        })
+                    });
+                    assert_eq!(painted, fill, "{context}");
+                }
+            }
+        }
     }
 }
 

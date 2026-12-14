@@ -134,15 +134,28 @@ fn the_check_mark_scales_its_stroke_and_keeps_a_one_pixel_minimum() {
 
 #[test]
 fn the_box_has_a_translucent_fill_under_a_thin_coloured_outline() {
-    let ink = Hsla::black().alpha(0.5);
-    for (style, top, bottom, line) in [
-        (Style::Retro, 0xd0a96f, 0xd0a96f, 0x322715),
-        (Style::Glass, 0xe6d2b3, 0xc89a55, 0x6e552f),
+    // Shading reverses strictly above 55% lightness. Use HSLA directly
+    // because an 8-bit grey cannot represent the exact threshold.
+    let cutoff = 0.55_f32;
+    for (style, lightness, top, bottom, line) in [
+        (Style::Retro, 0., 0xd0a96f, 0xd0a96f, 0x322715),
+        (Style::Glass, 0., 0xe6d2b3, 0xc89a55, 0x6e552f),
+        (Style::Glass, cutoff, 0xe6d2b3, 0xc89a55, 0x6e552f),
+        (Style::Glass, cutoff.next_up(), 0xc89a55, 0x6e552f, 0xdfc49c),
     ] {
+        let ink = gpui::hsla(0., 0., lightness, 0.5);
         let [fill, edge] = paths(move || icon("package", 18., ink, style));
         let tint = |hex| rgb(hex).alpha(0.5);
-        assert_eq!(fill.paint.color, shade::gradient(tint(top), tint(bottom)));
-        assert_eq!(edge.paint.color.as_solid(), Some(tint(line)));
+        assert_eq!(
+            fill.paint.color,
+            shade::gradient(tint(top), tint(bottom)),
+            "{style:?} lightness {lightness}"
+        );
+        assert_eq!(
+            edge.paint.color.as_solid(),
+            Some(tint(line)),
+            "{style:?} lightness {lightness}"
+        );
         fill.bounds(13.25, 4.5, 26.75, 19.5);
         edge.bounds(12.75, 4., 27.25, 20.);
         fill.ink_at(16., 14., true);
