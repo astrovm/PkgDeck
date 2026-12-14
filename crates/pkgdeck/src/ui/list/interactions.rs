@@ -1878,3 +1878,91 @@ fn a_sliding_highlight_never_leaves_white_letters_on_a_white_row() {
         }
     }
 }
+
+#[test]
+fn rapid_arrow_repeats_keep_the_highlight_within_one_step_of_the_selection() {
+    let mut app = app(
+        Page::Installed,
+        serde_json::Value::Array(
+            (0..5)
+                .map(|i| {
+                    json!({
+                        "kind":"package", "source":"apt", "name":format!("row{i}"), "installed":"1"
+                    })
+                })
+                .collect(),
+        ),
+    );
+    app.settings.style = Style::Retro;
+    app.platform.set_system_motion(false);
+    app.settings.reduce_motion = false;
+    app.page_changed -= Duration::from_secs(1);
+    let mut f = Fixture::new(app, WIDE);
+    let ink = f
+        .root
+        .read_with(&f.cx, |v, _| v.skin.palette.deep)
+        .expect("highlight");
+    f.keys("ctrl-l home");
+    f.draw();
+    for (key, from, to) in [("down", 0_usize, 4_usize), ("up", 4, 0)] {
+        for offset in 1..=4 {
+            let current = from.abs_diff(offset);
+            f.keys(key);
+            f.draw();
+            assert_eq!(f.read_app(|app| app.selected_index()), Some(current));
+            // Hold the arrow key at 50 repeats a second. No part of the
+            // highlight should be left on a package two steps away.
+            if offset > 1 {
+                assert!(row_fill(&mut f, &format!("row{current}"), ink) > 0.8);
+            }
+            for row in 0_usize..5 {
+                if row.abs_diff(current) > 1 {
+                    assert_eq!(
+                        row_fill(&mut f, &format!("row{row}"), ink),
+                        0.,
+                        "row {row} still highlighted after {key} to {current}"
+                    );
+                }
+            }
+            f.cx.cx.executor().advance_clock(Duration::from_millis(20));
+            f.draw();
+        }
+        f.cx.cx.executor().advance_clock(Duration::from_secs(1));
+        f.draw();
+        assert!(row_fill(&mut f, &format!("row{to}"), ink) > 0.8);
+    }
+}
+
+#[test]
+fn a_pause_between_steps_restores_the_glide_after_keyboard_repeat() {
+    for pause in [99, 100] {
+        let mut app = packages(Page::Installed);
+        app.settings.style = Style::Retro;
+        app.platform.set_system_motion(false);
+        app.settings.reduce_motion = false;
+        app.page_changed -= Duration::from_secs(1);
+        let mut f = Fixture::new(app, WIDE);
+        let ink = f
+            .root
+            .read_with(&f.cx, |v, _| v.skin.palette.deep)
+            .expect("highlight");
+        f.keys("ctrl-l home down");
+        f.draw();
+        f.cx.cx.executor().advance_clock(Duration::from_millis(20));
+        f.draw();
+        f.keys("up");
+        f.draw();
+        assert_eq!(row_fill(&mut f, "beta", ink), 0.);
+        f.cx.cx
+            .executor()
+            .advance_clock(Duration::from_millis(pause));
+        f.draw();
+        f.keys("down");
+        f.draw();
+        if pause < 100 {
+            assert!(row_fill(&mut f, "beta", ink) > 0.8);
+        } else {
+            assert!(row_fill(&mut f, "alpha", ink) > 0.8);
+        }
+    }
+}
