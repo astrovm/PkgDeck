@@ -381,12 +381,16 @@ fn hovering_package_actions_and_the_selected_filter_keeps_icons_in_the_label_ink
                     let (icon, label) = icon_and_label(&mut f, name);
                     assert_eq!(label.color, expected, "{context}");
                     assert_eq!(icon.color.as_solid(), Some(expected), "{context}");
+                    let tint = match style {
+                        Style::Luna | Style::Glass | Style::Aqua => p.accent.opacity(0.14),
+                        _ => p.hover,
+                    };
                     let painted = f.cx.update(|window, _| {
                         let bounds = button.scale(window.scale_factor());
                         window.rendered_scene().quads.iter().any(|q| {
                             q.bounds == bounds
                                 && q.content_mask.bounds.contains(&bounds.center())
-                                && q.background.as_solid() == Some(p.hover)
+                                && q.background.as_solid() == Some(tint)
                         })
                     });
                     assert_eq!(painted, fill, "{context}");
