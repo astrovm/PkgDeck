@@ -34,6 +34,13 @@ pub fn unit(value: f32) -> Rems {
     rems(value / 16.)
 }
 
+/// Keep the focus ring out of layout for controls with fixed geometry.
+pub(super) fn focus_ring(ink: Hsla, width: f32) -> Vec<gpui::BoxShadow> {
+    vec![gpui::BoxShadow::new(px(0.), px(0.), ink)
+        .spread_radius(px(width))
+        .inset()]
+}
+
 pub fn row() -> Div {
     div().flex().flex_row().items_center().min_w_0()
 }

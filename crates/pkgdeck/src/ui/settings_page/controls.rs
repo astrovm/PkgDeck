@@ -136,7 +136,7 @@ impl Window {
                 d.cursor_pointer()
                     .keyboard_control()
                     .hover(|d| d.border_color(p.ink))
-                    .focus_visible(|d| d.border_2().border_color(p.ink))
+                    .focus_visible(|d| d.border_color(p.ink).shadow(focus_ring(p.ink, 2.)))
                     .on_click(cx.listener(move |view, _, _, cx| {
                         cx.stop_propagation();
                         change(&mut view.app, !on);

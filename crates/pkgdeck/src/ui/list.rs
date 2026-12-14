@@ -375,7 +375,7 @@ impl Window {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(if sorted.is_some() { p.accent } else { p.ink })
                     .hover(|d| d.bg(p.hover))
-                    .focus_visible(|d| d.border_1().border_color(p.accent))
+                    .focus_visible(|d| d.shadow(focus_ring(p.accent, 1.)))
                     .child(label(text).truncate())
                     .on_click(cx.listener(move |view, _, _, cx| {
                         let app = &mut view.app;

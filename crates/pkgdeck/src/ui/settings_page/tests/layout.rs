@@ -221,5 +221,17 @@ fn tab_does_not_move_the_thumb_of_a_switch() {
             .iter()
             .any(|line| line.ends_with(" focused") && line.contains("Tint backgrounds")));
         assert_eq!(thumb(&mut f), before);
+        f.cx.update(|window, _| {
+            let ring = window
+                .rendered_scene()
+                .shadows
+                .iter()
+                .find(|s| s.inset.as_bool() && s.bounds.contains(&before.center()))
+                .expect("switch focus ring");
+            assert_eq!(
+                (ring.shape_bounds.left() - ring.bounds.left()).0,
+                2. * window.scale_factor()
+            );
+        });
     }
 }

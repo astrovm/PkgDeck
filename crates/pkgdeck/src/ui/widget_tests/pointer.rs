@@ -737,7 +737,7 @@ fn tab_keeps_column_labels_aligned_with_the_rows() {
             f.cx.update(|window, _| {
                 let scale = window.scale_factor();
                 let y = center.scale(scale).y.0;
-                window
+                let mut lines = window
                     .painted_underlines()
                     .into_iter()
                     .filter(|u| {
@@ -745,7 +745,10 @@ fn tab_keeps_column_labels_aligned_with_the_rows() {
                             && (u.bounds.top().0 - y).abs() < 13. * scale
                     })
                     .map(|u| u.bounds)
-                    .collect::<Vec<_>>()
+                    .collect::<Vec<_>>();
+                // GPUI groups paint commands by overlap with the focus ring.
+                lines.sort_by(|a, b| a.left().0.total_cmp(&b.left().0));
+                lines
             })
         };
         let before = labels(&mut f);
@@ -759,5 +762,17 @@ fn tab_keeps_column_labels_aligned_with_the_rows() {
         }
         assert!(super::focused_control(&mut f, "tab", "Name").contains("Name"));
         assert_eq!(labels(&mut f), before, "{style:?}");
+        f.cx.update(|window, _| {
+            let ring = window
+                .rendered_scene()
+                .shadows
+                .iter()
+                .find(|s| s.inset.as_bool() && s.bounds.contains(&before[0].center()))
+                .expect("Name focus ring");
+            assert_eq!(
+                (ring.shape_bounds.left() - ring.bounds.left()).0,
+                window.scale_factor()
+            );
+        });
     }
 }
