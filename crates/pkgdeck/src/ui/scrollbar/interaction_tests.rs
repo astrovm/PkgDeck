@@ -17,7 +17,7 @@ fn dragging_off_the_scrollbar_keeps_scrolling_and_does_not_open_a_package() {
     drag_list(36.);
 }
 
-fn drag_list(horizontal_drift: f32) {
+fn packages(style: Style, text: TextSize, appearance: Appearance) -> crate::App {
     let rows = (0..100)
         .map(|index| {
             json!({
@@ -27,13 +27,118 @@ fn drag_list(horizontal_drift: f32) {
             })
         })
         .collect::<Vec<_>>();
-    let mut app = app_with(
-        Page::Installed,
-        Style::Modern,
-        Appearance::Dark,
-        rows.into(),
+    let mut app = app_with(Page::Installed, style, appearance, rows.into());
+    app.settings.text_size = text;
+    app
+}
+
+#[test]
+fn the_entire_row_and_remove_target_stop_before_the_scrollbar() {
+    for style in Style::ALL {
+        for (text, size) in [
+            (TextSize::Larger, [900., 570.]),
+            (TextSize::Larger, [360., 400.]),
+            (TextSize::Normal, [1180., 780.]),
+            (TextSize::Small, [700., 500.]),
+        ] {
+            let mut f = Fixture::new(packages(style, text, Appearance::Dark), size);
+            let list = f
+                .root
+                .read_with(&f.cx, |view, _| view.list.clone())
+                .expect("list");
+            let viewport = list.viewport_bounds();
+            assert!(list.max_offset_for_scrollbar().y > px(0.));
+            let row = f.row("tool-000");
+            let remove = f.control("Remove tool-000 from APT, System");
+            let width = if style.family().flat() { 9. } else { 16. };
+            let rail = viewport.right() - px(width * text.zoom());
+            assert!(
+                remove.right() <= rail,
+                "{style:?} {size:?}: remove ends at {}, rail starts at {rail}",
+                remove.right()
+            );
+            assert!(
+                row.right() <= rail,
+                "{style:?} {size:?}: row ends at {}, rail starts at {rail}",
+                row.right()
+            );
+            assert!(
+                remove.right() < row.right(),
+                "{style:?} {size:?} {remove:?} {row:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn classic_track_is_opaque_and_scroll_arrows_use_control_ink() {
+    for style in [Style::Retro, Style::Luna, Style::Glass, Style::Aqua] {
+        for appearance in [Appearance::Dark, Appearance::Light] {
+            let mut f = Fixture::new(packages(style, TextSize::Normal, appearance), [1100., 640.]);
+            let (area, ink) = f
+                .root
+                .read_with(&f.cx, |view, _| {
+                    (view.list.viewport_bounds(), view.skin.palette.ink)
+                })
+                .expect("list");
+            let rail = shade::rect(
+                f32::from(area.right()) - 16.,
+                f32::from(area.top()),
+                16.,
+                f32::from(area.size.height),
+            );
+            f.cx.update(|window, _| {
+                let bounds = rail.scale(window.scale_factor());
+                let track = window
+                    .painted_quads()
+                    .into_iter()
+                    .find(|quad| quad.bounds == bounds)
+                    .expect("track");
+                assert_eq!(
+                    track.background.as_solid().expect("solid track").a,
+                    1.,
+                    "{style:?}"
+                );
+                let mut paths = Vec::new();
+                for path in &window.rendered_scene().paths {
+                    path.append_to(&mut paths, &mut Vec::new(), &mut Vec::new());
+                }
+                let arrows = paths
+                    .into_iter()
+                    .filter(|path| bounds.contains(&path.bounds.center()))
+                    .map(|path| path.color.as_solid())
+                    .collect::<Vec<_>>();
+                assert_eq!(arrows, [Some(ink), Some(ink)], "{style:?}");
+            });
+        }
+    }
+}
+
+#[test]
+fn wheel_over_the_thumb_scrolls_the_list_without_selecting_a_package() {
+    let mut f = Fixture::new(
+        packages(Style::Retro, TextSize::Larger, Appearance::Dark),
+        [900., 570.],
     );
-    app.settings.text_size = TextSize::Larger;
+    let list = f
+        .root
+        .read_with(&f.cx, |view, _| view.list.clone())
+        .expect("list");
+    let area = list.viewport_bounds();
+    let position = point(area.right() - px(8.), area.top() + px(30.));
+    f.cx.simulate_mouse_move(position, None, Modifiers::default());
+    f.cx.simulate_event(gpui::ScrollEvent {
+        position,
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-75.))),
+        ..Default::default()
+    });
+    f.draw();
+    assert_eq!(list.scroll_px_offset_for_scrollbar().y, px(-75.));
+    assert!(f.read_app(|app| app.selected.is_none()));
+}
+
+fn drag_list(horizontal_drift: f32) {
+    let app = packages(Style::Modern, TextSize::Larger, Appearance::Dark);
     let mut f = Fixture::new(app, [1280., 720.]);
     let (list, height) = f
         .root

@@ -3,7 +3,8 @@
 //! `cargo run -p pkgdeck --example gallery`. `--only <text>` renders just
 //! the shots whose name has `text`; `--styles`, `--mixes` and
 //! `--accents` render more. `--check-overlays` checks the first frame of a
-//! drawer and a dialog without writing images.
+//! drawer and a dialog without writing images. `--measure-lists` times
+//! warm GPUI redraws separately from startup and image encoding.
 
 mod support;
 
@@ -467,7 +468,57 @@ fn accents(gallery: &mut Gallery) {
     }
 }
 
+fn long_list(app: &mut App, page: Page, count: usize) {
+    offline(app, page);
+    let sample = app.rows[0].clone();
+    app.rows = (0..count)
+        .map(|i| {
+            let mut row = sample.clone();
+            row.name = format!("org.example.Editor{i}");
+            row.display_name = format!("Editor {i:05}");
+            row
+        })
+        .collect();
+}
+
+// Time the work done by the application and GPUI to prepare a frame.
+// No screenshot readback, window server, frame pacing or package queries.
+fn measure_lists() {
+    use std::time::{Duration, Instant};
+    let mut renderer = Renderer::new();
+    for page in [Page::Installed, Page::Updates] {
+        for count in [100, 10_000] {
+            let mut app = sample_app();
+            long_list(&mut app, page, count);
+            app.settings.automatic_style = false;
+            app.settings.style = pkgdeck::settings::Style::Modern;
+            let view = renderer.show_app([1180., 780.], app);
+            let frame = Duration::from_millis(16);
+            for _ in 0..10 {
+                renderer.frame(frame);
+            }
+            renderer
+                .cx
+                .update(|cx| assert_eq!(view.read(cx).app.items.len(), count));
+            let mut samples = Vec::with_capacity(100);
+            for _ in 0..100 {
+                let start = Instant::now();
+                renderer.frame(frame);
+                samples.push(start.elapsed().as_micros());
+            }
+            samples.sort_unstable();
+            println!(
+                "{page:?} {count} rows, median {} us, p95 {} us",
+                samples[49], samples[94]
+            );
+        }
+    }
+}
+
 fn main() {
+    if std::env::args().any(|arg| arg == "--measure-lists") {
+        return measure_lists();
+    }
     if std::env::args().any(|arg| arg == "--check-overlays") {
         return check_overlays();
     }
@@ -517,6 +568,18 @@ fn main() {
                     app.settings.style = style;
                     app.settings.accent = Accent::Blue;
                     offline(app, Page::Installed);
+                },
+            );
+            // A narrow scrolling list, at the largest text setting.
+            gallery.render(
+                &format!("style-{name}-rows-{mode}"),
+                [900., 570.],
+                dark,
+                |app| {
+                    app.settings.style = style;
+                    app.settings.text_size = pkgdeck::settings::TextSize::Larger;
+                    long_list(app, Page::Installed, 100);
+                    app.selected = Some(app.rows[1].identity());
                 },
             );
             // A row chosen, as each style marks it.
