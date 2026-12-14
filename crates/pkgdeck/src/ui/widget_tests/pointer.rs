@@ -212,20 +212,9 @@ fn the_sidebar_logo_scales_with_text_and_keeps_its_inset() {
 // GPUI's test font has no glyph pixels. An inherited underline gives us the
 // position and colour of each real label without changing its layout.
 fn underlined(app: crate::App) -> (Fixture, Skin) {
-    use gpui::{div, prelude::*, Entity, Window};
-
-    struct Underlined(Entity<crate::Window>);
-    impl Render for Underlined {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().size_full().underline().child(self.0.clone())
-        }
-    }
-
     let mut f = Fixture::new(app, SIZE);
     let skin = f.root.read_with(&f.cx, |view, _| view.skin).expect("skin");
-    let view = f.root.root(&mut f.cx).expect("window");
-    f.cx.replace_root_view(|_, _| Underlined(view));
-    f.draw();
+    f.underline();
     (f, skin)
 }
 

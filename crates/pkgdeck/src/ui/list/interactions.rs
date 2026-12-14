@@ -641,11 +641,17 @@ fn a_long_version_leaves_room_for_the_summary_and_wide_rows_show_two_lines() {
                     assert_eq!(summary.len(), 2);
                     // The actions column keeps the text clear of a pair of
                     // buttons even if this row needs only one.
-                    for run in &summary {
-                        let right =
-                            run.bounds.right().0.min(run.content_mask.bounds.right().0) / scale;
-                        assert!(right <= width - 72., "summary reaches {right} of {width}");
-                    }
+                    let edge = summary
+                        .iter()
+                        .map(|run| {
+                            run.bounds.right().0.min(run.content_mask.bounds.right().0) / scale
+                        })
+                        .max_by(f32::total_cmp)
+                        .expect("last ink");
+                    assert!(
+                        (width - 92. ..=width - 72.).contains(&edge),
+                        "summary ends at {edge} of {width}"
+                    );
                     let gap = summary[1].bounds.top().0 - summary[0].bounds.top().0;
                     assert!((gap.abs() / scale - 18.).abs() < 1.);
                 }
@@ -1745,6 +1751,39 @@ fn status_and_both_image_actions_cannot_extend_into_the_scrollbar() {
     assert_eq!(a.right(), b.right(), "same action column for all rows");
     let remove = f.control("Remove alpha from Docker images, User");
     assert!(remove.right() + px(14.) <= f.row("alpha").right());
+
+    // The status must not push the version out from under its heading.
+    let rows = [f.row("alpha"), f.row("beta")];
+    let divider = f.control("Resize version");
+    f.underline();
+    f.cx.update(|window, _| {
+        let scale = window.scale_factor();
+        let lines = window.painted_underlines();
+        let bar = divider.scale(scale);
+        let heading = lines
+            .iter()
+            .filter(|l| {
+                l.bounds.left() >= bar.right()
+                    && l.bounds.top() >= bar.top()
+                    && l.bounds.bottom() <= bar.bottom()
+            })
+            .map(|l| l.bounds.left().0)
+            .min_by(f32::total_cmp)
+            .expect("Version heading");
+        for row in rows {
+            let bounds = row.scale(scale);
+            let version = lines
+                .iter()
+                .filter(|l| bounds.contains(&l.bounds.center()))
+                .map(|l| l.bounds.left().0)
+                .max_by(f32::total_cmp)
+                .expect("version");
+            assert!(
+                (version - heading).abs() <= 1.,
+                "version {version}, heading {heading}"
+            );
+        }
+    });
 }
 
 #[test]

@@ -103,6 +103,22 @@ impl Fixture {
         view
     }
 
+    /// Expose text run positions on the test platform through their underlines.
+    pub fn underline(&mut self) {
+        use gpui::{div, prelude::*, Entity, Window};
+
+        struct Underlined(Entity<crate::Window>);
+        impl Render for Underlined {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().underline().child(self.0.clone())
+            }
+        }
+
+        let view = self.root.root(&mut self.cx).expect("window");
+        self.cx.replace_root_view(|_, _| Underlined(view));
+        self.draw();
+    }
+
     pub fn draw(&mut self) {
         // Resolve the viewport size, then the thumb and auto-focus.
         for _ in 0..3 {
