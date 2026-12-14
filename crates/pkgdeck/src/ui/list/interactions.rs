@@ -1879,10 +1879,12 @@ fn a_sliding_highlight_never_leaves_white_letters_on_a_white_row() {
     }
 }
 
-fn animated_rows(style: Style) -> (Fixture, gpui::Hsla) {
-    let mut app = app(
+fn animated_rows(style: Style, appearance: Appearance) -> (Fixture, gpui::Hsla) {
+    let mut app = app_with(
         Page::Installed,
-        serde_json::Value::Array(
+        style,
+        appearance,
+        Value::Array(
             (0..5)
                 .map(|i| {
                     json!({
@@ -1892,7 +1894,6 @@ fn animated_rows(style: Style) -> (Fixture, gpui::Hsla) {
                 .collect(),
         ),
     );
-    app.settings.style = style;
     app.platform.set_system_motion(false);
     app.settings.reduce_motion = false;
     app.page_changed -= Duration::from_secs(1);
@@ -1914,7 +1915,7 @@ fn animated_rows(style: Style) -> (Fixture, gpui::Hsla) {
 
 #[test]
 fn a_jump_resets_the_repeat_interval_for_the_next_step() {
-    let (mut f, ink) = animated_rows(Style::Retro);
+    let (mut f, ink) = animated_rows(Style::Retro, Appearance::Dark);
     f.keys("down");
     f.draw();
     f.cx.cx.executor().advance_clock(Duration::from_millis(20));
@@ -1928,36 +1929,63 @@ fn a_jump_resets_the_repeat_interval_for_the_next_step() {
 }
 
 #[test]
+fn steady_key_repeats_stay_in_step_between_display_frames() {
+    let (mut f, ink) = animated_rows(Style::Modern, Appearance::Light);
+    let clock = f.cx.cx.executor().clone();
+    // Four presses 90 ms apart. At 60 Hz the frames that show these steps
+    // arrive 83, 100 and 83 ms apart. The input rate stays the same.
+    let mut previous_delay = 0;
+    for (row, delay) in [10, 3, 13, 6].into_iter().enumerate() {
+        clock.advance_clock(Duration::from_millis(90 - previous_delay));
+        f.cx.update(|window, cx| {
+            window.dispatch_keystroke(gpui::Keystroke::parse("down").expect("arrow key"), cx);
+            // Test windows draw when this update returns.
+            clock.advance_clock(Duration::from_millis(delay));
+        });
+        f.draw();
+        let fill = row_fill(&mut f, &format!("row{}", row + 1), ink);
+        if row == 0 {
+            assert!(fill < 0.5);
+        } else {
+            assert!(fill > 0.8, "repeat {row} fell behind: {fill}");
+        }
+        previous_delay = delay;
+    }
+}
+
+#[test]
 fn a_slow_arrow_repeat_only_paints_the_two_rows_in_transit() {
-    let (mut f, ink) = animated_rows(Style::Modern);
-    for (key, start) in [("down", 0usize), ("up", 4)] {
-        for offset in 1..5 {
-            let current = start.abs_diff(offset);
-            f.keys(key);
-            f.draw();
-            let previous = start.abs_diff(offset - 1);
-            assert!(row_fill(&mut f, &format!("row{previous}"), ink) > 0.8);
-            for ms in [16, 16, 16, 16, 16, 16, 5] {
-                if offset > 1 {
-                    let before = start.abs_diff(offset - 2);
-                    let fill = row_fill(&mut f, &format!("row{before}"), ink);
-                    assert_eq!(
-                        fill, 0.,
-                        "row {before} still painted after {key} to {current}"
-                    );
+    for style in [Style::Modern, Style::Retro] {
+        for appearance in [Appearance::Light, Appearance::Dark] {
+            let (mut f, ink) = animated_rows(style, appearance);
+            for (key, start) in [("down", 0usize), ("up", 4)] {
+                for offset in 1..5 {
+                    let current = start.abs_diff(offset);
+                    let previous = start.abs_diff(offset - 1);
+                    f.keys(key);
+                    f.draw();
+                    assert!(row_fill(&mut f, &format!("row{previous}"), ink) > 0.8);
+                    for ms in [16, 16, 16, 16, 16, 16, 5] {
+                        for row in 0..5 {
+                            if row != previous && row != current {
+                                assert_eq!(row_fill(&mut f, &format!("row{row}"), ink), 0.,
+                                    "{style:?} {appearance:?}: row {row} painted after {key} to {current}");
+                            }
+                        }
+                        f.cx.cx.executor().advance_clock(Duration::from_millis(ms));
+                        f.draw();
+                    }
                 }
-                f.cx.cx.executor().advance_clock(Duration::from_millis(ms));
+                f.cx.cx.executor().advance_clock(Duration::from_secs(1));
                 f.draw();
             }
         }
-        f.cx.cx.executor().advance_clock(Duration::from_secs(1));
-        f.draw();
     }
 }
 
 #[test]
 fn rapid_arrow_repeats_keep_the_highlight_within_one_step_of_the_selection() {
-    let (mut f, ink) = animated_rows(Style::Retro);
+    let (mut f, ink) = animated_rows(Style::Retro, Appearance::Dark);
     for (key, from, to) in [("down", 0_usize, 4_usize), ("up", 4, 0)] {
         for offset in 1..=4 {
             let current = from.abs_diff(offset);
@@ -1990,7 +2018,7 @@ fn rapid_arrow_repeats_keep_the_highlight_within_one_step_of_the_selection() {
 #[test]
 fn a_pause_between_steps_restores_the_glide_after_keyboard_repeat() {
     for pause in [99, 100] {
-        let (mut f, ink) = animated_rows(Style::Retro);
+        let (mut f, ink) = animated_rows(Style::Retro, Appearance::Dark);
         f.keys("down");
         f.draw();
         f.cx.cx.executor().advance_clock(Duration::from_millis(20));
