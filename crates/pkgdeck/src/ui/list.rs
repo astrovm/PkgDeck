@@ -1057,7 +1057,7 @@ impl Window {
                     .text_color(muted)
                     .truncate()
                     .child(detail);
-                div().child(hint(line, self.skin, text))
+                div().child(tooltip(line, self.skin, text))
             } else {
                 row()
                     .gap(unit(8.))

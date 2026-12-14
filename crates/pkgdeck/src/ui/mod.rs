@@ -480,9 +480,28 @@ impl Window {
         }
     }
 
-    fn sidebar(&self, rail: bool, brand: bool, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+    fn sidebar(&self, rail: bool, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let skin = self.skin;
         let p = skin.palette;
+        let hue = theme::logo_tint(skin.scheme.accent, skin.scheme.custom_accent);
+        // Align the cube with the navigation icons, and the app name
+        // with their labels. The whole row scales with the page heading.
+        let brand = row()
+            .h(unit(40.))
+            .flex_shrink_0()
+            .mb(unit(if self.height < 540. { 4. } else { 12. }))
+            .gap(unit(6.))
+            .when(rail, |d| d.justify_center())
+            .when(!rail, |d| d.pl(unit(6.)))
+            .child(theme::logo(hue, 32. * self.scale).debug_selector(|| "Sidebar icon".into()))
+            .when(!rail, |d| {
+                d.child(
+                    title("PkgDeck")
+                        .debug_selector(|| "Sidebar name".into())
+                        .text_size(unit(19.))
+                        .line_height(unit(26.)),
+                )
+            });
         let mut bar = skin
             .sidebar()
             .flex()
@@ -496,22 +515,8 @@ impl Window {
             .pt(unit(self.page_inset()))
             .id("sidebar")
             .role(Role::Navigation)
-            .aria_label("Pages");
-        if brand {
-            let hue = theme::logo_tint(skin.scheme.accent, skin.scheme.custom_accent);
-            bar = bar.child(
-                row()
-                    .h(unit(40.))
-                    .mb(unit(if self.height < 540. { 4. } else { 12. }))
-                    .gap(unit(10.))
-                    .when(rail, |d| d.justify_center())
-                    .when(!rail, |d| d.pl(unit(4.)))
-                    .child(theme::logo(hue, 30. * self.scale))
-                    .when(!rail, |d| {
-                        d.child(title("PkgDeck").text_size(unit(19.)).line_height(unit(26.)))
-                    }),
-            );
-        }
+            .aria_label("Pages")
+            .child(brand);
         for (index, page) in Page::ALL.into_iter().enumerate() {
             let active = self.app.page == page;
             let item = if active {
@@ -810,7 +815,7 @@ fn closing_guard(view: gpui::Entity<Window>) -> impl IntoElement {
 
 impl Render for Window {
     fn render(&mut self, window: &mut NativeWindow, cx: &mut Context<Self>) -> impl IntoElement {
-        let viewport = self.prepare(window);
+        self.prepare(window);
         let p = self.skin.palette;
         let native_linux = frame::native_linux(window);
         let root = div()
@@ -913,11 +918,7 @@ impl Render for Window {
                 window.request_animation_frame();
             }
         }
-        // Give the window a single title. Only the frameless layout and
-        // macOS's untitled traffic-light strip need one in the sidebar.
-        let brand = self.skin.scheme.style == crate::settings::Style::Liquid
-            || viewport.top() == gpui::px(0.);
-        body = body.child(self.sidebar(rail, brand, cx)).child(content);
+        body = body.child(self.sidebar(rail, cx)).child(content);
         if let Some(toasts) = self.toasts(cx) {
             body = body.child(toasts);
         }

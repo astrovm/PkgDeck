@@ -672,8 +672,12 @@ impl RenderOnce for DownloadedPicture {
 
 pub(super) fn hint(item: Stateful<Div>, skin: Skin, tip: impl Into<SharedString>) -> Stateful<Div> {
     let tip = tip.into();
-    item.aria_description(tip.clone())
-        .tooltip(move |_, cx| cx.new(|_| Tooltip(skin, tip.clone())).into())
+    tooltip(item.aria_description(tip.clone()), skin, tip)
+}
+
+/// When the control already announces the full text, only add its hover preview.
+pub(super) fn tooltip(item: Stateful<Div>, skin: Skin, tip: SharedString) -> Stateful<Div> {
+    item.tooltip(move |_, cx| cx.new(|_| Tooltip(skin, tip.clone())).into())
 }
 
 const OUTPUT_LINE: f32 = 17.;

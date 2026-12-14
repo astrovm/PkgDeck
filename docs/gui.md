@@ -761,8 +761,9 @@ and **About**.
   red, orange, green, teal, graphite, navy or lavender. The last swatch picks
   any colour; PkgDeck lightens or darkens it until it reads well. Blue is the
   default in every style. The accent also colours the PkgDeck logo in the
-  title bar or sidebar, and in the Linux tray. On macOS, the Dock keeps the
-  installed app icon and the menu bar follows the system's light or dark appearance.
+  sidebar and the Linux tray. Some title bars also show a tinted icon. On
+  macOS, the Dock keeps the installed app icon. The menu bar follows the
+  system's light or dark appearance.
 - **Tint backgrounds** (off by default, under **Accent**): when on, the accent
   tints the background, panels and buttons, the same way in every accent. Leave
   it off to keep those greys neutral. The accent still colours selection, links

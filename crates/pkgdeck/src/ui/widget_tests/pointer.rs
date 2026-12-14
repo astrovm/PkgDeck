@@ -274,6 +274,7 @@ fn the_sidebar_logo_scales_with_text_and_keeps_its_inset() {
     app.settings.text_size = TextSize::Small;
     let mut f = Fixture::new(app, SIZE);
     let nav = f.control("Installed");
+    let logo = f.control("Sidebar icon");
     f.cx.update(|window, _| {
         let (mut paints, mut curves, mut tiles) = (Vec::new(), Vec::new(), Vec::new());
         for path in &window.rendered_scene().paths {
@@ -288,7 +289,7 @@ fn the_sidebar_logo_scales_with_text_and_keeps_its_inset() {
         let scale = window.scale_factor();
         let center = f32::from(nav.left()) + (6. + 16.) * 0.9;
         assert!((top.center().x.0 / scale - center).abs() <= 1.);
-        assert!((top.size.width.0 / scale - 32. * 0.9 * 0.75).abs() < 0.01);
+        assert!((top.size.width.0 / scale - f32::from(logo.size.width) * 0.75).abs() < 0.01);
     });
 }
 
