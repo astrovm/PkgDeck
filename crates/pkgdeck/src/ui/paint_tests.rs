@@ -92,3 +92,52 @@ fn every_checked_item_uses_the_control_ink_even_in_a_colour_toolbar_theme() {
         }
     }
 }
+
+// Inspect the last visible layer at the centre of the face. In three of
+// the classic styles a gradient can completely cover the element's fill.
+#[test]
+fn hover_reaches_the_visible_face_of_the_refresh_button_in_each_theme() {
+    let mut unchanged = Vec::new();
+    for style in Style::ALL {
+        for appearance in [Appearance::Light, Appearance::Dark] {
+            let app = app_with(Page::Installed, style, appearance, json!([]));
+            let mut f = Fixture::new(app, [1180., 780.]);
+            let bounds = f.control("Refresh");
+            let face = |view: &mut Fixture| {
+                view.cx.update(|window, _| {
+                    let center = bounds.center().scale(window.scale_factor());
+                    window
+                        .rendered_scene()
+                        .quads
+                        .iter()
+                        .rev()
+                        .find(|q| {
+                            q.bounds.contains(&center)
+                                && q.content_mask.bounds.contains(&center)
+                                && q.background.as_solid().is_none_or(|color| color.a > 0.)
+                        })
+                        .expect("visible refresh button")
+                        .background
+                })
+            };
+            let resting = face(&mut f);
+            f.cx.simulate_mouse_move(bounds.center(), None, Modifiers::none());
+            f.draw();
+            assert_eq!(
+                bounds,
+                f.control("Refresh"),
+                "hover must not move the control"
+            );
+            if resting == face(&mut f) {
+                unchanged.push((style, appearance));
+            }
+            f.cx.simulate_mouse_move(gpui::Point::default(), None, Modifiers::none());
+            f.draw();
+            assert!(face(&mut f) == resting);
+        }
+    }
+    assert!(
+        unchanged.is_empty(),
+        "missing hover feedback on {unchanged:?}"
+    );
+}

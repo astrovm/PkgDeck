@@ -3815,3 +3815,35 @@ fn update_counts_match_each_checked_subset_with_held_and_delayed_rows() {
         "only ready packages affect the selection guard"
     );
 }
+
+#[test]
+fn a_hidden_selection_comes_back_and_never_blocks_a_new_pick() {
+    let mut app = app();
+    app.page = Page::Installed;
+    rows(
+        &mut app,
+        json!([
+            row("painter", json!({})),
+            row("reader", json!({})),
+            row("writer", json!({}))
+        ]),
+    );
+    let filter = |app: &mut App, query: &str| {
+        app.filter = query.to_owned();
+        app.invalidate();
+        app.refresh_items();
+    };
+    app.choose(1, false);
+    assert_eq!(app.selected_index(), Some(1));
+    filter(&mut app, "ter");
+    assert!(app.selected_index().is_none());
+    assert!(app.selected_row().is_none());
+    assert_eq!(app.items.len(), 2);
+    filter(&mut app, "");
+    assert_eq!(app.selected_row().expect("restored").name, "reader");
+    filter(&mut app, "ter");
+    assert!(app.selected_row().is_none());
+    app.choose(0, false);
+    filter(&mut app, "");
+    assert_eq!(app.selected_row().expect("new selection").name, "painter");
+}
