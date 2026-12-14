@@ -515,8 +515,9 @@ impl Skin {
     /// Some styles paint solid selections. Text and icons share their contrasting ink.
     pub fn selected_ink(&self) -> Option<Hsla> {
         match self.family() {
-            Family::Liquid | Family::Retro | Family::Luna => Some(ink_on(self.palette.deep)),
-            Family::Gel => Some(Hsla::white()),
+            Family::Liquid | Family::Retro | Family::Luna | Family::Gel => {
+                Some(ink_on(self.palette.deep))
+            }
             _ => None,
         }
     }
@@ -589,11 +590,23 @@ impl Skin {
                 .border_1()
                 .border_color(p.accent.opacity(0.75)),
             Family::Adwaita => div().rounded(self.round(6.)).bg(p.ink.opacity(0.1)),
-            Family::Gel => div()
-                .bg(gradient(lighter(p.deep, 0.3), darker(p.deep, 0.1)))
-                .text_color(Hsla::white())
-                .border_t_1()
-                .border_color(lighter(p.deep, 0.5)),
+            Family::Gel => {
+                // Keep Tiger's shine on bright accents and very dark ones.
+                // On midtones, shade down from the accent so white text
+                // stays readable even at the light end of the gradient.
+                let ink = ink_on(p.deep);
+                let shine = lighter(p.deep, 0.3);
+                let fill = if theme::contrast(ink, shine) >= 4.5 {
+                    gradient(shine, p.deep)
+                } else {
+                    gradient(p.deep, darker(p.deep, 0.24))
+                };
+                div()
+                    .bg(fill)
+                    .text_color(ink)
+                    .border_t_1()
+                    .border_color(lighter(p.deep, 0.5))
+            }
         }
     }
 
