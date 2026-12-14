@@ -749,9 +749,10 @@ fn title_bar(
     if bold {
         title = title.font_weight(FontWeight::BOLD);
     }
+    static TREBUCHET: std::sync::LazyLock<bool> = std::sync::LazyLock::new(trebuchet_installed);
     if family == Family::Luna
         && skin.scheme.typeface == crate::settings::Typeface::Style
-        && trebuchet_installed()
+        && *TREBUCHET
     {
         title = title.font_family("Trebuchet MS");
     }
@@ -762,16 +763,16 @@ fn title_bar(
             Family::Glass if !state.maximized => -2.,
             _ => 4.,
         };
-        let hue = if matches!(family, Family::Luna | Family::Retro) {
-            // These bars already use the accent as their background.
-            // Use its pale tint for the cube next to the white title.
-            lerp(p.deep, Hsla::white(), 0.72)
-        } else if p.dark && p.tint != rgb(0x2f68d8) {
-            p.bright
+        let logo = if matches!(family, Family::Luna | Family::Retro) {
+            classic_package()
         } else {
-            p.tint
+            let hue = if p.dark && p.tint != rgb(0x2f68d8) {
+                p.bright
+            } else {
+                p.tint
+            };
+            theme::logo(hue, 16.)
         };
-        let logo = theme::logo(hue, 16.);
         title = if centered {
             title.child(
                 logo.absolute()
@@ -816,6 +817,70 @@ fn title_bar(
         );
     }
     title.child(text.child("PkgDeck"))
+}
+
+/// The 16 px Windows caption uses a small parcel. Its silhouette separates
+/// the three lit faces from the title bar, even when that bar is blue.
+fn classic_package() -> Div {
+    div().size(px(16.)).flex_none().child(art(|b, w| {
+        fn face<const N: usize>(
+            w: &mut Window,
+            bounds: Rect,
+            points: [(f32, f32); N],
+            color: impl Into<gpui::Background>,
+        ) {
+            let mut path = gpui::PathBuilder::fill();
+            path.add_polygon(
+                &points.map(|(x, y)| bounds.origin + point(px(x), px(y))),
+                true,
+            );
+            shade::paint(w, path, color);
+        }
+        face(
+            w,
+            b,
+            [
+                (8., 0.),
+                (15., 3.75),
+                (15., 12.25),
+                (8., 16.),
+                (1., 12.25),
+                (1., 3.75),
+            ],
+            rgb(0x051747),
+        );
+        face(
+            w,
+            b,
+            [(8., 1.), (14., 4.2), (8., 7.4), (2., 4.2)],
+            Hsla::white(),
+        );
+        face(
+            w,
+            b,
+            [(2., 4.2), (8., 7.4), (8., 14.9), (2., 11.7)],
+            shade::gradient(rgb(0x84bafb), rgb(0x4593ef)),
+        );
+        face(
+            w,
+            b,
+            [(8., 7.4), (14., 4.2), (14., 11.7), (8., 14.9)],
+            shade::gradient(rgb(0xd9faff), rgb(0x92d0ff)),
+        );
+        // The tape crosses the lid and folds down the right face.
+        face(
+            w,
+            b,
+            [(4., 3.1), (6., 2.), (12., 5.25), (10., 6.35)],
+            rgb(0xaacdff),
+        );
+        face(
+            w,
+            b,
+            [(10., 6.35), (12., 5.25), (12., 8.9), (10., 10.)],
+            rgb(0x5596d6),
+        );
+    }))
 }
 
 fn trebuchet_installed() -> bool {
