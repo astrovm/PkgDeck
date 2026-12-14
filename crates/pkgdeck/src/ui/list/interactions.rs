@@ -1823,49 +1823,58 @@ fn a_sliding_highlight_never_leaves_white_letters_on_a_white_row() {
 
     for style in [Style::Retro, Style::Luna, Style::Aqua, Style::Liquid] {
         // Both directions, just before and after the selection changes rows.
-        for delta in [-0.52, -0.48, 0.48, 0.52] {
-            let mut app = packages(Page::Installed);
-            app.settings.style = style;
-            app.settings.appearance = Appearance::Light;
-            paint_list(
-                app,
-                [800., 60.],
-                move |view, window, cx| {
-                    let cols = Columns::new(&view.app, 800.);
-                    div().size_full().child(view.package_row(
-                        1,
-                        cols,
-                        60.,
-                        Some(1. + delta),
-                        window,
-                        cx,
-                    ))
-                },
-                |view, w| {
-                    let selected = view.skin.selected_ink().expect("opaque selection");
-                    let face = w
-                        .painted_quads()
-                        .into_iter()
-                        .find(|q| {
-                            q.bounds.size.width.0 > 700.
-                                && (q.background.as_solid() == Some(view.skin.palette.deep)
-                                    || (style == Style::Aqua && q.background.as_solid().is_none()))
-                        })
-                        .expect("sliding face");
-                    let lines = w.painted_underlines();
-                    assert!(lines.len() >= 3);
-                    for line in lines {
-                        // Sample the letters above the baseline, not just their underline.
-                        for dy in [2., 10.] {
-                            let mut at = line.bounds.center();
-                            at.y.0 -= dy;
-                            let filled =
-                                face.bounds.contains(&at) && face.content_mask.bounds.contains(&at);
-                            assert_eq!(filled, line.color == selected, "{style:?} {delta} {at:?}");
+        for delta in [-0.52_f32, -0.5, -0.48, 0.48, 0.5, 0.52] {
+            for (width, height) in [(800., 50.), (480., 78.)] {
+                let mut app = packages(Page::Installed);
+                app.settings.style = style;
+                app.settings.appearance = Appearance::Light;
+                app.selected = Some(app.rows[1].identity());
+                paint_list(
+                    app,
+                    [width, height],
+                    move |view, window, cx| {
+                        let cols = Columns::new(&view.app, width);
+                        div().size_full().child(view.package_row(
+                            1,
+                            cols,
+                            height,
+                            Some(1. + delta),
+                            window,
+                            cx,
+                        ))
+                    },
+                    |view, w| {
+                        let selected = view.skin.selected_ink().expect("opaque selection");
+                        let face = w
+                            .painted_quads()
+                            .into_iter()
+                            .find(|q| {
+                                q.bounds.size.width.0 > width - 40.
+                                    && (q.background.as_solid() == Some(view.skin.palette.deep)
+                                        || (style == Style::Aqua
+                                            && q.background.as_solid().is_none()))
+                            })
+                            .expect("sliding face");
+                        let lines = w.painted_underlines();
+                        assert!(lines.len() >= 3);
+                        for line in lines {
+                            // Sample the letters above the baseline, not just their underline.
+                            for dy in [2., 10.] {
+                                let mut at = line.bounds.center();
+                                at.y.0 -= dy;
+                                let filled = face.bounds.contains(&at)
+                                    && face.content_mask.bounds.contains(&at);
+                                assert_eq!(filled, delta.abs() <= 0.5, "{style:?} {delta} {at:?}");
+                                assert_eq!(
+                                    filled,
+                                    line.color == selected,
+                                    "{style:?} {delta} {at:?}"
+                                );
+                            }
                         }
-                    }
-                },
-            );
+                    },
+                );
+            }
         }
     }
 }
