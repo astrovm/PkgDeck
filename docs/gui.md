@@ -752,11 +752,11 @@ and **About**.
   - Picking a style never changes the accent or **Tint backgrounds**.
   - KDE 3, KDE 4 and GNOME 2 were removed. If you had one picked, PkgDeck
     switches you to **KDE Plasma 6** or **GNOME 51**.
-- **Colours** (Modern only): the colours of the mode on screen. In dark mode, **Charcoal**
-  (neutral grey, the default), **Black** (for OLED screens) or **Slate** (the
-  blue-grey of earlier versions). In light mode, **Classic** (blue-grey, the
-  default), **White** (neutral grey) or **Paper** (warm). Each mode keeps its
-  own choice.
+- **Palette** (Modern only) sets the colours for the current mode. Each
+  mode remembers its own choice. Dark mode offers **Charcoal** (neutral grey,
+  the default), **Black** (for OLED screens) and **Slate** (blue-grey).
+  Light mode offers **Classic** (blue-grey, the default), **White** (neutral
+  grey) and **Paper** (warm).
 - **Accent**: the colour of buttons, selection and links. Blue, purple, pink,
   red, orange, green, teal, graphite, navy or lavender. The last swatch picks
   any colour; PkgDeck lightens or darkens it until it reads well. Blue is the

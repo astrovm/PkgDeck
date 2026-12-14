@@ -232,11 +232,22 @@ impl Window {
     fn swatches(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let p = self.skin.palette;
         let all = Accent::ALL.into_iter().chain([Accent::Custom]);
+        // Eleven, six or four 26-point targets with 8-point gaps. Reserve
+        // up to 56 points for the scroll track, bevel and section padding.
+        // Let max_w_full wrap to three per line at the largest text size.
+        let width = if self.content_width() >= 422. {
+            366.
+        } else if self.content_width() >= 252. {
+            196.
+        } else {
+            128.
+        };
         row()
             .id("swatches")
             .role(Role::RadioGroup)
             .aria_label("Accent")
             .flex_wrap()
+            .w(unit(width))
             .max_w_full()
             .gap(unit(8.))
             .py(unit(4.))
@@ -413,7 +424,7 @@ impl Window {
         if style == Style::Modern {
             let theme = if self.skin.palette.dark {
                 self.choices(
-                    "Colours",
+                    "Palette",
                     [
                         ("Charcoal", DarkTheme::Charcoal),
                         ("Black", DarkTheme::Black),
@@ -426,7 +437,7 @@ impl Window {
                 )
             } else {
                 self.choices(
-                    "Colours",
+                    "Palette",
                     [
                         ("Classic", LightTheme::Classic),
                         ("White", LightTheme::White),
