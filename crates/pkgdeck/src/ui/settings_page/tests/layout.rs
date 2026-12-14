@@ -188,3 +188,38 @@ fn accent_choices_wrap_evenly_without_shrinking_the_hit_targets() {
         assert_eq!(rows, counts, "{style:?} width {width}, {text:?}");
     }
 }
+
+#[test]
+fn tab_does_not_move_the_thumb_of_a_switch() {
+    for on in [false, true] {
+        let mut app = settings(Tab::Appearance);
+        app.settings.tint_backgrounds = on;
+        let mut f = Fixture::new(app, [1200., 1500.]);
+        let thumb = |f: &mut Fixture| {
+            let toggle = f.control("Tint backgrounds");
+            f.cx.update(|window, _| {
+                let scale = window.scale_factor();
+                let bounds = toggle.scale(scale);
+                window
+                    .rendered_scene()
+                    .quads
+                    .iter()
+                    .rev()
+                    .find(|q| {
+                        bounds.contains(&q.bounds.center())
+                            && (q.bounds.size.width.0 / scale - 18.).abs() < 1.
+                    })
+                    .expect("switch thumb")
+                    .bounds
+            })
+        };
+        let before = thumb(&mut f);
+        f.click("Lavender");
+        f.keys("tab tab");
+        f.draw();
+        assert!(crate::ui::scene::capture(&mut f)
+            .iter()
+            .any(|line| line.ends_with(" focused") && line.contains("Tint backgrounds")));
+        assert_eq!(thumb(&mut f), before);
+    }
+}

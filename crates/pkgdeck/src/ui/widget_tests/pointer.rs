@@ -723,3 +723,41 @@ fn tab_keeps_the_toolbar_and_all_its_labels_in_place() {
     }
     assert!(moved.is_empty(), "focus moved the toolbar: {moved:?}");
 }
+
+#[test]
+fn tab_keeps_column_labels_aligned_with_the_rows() {
+    for style in Style::ALL {
+        let mut app = installed(1);
+        app.settings.style = style;
+        let (mut f, _) = underlined(app);
+        f.keys("ctrl-f");
+        let labels = |f: &mut Fixture| {
+            let center = f.control("Resize name").center();
+            let left = f.control("tool-0000").left();
+            f.cx.update(|window, _| {
+                let scale = window.scale_factor();
+                let y = center.scale(scale).y.0;
+                window
+                    .painted_underlines()
+                    .into_iter()
+                    .filter(|u| {
+                        u.bounds.left() > left.scale(scale)
+                            && (u.bounds.top().0 - y).abs() < 13. * scale
+                    })
+                    .map(|u| u.bounds)
+                    .collect::<Vec<_>>()
+            })
+        };
+        let before = labels(&mut f);
+        assert_eq!(before.len(), 3);
+        for _ in 0..5 {
+            f.keys("tab");
+            f.draw();
+            if super::focused_control(&mut f, "tab", "Name").contains("Name") {
+                break;
+            }
+        }
+        assert!(super::focused_control(&mut f, "tab", "Name").contains("Name"));
+        assert_eq!(labels(&mut f), before, "{style:?}");
+    }
+}
