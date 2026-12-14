@@ -1,189 +1,111 @@
 # Host access and authorization
 
-This page explains how PkgDeck runs your package managers and asks for
-permission. The shared code lives in `pkgdeck-core`.
-
-Run `pkd doctor` to see how PkgDeck is running, your system's architecture,
-and which package managers it found on your `PATH`. Finding a package manager
-doesn't mean every action is supported. Each one declares what it can do.
+Run `pkd doctor` to see the package format, architecture and tools found on
+your `PATH`. Run `pkd sources` to check supported actions.
 
 ## Package formats
 
-PkgDeck always manages the package managers installed on your system, even
-when PkgDeck itself is packaged.
+PkgDeck manages the host's packages. The app and CLI run as your user.
 
-| Format | How it reaches the system | Tested by |
-| --- | --- | --- |
-| Native | Directly | Fake-process tests; real sudo/polkit and APT on a throwaway GitHub-hosted Ubuntu runner |
-| AppImage | Directly, ignoring tools inside the AppImage | `pkd doctor` in the extracted AppImage, GUI and terminal tests, environment tests |
-| Flatpak | Through the Flatpak portal's host commands | Real APT reads, a test Homebrew, and Flatpak install/remove |
-| Snap (classic) | Directly, ignoring tools inside `$SNAP` | Isolation tests and installed-package tests in CI |
+| Format | How commands reach the host |
+| --- | --- |
+| Native | Directly |
+| AppImage | Directly, excluding programs inside `$APPDIR`. AppRun sets this even after extraction. |
+| Classic Snap | Directly, excluding programs inside `$SNAP` |
+| Flatpak | Session bus through `org.freedesktop.Flatpak` |
 
-The same rules apply to reads, finding programs, and changes. If both Snap or
-Flatpak and AppImage markers are present, Snap or Flatpak wins.
+Snap and Flatpak markers take priority over AppImage markers.
+[Classic confinement](https://snapcraft.io/docs/explanation/security/snap-confinement/)
+requires Snap Store approval for store distribution.
 
 ### Flatpak
 
-The Flatpak runs host commands the way `flatpak-spawn --host` does, through
-`org.freedesktop.Flatpak` on the session bus. Unlike `flatpak-spawn`, which
-opens a new bus connection for every command, PkgDeck sends every command over
-one shared connection. The sandbox's bus proxy turns connections away when too
-many arrive at once, which checking every source together used to trigger
-("Can't find bus: Resource temporarily unavailable"). A read whose start gets
-lost on a dropped connection reconnects and tries again. A change never does,
-since it might have started.
+PkgDeck shares one [host connection](https://docs.flatpak.org/en/latest/flatpak-command-reference.html#flatpak-spawn)
+across sources to avoid exhausting the bus proxy. If a connection drops
+during startup, it can retry a read. It never retries a change because it
+might already have started. Missing host access stops the command.
 
-It reads your environment once, keeps only the allowed variables, and starts
-each command with a clean environment. If host access is missing, commands
-fail instead of falling back to something else. APT data comes from the bundled APT reader, as in native
-builds. The Flatpak bundles APT's own library and runs the reader inside the
-sandbox: it reads the host's `/var` directly, and its APT settings from
-`/run/host/etc/apt`. APT changes still run the host's `apt-get`. Unused
-runtime cleanup isn't offered yet. See the
-[Flatpak command reference](https://docs.flatpak.org/en/latest/flatpak-command-reference.html#flatpak-spawn).
-
-### Snap
-
-The Snap uses classic confinement because PkgDeck needs to run the package
-managers already on your system. The Snap Store must manually approve classic
-confinement. See
-[Snap confinement](https://snapcraft.io/docs/explanation/security/snap-confinement/).
+The bundled APT reader runs in the sandbox. It reads the host's `/var` and
+`/run/host/etc/apt`. Changes use the host's `apt-get`. Flatpak runtime
+cleanup is unavailable in this format.
 
 ## Environment
 
-Every command runs by full path, with a list of arguments (never through a
-shell), from `/`:
+Commands run from `/` by absolute path with separate arguments. PkgDeck
+clears the environment and passes only selected user and session variables,
+`PATH` and the C locale. Flatpak reads the host environment once.
 
-- PkgDeck clears the environment and passes only selected user and session
-  variables, your `PATH`, and the C locale.
-- It never passes library injection variables, `APT_CONFIG`, Python paths,
-  Node options, or shell startup files.
-- Empty or relative `PATH` entries are ignored, as are programs inside the
-  AppImage or `$SNAP`.
-- AppRun sets `APPDIR` for both the app and `pkd`, including extracted
-  AppImages.
-
-User tools like Homebrew and developer package managers run as you, with your
-`PATH`, home folder, and XDG folders. The app and CLI never run as root.
+- User tools keep your home and XDG directories. Empty and relative `PATH`
+  entries are ignored.
+- Privileged commands use a fixed system `PATH`.
+- The runner excludes library injection variables, `APT_CONFIG`, Python
+  paths, Node options and shell startup files.
 
 ## Asking for permission
 
-System package managers, Flatpak system installs, repository changes, and
-firmware updates need admin rights. Those commands use a fixed system `PATH`
-without your personal tool folders.
+System packages, system Flatpaks, repositories and firmware can require
+administrator access. User-level commands bypass the privileged helper.
 
 ### One prompt per batch
 
-When you confirm a batch of changes, PkgDeck:
+1. PkgDeck checks each confirmed change against its preview.
+2. It starts `pkgdeck-host-runner` once through polkit or sudo.
+3. The helper accepts only the approved commands, in order, once each.
+   It exits after the batch.
 
-1. Checks every change and its saved preview before changing anything.
-2. Starts its bundled helper once through your chosen method (sudo or
-   polkit), so you only authorize once.
-3. The helper works out which commands are allowed from the confirmed
-   changes. It only accepts those commands, in order, once each, and exits
-   when the batch ends. It never accepts a shell script or any other program.
+Native packages and classic Snap ship the helper with the executables.
+Linux Homebrew uses `libexec`. AppImage starts it through AppRun and
+Flatpak through the host portal.
 
-User-level commands never go through the helper.
+Without the helper, each command needs separate authorization. For example,
+PkgDeck runs `/usr/bin/apt-get` through one of these paths.
 
-### Where the helper lives
+| Method | Behavior |
+| --- | --- |
+| `/usr/bin/pkexec --disable-internal-agent` | Desktop prompt. [Exit 126](https://polkit.pages.freedesktop.org/polkit/pkexec.1.html) means cancelled and 127 means denied. KDE can return 127 when you close the prompt. |
+| `/usr/bin/sudo -n --` | Requires a current sudo session or a password-free rule. Cannot prompt. |
 
-- Native, classic Snap, and Linux Homebrew: next to the PkgDeck executables.
-- AppImage: started through AppRun, so the elevated process can mount the
-  AppImage.
-- Flatpak (user or system): inside its own install, started through the
-  Flatpak portal.
+### Automatic updates
 
-If the helper is missing, PkgDeck says so and authorizes each command
-separately, which may mean more than one prompt. For example, one APT change
-runs `/usr/bin/apt-get` through either:
+PkgDeck never stores passwords. **Skip the password** creates a rule for
+[automatic updates](gui.md#automatic-updates) only. Turning it off removes
+the rule. Manual changes still require authorization.
 
-- `/usr/bin/pkexec --disable-internal-agent`, using your desktop's polkit
-  prompt, or
-- `/usr/bin/sudo -n --`, which only works with an existing sudo login or
-  password-free rule, and never prompts.
-
-PkgDeck never stores passwords. It saves a polkit rule or a sudoers entry
-only when you turn on **Skip the password** for
-[automatic updates](gui.md#automatic-updates), and removes it when you turn
-that off. Only automatic updates use it; changes you start still ask. On
-macOS the sudoers entry allows exact commands only, with no wildcard and
-without your environment: `/usr/sbin/softwareupdate --download --all
---no-scan`, plus `/opt/local/bin/port -N selfupdate` and `-N upgrade
-outdated` when MacPorts is installed root-owned. On Linux the rule covers
-only the helper's upgrade-only mode
-(`pkgdeck-host-runner --upgrade-only`), which refuses everything except
-refreshing sources and updating every package of APT, DNF, Pacman, Zypper,
-system Flatpaks and Snaps; APT also gets `--no-remove` unless you allowed
-updates that remove packages. The rule names the helper's own root-owned
-path, so a program you could replace never gets it. The helper writes the
-rule itself, as root, for the user who ran pkexec. The CI test only grants
-other permissions on a throwaway runner. Desktop password prompts
-are checked by hand before each release. pkexec exit codes 126 and 127 are
-reported as "cancelled" and "denied" for every privileged command. KDE's prompt
-gives 127 when it's closed too. See the
-[pkexec manual](https://polkit.pages.freedesktop.org/polkit/pkexec.1.html).
+- **Linux**. The helper writes a polkit rule for the requesting user and
+  its own root-owned path. It permits `pkgdeck-host-runner --upgrade-only`
+  to refresh or update all APT, DNF, Pacman, Zypper, system Flatpak and
+  Snap packages. APT uses `--no-remove` unless you allow removals.
+- **macOS**. The sudoers entry permits `/usr/sbin/softwareupdate --download --all --no-scan`.
+  A root-owned MacPorts installation also permits
+  `/opt/local/bin/port -N selfupdate` and `/opt/local/bin/port -N upgrade outdated`.
+  The rule allows no wildcards or user environment.
 
 ## Locks, cancelling, and failures
 
-### APT locks
+| Situation | What happens |
+| --- | --- |
+| APT is busy | `DPkg::Lock::Timeout=0` reports the lock immediately. PkgDeck never deletes it. |
+| APT install or single upgrade | `--no-remove` prevents removals. |
+| APT **Update all** | An unprivileged `dist-upgrade` dry run lists installs and removals. A second dry run stops the upgrade if the plan changed or is incomplete. |
+| Read cancelled or timed out | The process group stops. Output is capped at 128 KiB per stream and marked if truncated. |
+| Cancel before a change starts | The pending change stops. Closing the password prompt leaves the system untouched. |
+| Cancel during a write | PkgDeck waits for the package manager, then reports the outcome and cancellation request. Completed changes remain. |
 
-APT uses its normal locks. PkgDeck sets
-`DPkg::Lock::Timeout=0`, so if APT is busy you're told right away. PkgDeck
-never creates its own locks or deletes APT's lock files.
-
-### APT safety
-
-Installs and single-package upgrades use `--no-remove`. For
-**Update all**, PkgDeck runs `dist-upgrade` as a dry run without admin rights
-and shows the installs and removals. It runs the dry run again right before
-the real upgrade. If the plan changed or is incomplete, it stops. See the
-[CLI guide](cli.md) for how the CLI confirms changes.
-
-### Reads
-
-Reads have a time limit and keep up to 128 KiB of output per stream. Extra
-output is discarded and marked as cut off. When a read is cancelled or times
-out, its whole process group is stopped, so a leftover child process can't
-hang PkgDeck.
-
-### Cancelling
-
-- Cancelling before authorization or before a change starts stops it
-  completely.
-- Closing the password prompt leaves everything untouched.
-- Once a package manager starts making changes, PkgDeck waits for it to
-  finish. The result notes that you asked to cancel. The app and CLI show that
-  the change is finishing, instead of claiming it stopped.
-
-### Failures
-
-Permission errors, locks, interruptions, and other failures are
-reported separately. If a package manager was interrupted, for example by
-a signal or an interrupted dpkg run, check your system before trying again. If
-PkgDeck crashes or the computer shuts down during a change, the change may be
-unfinished. PkgDeck never retries, undoes changes, deletes locks, or runs
-`dpkg --configure -a` for you.
+After an interruption or crash, inspect the package manager's state before
+retrying. PkgDeck never automatically retries a write, rolls it back or runs
+`dpkg --configure -a`.
 
 ## Testing
-
-Regular tests use fake programs and never run APT changes on your computer:
 
 ```sh
 cargo test --locked -p pkgdeck-core -p pkd
 cargo run --locked -p pkd -- doctor
 ```
 
-Real authorization tests run in CI on a fresh GitHub-hosted Ubuntu 26.04
-aarch64 runner. They check detection, that PkgDeck refuses to run as root,
-that unauthorized users are denied, lock handling, and installing and
-removing a test APT package through sudo and polkit. Results are verified
-with `dpkg-query`. The runner is discarded afterward. The `apt-probe` test tool
-is never packaged.
+Local tests use fake programs. [Podman](development.md#podman-details)
+isolates real APT and Homebrew changes. Disposable Ubuntu CI runners test
+root refusal, denied access, APT locks and installation through sudo and
+polkit. They verify results with `dpkg-query`. Packages exclude `apt-probe`.
 
-APT and Homebrew install/remove tests run in rootless Podman on both
-architectures, using a local test repository and Homebrew tap. See
-[development](development.md#podman-details).
-
-These are checked by hand before each release, not in CI: real ARM
-authorization, the installed Flatpak host bridge, closing the password
-prompt, and AppImages mounted with FUSE.
+Before release, check native prompts and cancellation, the installed Flatpak
+bridge and FUSE-mounted AppImages on a real desktop.

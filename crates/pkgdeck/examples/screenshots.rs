@@ -1,6 +1,6 @@
 //! Renders the screenshots in `docs/screenshots` from sample data, without
 //! a display: `cargo run -p pkgdeck --example screenshots`. `--themes` draws
-//! only the README grid.
+//! each README style at the same size as the guide screenshots.
 
 mod support;
 
@@ -265,59 +265,52 @@ impl Renderer {
     }
 }
 
-/// The README's grid: Settings in nine looks, three across and three
-/// down, each shrunk to the same width with a clear gap between them.
+const DETAILS_SIZE: [f32; 2] = [1280.0, 700.0];
+
+fn details(app: &mut App) {
+    app.settings.automatic_style = false;
+    app.page = Page::Installed;
+    app.rows = firefox_rows();
+    app.refresh_items();
+    let raw = 1;
+    app.selected = Some(app.rows[raw].identity());
+    app.page_open = true;
+    app.details = serde_json::from_value(json!({
+        "package": {"kind": "package", "name": "org.mozilla.firefox", "display_name": "Firefox", "source": "flatpak", "architecture": "x86_64", "scope": "system", "remote": "flathub", "reference": "app/org.mozilla.firefox/x86_64/stable", "installed": "131.0.3", "summary": "Fast, Private & Safe Web Browser"},
+        "description": "Firefox Browser, also known as Mozilla Firefox or simply Firefox, is a free and open-source web browser developed by the Mozilla Foundation. It blocks trackers, keeps your passwords and bookmarks in sync, and updates itself in the background.",
+        "homepage": "https://www.mozilla.org/firefox/",
+        "publisher": "Mozilla",
+        "license": "MPL-2.0",
+        "dependencies": ["org.freedesktop.Platform//24.08", "org.freedesktop.Platform.ffmpeg-full"],
+    }))
+    .expect("load the Firefox details fixture");
+}
+
+/// Keep the same packages and selection in every full-size preview.
+/// The guide and the README share the Modern screenshot.
 fn themes(renderer: &mut Renderer) {
-    use pkgdeck::settings::Accent;
-    const TILE: u32 = 800;
-    const GAP: u32 = 32;
-    const COLUMNS: u32 = 3;
-    let looks = [
-        (Style::Modern, true, None),
-        (Style::Retro, false, None),
-        (Style::Luna, false, None),
-        (Style::Glass, true, Some(Accent::Pink)),
-        (Style::Fluent, true, None),
-        (Style::Aqua, true, None),
-        (Style::Liquid, false, None),
-        (Style::Breeze, true, None),
-        (Style::Adwaita, false, None),
-    ];
-    let tiles: Vec<image::RgbaImage> = looks
-        .into_iter()
-        .map(|(style, dark, accent)| {
-            let shot = renderer.screenshot([1000.0, 720.0], |app| {
-                app.page = Page::Settings;
-                app.rows = vec![];
-                app.settings.style = style;
-                app.settings.accent = accent.unwrap_or(Accent::Blue);
-                app.settings.appearance = if dark {
-                    Appearance::Dark
-                } else {
-                    Appearance::Light
-                };
-            });
-            let height = shot.height() * TILE / shot.width();
-            image::imageops::resize(&shot, TILE, height, image::imageops::FilterType::Lanczos3)
-        })
-        .collect();
-    let row_height = tiles.iter().map(|tile| tile.height()).max().unwrap();
-    let rows = (tiles.len() as u32).div_ceil(COLUMNS);
-    let mut grid = image::RgbaImage::new(
-        COLUMNS * TILE + (COLUMNS - 1) * GAP,
-        rows * row_height + (rows - 1) * GAP,
-    );
-    for (index, tile) in tiles.iter().enumerate() {
-        let (column, row) = (index as u32 % COLUMNS, index as u32 / COLUMNS);
-        image::imageops::replace(
-            &mut grid,
-            tile,
-            i64::from(column * (TILE + GAP)),
-            i64::from(row * (row_height + GAP)),
-        );
+    use pkgdeck::settings::{
+        Accent::{Blue, Pink},
+        Appearance::{Dark, Light},
+    };
+    for (name, style, appearance, accent) in [
+        ("details", Style::Modern, Dark, Blue),
+        ("details-windows-98", Style::Retro, Light, Blue),
+        ("details-windows-xp", Style::Luna, Light, Blue),
+        ("details-windows-7", Style::Glass, Dark, Pink),
+        ("details-windows-11", Style::Fluent, Dark, Blue),
+        ("details-mac-os-x-tiger", Style::Aqua, Dark, Blue),
+        ("details-macos-27", Style::Liquid, Light, Blue),
+        ("details-kde-plasma-6", Style::Breeze, Dark, Blue),
+        ("details-gnome-51", Style::Adwaita, Light, Blue),
+    ] {
+        renderer.render(name, DETAILS_SIZE, |app| {
+            app.settings.style = style;
+            app.settings.appearance = appearance;
+            app.settings.accent = accent;
+            details(app);
+        });
     }
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/screenshots");
-    grid.save(dir.join("themes.png")).unwrap();
 }
 
 fn main() {
@@ -361,23 +354,7 @@ fn main() {
         app.result_query = "ripgrep".into();
         app.rows = search_rows();
     });
-    renderer.render("details", [1280.0, 780.0], |app| {
-        app.page = Page::Installed;
-        app.rows = firefox_rows();
-        app.refresh_items();
-        let raw = 1;
-        app.selected = Some(app.rows[raw].identity());
-        app.page_open = true;
-        app.details = serde_json::from_value(json!({
-            "package": {"kind": "package", "name": "org.mozilla.firefox", "display_name": "Firefox", "source": "flatpak", "architecture": "x86_64", "scope": "system", "remote": "flathub", "reference": "app/org.mozilla.firefox/x86_64/stable", "installed": "131.0.3", "summary": "Fast, Private & Safe Web Browser"},
-            "description": "Firefox Browser, also known as Mozilla Firefox or simply Firefox, is a free and open-source web browser developed by the Mozilla Foundation. It blocks trackers, keeps your passwords and bookmarks in sync, and updates itself in the background.",
-            "homepage": "https://www.mozilla.org/firefox/",
-            "publisher": "Mozilla",
-            "license": "MPL-2.0",
-            "dependencies": ["org.freedesktop.Platform//24.08", "org.freedesktop.Platform.ffmpeg-full"],
-        }))
-        .unwrap();
-    });
+    renderer.render("details", DETAILS_SIZE, details);
     renderer.render("updates", [1180.0, 640.0], |app| {
         app.page = Page::Updates;
         app.rows = update_rows();
@@ -386,7 +363,7 @@ fn main() {
         app.page = Page::Installed;
         app.rows = firefox_rows();
     });
-    renderer.render("settings-clean", [1180.0, 760.0], |app| {
+    renderer.render("settings-clean", [1180.0, 850.0], |app| {
         app.page = Page::Settings;
         app.ui.settings_tab = pkgdeck::ui::SettingsTab::Clean;
         app.rows = vec![];
