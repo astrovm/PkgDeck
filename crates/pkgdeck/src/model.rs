@@ -1550,18 +1550,24 @@ fn flatpak_app(row: &Row) -> (&str, &str, &str) {
 /// The Flatpak group a row merges into: the same app from the same remote
 /// and branch, in another scope.
 pub fn flatpak_group(row: &Row) -> Option<String> {
-    (row.source == "flatpak" && row.is_package()).then(|| {
-        json!([
-            row.name,
-            row.architecture,
-            row.remote.clone().unwrap_or_default(),
-            row.reference
-                .as_deref()
-                .map(|reference| reference.trim_start_matches(FLATPAK_NEW_REMOTE))
-                .unwrap_or_default()
-        ])
-        .to_string()
-    })
+    is_flatpak_package(row).then(|| flatpak_group_key(row))
+}
+
+fn is_flatpak_package(row: &Row) -> bool {
+    row.source == "flatpak" && row.is_package()
+}
+
+fn flatpak_group_key(row: &Row) -> String {
+    json!([
+        row.name,
+        row.architecture,
+        row.remote.as_deref().unwrap_or_default(),
+        row.reference
+            .as_deref()
+            .map(|reference| reference.trim_start_matches(FLATPAK_NEW_REMOTE))
+            .unwrap_or_default()
+    ])
+    .to_string()
 }
 
 /// The group of a row as shown. Merged with an offer, an installed copy's is
@@ -1588,10 +1594,9 @@ fn flatpak_groups(rows: &[Row], items: &[Item], pairs: &[bool]) -> HashMap<usize
     let mut apps: HashMap<(&str, &str, &str), Vec<usize>> = HashMap::new();
     for item in items.iter().filter(|item| pairs[item.raw]) {
         let row = &rows[item.raw];
-        if let Some(group) = flatpak_group(row) {
-            groups.insert(item.raw, group);
-            apps.entry(flatpak_app(row)).or_default().push(item.raw);
-        }
+        // Only Flatpak packages in both scopes pass possible_scope_pairs.
+        groups.insert(item.raw, flatpak_group_key(row));
+        apps.entry(flatpak_app(row)).or_default().push(item.raw);
     }
     for copies in apps.values() {
         let other_scope =
@@ -1752,7 +1757,7 @@ fn possible_scope_pairs(rows: &[Row], kept: &[usize]) -> Vec<bool> {
     let flatpaks = || {
         kept.iter()
             .copied()
-            .filter(|&i| rows[i].source == "flatpak" && rows[i].is_package())
+            .filter(|&i| is_flatpak_package(&rows[i]))
     };
     let mut scopes = flatpaks().map(|i| rows[i].is_flatpak_system());
     if !scopes
