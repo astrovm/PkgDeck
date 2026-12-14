@@ -9,25 +9,6 @@ const BLUR: u8 = 1;
 const NO_BLUR: u8 = 2;
 
 static CAN_BLUR: AtomicU8 = AtomicU8::new(UNKNOWN);
-/// The window to repaint when a background job finishes. Each window
-/// that asks replaces it, so a job outliving its window repaints the next.
-static REPAINT: std::sync::Mutex<Option<eframe::egui::Context>> = std::sync::Mutex::new(None);
-
-pub fn watch(ctx: &eframe::egui::Context) {
-    // A panic elsewhere while holding it leaves the slot as it was.
-    let mut slot = REPAINT
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if slot.as_ref() != Some(ctx) {
-        *slot = Some(ctx.clone());
-    }
-}
-
-fn repaint() {
-    if let Some(ctx) = REPAINT.lock().ok().and_then(|slot| slot.clone()) {
-        ctx.request_repaint();
-    }
-}
 
 /// Whether the desktop blurs behind windows that ask. False until known.
 pub fn can_blur() -> bool {
@@ -49,7 +30,7 @@ pub fn probe_needed() -> bool {
 pub fn blur_known(blur: bool) {
     set_can_blur(blur);
     if blur {
-        repaint();
+        crate::wake();
     }
 }
 
@@ -105,7 +86,7 @@ pub fn wallpaper_loaded(copy: Wallpaper) {
     if let Ok(mut slot) = WALLPAPER.lock() {
         *slot = Some(std::sync::Arc::new(copy));
     }
-    repaint();
+    crate::wake();
 }
 
 /// The wallpaper's copy, once loaded.
@@ -278,35 +259,17 @@ fn keep(
 mod tests {
     use super::*;
 
-    /// Runs frames until the window stops asking for more.
-    fn settle(ctx: &eframe::egui::Context) {
-        for _ in 0..4 {
-            ctx.run_ui(Default::default(), |_| {})
-                .textures_delta
-                .clear();
-        }
-    }
-
     #[test]
     fn what_the_desktop_says_reaches_the_window() {
-        let ctx = eframe::egui::Context::default();
-        watch(&ctx);
-        watch(&ctx);
-        assert!(REPAINT.lock().unwrap().as_ref() == Some(&ctx));
-        settle(&ctx);
-        assert!(!ctx.has_requested_repaint());
-        // Blurring repaints, so the glass turns clear.
         assert!(probe_needed());
         blur_known(true);
         assert!(can_blur() && !probe_needed());
-        assert!(ctx.has_requested_repaint());
-        settle(&ctx);
         blur_known(false);
-        assert!(!can_blur() && !ctx.has_requested_repaint());
+        assert!(!can_blur());
         // The wallpaper too, once the window allows reading it.
         crate::platform::WALLPAPER_LOAD.call_once(|| {});
         assert!(wallpaper_cache().is_none());
-        assert!(crate::platform::wallpaper(&ctx).is_none());
+        assert!(crate::platform::wallpaper().is_none());
         allow_wallpaper(Some("/cache/wall".into()));
         assert_eq!(wallpaper_cache(), Some(Some("/cache/wall".into())));
         assert!(current_wallpaper().is_none());
@@ -314,17 +277,11 @@ mod tests {
             size: [1, 1],
             pixels: vec![[1, 2, 3, 255]],
         });
-        assert!(ctx.has_requested_repaint());
         assert_eq!(current_wallpaper().unwrap().pixels, [[1, 2, 3, 255]]);
-        let shown = crate::platform::wallpaper(&ctx).expect("the loaded copy");
+        let shown = crate::platform::wallpaper().expect("the loaded copy");
         assert_eq!(shown.pixels, [[1, 2, 3, 255]]);
-        // A newer window takes over.
-        let next = eframe::egui::Context::default();
-        watch(&next);
-        assert!(REPAINT.lock().unwrap().as_ref() == Some(&next));
         *WALLPAPER.lock().unwrap() = None;
         *WALLPAPER_CACHE.lock().unwrap() = None;
-        *REPAINT.lock().unwrap() = None;
         // No window is waiting, so a repaint has nowhere to go.
         blur_known(true);
         assert!(can_blur());
@@ -349,7 +306,6 @@ mod tests {
         *WALLPAPER
             .lock()
             .unwrap_or_else(|poison| poison.into_inner()) = None;
-        *REPAINT.lock().unwrap() = None;
         CAN_BLUR.store(UNKNOWN, Ordering::Relaxed);
     }
 

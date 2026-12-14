@@ -30,6 +30,9 @@ still works, but `brew upgrade` skips PkgDeck. Both recipes are rendered from
 [`scripts/bundle-macos.sh`](../scripts/bundle-macos.sh) builds a self-contained
 `PkgDeck.app` and checks that it loads nothing from Homebrew. CI builds it on macOS 26 runners
 for Apple silicon and Intel, so the app needs macOS 26 or later.
+GPUI uses Metal. The packaging job checks the shader compiler with
+`xcrun -sdk macosx metal --version`. If Xcode lacks the compiler, the job
+runs `xcodebuild -downloadComponent MetalToolchain`.
 
 macOS privacy approvals are tied to the app's signing identity. Releases must
 reuse a certificate: ad-hoc signing ties the identity to a single build, so
@@ -127,6 +130,9 @@ flatpak install https://flatpak.4st.li/io.github.astrovm.PkgDeck.flatpakref
 
 The `.flatpakref` also adds the repository, so you get updates. The `.flatpak`
 files on GitHub Releases are standalone bundles.
+The Flatpak uses the Freedesktop SDK to build GPUI. The matching Platform
+runtime supplies the desktop libraries. Its GL extension supplies Mesa,
+including the software Vulkan driver used under Xvfb in CI.
 
 GitHub Releases also have AppImage and Snap packages:
 
@@ -144,14 +150,17 @@ GitHub Releases also have AppImage and Snap packages:
   Ubuntu 22.04 has. CI checks every other bundled program and library for
   glibc 2.35 and runs the AppImage on Ubuntu 22.04, Ubuntu 24.04, Debian 13
   and Ubuntu 26.04.
-- The window opens the X11 keyboard and cursor libraries at run time, and
-  minimal systems don't have them. The portable build copies them from
-  Ubuntu 22.04 ([`scripts/bundle-libs.sh`](../scripts/bundle-libs.sh)), and
-  the AppImage and Snap bring them. Libraries on the AppImage exclude list,
-  such as glibc, OpenGL, libX11 and libxcb, come from the system.
+- The AppImage and classic Snap share one bundle. The portable build collects
+  the X11 keyboard and cursor libraries and resolves all three programs'
+  dependencies on Ubuntu 22.04 ([`scripts/bundle-libs.sh`](../scripts/bundle-libs.sh)).
+  The desktop supplies XCB, Fontconfig, FreeType and the graphics drivers.
+  GPUI uses wgpu with Vulkan or OpenGL ES on X11 or Wayland. CI tests the CLI
+  on each base image before installing the desktop libraries for the GUI
+  link check.
 - CI runs the AppImage catalog's own test on the x86_64 AppImage
   ([`scripts/ci/appimage-catalog-test.sh`](../scripts/ci/appimage-catalog-test.sh)),
-  so a release also passes there. It fails on any warning that is not known.
+  using software OpenGL ES on Ubuntu 22.04. Its software Vulkan driver
+  produces a black window on Xvfb. The catalog test fails on any new warning.
   The known ones are the APT reader's own glibc, the missing `appdata.xml`
   (PkgDeck ships a `.metainfo.xml` file) and the dark window. It changes the
   host as root, so it runs only on GitHub Actions.
@@ -191,5 +200,6 @@ native install.
 
 ## Licenses
 
-The APT reader and bundled libraries keep their own licenses. The package
-scripts include their notices alongside PkgDeck's MIT license.
+The APT reader, GPUI, embedded fonts and bundled libraries keep their own
+licenses. The package scripts include their notices alongside PkgDeck's
+MIT license.

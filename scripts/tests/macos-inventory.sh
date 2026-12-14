@@ -42,14 +42,14 @@ if brew tap | grep -Fxq "$tap"; then
     echo "Fixture tap already exists: $tap" >&2
     exit 1
 fi
+source scripts/ci/cask-receipt.sh
 cleanup() {
     set +e
     trap - ERR
     chmod 755 "$system_root/Restricted" 2>/dev/null
     [[ -z ${sleeper:-} ]] || kill "$sleeper" 2>/dev/null
     # Only while it's installed: Homebrew reports the rest as CI errors.
-    if brew info --json=v2 --cask "$cask" 2>/dev/null |
-        jq -e '.casks[0].installed // "" | length > 0' >/dev/null; then
+    if check_cask_receipt "$cask" true; then
         brew uninstall --cask "$cask"
     fi
     brew untap "$tap"
@@ -112,7 +112,7 @@ iconutil -c icns -o "$work/PkgDeck CI Owned.app/Contents/Resources/AppIcon.icns"
 /usr/bin/plutil -insert CFBundleIconFile -string AppIcon -- "$work/PkgDeck CI Owned.app/Contents/Info.plist"
 ditto -c -k --keepParent "$work/PkgDeck CI Owned.app" "$work/fixture.zip"
 digest=$(shasum -a 256 "$work/fixture.zip" | awk '{print $1}')
-brew tap-new --no-git "$tap"
+HOMEBREW_DEVELOPER=1 brew tap-new --no-git "$tap"
 recipe="$(brew --repository "$tap")/Casks/pkgdeck-ci-owned.rb"
 mkdir -p "$(dirname "$recipe")"
 cat > "$recipe" <<EOF
@@ -128,7 +128,7 @@ end
 EOF
 brew install --cask --appdir="$HOME/Applications" "$cask"
 ditto "$owned" "$system_root/Second Copy.app"
-brew info --json=v2 --cask --installed > "$logs/brew-installed.json"
+check_cask_receipt "$cask" true "$logs/brew-installed.json"
 
 "$pkd" --json --from macos-apps list > "$logs/inventory.json"
 jq -e --arg root "$system_root/" --arg user "$user_root/" --arg owned "$owned" '
@@ -246,10 +246,7 @@ removed remove-closed
 remove "$owned" remove-cask || true
 removed remove-cask
 [[ ! -e $owned && -d $system_root/Second\ Copy.app ]]
-if brew info --json=v2 --cask "$cask" | jq -e '.casks[0].installed // "" | length > 0' >/dev/null; then
-    echo 'The cask is still installed after removing its app' >&2
-    exit 1
-fi
+check_cask_receipt "$cask" false "$logs/brew-after-uninstall.json"
 "$pkd" --json --from macos-apps info "$system_root/Second Copy.app" > "$logs/after-uninstall.json"
 jq -e '.data | (.package.summary | contains("Managed by Homebrew") | not) and (.package.summary | contains("obsidian (candidate)"))' "$logs/after-uninstall.json"
 echo 'PASS native bundle discovery, details, scopes, real cask ownership, permissions and removal'

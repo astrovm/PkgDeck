@@ -15,7 +15,6 @@ pkd="$PWD/target/debug/pkd"
 failed=''
 trap 'failed="line $LINENO: $BASH_COMMAND"; (( BASH_SUBSHELL )) || echo "macos-adoption FAILED at $failed" >&2' ERR
 [[ -x $pkd ]]
-# The macOS jobs put GNU coreutils first on PATH; BSD stat reads inodes.
 # Only debug builds know this fixture's cask (see backends/adopt.rs).
 tap=pkgdeck/fixtures
 cask="$tap/pkgdeck-adopt-fixture"
@@ -27,12 +26,13 @@ work=$(mktemp -d "$RUNNER_TEMP/pkgdeck-adopt.XXXXXX")
 for path in "$app" "$command_link"; do
     [[ ! -e $path && ! -L $path ]] || { echo "Fixture already exists: $path" >&2; exit 1; }
 done
+source scripts/ci/cask-receipt.sh
 cleanup() {
     set +e
     trap - ERR
     # Only what's still installed: Homebrew reports the rest as CI errors.
     for name in "$cask" "$failing"; do
-        if installed "$name"; then brew uninstall --cask "$name"; fi
+        if check_cask_receipt "$name" true; then brew uninstall --cask "$name"; fi
     done
     brew untrust --tap "$tap" 2>/dev/null
     brew untap "$tap"
@@ -62,7 +62,7 @@ EOF
 codesign --force --sign - "$bundle"
 ditto -c -k --keepParent "$bundle" "$work/fixture.zip"
 digest=$(shasum -a 256 "$work/fixture.zip" | awk '{print $1}')
-brew tap-new --no-git "$tap"
+HOMEBREW_DEVELOPER=1 brew tap-new --no-git "$tap"
 recipe="$(brew --repository "$tap")/Casks/pkgdeck-adopt-fixture.rb"
 mkdir -p "$(dirname "$recipe")"
 cat > "$recipe" <<EOF
@@ -83,11 +83,6 @@ EOF
 ditto "$bundle" "$app"
 inode=$(/usr/bin/stat -f %i "$app")
 install() { "$pkd" --json --yes --from homebrew-cask install "$cask"; }
-# brew info takes a tap cask's full name, which brew list may reject.
-installed() {
-    brew info --json=v2 --cask "${1:-$cask}" 2>/dev/null |
-        jq -e '.casks[0].installed // "" | length > 0' >/dev/null
-}
 
 # 0. Newer Homebrew (7.0.11 does, the August 2026 Intel image doesn't) won't
 # read a cask from a tap no one trusted yet. pkd says how to trust it
@@ -95,7 +90,7 @@ installed() {
 if [[ $(brew info --cask "$cask" 2>&1 >/dev/null) == *'from untrusted tap'* ]]; then
     output=$(install) || true
     grep -qF "brew trust --tap $tap" <<<"$output" || { echo "Expected the trust step: $output" >&2; exit 1; }
-    if installed; then echo "The untrusted cask was installed" >&2; exit 1; fi
+    check_cask_receipt "$cask" false
     [[ $(/usr/bin/stat -f %i "$app") == "$inode" ]]
     brew trust --tap "$tap"
 fi
@@ -104,7 +99,7 @@ fi
 printf '#!/bin/sh\n' > "$command_link"
 output=$(install) || true
 grep -q 'belongs to something else' <<<"$output" || { echo "Expected a refusal: $output" >&2; exit 1; }
-if installed; then echo "Refused adoption still installed the cask" >&2; exit 1; fi
+check_cask_receipt "$cask" false
 [[ $(/usr/bin/stat -f %i "$app") == "$inode" ]]
 rm "$command_link"
 
@@ -112,7 +107,7 @@ rm "$command_link"
 codesign --remove-signature "$app"
 output=$(install) || true
 grep -q "signature doesn't verify\|signed by" <<<"$output" || { echo "Expected a signature refusal: $output" >&2; exit 1; }
-if installed; then echo "Refused adoption still installed the cask" >&2; exit 1; fi
+check_cask_receipt "$cask" false
 codesign --force --sign - "$app"
 inode=$(/usr/bin/stat -f %i "$app")
 
@@ -124,7 +119,7 @@ grep -q '"exit_code":0' <<<"$output" || {
     brew info --json=v2 --cask "$cask" | jq -c '.casks[0] | {installed}' || true
     exit 1
 }
-installed
+check_cask_receipt "$cask" true
 [[ $(/usr/bin/stat -f %i "$app") == "$inode" ]] || { echo 'The app was replaced instead of adopted' >&2; exit 1; }
 [[ $("$command_link") == adopted ]]
 [[ ! -d $backups ]] || [[ -z $(ls -A "$backups") ]] || { echo "Backup left behind: $(ls "$backups")" >&2; exit 1; }
@@ -135,6 +130,7 @@ installed
 # 4. Once Homebrew owns it, removing the cask removes the app, as for any cask.
 "$pkd" --json --yes --from homebrew-cask remove "$cask" | grep -q '"exit_code":0'
 [[ ! -e $app ]]
+check_cask_receipt "$cask" false
 
 # 5. Recovery: this cask fails in postflight. If Homebrew removes the app
 # during rollback, PkgDeck must restore it. In either case, check that the
@@ -175,7 +171,7 @@ fi
 [[ $(xattr -p io.github.astrovm.pkgdeck.test "$app") == kept ]]
 [[ $(/usr/bin/stat -f %Lp "$app/Contents/Resources/pkgdeck-adopt-fixture") == 700 ]]
 cmp "$bundle/Contents/MacOS/fixture" "$app/Contents/MacOS/fixture"
-if installed "$failing"; then echo 'The failed cask is installed' >&2; exit 1; fi
+check_cask_receipt "$failing" false
 [[ ! -d $backups ]] || [[ -z $(ls -A "$backups") ]] || { echo "Backup left behind: $(ls "$backups")" >&2; exit 1; }
 rm -rf "$app"
 echo 'PASS checked adoption, refusals, recovery and removal through real Homebrew'

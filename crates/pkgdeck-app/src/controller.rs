@@ -236,7 +236,9 @@ enum Job {
     RetryFailedUpdates(Vec<String>),
     RefreshSources(Vec<String>),
     Details(PackageId),
-    PlanOperation(Operation),
+    /// Keep the file or link that requested an install through planning,
+    /// review and execution. It may share an ID with a different list row.
+    PlanOperation(Operation, Option<Box<Package>>),
     /// Resolve the Homebrew cask that can take over a macOS app row and
     /// preview that adoption.
     PlanAdoption(Box<Package>),
@@ -247,7 +249,11 @@ enum Job {
     /// Preview one cleanup task outside the Clean page, such as an app's
     /// own data from its page.
     PlanCleanup(CleanupId),
-    Write(Operation, Option<Box<TransactionPlan>>),
+    Write(
+        Operation,
+        Option<Box<TransactionPlan>>,
+        Option<Box<Package>>,
+    ),
     /// Carries the Updates rows if the plan waits while another page loads.
     PlanUpgrade(Vec<Operation>, usize, Option<Vec<Package>>),
     UpgradeAll(Vec<Operation>, Option<AptUpgradePlan>),
@@ -267,7 +273,13 @@ enum Job {
     /// reviewed.
     RetryCleans(Vec<CleanupItem>),
     /// Refresh the selected sources, then read their updates in the same worker.
-    CheckUpdates(Vec<Operation>, Vec<String>),
+    CheckUpdates {
+        operations: Vec<Operation>,
+        /// The worker only needs the available sources, in a stable order.
+        sources: Vec<String>,
+        /// The page uses the original filter and authorization mode.
+        view_key: String,
+    },
     ManifestExport(PathBuf, Vec<PackageId>),
     ManifestPreview(PathBuf),
 }
@@ -281,7 +293,7 @@ impl Job {
                 | Self::AutoClean { .. }
                 | Self::RetryCleans(_)
                 | Self::CleanAll(_)
-                | Self::CheckUpdates(..)
+                | Self::CheckUpdates { .. }
                 | Self::Repositories(Some(_))
                 | Self::ImportRepository(_)
         )
@@ -290,19 +302,25 @@ impl Job {
     fn reviews(&self) -> bool {
         matches!(
             self,
-            Self::PlanOperation(_)
+            Self::PlanOperation(..)
                 | Self::PlanUpgrade(..)
                 | Self::PlanCleanAll(_)
                 | Self::PlanCleanup(_)
         )
     }
+    fn opened(&self) -> Option<&Package> {
+        match self {
+            Self::PlanOperation(_, opened) | Self::Write(_, _, opened) => opened.as_deref(),
+            _ => None,
+        }
+    }
     fn operations(&self) -> Vec<Operation> {
         match self {
-            Self::Write(operation, _) => vec![operation.clone()],
+            Self::Write(operation, ..) => vec![operation.clone()],
             Self::UpgradeAll(operations, _)
             | Self::AutoUpgrade(operations, _)
             | Self::CleanAll(operations)
-            | Self::CheckUpdates(operations, _) => operations.clone(),
+            | Self::CheckUpdates { operations, .. } => operations.clone(),
             Self::RetryCleans(items) => items
                 .iter()
                 .map(|item| Operation::Clean(item.id.clone()))
@@ -434,7 +452,11 @@ enum Payload {
         Option<AptUpgradePlan>,
         Option<Vec<Package>>,
     ),
-    OperationPreview(Operation, Option<Box<TransactionPlan>>),
+    OperationPreview(
+        Operation,
+        Option<Box<TransactionPlan>>,
+        Option<Box<Package>>,
+    ),
     /// The cask package that adopts an app, its install and the adoption plan.
     AdoptionPreview(Box<Package>, Operation, Box<TransactionPlan>),
     /// The AppImages that can be moved in, each with its plan, and the
@@ -1030,11 +1052,16 @@ fn plan_appimage_adoption(
     if let Some(failure) = report.failures.pop() {
         return Err(failure.error);
     }
-    let package = report
+    let mut package = report
         .packages
         .into_iter()
         .find(|package| package.id.backend == "appimage" && package.id.name == app.id.name)
         .ok_or(EngineError::NotFound)?;
+    // The lookup supplies the install identity. Keep the name the person
+    // saw when choosing Manage, even if that page is already closed.
+    if !app.display_name.is_empty() {
+        package.display_name.clone_from(&app.display_name);
+    }
     let operation = Operation::Install(package.id.clone());
     match engine.plan_operation(&operation, cancel)? {
         Some(plan) if plan.adopts.is_some() => Ok(Payload::AdoptionPreview(
@@ -1103,7 +1130,7 @@ fn execute(engine: &mut Engine, job: Job, cancel: &Cancellation, send: &mut dyn 
             filter_updates(&mut report);
             Ok(Payload::BackgroundUpdates(report))
         }
-        Job::CheckUpdates(operations, _) => {
+        Job::CheckUpdates { operations, .. } => {
             // Index-only sources still need a fresh check. Sources with a
             // refresh operation fetch below, so don't fetch them twice.
             let refreshing: Vec<_> = operations
@@ -1245,9 +1272,9 @@ fn execute(engine: &mut Engine, job: Job, cancel: &Cancellation, send: &mut dyn 
                 Ok(Payload::UpgradePreview(operations, count, None, rows))
             }
         }
-        Job::PlanOperation(operation) => engine
+        Job::PlanOperation(operation, opened) => engine
             .plan_operation(&operation, cancel)
-            .map(|plan| Payload::OperationPreview(operation, plan.map(Box::new))),
+            .map(|plan| Payload::OperationPreview(operation, plan.map(Box::new), opened)),
         Job::PlanAdoption(app) => plan_adoption(engine, &app, cancel),
         Job::PlanAdoptAll(apps) => {
             let mut plans = Vec::new();
@@ -1375,7 +1402,7 @@ fn execute(engine: &mut Engine, job: Job, cancel: &Cancellation, send: &mut dyn 
                 .unwrap_or_default();
             Ok(run_batch(engine, &operations, held, cancel, send))
         }
-        Job::Write(op, _) => engine
+        Job::Write(op, ..) => engine
             .execute(&op, cancel, &mut |event| {
                 if let Event::Progress { progress, .. } = &event {
                     send(Reply::Progress(match progress {
@@ -1884,6 +1911,7 @@ impl Drop for Controller {
         }
         let handles = [
             self.activity_worker.take().map(|w| w.handle),
+            self.approval_worker.take().map(|w| w.handle),
             worker.map(|w| w.handle),
             prefetch.map(|w| w.handle),
             details.map(|w| w.handle),
@@ -1939,6 +1967,7 @@ pub struct Controller {
     busy: bool,
     writing: bool,
     reading: bool,
+    shutting_down: bool,
     needs_poll: bool,
     refreshing: bool,
     updates_view: bool,
@@ -1978,6 +2007,8 @@ pub struct Controller {
     details_worker: Option<DetailsWorker>,
     /// The visible section is waiting for the prefetch already loading it.
     awaiting_prefetch: bool,
+    /// Closing the window discarded the read that would fill this section.
+    resume_preload: bool,
     /// Rows already on screen stay until the refresh finishes instead of
     /// being replaced by each streamed partial.
     hold_partials: bool,
@@ -2104,6 +2135,7 @@ impl Default for Controller {
             busy: false,
             writing: false,
             reading: false,
+            shutting_down: false,
             // Sections preload from startup, which poll() starts.
             needs_poll: true,
             refreshing: false,
@@ -2153,6 +2185,7 @@ impl Default for Controller {
             prefetch_worker: None,
             details_worker: None,
             awaiting_prefetch: false,
+            resume_preload: false,
             hold_partials: false,
             failure_output: String::new(),
             password_casks: Vec::new(),
@@ -2206,6 +2239,12 @@ impl Default for Controller {
     }
 }
 impl Controller {
+    /// A single install can target the first file in an earlier Manage all
+    /// review. Its confirmation must never include the other files.
+    fn review_one(&mut self, job: Job) {
+        self.pending_more = Default::default();
+        self.pending = Some(job);
+    }
     /// Forget cached details, and drop a details lookup still running so
     /// its older reply can't refill the cache after a reload or a write.
     fn invalidate_details(&mut self) {
@@ -2292,10 +2331,24 @@ impl Controller {
             (self.natives.approval_probe)(&(self.natives.host)()).as_ref() == Some(&saved)
         }
     }
-    /// A read the user is waiting for owns the worker. A quiet refresh
-    /// behind cached rows, or background work, gives way to a new request.
+    /// An accepted change owns the next turn even if a cancelled read is
+    /// still winding down. A quiet refresh alone gives way to a new request.
     fn foreground_worker(&self) -> bool {
-        self.worker.is_some() && !self.background && !self.refreshing
+        !self.confirmed_queue.is_empty()
+            || self.worker.is_some() && !self.background && !self.refreshing
+    }
+    fn showing_updates(&self, key: &str) -> bool {
+        self.active_view == "Updates"
+            && cache_key("Updates", "", &self.source_filter, self.sudo) == key
+    }
+    fn write_pending(&self) -> bool {
+        self.worker.as_ref().is_some_and(|w| w.job.writes()) || !self.confirmed_queue.is_empty()
+    }
+    fn job_names(&self, job: &Job) -> Names {
+        match job.opened() {
+            Some(package) => Names::from([(package.id.clone(), package.display_name.clone())]),
+            None => self.names_for(&job.operations()),
+        }
     }
     /// Names for what these operations change: remembered from
     /// confirmation, else from the rows on screen.
@@ -2342,6 +2395,13 @@ impl Controller {
     /// Forget preloaded sections and load them again from scratch.
     fn invalidate_prefetch(&mut self) {
         self.prefetched.clear();
+        self.retarget_prefetch();
+    }
+    /// Changing sections may change the set of sources to warm. An explicit
+    /// check owns its filter-specific key until it is read or invalidated.
+    fn retarget_prefetch(&mut self) {
+        self.prefetched
+            .retain(|_, (_, payload)| matches!(payload, Payload::CheckedUpdates(..)));
         self.prefetch = prefetch_views();
         self.awaiting_prefetch = false;
         if let Some(worker) = &mut self.prefetch_worker {
@@ -2554,14 +2614,14 @@ fn engine_source(job: &Job, filter: &[String]) -> Vec<String> {
         Job::OpenInput(_) | Job::ImportRepository(_) | Job::AutoClean { .. } => vec![],
         Job::RetrySource(_, _, source) => vec![source.clone()],
         Job::RetryFailedUpdates(sources) | Job::RefreshSources(sources) => sources.clone(),
-        Job::PlanOperation(operation) => vec![operation.backend().into()],
+        Job::PlanOperation(operation, _) => vec![operation.backend().into()],
         // AppImages are taken over by the AppImage source itself.
         Job::PlanAdoption(app) if app.id.backend == "appimage" => vec!["appimage".into()],
         Job::PlanAdoptAll(_) => vec!["appimage".into()],
         Job::PlanAdoption(_) => vec!["homebrew-cask".into()],
-        Job::Write(operation, _) => vec![operation.backend().into()],
+        Job::Write(operation, ..) => vec![operation.backend().into()],
         Job::BackgroundUpdates(sources) => sources.clone(),
-        Job::CheckUpdates(_, sources) => sources.clone(),
+        Job::CheckUpdates { sources, .. } => sources.clone(),
         Job::UpgradeAll(operations, _) | Job::AutoUpgrade(operations, _) | Job::CleanAll(operations) => operations.iter().map(|op| op.backend().to_owned()).collect(),
         Job::PlanCleanAll(operations) => operations.iter().map(|op| op.backend().to_owned()).collect(),
         Job::PlanCleanup(id) => vec![id.backend.clone()],
@@ -2632,7 +2692,9 @@ fn repreview_changed_plan(
         return None;
     }
     match job {
-        Job::Write(operation, Some(_)) => Some(Job::PlanOperation(operation.clone())),
+        Job::Write(operation, Some(_), opened) => {
+            Some(Job::PlanOperation(operation.clone(), opened.clone()))
+        }
         Job::UpgradeAll(operations, Some(_)) => {
             let count = packages
                 .iter()
@@ -2975,7 +3037,7 @@ fn job_backend(operations: &[Operation]) -> Option<&str> {
 /// APT's dry run fails before the confirmation opens.
 fn preflight_notice(job: &Job, error: &EngineError, sudo: bool, names: &Names) -> Option<Value> {
     let (title, operations) = match job {
-        Job::PlanOperation(operation) => (
+        Job::PlanOperation(operation, _) => (
             operation_title_named(operation, names),
             vec![operation.clone()],
         ),
@@ -3097,11 +3159,11 @@ fn package_target(operation: &Operation) -> Option<&PackageId> {
 }
 /// What a notice says about the change itself, for a toast: the action,
 /// the package and source in people's words, and whether Undo is safe.
-fn notice_subject(operations: &[Operation], names: &Names, succeeded: bool) -> Value {
+fn notice_subject(operations: &[Operation], names: &Names, allow_undo: bool) -> Value {
     let [operation] = operations else {
         return json!({"operation": if operations.is_empty() { "" } else { "batch" }, "undo": false, "undo_action": ""});
     };
-    let undo = undo_action(operation).filter(|_| succeeded);
+    let undo = undo_action(operation).filter(|_| allow_undo);
     let mut subject = json!({
         "operation": operation_kind(operation),
         "source": operation.backend(),
@@ -3160,9 +3222,17 @@ fn retry_job(job: &Job, result: &Result<Payload, EngineError>) -> Option<Job> {
             let retry = keep(operations);
             (!retry.is_empty()).then_some(Job::CleanAll(retry))
         }
-        Job::CheckUpdates(operations, sources) => {
+        Job::CheckUpdates {
+            operations,
+            sources,
+            view_key,
+        } => {
             let retry = keep(operations);
-            (!retry.is_empty()).then(|| Job::CheckUpdates(retry, sources.clone()))
+            (!retry.is_empty()).then(|| Job::CheckUpdates {
+                operations: retry,
+                sources: sources.clone(),
+                view_key: view_key.clone(),
+            })
         }
         _ => None,
     }
@@ -3247,18 +3317,11 @@ fn write_notice(
         [] => "The change".to_owned(),
         many => format!("{} changes", many.len()),
     };
-    let succeeded = match result {
-        Ok(Payload::Batch(ran)) => ran.outcomes().all(|o| o == Outcome::Finished),
-        Ok(_) => true,
-        Err(_) => false,
-    };
-    let mut subject = notice_subject(&operations, names, succeeded);
-    // Removing an adopted cask would delete the app the user already had,
-    // so a finished adoption offers no Undo.
-    if matches!(job, Job::Write(_, Some(plan)) if plan.adopts.is_some()) {
-        subject["undo"] = json!(false);
-        subject["undo_action"] = json!("");
-    }
+    // Only a completed single write can offer Undo. Removing an adopted
+    // cask would delete the app the user already had.
+    let allow_undo = matches!(result, Ok(Payload::Written(_)))
+        && !matches!(job, Job::Write(_, Some(plan), _) if plan.adopts.is_some());
+    let subject = notice_subject(&operations, names, allow_undo);
     let notice = match result {
         Err(
             EngineError::Cancelled
@@ -4566,10 +4629,13 @@ impl ffi::PackageController {
         }
         let operation = Operation::Install(package.id.clone());
         if package.id.backend == "apt" {
-            self.as_mut().start(Job::PlanOperation(operation));
+            self.start(Job::PlanOperation(operation, Some(Box::new(package))));
         } else {
-            self.as_mut()
-                .apply(Ok(Payload::OperationPreview(operation, None)));
+            self.apply(Ok(Payload::OperationPreview(
+                operation,
+                None,
+                Some(Box::new(package)),
+            )));
         }
     }
     /// Once the open page's own install finished, it shows the app as
@@ -4579,31 +4645,32 @@ impl ffi::PackageController {
         job: &Job,
         result: &Result<Payload, EngineError>,
     ) {
-        let Some(package) = self.rust().opened_package.clone() else {
+        let Some(mut package) = self.rust().opened_package.clone() else {
             return;
         };
-        let installed = result.is_ok()
-            && job
-                .operations()
-                .iter()
-                .any(|operation| matches!(operation, Operation::Install(id) if *id == package.id));
-        if !installed {
+        // A row can have the same ID but offer a different version. An
+        // adoption has a checked plan and the resolved install identity.
+        let installed = match job {
+            Job::Write(Operation::Install(_), _, Some(file)) => **file == package,
+            Job::Write(Operation::Install(id), Some(plan), None) => {
+                *id == package.id && plan.adopts.is_some()
+            }
+            _ => false,
+        };
+        if result.is_err() || !installed {
             return;
         }
         // The page was written from this same package just before.
         let mut data: Value = serde_json::from_str(&self.opened().to_string()).unwrap_or_default();
         data["action"] = json!("");
         // A reference names no version, but the app is installed all the same.
-        let version = data["package"]["candidate"].clone();
-        data["package"]["installed"] = if version.is_null() {
-            json!("")
-        } else {
-            version
-        };
+        package.installed_version = Some(package.candidate_version.clone().unwrap_or_default());
+        data["package"]["installed"] = json!(package.installed_version);
         data["launchable"] = json!(launchable_flatpak(&package));
         data["flatpak_scope"] = json!("");
         // The installed copy starts instead.
         data["runnable"] = json!(false);
+        self.as_mut().rust_mut().opened_package = Some(package);
         self.as_mut().set_opened(encoded(data));
     }
     pub fn close_opened(mut self: Pin<&mut Self>) {
@@ -4613,13 +4680,12 @@ impl ffi::PackageController {
     /// Choose where the opened Flatpak installs: from its page, or from the
     /// review of its install, which then shows the new place.
     pub fn set_open_flatpak_scope(mut self: Pin<&mut Self>, system: bool) {
-        let previous = match (&self.rust().pending, &self.rust().opened_package) {
-            (Some(Job::Write(Operation::Install(id), None)), _) => id.clone(),
-            (None, Some(package)) => package.id.clone(),
+        let mut package = match (&self.rust().pending, &self.rust().opened_package) {
+            (Some(Job::Write(Operation::Install(_), None, Some(file))), _) => (**file).clone(),
+            (None, Some(file)) => file.clone(),
             _ => return,
         };
-        let reviewing = self.rust().pending.is_some();
-        if opened_flatpak_scope(&previous).is_empty() {
+        if package.installed_version.is_some() || opened_flatpak_scope(&package.id).is_empty() {
             return;
         }
         let scope = if system {
@@ -4629,44 +4695,27 @@ impl ffi::PackageController {
                 uid: rustix::process::getuid().as_raw(),
             }
         };
-        if previous.scope == scope {
+        if package.id.scope == scope {
             return;
         }
-        {
-            let rust = self.as_mut().rust_mut();
-            let Some(package) = rust
-                .packages
-                .iter_mut()
-                .find(|package| package.id == previous && package.installed_version.is_none())
-            else {
-                return;
-            };
-            package.id.scope = scope.clone();
-            // The open page installs where the review now says, so it must
-            // know the install it waits for when that finishes.
-            if let Some(opened) = rust.opened_package.as_mut().filter(|p| p.id == previous) {
-                opened.id.scope = scope.clone();
-            }
-        }
-        let mut selected = previous;
-        selected.scope = scope;
-        if self
-            .rust()
-            .opened_package
-            .as_ref()
-            .is_some_and(|p| p.id == selected)
-        {
+        // The review survives closing its page. Update that page only if
+        // it still shows the file the review belongs to.
+        let shown = self.rust().opened_package.as_ref() == Some(&package);
+        package.id.scope = scope;
+        if shown {
             let mut data: Value =
                 serde_json::from_str(&self.opened().to_string()).unwrap_or_default();
-            data["package"]["scope"] = json!(selected.scope);
-            data["package"]["scope_label"] = json!(scope_label(&selected.scope));
-            data["flatpak_scope"] = json!(opened_flatpak_scope(&selected));
+            data["package"]["scope"] = json!(package.id.scope);
+            data["package"]["scope_label"] = json!(scope_label(&package.id.scope));
+            data["flatpak_scope"] = json!(opened_flatpak_scope(&package.id));
+            self.as_mut().rust_mut().opened_package = Some(package.clone());
             self.as_mut().set_opened(encoded(data));
         }
-        if reviewing {
-            self.as_mut().apply(Ok(Payload::OperationPreview(
-                Operation::Install(selected),
+        if self.rust().pending.is_some() {
+            self.apply(Ok(Payload::OperationPreview(
+                Operation::Install(package.id.clone()),
                 None,
+                Some(Box::new(package)),
             )));
         }
     }
@@ -4765,11 +4814,22 @@ impl ffi::PackageController {
     pub fn auto_update(&self) -> bool {
         self.rust().auto_update
     }
+    /// Discard preloads outside a load or worker completion. A stale preload
+    /// cannot clear busy when it finishes. A running worker still owns that
+    /// transition, including when another request is queued behind it.
+    fn discard_preloads(mut self: Pin<&mut Self>) {
+        let rust = self.as_mut().rust_mut();
+        let preload_only = rust.awaiting_prefetch && rust.worker.is_none();
+        rust.invalidate_prefetch();
+        if preload_only {
+            self.set_busy(false);
+        }
+    }
     /// Lists kept from earlier say what was waiting under the old choice for
     /// Wait for new releases. They still show at once, and reload behind.
     pub fn forget_update_list(mut self: Pin<&mut Self>) {
         self.as_mut().rust_mut().view_cache.expire();
-        self.as_mut().rust_mut().invalidate_prefetch();
+        self.as_mut().discard_preloads();
         self.as_mut().rust_mut().engine = None;
         self.as_mut().rust_mut().engine_scope = None;
     }
@@ -4858,12 +4918,16 @@ impl ffi::PackageController {
     /// Whether a window shows the sections. Without one, nothing preloads
     /// and what was preloaded goes, so PkgDeck stays small in the tray.
     pub fn set_window_open(mut self: Pin<&mut Self>, open: bool) {
-        let rust = self.as_mut().rust_mut();
-        if rust.window_open == open {
+        if self.rust().window_open == open {
             return;
         }
+        let rust = self.as_mut().rust_mut();
         rust.window_open = open;
-        rust.invalidate_prefetch();
+        if !open {
+            rust.resume_preload = rust.awaiting_prefetch;
+        }
+        self.as_mut().discard_preloads();
+        let rust = self.as_mut().rust_mut();
         if open {
             // Show what was kept at once, while the sections load again.
             if rust.view_cache.entries.is_empty() {
@@ -4871,6 +4935,9 @@ impl ffi::PackageController {
                 for (key, view) in kept.into_iter().flatten() {
                     rust.view_cache.insert(key, view);
                 }
+            }
+            if rust.resume_preload {
+                self.as_mut().load_active_section();
             }
         } else {
             rust.prefetch.clear();
@@ -5118,8 +5185,12 @@ impl ffi::PackageController {
         };
         self.set_system_approval(approval);
     }
+    /// The authorization prompt runs independently of package operations.
+    pub fn approval_pending(&self) -> bool {
+        self.rust().approval_worker.is_some()
+    }
     pub fn allow_system_updates(mut self: Pin<&mut Self>, allow: bool) {
-        if self.rust().approval_worker.is_some() {
+        if self.rust().shutting_down || self.approval_pending() {
             return;
         }
         self.as_mut().set_approval_error(QString::default());
@@ -5139,10 +5210,19 @@ impl ffi::PackageController {
         let Some(worker) = &self.rust().approval_worker else {
             return;
         };
-        let Ok(result) = worker.receiver.try_recv() else {
-            return;
+        let result = match worker.receiver.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Err("The approval helper stopped without reporting a result.".to_string())
+            }
         };
-        let worker = self.as_mut().rust_mut().approval_worker.take().unwrap();
+        let worker = self
+            .as_mut()
+            .rust_mut()
+            .approval_worker
+            .take()
+            .expect("pending approval");
         let _ = worker.handle.join();
         match result {
             Ok(key) => self.as_mut().set_system_approval(key.as_str().into()),
@@ -5670,6 +5750,9 @@ impl ffi::PackageController {
     /// requested while one runs starts again after it, so the newest state
     /// always lands last.
     pub fn refresh_activity(mut self: Pin<&mut Self>) {
+        if self.rust().shutting_down {
+            return;
+        }
         let Some(store) = self.rust().activity_store.clone() else {
             return;
         };
@@ -5722,6 +5805,11 @@ impl ffi::PackageController {
         self.start(entry.job);
     }
     fn accept_confirmed(mut self: Pin<&mut Self>, job: Job) {
+        // A Retry delivered from the last frame must not create a new
+        // activity record or join the queue behind the cancelled worker.
+        if self.rust().shutting_down {
+            return;
+        }
         let active = self.rust().worker.as_ref().map(|worker| &worker.job);
         if let Some(message) = queue_conflict(
             &job,
@@ -5734,16 +5822,23 @@ impl ffi::PackageController {
             return;
         }
         let operations = job.operations();
-        let names = self.rust().names_for(&operations);
+        let names = self.rust().job_names(&job);
         let saved = names.of(&operations);
-        if self.rust().names.len() > 256 {
-            self.as_mut().rust_mut().names.clear();
+        // File jobs carry their own name. Putting it in the row cache
+        // would rename later changes to a listed package with the same ID.
+        if job.opened().is_none() {
+            if self.rust().names.len() > 256 {
+                self.as_mut().rust_mut().names.clear();
+            }
+            self.as_mut().rust_mut().names.extend(names);
         }
-        self.as_mut().rust_mut().names.extend(names);
+        // Some managers refresh their indexes as part of the read. There
+        // is no separate operation to show in Activity for those checks.
         let activity_id = self
             .rust()
             .activity_store
-            .clone()
+            .as_ref()
+            .filter(|_| !operations.is_empty())
             .and_then(|store| store.begin("gui", operations, saved, State::Queued).ok());
         let cleanup_preview = if let Job::CleanAll(operations) = &job {
             self.rust()
@@ -5777,7 +5872,9 @@ impl ffi::PackageController {
     }
     fn validate_confirmed(mut self: Pin<&mut Self>, entry: Confirmed) {
         let plan = match &entry.job {
-            Job::Write(operation, _) => Job::PlanOperation(operation.clone()),
+            Job::Write(operation, _, opened) => {
+                Job::PlanOperation(operation.clone(), opened.clone())
+            }
             Job::UpgradeAll(operations, _) => Job::PlanUpgrade(
                 operations.clone(),
                 operations.len(),
@@ -5820,6 +5917,11 @@ impl ffi::PackageController {
             cancelled.push(entry);
         }
         for entry in cancelled {
+            if let Job::CheckUpdates { view_key, .. } = &entry.job {
+                if self.rust().showing_updates(view_key) {
+                    self.as_mut().set_phase("cancelled");
+                }
+            }
             if let (Some(store), Some(id)) = (self.rust().activity_store.clone(), entry.activity_id)
             {
                 let outcomes = entry
@@ -5849,6 +5951,11 @@ impl ffi::PackageController {
     fn set_phase(mut self: Pin<&mut Self>, phase: &str) {
         let mut state: Value =
             serde_json::from_str(&self.report_state().to_string()).unwrap_or_else(|_| json!({}));
+        // Unsupported sources have no rows or reported failures. Keep the
+        // reason so reopening the section cannot signal a successful check.
+        if matches!(phase, "cached" | "stale") && state["phase"] == "unsupported" {
+            return;
+        }
         state["phase"] = json!(phase);
         self.as_mut().set_report_state(encoded(state));
     }
@@ -5915,6 +6022,9 @@ impl ffi::PackageController {
         self.sync_needs_poll();
     }
     fn start_job(mut self: Pin<&mut Self>, job: Job) {
+        if self.rust().shutting_down {
+            return;
+        }
         if matches!(&job, Job::Load(view, _) if view == "Search") {
             self.as_mut().rust_mut().search_matches = 0;
         }
@@ -6107,7 +6217,7 @@ impl ffi::PackageController {
                         Job::AutoUpgrade(..) | Job::AutoClean { .. }
                     ));
                     engine.set_joins_cask_updates(joins_cask_updates(&job, authorization));
-                    if let Job::Write(_, Some(plan)) = &job {
+                    if let Job::Write(_, Some(plan), _) = &job {
                         engine.remember_operation_plan((**plan).clone());
                     }
                     execute(&mut engine, job, &token, &mut send);
@@ -6121,7 +6231,7 @@ impl ffi::PackageController {
             ProgressState::new(
                 &worker_job,
                 self.rust().active_activity_id,
-                &self.rust().names_for(&worker_job.operations()),
+                &self.rust().job_names(&worker_job),
             )
             .with_rows(&self.rust().packages)
         });
@@ -6192,6 +6302,9 @@ impl ffi::PackageController {
         sudo: bool,
         force: bool,
     ) {
+        if self.rust().shutting_down {
+            return;
+        }
         self.as_mut().load_view(view, query, sources, sudo, force);
         self.as_mut().rewarm_if_due();
         if self.rust().natives.warm_catalog {
@@ -6207,7 +6320,7 @@ impl ffi::PackageController {
         sudo: bool,
         force: bool,
     ) {
-        let writing = self.rust().worker.as_ref().is_some_and(|w| w.job.writes());
+        let writing = self.rust().write_pending();
         let view = view.to_string();
         // Only Search takes a query. Sections ignore any leftover search
         // text, so it can never split their cache or miss a preload.
@@ -6251,6 +6364,7 @@ impl ffi::PackageController {
         self.as_mut().set_refreshing(false);
         self.as_mut().rust_mut().active_view = view.clone();
         self.as_mut().rust_mut().awaiting_prefetch = false;
+        self.as_mut().rust_mut().resume_preload = false;
         self.as_mut().show_pending();
         self.as_mut().rust_mut().hold_partials = refreshing;
         if view == "Search" && query.trim().is_empty() {
@@ -6315,14 +6429,11 @@ impl ffi::PackageController {
             self.as_mut().rust_mut().deferred_load = Some(Job::Load(view, query));
             return;
         }
-        let changed = self.rust().source_filter != sources || self.rust().sudo != sudo;
-        if force || changed {
-            self.as_mut().rust_mut().invalidate_prefetch();
-            if changed {
+        if !force {
+            if self.rust().source_filter != sources || self.rust().sudo != sudo {
+                self.as_mut().rust_mut().retarget_prefetch();
                 self.as_mut().rust_mut().engine_scope = None;
             }
-        }
-        if !force {
             // A preloaded section shows at once. An old one still shows at
             // once and is refreshed below, like any stale snapshot.
             if let Some((loaded, payload)) = self.as_mut().rust_mut().prefetched.remove(&key) {
@@ -6480,7 +6591,10 @@ impl ffi::PackageController {
     /// included. Refreshes go without a password where the system allows
     /// (PackageKit, DNF's own cache); the rest ask for it once.
     pub fn check_for_updates(mut self: Pin<&mut Self>, sources: QString) {
-        if self.rust().foreground_worker() || self.rust().pending.is_some() {
+        if self.rust().shutting_down
+            || self.rust().foreground_worker()
+            || self.rust().pending.is_some()
+        {
             return;
         }
         let mut sources: Vec<String> = sources
@@ -6497,6 +6611,16 @@ impl ffi::PackageController {
         {
             return;
         }
+        // An unfiltered page passes every backend to the worker, but its
+        // snapshot key uses an empty filter. Preserve explicit filters in
+        // display order, including sources unavailable on this host.
+        let filter = if self.rust().source_filter.is_empty()
+            && sources == pkgdeck_core::backends::BACKEND_IDS
+        {
+            Vec::new()
+        } else {
+            sources.clone()
+        };
         sources.sort();
         sources.dedup();
         let catalog: Vec<Value> =
@@ -6530,27 +6654,38 @@ impl ffi::PackageController {
                 backend: backend.clone(),
             })
             .collect();
-        self.as_mut().rust_mut().active_view = "Updates".into();
-        self.as_mut().rust_mut().source_filter = sources.clone();
-        self.as_mut().rust_mut().updates_view = true;
+        // An explicit check supersedes a preload, even while a cancelled
+        // search still owns the worker. Otherwise the preload can publish
+        // its old snapshot and remove the queued check.
+        let rust = self.as_mut().rust_mut();
+        rust.invalidate_prefetch();
+        rust.background = rust.worker.is_some();
+        rust.queued.take_if(|job| matches!(job, Job::Load(..)));
+        rust.active_view = "Updates".into();
+        rust.resume_preload = false;
+        rust.source_filter = filter;
+        rust.updates_view = true;
+        let view_key = cache_key("Updates", "", &rust.source_filter, rust.sudo);
+        self.as_mut().set_refreshing(false);
         self.as_mut().set_phase("loading");
-        let job = Job::CheckUpdates(operations, sources);
-        if job.operations().is_empty() {
-            self.start(job);
-        } else {
-            self.accept_confirmed(job);
-        }
+        // Keep even a read-only check in the operation queue. Navigation
+        // replaces queued reads, but must not replace a requested check.
+        self.accept_confirmed(Job::CheckUpdates {
+            operations,
+            sources,
+            view_key,
+        });
     }
     pub fn checking_updates(&self) -> bool {
         self.rust()
             .worker
             .as_ref()
-            .is_some_and(|worker| matches!(worker.job, Job::CheckUpdates(..)))
+            .is_some_and(|worker| matches!(worker.job, Job::CheckUpdates { .. }))
             || self
                 .rust()
                 .confirmed_queue
                 .iter()
-                .any(|entry| matches!(entry.job, Job::CheckUpdates(..)))
+                .any(|entry| matches!(entry.job, Job::CheckUpdates { .. }))
     }
     /// Snapshot the current table under `key`. Called after a terminal view
     /// report lands; the caller guarantees no newer load superseded it.
@@ -6954,9 +7089,11 @@ impl ffi::PackageController {
                         Operation::Install(_) | Operation::Remove(_) | Operation::Upgrade(_)
                     ) =>
             {
-                self.start(Job::PlanOperation(op));
+                self.start(Job::PlanOperation(op, None));
             }
-            Some(op) => self.as_mut().apply(Ok(Payload::OperationPreview(op, None))),
+            Some(op) => self
+                .as_mut()
+                .apply(Ok(Payload::OperationPreview(op, None, None))),
             None => {
                 self.as_mut().set_confirmation(QString::default());
                 self.as_mut().set_confirmation_data("{}".into());
@@ -7058,6 +7195,16 @@ impl ffi::PackageController {
         // Declining lets held-back preloads run.
         self.sync_needs_poll();
     }
+    /// Stop accepting work, then cancel. Poll still delivers the last
+    /// worker reply and records the outcome of the active operation.
+    pub fn shutdown(mut self: Pin<&mut Self>) {
+        self.as_mut().rust_mut().shutting_down = true;
+        if let Some(worker) = &self.rust().prefetch_worker {
+            worker.cancel.cancel();
+        }
+        self.cancel();
+    }
+
     pub fn cancel(mut self: Pin<&mut Self>) {
         self.as_mut().rust_mut().prefetch.clear();
         self.as_mut().cancel_queued();
@@ -7147,19 +7294,14 @@ impl ffi::PackageController {
                 {
                     details.package.id.scope = Scope::System;
                 }
-                let package = details.package.clone();
-                {
-                    let rust = self.as_mut().rust_mut();
-                    rust.packages.retain(|row| row.id != package.id);
-                    rust.packages.push(package.clone());
-                    rust.opened_package = Some(package.clone());
-                }
-                let action = if package.adopt_with.as_deref() == Some("appimage") {
+                let action = if details.package.adopt_with.as_deref() == Some("appimage") {
                     "Manage"
                 } else {
-                    pkgdeck_core::installed_copy::action(&package)
+                    pkgdeck_core::installed_copy::action(&details.package)
                 };
                 let data = opened_page(&details, action);
+                // Only the published rows may be addressed by a list index.
+                self.as_mut().rust_mut().opened_package = Some(details.package);
                 self.as_mut().set_opened(encoded(data));
             }
             Ok(Payload::OpenRepository(import)) => {
@@ -7285,9 +7427,9 @@ impl ffi::PackageController {
                 );
                 self.rust_mut().pending = Some(Job::UpgradeAll(operations, apt_plan));
             }
-            Ok(Payload::OperationPreview(operation, plan)) => {
+            Ok(Payload::OperationPreview(operation, plan, opened)) => {
                 if let Some(entry) = self.as_mut().rust_mut().revalidating.take() {
-                    if matches!(&entry.job, Job::Write(previous, reviewed) if previous == &operation && reviewed == &plan)
+                    if matches!(&entry.job, Job::Write(previous, reviewed, file) if previous == &operation && reviewed == &plan && file == &opened)
                     {
                         self.as_mut().rust_mut().validated_confirmed = Some(entry);
                         return;
@@ -7296,14 +7438,18 @@ impl ffi::PackageController {
                 }
                 let data = confirmation_preview(
                     &operation,
-                    &self.rust().packages,
+                    opened
+                        .as_deref()
+                        .map(std::slice::from_ref)
+                        .unwrap_or(&self.rust().packages),
                     &self.rust().cleanup,
                     plan.as_deref(),
                 );
                 let body = data["body"].as_str().unwrap_or_default().to_owned();
                 self.as_mut().set_confirmation_data(encoded(data));
                 self.as_mut().set_confirmation(body.as_str().into());
-                self.rust_mut().pending = Some(Job::Write(operation, plan));
+                self.rust_mut()
+                    .review_one(Job::Write(operation, plan, opened));
             }
             Ok(Payload::AdoptionPreview(cask, operation, plan)) => {
                 let mut data = confirmation_preview(
@@ -7314,21 +7460,22 @@ impl ffi::PackageController {
                 );
                 // Say what happens in people's words: Homebrew takes over the
                 // checked copy where it is; PkgDeck moves an AppImage in.
-                let app = self
-                    .rust()
-                    .packages
-                    .iter()
-                    .find(|row| {
-                        matches!(row.id.backend.as_str(), "macos-apps" | "appimage")
-                            && plan.adopts.as_deref() == Some(std::path::Path::new(&row.id.name))
-                    })
-                    .map(|row| row.display_name.clone())
-                    .filter(|name| !name.is_empty())
-                    .unwrap_or_else(|| cask.display_name.clone());
-                let manager = if cask.id.backend == "appimage" {
-                    "PkgDeck"
+                let (manager, app) = if cask.id.backend == "appimage" {
+                    ("PkgDeck", cask.display_name.clone())
                 } else {
-                    "Homebrew"
+                    let app = self
+                        .rust()
+                        .packages
+                        .iter()
+                        .find(|row| {
+                            row.id.backend == "macos-apps"
+                                && plan.adopts.as_deref()
+                                    == Some(std::path::Path::new(&row.id.name))
+                        })
+                        .map(|row| row.display_name.clone())
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or_else(|| cask.display_name.clone());
+                    ("Homebrew", app)
                 };
                 data["action"] = json!(format!("Manage with {manager}"));
                 data["notes"] = json!([plan.native_preview]);
@@ -7346,7 +7493,8 @@ impl ffi::PackageController {
                 self.as_mut().rust_mut().names.insert(cask.id.clone(), app);
                 self.as_mut().set_confirmation_data(encoded(data));
                 self.as_mut().set_confirmation(body.as_str().into());
-                self.rust_mut().pending = Some(Job::Write(operation, Some(plan)));
+                self.rust_mut()
+                    .review_one(Job::Write(operation, Some(plan), None));
             }
             Ok(Payload::AdoptAllPreview(mut plans, skipped)) => {
                 if plans.len() == 1 && skipped.is_empty() {
@@ -7396,7 +7544,7 @@ impl ffi::PackageController {
                 }
                 let mut writes = plans
                     .into_iter()
-                    .map(|(_, operation, plan)| Job::Write(operation, Some(plan)));
+                    .map(|(_, operation, plan)| Job::Write(operation, Some(plan), None));
                 let first = writes.next();
                 let owner = first.as_ref().map(Job::operations).unwrap_or_default();
                 self.as_mut().rust_mut().pending_more = (owner, writes.collect());
@@ -7784,7 +7932,10 @@ impl ffi::PackageController {
         mut self: Pin<&mut Self>,
         discover: impl FnOnce(&Cancellation) -> Vec<Source> + Send + 'static,
     ) {
-        if self.rust().catalog_checked || self.rust().catalog_worker.is_some() {
+        if self.rust().shutting_down
+            || self.rust().catalog_checked
+            || self.rust().catalog_worker.is_some()
+        {
             return;
         }
         // Source availability uses a separate worker only when requested, so
@@ -7803,6 +7954,9 @@ impl ffi::PackageController {
         self.sync_needs_poll();
     }
     fn start_details(mut self: Pin<&mut Self>, id: PackageId) {
+        if self.rust().shutting_down {
+            return;
+        }
         if let Some(worker) = self.as_mut().rust_mut().details_worker.take() {
             // Its reply is for an older selection; let it finish unread.
             worker.cancel.cancel();
@@ -8031,35 +8185,26 @@ impl ffi::PackageController {
             }
             // Show the result if the visible section was waiting for it,
             // or load it directly if the preload failed.
-            let active = self.rust().active_view.clone();
-            if finished && !stale && self.rust().awaiting_prefetch && active == view {
+            if finished
+                && !stale
+                && self.rust().awaiting_prefetch
+                && self.rust().active_view == view
+            {
                 self.as_mut().rust_mut().awaiting_prefetch = false;
-                let view = active;
-                let sources = self.rust().source_filter.join(",");
-                let sudo = self.rust().sudo;
                 let busy = self.rust().worker.is_some();
                 self.as_mut().set_busy(busy);
-                self.as_mut().load(
-                    view.as_str().into(),
-                    QString::default(),
-                    sources.as_str().into(),
-                    sudo,
-                    false,
-                );
+                self.as_mut().load_active_section();
             }
             if !finished {
                 return;
             }
         }
-        // Nobody sees preloaded sections without a window.
-        if !self.rust().window_open {
+        // Drain any previous preload, but don't start another while closing.
+        if !self.rust().window_open || self.rust().shutting_down {
             return;
         }
         self.as_mut().rewarm_if_due();
-        let writing = self.rust().worker.as_ref().is_some_and(|w| w.job.writes())
-            || !self.rust().confirmed_queue.is_empty()
-            || self.rust().pending.is_some();
-        if writing {
+        if self.rust().write_pending() || self.rust().pending.is_some() {
             return;
         }
         while let Some(view) = self.as_mut().rust_mut().prefetch.pop() {
@@ -8075,6 +8220,19 @@ impl ffi::PackageController {
                 break;
             }
         }
+    }
+    /// Only sections without a search query are preloaded.
+    fn load_active_section(self: Pin<&mut Self>) {
+        let view = self.rust().active_view.as_str().into();
+        let sources = self.rust().source_filter.join(",");
+        let sudo = self.rust().sudo;
+        self.load(
+            view,
+            QString::default(),
+            sources.as_str().into(),
+            sudo,
+            false,
+        );
     }
     /// Keep sections warm while the app stays open: queue preloads of
     /// sections read long ago. poll() runs them. When nothing else is
@@ -8381,7 +8539,12 @@ impl ffi::PackageController {
                     Reply::Done(result) => {
                         let (result, checked) = match result {
                             Ok(Payload::CheckedUpdates(report, ran)) => {
-                                (Ok(Payload::Batch(ran)), Some(*report))
+                                // Settle the operation now, even if another page
+                                // has to keep the report for a later visit.
+                                (
+                                    Ok(Payload::Batch(ran.clone())),
+                                    Some(Payload::CheckedUpdates(report, ran)),
+                                )
                             }
                             result => (result, None),
                         };
@@ -8393,7 +8556,7 @@ impl ffi::PackageController {
                                 &job,
                                 error,
                                 self.rust().sudo,
-                                &self.rust().names_for(&job.operations()),
+                                &self.rust().job_names(&job),
                             ) {
                                 self.as_mut().rust_mut().retry_job = None;
                                 self.as_mut().set_failure(encoded(notice.clone()));
@@ -8413,17 +8576,13 @@ impl ffi::PackageController {
                             {
                                 json!({"kind": "info", "title": "The planned changes are different now. Review them again."})
                             } else {
-                                let names = self.rust().names_for(&job.operations());
+                                let names = self.rust().job_names(&job);
                                 password_notice(&job, &result, &password_casks, &names)
                                     .unwrap_or_else(|| {
                                         write_notice(&job, &result, self.rust().sudo, &names)
                                     })
                             };
-                            note_replaced_copy(
-                                &mut notice,
-                                &job,
-                                self.rust().opened_package.as_ref(),
-                            );
+                            note_replaced_copy(&mut notice, &job, job.opened());
                             let batch_output =
                                 std::mem::take(&mut self.as_mut().rust_mut().failure_output);
                             let retry = if notice["kind"] == "error" {
@@ -8453,7 +8612,8 @@ impl ffi::PackageController {
                                 self.as_mut().set_failure(encoded(notice.clone()));
                             }
                             self.as_mut().remember_failed_rows(&job, &result);
-                            if !matches!(job, Job::CheckUpdates(..)) || notice["kind"] != "success"
+                            if !matches!(job, Job::CheckUpdates { .. })
+                                || notice["kind"] != "success"
                             {
                                 self.as_mut().set_notice(encoded(notice));
                             }
@@ -8525,24 +8685,29 @@ impl ffi::PackageController {
                                 | Ok(Payload::RetrySources(..))
                         );
                         self.as_mut().apply(result);
-                        if let Some(report) = checked {
-                            // A read for another page may have queued while the
-                            // refresh ran. Its rows and source selection win.
-                            if self.rust().active_view == "Updates"
-                                && self.rust().queued.is_none()
-                                && self.rust().deferred_load.is_none()
-                            {
-                                self.as_mut().apply(Ok(Payload::Packages(report)));
-                                let key = cache_key(
-                                    "Updates",
-                                    "",
-                                    &self.rust().source_filter,
-                                    self.rust().sudo,
-                                );
-                                self.as_mut().stash_current(key);
+                        if let Job::CheckUpdates { view_key, .. } = &job {
+                            let visible = self.rust().showing_updates(view_key);
+                            if let Some(report) = checked {
+                                if visible {
+                                    // Returning to the same section during a check
+                                    // postpones a read that this report satisfies.
+                                    self.as_mut().rust_mut().deferred_load = None;
+                                    self.as_mut().rust_mut().updates_view = true;
+                                    self.as_mut().apply(Ok(report));
+                                    self.as_mut().stash_current(view_key.clone());
+                                } else {
+                                    // The page the user picked owns the visible rows.
+                                    // Stage this report like a completed preload.
+                                    let rust = self.as_mut().rust_mut();
+                                    rust.view_cache.entries.retain(|(key, _)| key != view_key);
+                                    if rust.window_open {
+                                        rust.prefetched
+                                            .insert(view_key.clone(), (Instant::now(), report));
+                                    }
+                                }
+                            } else if visible && cancel.requested() {
+                                self.as_mut().set_phase("cancelled");
                             }
-                        } else if matches!(job, Job::CheckUpdates(..)) && cancel.requested() {
-                            self.as_mut().set_phase("cancelled");
                         }
                         if stashable {
                             if let Some(key) = key {

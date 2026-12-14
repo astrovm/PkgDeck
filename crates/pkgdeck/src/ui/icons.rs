@@ -216,7 +216,7 @@ pub fn strokes(name: &str) -> &'static [&'static [f32]] {
             &[12.0, 13.0, 12.0, 7.0],
             &[9.5, 9.5, 12.0, 7.0, 14.5, 9.5],
         ],
-        // Arcs only; see `theme::paint_icon`.
+        // Arcs only; see `theme::icon`.
         "system-image" => &[],
         "rustup" => &[
             &[19.5, 12.0, 22.0, 12.0],
@@ -513,8 +513,46 @@ mod tests {
     }
 
     #[test]
+    fn every_stroke_has_complete_points_inside_the_icon_grid() {
+        for &name in NAMES {
+            // The heart has its own Bézier path. The spinner and disk use arcs.
+            if matches!(name, "heart" | "spinner" | "system-image") {
+                continue;
+            }
+            assert!(!strokes(name).is_empty(), "{name}");
+            for stroke in strokes(name) {
+                let (points, rest) = stroke.as_chunks::<2>();
+                assert!(rest.is_empty(), "{name}: incomplete point in {stroke:?}");
+                assert!(
+                    points.windows(2).any(|pair| pair[0] != pair[1]),
+                    "{name}: empty stroke"
+                );
+                assert!(
+                    stroke.iter().all(|v| (0.0..=24.0).contains(v)),
+                    "{name}: {stroke:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn macos_updates_fills_only_the_screen_and_keeps_the_arrow_inside_it() {
+        assert!(drawn("macos-updates"));
+        assert_eq!(
+            closed_shapes("macos-updates").to_vec(),
+            [vec![(5., 4.), (19., 4.), (19., 15.), (5., 15.)]]
+        );
+        let [_, base, stem, tip] = strokes("macos-updates") else {
+            panic!("expected a laptop and an update arrow");
+        };
+        assert_eq!(*base, [5., 15., 2., 19., 22., 19., 19., 15.]);
+        assert_eq!(*stem, [12., 13., 12., 7.]);
+        assert_eq!(*tip, [9.5, 9.5, 12., 7., 14.5, 9.5]);
+    }
+
+    #[test]
     fn every_named_icon_has_a_drawing_of_its_own() {
-        // The heart is filled, not stroked; see `theme::paint_icon`.
+        // The heart is filled, not stroked; see `theme::icon`.
         for name in NAMES
             .iter()
             .filter(|name| !matches!(**name, "package" | "heart"))

@@ -5,7 +5,7 @@ set -euo pipefail
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 for attempt in 1 2 3; do
-    if brew style "$@" 2>&1 | tee "$log"; then
+    if HOMEBREW_DEVELOPER=1 brew style "$@" 2>&1 | tee "$log"; then
         exit 0
     else
         status=$?

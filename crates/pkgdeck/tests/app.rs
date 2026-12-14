@@ -444,7 +444,6 @@ fn background_checks_badge_and_tray_events() {
     for (event, request) in [
         (Event::Open, WindowRequest::Show),
         (Event::Toggle, WindowRequest::Hide),
-        (Event::Quit, WindowRequest::Quit),
     ] {
         app.handle(event);
         assert_eq!(std::mem::take(&mut app.window_request), request);
@@ -457,6 +456,11 @@ fn background_checks_badge_and_tray_events() {
     app.handle(Event::Check);
     app.handle(Event::Permission(true));
     idle(&mut app);
+    app.handle(Event::Quit);
+    assert_eq!(std::mem::take(&mut app.window_request), WindowRequest::Quit);
+    // A click already waiting in the platform queue cannot reopen a quitting app.
+    app.handle(Event::Toggle);
+    assert_eq!(app.window_request, WindowRequest::None);
 }
 
 #[test]
@@ -618,7 +622,7 @@ fn a_change_for_the_selection_needs_one() {
 #[test]
 fn a_window_asks_the_desktop_about_blur() {
     assert!(pkgdeck::backdrop::probe_needed());
-    pkgdeck::platform::probe_blur(&eframe::egui::Context::default());
+    pkgdeck::platform::probe_blur();
     let deadline = Instant::now() + Duration::from_secs(10);
     while pkgdeck::backdrop::probe_needed() {
         assert!(Instant::now() < deadline, "the desktop was never asked");

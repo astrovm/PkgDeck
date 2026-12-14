@@ -1,35 +1,31 @@
-//! The whole window, drawn headless in fixed states and compared with the
-//! reviewed scenes in `tests/fixtures/scenes`. A scene holds every painted
-//! shape and every control, so a change to the layout, the placement of
-//! text and controls, their colours or their state shows here. Fonts come
-//! from the bundled faces only, so the scenes match on every machine.
-//! Linux only: a few settings rows differ by platform on purpose.
-use super::scene::{capture, check};
+//! Compare GPUI controls and paint commands at each breakpoint. The
+//! test platform uses deterministic metrics, independent of host fonts.
+//! Linux only, because the set of actions and settings varies by OS.
+use super::scene::{app_with, capture, Fixture};
 use crate::{
-    app::{App, Launch, Toast, ToastAction},
+    app::{App, Toast, ToastAction},
     model::{Page, Tone},
-    platform::Platform,
-    settings::{Appearance, Store, Style},
+    settings::{Appearance, Style},
     ui::SettingsTab,
 };
-use eframe::egui;
-use egui_kittest::{kittest::Queryable, Harness};
-use pkgdeck_app::controller::ffi::create_synthetic_controller;
+use gpui::{point, px, Bounds, Modifiers, Pixels, Point};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
+    fmt::Write as _,
+    path::PathBuf,
     time::{Duration, Instant},
 };
 
-const WIDE: egui::Vec2 = egui::vec2(1200.0, 800.0);
+const WIDE: [f32; 2] = [1200.0, 800.0];
 /// Below the rail width, above the medium list.
-const MEDIUM: egui::Vec2 = egui::vec2(760.0, 700.0);
+const MEDIUM: [f32; 2] = [760.0, 700.0];
 /// The compact list, one column of text per row.
-const COMPACT: egui::Vec2 = egui::vec2(520.0, 760.0);
+const COMPACT: [f32; 2] = [520.0, 760.0];
 /// A named change to the app before it is drawn.
 type Change<'a> = (&'a str, &'a dyn Fn(&mut App));
 
-const SIZES: [(&str, egui::Vec2); 3] = [("wide", WIDE), ("medium", MEDIUM), ("compact", COMPACT)];
+const SIZES: [(&str, [f32; 2]); 3] = [("wide", WIDE), ("medium", MEDIUM), ("compact", COMPACT)];
 
 fn package(name: &str, display: &str, extra: Value) -> Value {
     let mut row = json!({
@@ -166,30 +162,6 @@ fn rows(page: Page) -> Value {
     }
 }
 
-fn app_with(page: Page, style: Style, appearance: Appearance, rows: Value) -> App {
-    let (store, settings) = Store::open(None, None);
-    let mut platform = Platform::start(|| {});
-    platform.record_notifications();
-    platform.record_links();
-    let mut app = App::with_controller(
-        create_synthetic_controller(|_, _, _, _| Ok(pkgdeck_core::engine::Engine::default())),
-        settings,
-        store,
-        platform,
-        Launch::default(),
-    );
-    app.settings.reduce_motion = true;
-    app.settings.automatic_style = false;
-    app.settings.style = style;
-    app.settings.appearance = appearance;
-    app.page = page;
-    app.c().set_rows(rows.to_string().into());
-    app.react();
-    app.page = page;
-    app.invalidate();
-    with_catalog(app)
-}
-
 fn app(page: Page, style: Style, appearance: Appearance) -> App {
     app_with(page, style, appearance, rows(page))
 }
@@ -198,33 +170,10 @@ fn dark(page: Page) -> App {
     app(page, Style::Modern, Appearance::Dark)
 }
 
-fn harness(app: App, size: egui::Vec2) -> Harness<'static, (bool, App)> {
-    let mut harness = Harness::builder()
-        .with_size(size)
-        .with_step_dt(0.25)
-        .build_ui_state(
-            |ui, (ready, app): &mut (bool, App)| {
-                if !*ready {
-                    // No host fonts: the bundled faces and egui's fallbacks.
-                    let root =
-                        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-                    crate::setup(ui.ctx(), &root, None);
-                    *ready = true;
-                    return;
-                }
-                super::show(app, ui);
-            },
-            (false, app),
-        );
-    harness.run_steps(6);
-    harness
+fn scene(app: App, size: [f32; 2]) -> Vec<String> {
+    capture(&mut Fixture::new(app, size))
 }
 
-fn scene(app: App, size: egui::Vec2) -> Vec<String> {
-    capture(&harness(app, size))
-}
-
-/// Every width of `make`'s state, by name.
 fn widths(scenes: &mut BTreeMap<String, Vec<String>>, name: &str, make: impl Fn() -> App) {
     for (width, size) in SIZES {
         scenes.insert(format!("{name} {width}"), scene(make(), size));
@@ -396,28 +345,6 @@ fn toasts_and_the_drawer_draw_the_reviewed_scene() {
     check("toasts", &scenes);
 }
 
-/// The sources a typical Linux desktop has, one of them missing.
-fn catalog() -> Vec<crate::model::Source> {
-    serde_json::from_value(json!([
-        {"source": "apt", "name": "APT", "summary": "Debian packages", "available": true,
-         "capabilities": ["search", "install", "remove", "update", "repositories"]},
-        {"source": "flatpak", "name": "Flatpak", "summary": "Sandboxed apps", "available": true,
-         "capabilities": ["search", "install", "remove", "update", "repositories"]},
-        {"source": "snap", "name": "Snap", "summary": "Snap packages", "available": false,
-         "availability_kind": "not_running", "check_failed": true,
-         "capabilities": ["search", "install"]},
-        {"source": "appimage", "name": "AppImage", "summary": "Portable apps", "available": true,
-         "capabilities": ["install", "remove", "update"]},
-    ]))
-    .expect("a catalog")
-}
-
-fn with_catalog(mut app: App) -> App {
-    app.catalog = catalog();
-    app.enabled = ["apt", "flatpak", "appimage"].map(str::to_owned).into();
-    app
-}
-
 #[test]
 fn dialogs_draw_the_reviewed_scene() {
     let mut scenes = BTreeMap::new();
@@ -426,7 +353,7 @@ fn dialogs_draw_the_reviewed_scene() {
         open(&mut app);
         app
     };
-    let states: [Change; 9] = [
+    let states: [Change; 10] = [
         ("confirm", &|app| {
             app.confirmation = Some(
                 serde_json::from_value(json!({
@@ -480,6 +407,10 @@ fn dialogs_draw_the_reviewed_scene() {
         ("source checks", &|app| app.ui.checks_open = true),
         ("setup", &|app| app.ui.setup_open = true),
         ("picker", &|app| app.ui.picker_open = true),
+        ("unavailable sources", &|app| {
+            app.ui.picker_open = true;
+            app.ui.picker_unavailable = true;
+        }),
         ("screenshot", &|app| {
             app.ui.screenshot = Some(("".into(), "A screenshot that didn't load".into()));
         }),
@@ -673,20 +604,120 @@ fn long_lists_and_pointer_feedback_draw_the_reviewed_scene() {
     // Scrolled to the end with the keyboard, the last row chosen.
     let mut focused = long();
     focused.ui.focus_list = true;
-    let mut ended = harness(focused, WIDE);
-    ended.key_press(egui::Key::End);
-    ended.run_steps(6);
-    scenes.insert("long end".into(), capture(&ended));
+    let mut ended = Fixture::new(focused, WIDE);
+    ended.cx.simulate_keystrokes("end");
+    ended.draw();
+    scenes.insert("long end".into(), capture(&mut ended));
     // The pointer over a row, then over its button.
     for (width, size) in SIZES {
-        let mut pointed = harness(dark(Page::Installed), size);
-        let row = pointed.get_by_label_contains("htop, APT").rect();
+        let mut pointed = Fixture::new(dark(Page::Installed), size);
+        let row = pointed.row("htop");
         pointed.hover_at(row.center());
-        pointed.run_steps(6);
-        scenes.insert(format!("hover row {width}"), capture(&pointed));
-        pointed.hover_at(egui::pos2(row.right() - 24.0, row.center().y));
-        pointed.run_steps(6);
-        scenes.insert(format!("hover button {width}"), capture(&pointed));
+        scenes.insert(format!("hover row {width}"), capture(&mut pointed));
+        pointed.hover_button(row);
+        scenes.insert(format!("hover button {width}"), capture(&mut pointed));
     }
     check("lists", &scenes);
+}
+
+impl Fixture {
+    pub fn hover_at(&mut self, point: Point<Pixels>) {
+        self.cx
+            .simulate_mouse_move(point, None, Modifiers::default());
+        self.draw();
+    }
+
+    pub fn hover_button(&mut self, row: Bounds<Pixels>) {
+        self.hover_at(point(row.right() - px(26.), row.center().y));
+    }
+}
+/// Coordinates within this many points of the reviewed copy still match.
+/// Float results can differ in the last bits between CPUs; a layout change
+/// moves something by at least a pixel.
+const TOLERANCE: f64 = 0.26;
+
+fn tokens(line: &str) -> Vec<&str> {
+    line.split([' ', ',', '/'])
+        .flat_map(|token| token.split(".."))
+        .filter(|token| !token.is_empty())
+        .collect()
+}
+
+fn same(actual: &str, expected: &str) -> bool {
+    let (a, b) = (tokens(actual), tokens(expected));
+    a.len() == b.len()
+        && a.iter().zip(&b).all(|(a, b)| {
+            a == b
+                || matches!((a.parse::<f64>(), b.parse::<f64>()),
+                    (Ok(a), Ok(b)) if (a - b).abs() < TOLERANCE)
+        })
+}
+
+#[test]
+fn scene_comparison_accepts_subpixel_drift_but_preserves_labels_and_structure() {
+    assert!(same("Title 2,0..4/8", "Title 2 0 4 8"));
+    assert!(same("Title 0,10", "Title 0.25,9.75"));
+    assert!(!same("Title 0", "Title 0.26"));
+    assert!(!same("Title -0.26", "Title 0"));
+    assert!(!same("Title 1", "Menu 1"));
+    assert!(!same("1", "1 2"));
+    assert!(!same("1 2", "1"));
+    assert!(!same("1", "Menu"));
+}
+
+/// Compares the scenes with the reviewed copy named `name`.
+pub fn check(name: &str, scenes: &BTreeMap<String, Vec<String>>) {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/scenes")
+        .join(format!("{name}.txt"));
+    let mut text = String::new();
+    for (scene, lines) in scenes {
+        let _ = writeln!(text, "== {scene}");
+        for line in lines {
+            let _ = writeln!(text, "{line}");
+        }
+    }
+    if std::env::var_os("PKGDECK_UPDATE_LAYOUT").is_some() {
+        std::fs::create_dir_all(path.parent().expect("the fixture has a folder"))
+            .expect("the fixture folder can be made");
+        std::fs::write(&path, text).expect("the fixture can be written");
+        return;
+    }
+    let reviewed = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    let mut expected: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let mut current = None;
+    for line in reviewed.lines() {
+        if let Some(scene) = line.strip_prefix("== ") {
+            current = Some(scene);
+            expected.entry(scene).or_default();
+        } else if let Some(scene) = current {
+            expected.entry(scene).or_default().push(line);
+        }
+    }
+    assert_eq!(
+        scenes.keys().map(String::as_str).collect::<Vec<_>>(),
+        expected.keys().copied().collect::<Vec<_>>(),
+        "{name}: the scenes differ"
+    );
+    for (scene, lines) in scenes {
+        let reviewed = &expected[scene.as_str()];
+        for (index, (actual, wanted)) in lines.iter().zip(reviewed).enumerate() {
+            assert!(
+                same(actual, wanted),
+                "{name}/{scene} line {index}:\n  drawn:    {actual}\n  reviewed: {wanted}"
+            );
+        }
+        assert_eq!(
+            lines.len(),
+            reviewed.len(),
+            "{name}/{scene}: drawn {} lines, reviewed {}; first extra: {:?}",
+            lines.len(),
+            reviewed.len(),
+            lines.get(reviewed.len()).or(None).map_or_else(
+                || reviewed.get(lines.len()).copied().unwrap_or_default(),
+                String::as_str
+            ),
+        );
+    }
 }

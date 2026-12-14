@@ -2,10 +2,11 @@
 //! display, so the look can be checked by eye:
 //! `cargo run -p pkgdeck --example gallery`. `--only <text>` renders just
 //! the shots whose name has `text`; `--styles`, `--mixes` and
-//! `--accents` render more.
+//! `--accents` render more. `--check-overlays` checks the first frame of a
+//! drawer and a dialog without writing images.
 
-use eframe::egui;
-use egui_kittest::Harness;
+mod support;
+
 use pkgdeck::{
     app::{Launch, Toast, ToastAction},
     model::{self, Page, Tone},
@@ -15,6 +16,7 @@ use pkgdeck::{
 };
 use serde_json::json;
 use std::path::PathBuf;
+use support::Renderer;
 
 fn sample_app() -> App {
     let (store, settings) = Store::open(None, None);
@@ -221,57 +223,72 @@ fn clean_rows(app: &mut App) {
     ];
 }
 
-fn render(name: &str, size: [f32; 2], dark: bool, prepare: impl FnOnce(&mut App)) {
-    let args: Vec<String> = std::env::args().collect();
-    if let Some(only) = args
-        .iter()
-        .position(|arg| arg == "--only")
-        .and_then(|i| args.get(i + 1))
-    {
-        if !name.contains(only.as_str()) {
+struct Gallery {
+    renderer: Option<Renderer>,
+    only: Option<String>,
+}
+
+impl Gallery {
+    fn render(&mut self, name: &str, size: [f32; 2], dark: bool, prepare: impl FnOnce(&mut App)) {
+        if self.only.as_ref().is_some_and(|only| !name.contains(only)) {
             return;
         }
+        let mut app = sample_app();
+        prepare(&mut app);
+        app.settings.appearance = if dark {
+            pkgdeck::settings::Appearance::Dark
+        } else {
+            pkgdeck::settings::Appearance::Light
+        };
+        let renderer = self.renderer.get_or_insert_with(Renderer::new);
+        renderer.show_app(size, app);
+        let image = renderer.capture();
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gallery");
+        std::fs::create_dir_all(&dir).expect("create the gallery directory");
+        image
+            .save(dir.join(format!("{name}.png")))
+            .expect("save the gallery image");
     }
-    let mut app = sample_app();
-    prepare(&mut app);
-    // Past the page's fade-in, which runs on the wall clock.
-    app.page_changed = std::time::Instant::now() - std::time::Duration::from_secs(1);
-    app.settings.appearance = if dark {
-        pkgdeck::settings::Appearance::Dark
-    } else {
-        pkgdeck::settings::Appearance::Light
-    };
-    let mut harness = Harness::builder()
-        .with_size(egui::vec2(size[0], size[1]))
-        .with_pixels_per_point(2.0)
-        .wgpu()
-        .build_ui_state(
-            |ui, (ready, app): &mut (bool, App)| {
-                if !*ready {
-                    pkgdeck::setup(ui.ctx(), std::path::Path::new("/"), None);
-                    *ready = true;
-                    return;
-                }
-                pkgdeck::ui::show(app, ui)
-            },
-            (false, app),
-        );
-    if name == "cleanup-settings" {
-        harness
-            .ctx
-            .data_mut(|data| data.insert_temp(egui::Id::unique("cleanup-choices-open"), true));
+}
+
+// Run this on the main thread. On macOS the renderer uses AppKit for fonts.
+fn check_overlays() {
+    let mut renderer = Renderer::new();
+    for (page, name) in [
+        (Page::Installed, "Activity"),
+        (Page::Settings, "Repositories"),
+    ] {
+        let mut app = sample_app();
+        offline(&mut app, page);
+        // Isolate the overlay from the page's own entrance animation.
+        app.page_changed -= std::time::Duration::from_secs(1);
+        app.drawer_open = page == Page::Installed;
+        app.ui.repos_open = page == Page::Settings;
+        let view = renderer.show_app([900., 600.], app);
+        let first = renderer.capture();
+        // The reduced-motion rendering is the settled state of the same view.
+        view.update(&mut renderer.cx, |window, _| {
+            window.app.settings.reduce_motion = true;
+        });
+        let settled = renderer.capture();
+        view.update(&mut renderer.cx, |window, _| {
+            window.app.drawer_open = false;
+            window.app.ui.repos_open = false;
+        });
+        assert!(settled != renderer.capture(), "missing {name} overlay");
+        let changed = first
+            .pixels()
+            .zip(settled.pixels())
+            .filter(|(a, b)| a != b)
+            .count();
+        assert_eq!(changed, 0, "{name} pixels still changing after capture");
     }
-    harness.run_steps(40);
-    let image = harness.render().expect("render");
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gallery");
-    std::fs::create_dir_all(&dir).unwrap();
-    image.save(dir.join(format!("{name}.png"))).unwrap();
 }
 
 /// Each style with the other options pushed to their ends, to see they
 /// mix: a picked colour, corners, room, face and size. Only these with
 /// `--mixes`.
-fn mixes() {
+fn mixes(gallery: &mut Gallery) {
     use pkgdeck::settings::{Accent, Density, Style, TextSize, Typeface};
     let mixes = [
         (
@@ -376,7 +393,7 @@ fn mixes() {
             app.settings.text_size = size;
         };
         let name = style.name().to_lowercase().replace(' ', "-");
-        render(
+        gallery.render(
             &format!("mix-{name}-installed"),
             [1180.0, 780.0],
             dark,
@@ -387,7 +404,7 @@ fn mixes() {
                 app.selected = Some(app.rows[app.items[1].raw].identity());
             },
         );
-        render(
+        gallery.render(
             &format!("mix-{name}-settings"),
             [1180.0, 1100.0],
             dark,
@@ -402,14 +419,14 @@ fn mixes() {
 /// Settings and a chosen row in every style, mode and accent, plus a
 /// colour picked by hand and each of Modern's themes. Only these with
 /// `--accents`.
-fn accents() {
+fn accents(gallery: &mut Gallery) {
     use pkgdeck::settings::{Accent, DarkTheme, LightTheme, Style};
-    let shot = |name: String, dark: bool, set: &dyn Fn(&mut App)| {
-        render(&format!("{name}-settings"), [1180.0, 760.0], dark, |app| {
+    let mut shot = |name: String, dark: bool, set: &dyn Fn(&mut App)| {
+        gallery.render(&format!("{name}-settings"), [1180.0, 760.0], dark, |app| {
             set(app);
             offline(app, Page::Settings);
         });
-        render(&format!("{name}-selected"), [1180.0, 520.0], dark, |app| {
+        gallery.render(&format!("{name}-selected"), [1180.0, 520.0], dark, |app| {
             set(app);
             offline(app, Page::Installed);
             app.refresh_items();
@@ -451,17 +468,24 @@ fn accents() {
 }
 
 fn main() {
+    if std::env::args().any(|arg| arg == "--check-overlays") {
+        return check_overlays();
+    }
+    let mut gallery = Gallery {
+        renderer: None,
+        only: std::env::args().skip_while(|arg| arg != "--only").nth(1),
+    };
     if std::env::args().any(|arg| arg == "--mixes") {
-        return mixes();
+        return mixes(&mut gallery);
     }
     if std::env::args().any(|arg| arg == "--accents") {
-        return accents();
+        return accents(&mut gallery);
     }
     // Update all part way: one done, one running, one waiting. Only the
     // card moves; each row carries a quiet mark.
     for dark in [false, true] {
         let mode = if dark { "dark" } else { "light" };
-        render(
+        gallery.render(
             &format!("batch-progress-{mode}"),
             [1180.0, 640.0],
             dark,
@@ -485,7 +509,7 @@ fn main() {
         let name = style.name().to_lowercase().replace(' ', "-");
         for dark in [false, true] {
             let mode = if dark { "dark" } else { "light" };
-            render(
+            gallery.render(
                 &format!("style-{name}-installed-{mode}"),
                 [1180.0, 780.0],
                 dark,
@@ -496,7 +520,7 @@ fn main() {
                 },
             );
             // A row chosen, as each style marks it.
-            render(
+            gallery.render(
                 &format!("style-{name}-selected-{mode}"),
                 [1180.0, 780.0],
                 dark,
@@ -509,7 +533,7 @@ fn main() {
                 },
             );
             // Short enough that the page scrolls, to see the bar.
-            render(
+            gallery.render(
                 &format!("style-{name}-scroll-{mode}"),
                 [900.0, 420.0],
                 dark,
@@ -520,7 +544,7 @@ fn main() {
                 },
             );
             // Nothing to update: the empty state and its button.
-            render(
+            gallery.render(
                 &format!("style-{name}-updates-{mode}"),
                 [900.0, 600.0],
                 dark,
@@ -532,7 +556,7 @@ fn main() {
                     app.invalidate();
                 },
             );
-            render(
+            gallery.render(
                 &format!("style-{name}-settings-{mode}"),
                 [1180.0, 1100.0],
                 dark,
@@ -547,16 +571,16 @@ fn main() {
     if std::env::args().any(|arg| arg == "--styles") {
         return;
     }
-    render("search-empty", [1180.0, 780.0], true, |app| {
+    gallery.render("search-empty", [1180.0, 780.0], true, |app| {
         app.rows.clear()
     });
-    render("installed", [1180.0, 780.0], true, |app| {
+    gallery.render("installed", [1180.0, 780.0], true, |app| {
         offline(app, Page::Installed)
     });
-    render("installed-light", [1180.0, 780.0], false, |app| {
+    gallery.render("installed-light", [1180.0, 780.0], false, |app| {
         offline(app, Page::Installed)
     });
-    render("details", [1280.0, 800.0], true, |app| {
+    gallery.render("details", [1280.0, 800.0], true, |app| {
         offline(app, Page::Installed);
         app.refresh_items();
         app.selected = Some(app.rows[app.items[0].raw].identity());
@@ -564,7 +588,7 @@ fn main() {
     });
     // An installed Flatpak's page with its own data folder, and without.
     for (name, data) in [("details-data", true), ("details-no-data", false)] {
-        render(name, [1280.0, 800.0], true, move |app| {
+        gallery.render(name, [1280.0, 800.0], true, move |app| {
             offline(app, Page::Installed);
             app.refresh_items();
             let firefox = app
@@ -604,7 +628,7 @@ fn main() {
             Some(pkgdeck::settings::TextSize::Larger),
         ),
     ] {
-        render(name, size, dark, |app| {
+        gallery.render(name, size, dark, |app| {
             offline(app, Page::Settings);
             app.ui.settings_tab = SettingsTab::Updates;
             app.release_wait.enabled = enabled;
@@ -619,12 +643,12 @@ fn main() {
         ("release-wait-row", [1180.0, 640.0]),
         ("release-wait-row-narrow", [640.0, 640.0]),
     ] {
-        render(name, size, false, |app| {
+        gallery.render(name, size, false, |app| {
             app.rows[0].waiting_until = Some(pkgdeck_core::release_wait::now() + 20 * 3600);
             offline(app, Page::Updates);
         });
     }
-    render("updates", [1180.0, 780.0], false, |app| {
+    gallery.render("updates", [1180.0, 780.0], false, |app| {
         offline(app, Page::Updates);
         let rows: Vec<model::Row> = app
             .rows
@@ -639,7 +663,7 @@ fn main() {
         ("apt-kept-back-before", "available"),
         ("apt-kept-back-after", "kept_back"),
     ] {
-        render(name, [1120.0, 640.0], true, |app| {
+        gallery.render(name, [1120.0, 640.0], true, |app| {
             app.rows = [
                 (
                     "libpowerdevilcore2",
@@ -670,7 +694,7 @@ fn main() {
             offline(app, Page::Updates);
         });
     }
-    render("clean", [1500.0, 860.0], true, |app| {
+    gallery.render("clean", [1500.0, 860.0], true, |app| {
         clean_rows(app);
         app.rows[3].preview =
             "Empties these folders:\n~/.cargo/registry/cache\n~/.cargo/registry/src\n~/.cargo/git/checkouts".into();
@@ -680,9 +704,10 @@ fn main() {
     });
     for tab in pkgdeck::ui::SettingsTab::ALL {
         let name = tab.name().to_lowercase();
-        render(&format!("settings-{name}"), [1180.0, 1100.0], true, |app| {
+        gallery.render(&format!("settings-{name}"), [1180.0, 1100.0], true, |app| {
             offline(app, Page::Settings);
             app.ui.settings_tab = tab;
+            app.ui.cleanup_choices_open = tab == SettingsTab::Clean;
         });
     }
     for width in [900.0, 700.0, 460.0] {
@@ -691,7 +716,7 @@ fn main() {
             pkgdeck::ui::SettingsTab::Clean,
         ] {
             let name = tab.name().to_lowercase();
-            render(
+            gallery.render(
                 &format!("settings-{name}-{width}"),
                 [width, 1700.0],
                 true,
@@ -702,10 +727,10 @@ fn main() {
             );
         }
     }
-    render("narrow", [520.0, 760.0], true, |app| {
+    gallery.render("narrow", [520.0, 760.0], true, |app| {
         offline(app, Page::Installed)
     });
-    render("activity", [1180.0, 780.0], true, |app| {
+    gallery.render("activity", [1180.0, 780.0], true, |app| {
         offline(app, Page::Installed);
         app.drawer_open = true;
         app.activity = serde_json::from_value(json!([
@@ -765,7 +790,7 @@ fn main() {
             ]}),
         ),
     ] {
-        render(name, [1180.0, 780.0], true, |app| {
+        gallery.render(name, [1180.0, 780.0], true, |app| {
             offline(app, Page::Installed);
             app.confirmation = Some(serde_json::from_value(confirmation).unwrap());
             app.confirm_open = true;
@@ -775,7 +800,7 @@ fn main() {
         });
     }
     // Only what needs the person now is a banner.
-    render("notice-urgent", [1000.0, 420.0], true, |app| {
+    gallery.render("notice-urgent", [1000.0, 420.0], true, |app| {
         offline(app, Page::Updates);
         app.c().set_notice(json!({"kind": "error", "title": "Firmware didn't update", "detail": "Your password wasn't accepted. Try again and enter it when asked.", "retry": true, "urgent": true}).to_string().into());
         app.react();
@@ -786,7 +811,7 @@ fn main() {
         let rows = json!([{"target": {"source": "projects", "cleanup_key": "worktrees:/fake/project"}, "reason": "Couldn't remove ~/.trees/lyrics-bar: a submodule has commits that aren't pushed"}]);
         (failure, rows)
     };
-    render("failure-toast", [1500.0, 860.0], true, |app| {
+    gallery.render("failure-toast", [1500.0, 860.0], true, |app| {
         clean_rows(app);
         offline(app, Page::Clean);
         let (failure, rows) = failed();
@@ -798,7 +823,7 @@ fn main() {
             toast.lasts = std::time::Duration::from_secs(60);
         }
     });
-    render("failure-activity", [1180.0, 780.0], true, |app| {
+    gallery.render("failure-activity", [1180.0, 780.0], true, |app| {
         clean_rows(app);
         offline(app, Page::Clean);
         let (failure, rows) = failed();
@@ -812,10 +837,9 @@ fn main() {
         ])).unwrap();
     });
     // Automatic cleaning during a build: what waits says why.
-    render("build-wait-activity", [1180.0, 780.0], true, |app| {
+    gallery.render("build-wait-activity", [1180.0, 780.0], true, |app| {
         offline(app, Page::Installed);
         app.drawer_open = true;
-        app.settings.reduce_motion = true;
         app.expanded.insert(1);
         app.activity = serde_json::from_value(json!([
             {"id": 1, "frontend": "auto", "operations": [
@@ -828,7 +852,7 @@ fn main() {
             "reasons": [null, "Waits for a build that uses it to finish, then cleans on its own.", null]}
         ])).unwrap();
     });
-    render("build-wait-settings", [1180.0, 1100.0], true, |app| {
+    gallery.render("build-wait-settings", [1180.0, 1100.0], true, |app| {
         offline(app, Page::Settings);
         app.ui.settings_tab = pkgdeck::ui::SettingsTab::Updates;
         app.settings.background_mode = true;
@@ -841,12 +865,12 @@ fn main() {
         app.react();
     });
     // A source that couldn't be checked: one button beside Activity.
-    render("source-check", [1180.0, 500.0], true, |app| {
+    gallery.render("source-check", [1180.0, 500.0], true, |app| {
         offline(app, Page::Installed);
         app.rows.push(serde_json::from_value(json!({"kind": "failure", "name": "snap", "source": "snap", "failure_kind": "unavailable", "summary": "snapd isn't running."})).unwrap());
         app.invalidate();
     });
-    render("confirm", [1180.0, 780.0], false, |app| {
+    gallery.render("confirm", [1180.0, 780.0], false, |app| {
         offline(app, Page::Installed);
         app.confirmation = Some(serde_json::from_value(json!({"action": "Remove GIMP", "summary": "Remove GIMP\nFrom APT, System", "details": "The following packages will be REMOVED:\n  gimp gimp-data"})).unwrap());
         app.confirm_open = true;
@@ -859,7 +883,7 @@ fn main() {
             from_notice: false,
         });
     });
-    render("toasts", [1180.0, 780.0], false, |app| {
+    gallery.render("toasts", [1180.0, 780.0], false, |app| {
         offline(app, Page::Installed);
         let toast = |text: &str, action| Toast {
             text: text.into(),

@@ -1,9 +1,10 @@
+mod terminal;
+
 use serde_json::Value;
 use std::{
     fs,
-    io::Write,
     path::PathBuf,
-    process::{Command, Output, Stdio},
+    process::{Command, Output},
     sync::atomic::{AtomicU64, Ordering},
 };
 struct Fixture(PathBuf);
@@ -46,44 +47,17 @@ impl Fixture {
         )
     }
     fn terminal(&self, invocation: &str, answer: &str, no_color: bool) -> Output {
-        let timeout = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-            .map(|path| path.join("timeout"))
-            .find(|path| path.is_file())
-            .expect("GNU timeout (coreutils) is required for terminal tests");
-        let mut command = Command::new(timeout);
-        command.args(["15s", "/usr/bin/script"]);
-        if cfg!(target_os = "macos") {
-            command.args(["-q", "/dev/null", "/bin/sh", "-c", invocation]);
-        } else {
-            command.args(["-qec", invocation, "/dev/null"]);
-        }
+        let mut command = terminal::command(invocation);
         command
-            .env("PKGDECK_TEST_CLI", env!("CARGO_BIN_EXE_pkd"))
-            .env("SHELL", "/bin/sh")
-            .env("TERM", "xterm-256color")
-            .env("PATH", &self.0)
-            .env("HOME", &self.0)
             .env("XDG_STATE_HOME", &self.0)
             .env("XDG_CACHE_HOME", &self.0)
-            .env("XDG_CONFIG_HOME", &self.0)
-            .env_remove("SNAP")
-            .env_remove("FLATPAK_ID")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .env("XDG_CONFIG_HOME", &self.0);
         if no_color {
             command.env("NO_COLOR", "1");
         } else {
             command.env_remove("NO_COLOR");
         }
-        let mut child = command.spawn().unwrap();
-        // Apple script can forward EOF before its buffered input. Keep the
-        // pipe open until the command exits so approval cannot become Ctrl-D.
-        let mut input = child.stdin.take().unwrap();
-        input.write_all(answer.as_bytes()).unwrap();
-        let output = child.wait_with_output().unwrap();
-        drop(input);
-        output
+        terminal::run(&self.0, command, answer)
     }
     fn call(&self, args: &[&str], code: i32) -> Value {
         let output = self.command().arg("--json").args(args).output().unwrap();
@@ -258,6 +232,68 @@ fn flatpak_fails_closed_without_host_bridge() {
         let value: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert!(value.to_string().to_lowercase().contains("unavailable"));
     }
+}
+
+#[test]
+fn a_terminal_waiting_for_input_stops_at_its_deadline() {
+    let fixture = Fixture::new();
+    let error = terminal::run_with_limit(
+        &fixture.0,
+        terminal::command("read -r line"),
+        "",
+        std::time::Duration::from_millis(200),
+    )
+    .expect_err("the terminal must time out while the input pipe stays open");
+    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+}
+
+#[test]
+fn a_terminal_drains_output_larger_than_its_buffer_from_both_streams() {
+    let fixture = Fixture::new();
+    let output = fixture.terminal("printf 'out%65536s' x; printf 'err' >&2", "", true);
+    assert!(output.status.success());
+    assert_eq!(output.stdout.len(), 3 + 65536 + 3);
+    assert!(output.stdout.starts_with(b"out "));
+    assert!(output.stdout.ends_with(b"xerr"));
+}
+
+#[test]
+fn a_terminal_command_ignoring_hangup_is_reaped_at_the_deadline() {
+    let fixture = Fixture::new();
+    let error = terminal::run_with_limit(
+        &fixture.0,
+        terminal::command(r#"trap '' HUP; echo $$ > "$HOME/pid"; exec /bin/sleep 5"#),
+        "",
+        std::time::Duration::from_secs(1),
+    )
+    .expect_err("sleep must time out");
+    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+    assert_stopped(fixture.0.join("pid"));
+}
+
+#[test]
+fn a_terminal_timeout_also_stops_the_manager_in_its_own_process_group() {
+    let fixture = Fixture::new();
+    fs::write(fixture.0.join("slow-update"), "6").expect("slow fixture");
+    let error = terminal::run_with_limit(
+        &fixture.0,
+        terminal::command(r#"exec "$PKGDECK_TEST_CLI" --from homebrew refresh"#),
+        "",
+        std::time::Duration::from_secs(2),
+    )
+    .expect_err("the slow refresh must time out");
+    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+    assert_stopped(fixture.0.join("update-pid"));
+}
+
+fn assert_stopped(path: PathBuf) {
+    let pid = fs::read_to_string(path).expect("command started");
+    let pid = rustix::process::Pid::from_raw(pid.trim().parse().expect("command PID"))
+        .expect("positive command PID");
+    assert_eq!(
+        rustix::process::test_kill_process(pid),
+        Err(rustix::io::Errno::SRCH)
+    );
 }
 
 #[test]

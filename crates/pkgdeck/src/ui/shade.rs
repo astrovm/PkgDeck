@@ -1,547 +1,289 @@
-//! Shaded fills: gradients through many stops and lit, glassy shapes,
-//! with edges as smooth as egui's own shapes. A mesh egui didn't build has
-//! hard, stair-stepped edges, so every fill here ends in a one-pixel band
-//! fading to clear, as egui's shapes do.
+//! Native GPUI primitives shared by the control skins and the window frame.
 
-use eframe::egui::{
-    epaint::{tessellator::path, Mesh, RoundedRect},
-    vec2, Color32, CornerRadius, Painter, Pos2, Rect, Vec2,
+use gpui::{
+    canvas, fill, linear_color_stop, linear_gradient, outline, point, px, size, Background, Bounds,
+    Canvas, ContentMask, Corners, Hsla, LineCap, LineJoin, PathBuilder, PathStyle, Pixels, Point,
+    StrokeOptions, Styled, Window,
 };
 
-/// Which way a gradient runs.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Axis {
-    /// Top to bottom.
-    Down,
-    /// Left to right.
-    Across,
-}
+pub(super) type Rect = Bounds<Pixels>;
 
-impl Axis {
-    fn of(self, point: Pos2) -> f32 {
-        match self {
-            Self::Down => point.y,
-            Self::Across => point.x,
-        }
-    }
-    /// `point` moved to `value` along this axis.
-    fn with(self, point: Pos2, value: f32) -> Pos2 {
-        match self {
-            Self::Down => Pos2::new(point.x, value),
-            Self::Across => Pos2::new(value, point.y),
-        }
-    }
-    fn span(self, rect: Rect) -> (f32, f32) {
-        match self {
-            Self::Down => (rect.top(), rect.height()),
-            Self::Across => (rect.left(), rect.width()),
-        }
-    }
-}
-
-/// `a` blended toward `b`, alpha included.
-fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
-    let t = t.clamp(0.0, 1.0);
-    let channel = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
-    Color32::from_rgba_premultiplied(
-        channel(a.r(), b.r()),
-        channel(a.g(), b.g()),
-        channel(a.b(), b.b()),
-        channel(a.a(), b.a()),
+/// An absolute canvas leaves layout and input to the surrounding element.
+pub(super) fn art(draw: impl FnOnce(Rect, &mut Window) + 'static) -> Canvas<()> {
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            if bounds.size.width > px(0.) && bounds.size.height > px(0.) {
+                draw(bounds, window);
+            }
+        },
     )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
-/// The colour at `t` of a gradient through `stops`, given as places from 0
-/// to 1 in order.
-pub fn color_at(stops: &[(f32, Color32)], t: f32) -> Color32 {
-    let Some(&(first_at, first)) = stops.first() else {
-        return Color32::TRANSPARENT;
-    };
-    if t <= first_at {
-        return first;
-    }
-    for pair in stops.windows(2) {
-        let ((from, a), (to, b)) = (pair[0], pair[1]);
-        if t <= to {
-            return mix(a, b, (t - from) / (to - from).max(1e-6));
-        }
-    }
-    stops[stops.len() - 1].1
+pub(super) fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
+    Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
 }
 
-/// The outline of `rect` rounded by `radius`, without repeated points.
-pub fn outline(rect: Rect, radius: CornerRadius) -> Vec<Pos2> {
-    let mut points = Vec::new();
-    path::rounded_rectangle(&mut points, RoundedRect::new(rect, radius));
-    tidy(points)
-}
-
-/// The outline of the ellipse filling `rect`.
-pub fn ellipse(rect: Rect) -> Vec<Pos2> {
-    let radius = rect.size() / 2.0;
-    // Enough points that the curve never shows a corner.
-    let count = ((radius.max_elem() * 1.5) as usize).clamp(24, 96);
-    (0..count)
-        .map(|i| {
-            let angle = i as f32 / count as f32 * std::f32::consts::TAU;
-            rect.center() + vec2(angle.cos() * radius.x, angle.sin() * radius.y)
-        })
-        .collect()
-}
-
-/// `points` without points that sit on the one before.
-fn tidy(mut points: Vec<Pos2>) -> Vec<Pos2> {
-    points.dedup_by(|a, b| a.distance_sq(*b) < 1e-6);
-    while points.len() > 1 && points[0].distance_sq(points[points.len() - 1]) < 1e-6 {
-        points.pop();
-    }
-    points
-}
-
-fn centroid(points: &[Pos2]) -> Pos2 {
-    let sum = points.iter().fold(Vec2::ZERO, |sum, p| sum + p.to_vec2());
-    (sum / points.len().max(1) as f32).to_pos2()
-}
-
-/// The way out of the convex `points` at each point, as long as it takes
-/// to step one unit away from both edges that meet there.
-fn normals(points: &[Pos2]) -> Vec<Vec2> {
-    let center = centroid(points);
-    let count = points.len();
-    let edge = |i: usize| {
-        let (a, b) = (points[i], points[(i + 1) % count]);
-        let along = (b - a).normalized();
-        let normal = vec2(along.y, -along.x);
-        if normal.dot(a.lerp(b, 0.5) - center) < 0.0 {
-            -normal
-        } else {
-            normal
-        }
-    };
-    (0..count)
-        .map(|i| {
-            let (before, after) = (edge((i + count - 1) % count), edge(i));
-            let sum = before + after;
-            let cos = 1.0 + before.dot(after);
-            if cos < 0.1 {
-                after
-            } else {
-                sum / cos
-            }
-        })
-        .collect()
-}
-
-/// One screen pixel, in points: how wide egui fades its edges.
-fn pixel(painter: &Painter) -> f32 {
-    1.0 / painter.ctx().pixels_per_point().max(0.1)
-}
-
-/// Fills the convex `points` with `color` at each place, and fades its
-/// edge over `feather` points. The inside is cut along `cuts`, lines across
-/// `axis` where the colour bends, so it follows `color` exactly between
-/// them.
-fn fill(
-    painter: &Painter,
-    points: &[Pos2],
-    feather: f32,
-    axis: Axis,
-    cuts: &[f32],
-    color: &dyn Fn(Pos2) -> Color32,
+pub(super) fn frame(
+    window: &mut Window,
+    bounds: Rect,
+    radius: impl Into<Corners<Pixels>>,
+    width: f32,
+    color: Hsla,
 ) {
-    if points.len() < 3 {
-        return;
-    }
-    // Points where the edge crosses a cut, so it bends with the inside.
-    let points = &split(points, axis, cuts);
-    let normals = normals(points);
-    let half = feather / 2.0;
-    let inner: Vec<Pos2> = points
-        .iter()
-        .zip(&normals)
-        .map(|(p, n)| *p - *n * half)
-        .collect();
-    let mut mesh = Mesh::default();
-    // The inside, slab by slab between the cuts.
-    let (low, high) = inner
-        .iter()
-        .map(|p| axis.of(*p))
-        .fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
-    let mut edges: Vec<f32> = cuts
-        .iter()
-        .copied()
-        .filter(|c| *c > low && *c < high)
-        .collect();
-    edges.extend([low, high]);
-    edges.sort_by(f32::total_cmp);
-    edges.dedup_by(|a, b| (*a - *b).abs() < 1e-3);
-    for pair in edges.windows(2) {
-        let (from, to) = (pair[0], pair[1]);
-        let slab = clip(&inner, axis, from, to);
-        if slab.len() >= 3 {
-            // Colours from just inside the slab, so a hard edge at a cut
-            // stays hard on both sides.
-            let nudge = ((to - from) * 0.25).min(1e-3);
-            let inside = |p: Pos2| color(axis.with(p, axis.of(p).clamp(from + nudge, to - nudge)));
-            fan(&mut mesh, &slab, &inside);
-        }
-    }
-    // The edge, fading to clear outward.
-    if feather > 0.0 {
-        let base = mesh.vertices.len() as u32;
-        for ((p, n), inside) in points.iter().zip(&normals).zip(&inner) {
-            mesh.colored_vertex(*inside, color(*inside));
-            mesh.colored_vertex(*p + *n * half, Color32::TRANSPARENT);
-        }
-        let count = points.len() as u32;
-        for i in 0..count {
-            let j = (i + 1) % count;
-            let (a, b, c, d) = (
-                base + 2 * i,
-                base + 2 * i + 1,
-                base + 2 * j,
-                base + 2 * j + 1,
-            );
-            mesh.add_triangle(a, b, c);
-            mesh.add_triangle(b, d, c);
-        }
-    }
-    painter.add(mesh);
-}
-
-/// `points` with a point added wherever an edge crosses one of `cuts`.
-fn split(points: &[Pos2], axis: Axis, cuts: &[f32]) -> Vec<Pos2> {
-    let mut out = Vec::with_capacity(points.len() + cuts.len() * 2);
-    for (i, &a) in points.iter().enumerate() {
-        let b = points[(i + 1) % points.len()];
-        out.push(a);
-        let (va, vb) = (axis.of(a), axis.of(b));
-        let mut crossings: Vec<f32> = cuts
-            .iter()
-            .filter(|c| (**c > va.min(vb) + 1e-3) && (**c < va.max(vb) - 1e-3))
-            .map(|c| (c - va) / (vb - va))
-            .collect();
-        crossings.sort_by(f32::total_cmp);
-        out.extend(crossings.into_iter().map(|t| a.lerp(b, t)));
-    }
-    out
-}
-
-/// The convex `points` cut down to between `from` and `to` along `axis`.
-fn clip(points: &[Pos2], axis: Axis, from: f32, to: f32) -> Vec<Pos2> {
-    let mut kept = points.to_vec();
-    for (edge, keep_above) in [(from, true), (to, false)] {
-        let inside = |p: Pos2| {
-            let v = axis.of(p);
-            if keep_above {
-                v >= edge
-            } else {
-                v <= edge
-            }
-        };
-        let mut next = Vec::with_capacity(kept.len() + 2);
-        for (i, &a) in kept.iter().enumerate() {
-            let b = kept[(i + 1) % kept.len()];
-            if inside(a) {
-                next.push(a);
-            }
-            if inside(a) != inside(b) {
-                let t = (edge - axis.of(a)) / (axis.of(b) - axis.of(a));
-                next.push(a.lerp(b, t));
-            }
-        }
-        kept = next;
-        if kept.is_empty() {
-            break;
-        }
-    }
-    kept
-}
-
-fn fan(mesh: &mut Mesh, points: &[Pos2], color: &dyn Fn(Pos2) -> Color32) {
-    let base = mesh.vertices.len() as u32;
-    for &p in points {
-        mesh.colored_vertex(p, color(p));
-    }
-    for i in 2..points.len() as u32 {
-        mesh.add_triangle(base, base + i - 1, base + i);
-    }
-}
-
-/// A gradient through `stops` along `axis` over `rect`, rounded by
-/// `radius`. Square fills keep their hard edges, as they sit on whole
-/// pixels; rounded ones fade theirs.
-pub fn gradient(
-    painter: &Painter,
-    rect: Rect,
-    radius: CornerRadius,
-    axis: Axis,
-    stops: &[(f32, Color32)],
-) {
-    if rect.width() <= 0.0 || rect.height() <= 0.0 || stops.is_empty() {
-        return;
-    }
-    let (start, length) = axis.span(rect);
-    let cuts: Vec<f32> = stops
-        .iter()
-        .map(|(at, _)| start + at.clamp(0.0, 1.0) * length)
-        .collect();
-    let feather = if radius == CornerRadius::ZERO {
-        0.0
-    } else {
-        pixel(painter)
-    };
-    let color = |p: Pos2| color_at(stops, (axis.of(p) - start) / length);
-    fill(
-        painter,
-        &outline(rect, radius),
-        feather,
-        axis,
-        &cuts,
-        &color,
+    window.paint_quad(
+        outline(bounds, color, Default::default())
+            .corner_radii(radius)
+            .border_widths(px(width)),
     );
 }
 
-/// The convex `points` lit by `color` at each place: rings from the edge
-/// in to `center`, so light can pool and fall off any way. For round
-/// glassy things: Aqua's lights and gel.
-pub fn lit(
-    painter: &Painter,
-    points: &[Pos2],
-    center: Pos2,
-    rings: usize,
-    color: &dyn Fn(Pos2) -> Color32,
+pub(super) fn gradient(top: Hsla, bottom: Hsla) -> Background {
+    linear_gradient(
+        180.,
+        linear_color_stop(top, 0.),
+        linear_color_stop(bottom, 1.),
+    )
+}
+
+pub(super) fn across(left: Hsla, right: Hsla) -> Background {
+    linear_gradient(
+        90.,
+        linear_color_stop(left, 0.),
+        linear_color_stop(right, 1.),
+    )
+}
+
+/// GPUI gradients take two stops. Clip each interval of the same rounded
+/// quad to its own band, keeping hard transitions at repeated stops.
+pub(super) fn bands(
+    window: &mut Window,
+    bounds: Rect,
+    radius: impl Into<Corners<Pixels>>,
+    stops: &[(f32, Hsla)],
 ) {
-    if points.len() < 3 {
-        return;
+    let corners = radius.into();
+    for pair in stops.windows(2) {
+        let [(a, from), (b, to)] = [pair[0], pair[1]];
+        if a >= b {
+            continue;
+        }
+        let mut clip = bounds;
+        clip.origin.y += bounds.size.height * a;
+        clip.size.height = bounds.size.height * (b - a);
+        let color = linear_gradient(180., linear_color_stop(from, a), linear_color_stop(to, b));
+        window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+            window.paint_quad(fill(bounds, color).corner_radii(corners));
+        });
     }
-    let half = pixel(painter) / 2.0;
-    let normals = normals(points);
-    let edge: Vec<Pos2> = points
-        .iter()
-        .zip(&normals)
-        .map(|(p, n)| *p - *n * half)
-        .collect();
-    let rings = rings.max(1);
-    let count = edge.len() as u32;
-    let mut mesh = Mesh::default();
-    // Ring 0 is the edge; the last ring is the centre itself.
-    for ring in 0..=rings {
-        let t = ring as f32 / rings as f32;
-        for p in &edge {
-            let at = p.lerp(center, t);
-            mesh.colored_vertex(at, color(at));
+}
+
+pub(super) fn stroke(width: f32) -> PathBuilder {
+    PathBuilder::default().with_style(PathStyle::Stroke(StrokeOptions {
+        line_width: width,
+        line_cap: LineCap::Round,
+        line_join: LineJoin::Round,
+        ..Default::default()
+    }))
+}
+
+pub(super) fn paint(window: &mut Window, path: PathBuilder, color: impl Into<Background>) {
+    if let Ok(path) = path.build() {
+        window.paint_path(path, color);
+    }
+}
+
+pub(super) fn line(
+    window: &mut Window,
+    center: Point<Pixels>,
+    points: &[(f32, f32)],
+    width: f32,
+    color: Hsla,
+) {
+    let mut path = stroke(width);
+    for (i, &(x, y)) in points.iter().enumerate() {
+        let at = center + point(px(x), px(y));
+        if i == 0 {
+            path.move_to(at);
+        } else {
+            path.line_to(at);
         }
     }
-    for ring in 0..rings as u32 {
-        for i in 0..count {
-            let j = (i + 1) % count;
-            let (a, b) = (ring * count + i, ring * count + j);
-            let (c, d) = ((ring + 1) * count + i, (ring + 1) * count + j);
-            mesh.add_triangle(a, b, c);
-            mesh.add_triangle(b, d, c);
-        }
-    }
-    let base = mesh.vertices.len() as u32;
-    for ((p, n), inside) in points.iter().zip(&normals).zip(&edge) {
-        mesh.colored_vertex(*inside, color(*inside));
-        mesh.colored_vertex(*p + *n * half, Color32::TRANSPARENT);
-    }
-    for i in 0..count {
-        let j = (i + 1) % count;
-        let (a, b, c, d) = (
-            base + 2 * i,
-            base + 2 * i + 1,
-            base + 2 * j,
-            base + 2 * j + 1,
+    paint(window, path, color);
+}
+
+/// Keep a single native image for each caption. A change in scale,
+/// accent or state replaces the previous face, including during a drag
+/// through the colour picker. GPUI's atlas tracks the image lifetime.
+pub(super) fn face<K: PartialEq + 'static>(
+    window: &mut Window,
+    area: Rect,
+    radius: f32,
+    key: K,
+    draw: impl FnOnce(u32) -> image::RgbaImage,
+    fallback: impl FnOnce() -> (Hsla, f32),
+) {
+    use gpui::RenderImage;
+    use std::sync::Arc;
+
+    type CachedFace<K> = ((K, u32), Arc<RenderImage>);
+
+    let side = (f32::from(area.size.width) * window.scale_factor())
+        .round()
+        .max(1.) as u32;
+    let key = (key, side);
+    window.with_global_id("face".into(), |id, w| {
+        w.with_element_state(id, |old: Option<CachedFace<K>>, w| {
+            let image = match old {
+                Some((previous, image)) if previous == key => image,
+                _ => {
+                    let mut image = draw(side);
+                    for pixel in image.pixels_mut() {
+                        pixel.0.swap(0, 2);
+                    }
+                    Arc::new(RenderImage::new(vec![image::Frame::new(image)]))
+                }
+            };
+            if let Err(error) =
+                w.paint_image(area, area, px(radius).into(), image.clone(), 0, false)
+            {
+                // An atlas upload can fail even when ordinary quads and paths
+                // still work. Keep the control visible and retry on the next paint.
+                eprintln!("Could not draw the caption button: {error}");
+                let (color, rounding) = fallback();
+                w.paint_quad(fill(area, color).corner_radii(px(rounding)));
+            }
+            ((), (key, image))
+        });
+    });
+}
+
+pub(super) fn cross(window: &mut Window, area: Rect, radius: f32, width: f32, color: Hsla) {
+    for d in [-radius, radius] {
+        line(
+            window,
+            area.center(),
+            &[(-radius, -d), (radius, d)],
+            width,
+            color,
         );
-        mesh.add_triangle(a, b, c);
-        mesh.add_triangle(b, d, c);
     }
-    painter.add(mesh);
+}
+
+/// Paint one control in isolation so its quads and paths can be inspected.
+#[cfg(test)]
+pub(super) fn render_control(build: impl Fn() -> gpui::Div + 'static, check: impl FnOnce(&Window)) {
+    use gpui::{Context, Div, IntoElement, Render, TestAppContext, VisualTestContext};
+
+    struct Control<F>(F);
+    impl<F: Fn() -> Div + 'static> Render for Control<F> {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            (self.0)().size_full()
+        }
+    }
+
+    let mut app = TestAppContext::single();
+    let _session = crate::ui::scene::TestSession::new(&app);
+    let root = app.open_window(size(px(80.), px(24.)), |_, _| Control(build));
+    VisualTestContext::from_window(root.into(), &app).update(|w, _| check(w));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eframe::egui::{pos2, Shape};
+    use gpui::{div, ParentElement};
 
-    fn rect() -> Rect {
-        Rect::from_min_size(pos2(10.0, 20.0), vec2(80.0, 24.0))
-    }
-
-    fn mesh_of(paint: impl FnOnce(&Painter)) -> Mesh {
-        let shapes = crate::ui::theme::painted(|ui| paint(ui.painter()));
-        let mut all = Mesh::default();
-        for shape in shapes {
-            if let Shape::Mesh(mesh) = shape {
-                all.append(std::sync::Arc::unwrap_or_clone(mesh));
-            }
-        }
-        all
+    #[test]
+    fn empty_canvases_skip_drawing_and_bands_meet_at_the_hard_stop() {
+        let (white, black) = (Hsla::white(), Hsla::black());
+        render_control(
+            move || {
+                div()
+                    .child(art(|_, _| panic!("zero width")).w(px(0.)))
+                    .child(art(|_, _| panic!("zero height")).h(px(0.)))
+                    .child(art(move |_, w| {
+                        bands(
+                            w,
+                            rect(7., 5., 40., 16.),
+                            px(0.),
+                            &[(0., white), (0.25, black), (0.25, white), (1., black)],
+                        );
+                    }))
+            },
+            |w| {
+                let scale = w.scale_factor();
+                let quads = w.painted_quads();
+                assert_eq!(quads.len(), 2);
+                for (clip, start, end) in [
+                    (rect(7., 5., 40., 4.), 0., 0.25),
+                    (rect(7., 9., 40., 12.), 0.25, 1.),
+                ] {
+                    let band = quads
+                        .iter()
+                        .find(|q| q.content_mask.bounds == clip.scale(scale))
+                        .expect("the band covers its rows alone");
+                    assert_eq!(band.bounds, rect(7., 5., 40., 16.).scale(scale));
+                    assert_eq!(
+                        band.background,
+                        linear_gradient(
+                            180.,
+                            linear_color_stop(white, start),
+                            linear_color_stop(black, end)
+                        )
+                    );
+                }
+            },
+        );
     }
 
     #[test]
-    fn colours_between_stops_blend_and_hold_past_the_ends() {
-        let stops = [(0.2, Color32::BLACK), (0.6, Color32::WHITE)];
-        assert_eq!(color_at(&stops, 0.0), Color32::BLACK);
-        assert_eq!(color_at(&stops, 0.2), Color32::BLACK);
-        let middle = color_at(&stops, 0.4);
-        assert!((127..=128).contains(&middle.r()), "{middle:?}");
-        assert_eq!(color_at(&stops, 0.6), Color32::WHITE);
-        assert_eq!(color_at(&stops, 1.0), Color32::WHITE);
-        assert_eq!(color_at(&[], 0.5), Color32::TRANSPARENT);
-        // Two stops at one place make a hard edge.
-        let hard = [(0.5, Color32::RED), (0.5, Color32::BLUE)];
-        assert_eq!(color_at(&hard, 0.49), Color32::RED);
-        assert_eq!(color_at(&hard, 0.51), Color32::BLUE);
-    }
-
-    #[test]
-    fn outlines_have_no_repeated_points_and_ellipses_stay_inside() {
-        for radius in [0, 4, 12, 255] {
-            let points = outline(rect(), CornerRadius::same(radius));
-            assert!(points.len() >= 4, "{radius}");
-            for pair in points.windows(2) {
-                assert!(pair[0].distance(pair[1]) > 1e-3, "{radius}");
-            }
-            assert!(points[0].distance(points[points.len() - 1]) > 1e-3);
-            assert!(points.iter().all(|p| rect().expand(0.01).contains(*p)));
-        }
-        let oval = ellipse(rect());
-        assert!(oval.len() >= 24);
-        assert!(oval.iter().all(|p| rect().expand(0.01).contains(*p)));
-        // Both ends of each axis are reached.
-        let xs = oval.iter().map(|p| p.x);
-        assert!((xs.clone().fold(f32::MAX, f32::min) - rect().left()).abs() < 0.01);
-        assert!((xs.fold(f32::MIN, f32::max) - rect().right()).abs() < 0.1);
-    }
-
-    #[test]
-    fn normals_point_out_both_ways_round() {
-        let square = [
-            pos2(0.0, 0.0),
-            pos2(10.0, 0.0),
-            pos2(10.0, 10.0),
-            pos2(0.0, 10.0),
-        ];
-        let mut backwards = square;
-        backwards.reverse();
-        for points in [square, backwards] {
-            for (p, n) in points.iter().zip(normals(&points)) {
-                // A corner steps out diagonally, one unit from each side.
-                assert!((n.length() - 2f32.sqrt()).abs() < 1e-4, "{p:?} {n:?}");
-                assert!(n.dot(*p - pos2(5.0, 5.0)) > 0.0, "{p:?} {n:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn rounded_fills_fade_their_edge_and_square_ones_keep_it() {
-        let stops = [
-            (0.0, Color32::RED),
-            (0.5, Color32::GREEN),
-            (1.0, Color32::BLUE),
-        ];
-        let round = mesh_of(|p| gradient(p, rect(), CornerRadius::same(8), Axis::Down, &stops));
-        let clear = |mesh: &Mesh| {
-            mesh.vertices
-                .iter()
-                .filter(|v| v.color == Color32::TRANSPARENT)
-                .count()
-        };
-        assert!(clear(&round) > 8);
-        // The fade reaches half a pixel past the shape and no further.
-        let bounds = round.calc_bounds();
-        assert!(rect().expand(0.51).contains_rect(bounds), "{bounds:?}");
-        assert!(bounds.width() > rect().width());
-        let square = mesh_of(|p| gradient(p, rect(), CornerRadius::ZERO, Axis::Down, &stops));
-        assert_eq!(clear(&square), 0);
-        assert_eq!(square.calc_bounds(), rect());
-        // A hard edge stays hard: no slab blends across it.
-        let hard = [
-            (0.0, Color32::RED),
-            (0.5, Color32::RED),
-            (0.5, Color32::BLUE),
-            (1.0, Color32::BLUE),
-        ];
-        let split = mesh_of(|p| gradient(p, rect(), CornerRadius::ZERO, Axis::Down, &hard));
-        for triangle in split.indices.chunks(3) {
-            let colours: Vec<Color32> = triangle
-                .iter()
-                .map(|i| split.vertices[*i as usize].color)
-                .collect();
-            assert!(colours.iter().all(|c| *c == colours[0]), "{colours:?}");
-        }
-        // The middle stop lands exactly on its line.
-        let middle = rect().center().y;
-        assert!(square
-            .vertices
-            .iter()
-            .any(|v| (v.pos.y - middle).abs() < 1e-3 && v.color == Color32::GREEN));
-        for v in &square.vertices {
-            let t = (v.pos.y - rect().top()) / rect().height();
-            let near = |a: Color32, b: Color32| {
-                a.to_array()
-                    .iter()
-                    .zip(b.to_array())
-                    .all(|(x, y)| x.abs_diff(y) <= 1)
-            };
-            assert!(near(v.color, color_at(&stops, t)), "{v:?}");
-        }
-    }
-
-    #[test]
-    fn gradients_across_follow_x() {
-        let stops = [(0.0, Color32::BLACK), (1.0, Color32::WHITE)];
-        let mesh = mesh_of(|p| gradient(p, rect(), CornerRadius::ZERO, Axis::Across, &stops));
-        for v in &mesh.vertices {
-            let t = (v.pos.x - rect().left()) / rect().width();
-            let want = color_at(&stops, t);
-            assert!(v.color.r().abs_diff(want.r()) <= 1, "{v:?} {want:?}");
-        }
-        // Nothing is drawn for an empty rect or no stops.
-        let empty = Rect::from_min_size(pos2(0.0, 0.0), vec2(0.0, 10.0));
-        assert!(mesh_of(|p| gradient(p, empty, CornerRadius::ZERO, Axis::Down, &stops)).is_empty());
-        assert!(mesh_of(|p| gradient(p, rect(), CornerRadius::ZERO, Axis::Down, &[])).is_empty());
-    }
-
-    #[test]
-    fn lit_shapes_take_their_colour_where_it_falls_and_fade_their_edge() {
-        let ball = Rect::from_center_size(pos2(50.0, 50.0), vec2(14.0, 14.0));
-        let top_dark = |p: Pos2| {
-            if p.y < 50.0 {
-                Color32::BLACK
-            } else {
-                Color32::WHITE
-            }
-        };
-        let mesh = mesh_of(|p| lit(p, &ellipse(ball), ball.center(), 4, &top_dark));
-        assert!(ball.expand(0.51).contains_rect(mesh.calc_bounds()));
-        for v in &mesh.vertices {
-            if v.color != Color32::TRANSPARENT {
-                assert_eq!(v.color, top_dark(v.pos), "{v:?}");
-            }
-        }
-        assert!(mesh.vertices.iter().any(|v| v.pos == ball.center()));
-        assert!(mesh_of(|p| lit(p, &[pos2(0.0, 0.0)], pos2(0.0, 0.0), 3, &top_dark)).is_empty());
-    }
-
-    #[test]
-    fn clipping_keeps_only_what_lies_between() {
-        let square = [
-            pos2(0.0, 0.0),
-            pos2(10.0, 0.0),
-            pos2(10.0, 10.0),
-            pos2(0.0, 10.0),
-        ];
-        let slab = clip(&square, Axis::Down, 2.0, 5.0);
-        assert!(slab.iter().all(|p| (1.999..=5.001).contains(&p.y)));
-        assert_eq!(slab.len(), 4);
-        assert!(clip(&square, Axis::Across, 20.0, 30.0).is_empty());
-        // Edges crossing a cut gain a point on it, both ways round.
-        let split = split(&square, Axis::Down, &[0.0, 4.0, 10.0]);
-        assert_eq!(split.len(), 6);
-        assert_eq!(split.iter().filter(|p| (p.y - 4.0).abs() < 1e-4).count(), 2);
+    fn a_bad_path_does_not_prevent_the_two_round_diagonals_of_a_cross() {
+        render_control(
+            || {
+                div().child(art(|_, w| {
+                    // Overflow during the transform makes GPUI reject the path.
+                    let mut invalid = PathBuilder::default();
+                    invalid.move_to(point(px(2.), px(3.)));
+                    invalid.line_to(point(px(4.), px(5.)));
+                    invalid.scale(f32::MAX);
+                    paint(w, invalid, Hsla::black());
+                    cross(w, rect(18., 2., 24., 18.), 5., 2., Hsla::white());
+                }))
+            },
+            |w| {
+                let scale = w.scale_factor();
+                let (mut paints, mut curves, mut tiles) = (Vec::new(), Vec::new(), Vec::new());
+                for path in &w.rendered_scene().paths {
+                    path.append_to(&mut paints, &mut curves, &mut tiles);
+                }
+                assert_eq!(paints.len(), 2);
+                for path in paints {
+                    assert_eq!(path.color.as_solid(), Some(Hsla::white()));
+                    let b = path.bounds;
+                    // Round caps extend one pixel beyond each endpoint.
+                    for (actual, expected) in [
+                        (b.left(), 24.),
+                        (b.right(), 36.),
+                        (b.top(), 5.),
+                        (b.bottom(), 17.),
+                    ] {
+                        assert!((actual.0 / scale - expected).abs() < 0.05);
+                    }
+                }
+                for direction in [-1., 1.] {
+                    assert!(
+                        curves.iter().any(|edge| {
+                            (edge.p1.x - edge.p0.x) * direction > 9. * scale
+                                && edge.p1.y - edge.p0.y > 9. * scale
+                        }),
+                        "both diagonals must be present"
+                    );
+                }
+            },
+        );
     }
 }

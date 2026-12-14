@@ -10,6 +10,11 @@
   <url type="homepage">https://github.com/astrovm/PkgDeck</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.16.0" date="2026-12-12">
+      <description>
+        <p>PkgDeck now draws its desktop window with GPUI on Linux and macOS.</p>
+      </description>
+    </release>
     <release version="0.15.8" date="2026-12-12">
       <description>
         <p>An APPDIR, SNAP or FLATPAK_ID variable that is set but empty no longer hides your tools or makes PkgDeck act as a packaged copy.</p>

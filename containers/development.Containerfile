@@ -3,7 +3,8 @@ FROM docker.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a4
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential ninja-build lld pkg-config curl ca-certificates git libapt-pkg-dev jq libarchive-tools cmake \
-    libgl1 libegl1 libgl1-mesa-dri libxkbcommon0 libxkbcommon-x11-0 \
+    libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libfontconfig-dev libfreetype-dev \
+    libvulkan1 mesa-vulkan-drivers libgl1 libegl1 libgl1-mesa-dri \
     libx11-6 libx11-xcb1 libxcursor1 libxrandr2 libxi6 libwayland-client0 \
     libwayland-cursor0 libwayland-egl1 libdbus-1-3 \
     && rm -rf /var/lib/apt/lists/*

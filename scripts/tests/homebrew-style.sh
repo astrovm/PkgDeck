@@ -6,6 +6,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work/bin"
 cat > "$work/bin/brew" <<'EOF'
 #!/bin/bash
+[[ ${HOMEBREW_DEVELOPER:-} == 1 ]] || exit 89
 [[ $* == 'style --cask synthetic/test/pkgdeck' ]] || exit 90
 count=0
 [[ ! -f $STYLE_CALLS ]] || read -r count < "$STYLE_CALLS"

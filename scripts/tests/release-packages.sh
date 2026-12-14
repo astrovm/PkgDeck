@@ -52,6 +52,28 @@ exit 2
 EOF
 chmod +x "$work/scripts/package.sh" "$work/bin/"*
 
+# A CI release must use the portable build's libraries in both formats.
+# Fail if staging tries to resolve any library on the newer runner.
+cp scripts/bundle.sh "$work/scripts/"
+mkdir -p "$work/release/runtime-libs" "$work/packaging/appimage" "$work/crates/pkgdeck/assets/fonts"
+touch "$work/release/"{pkd,pkgdeck,pkgdeck-host-runner} "$work/release/runtime-libs/libxcb-xkb.so.1"
+touch "$work/packaging/appimage/AppRun" "$work/assets/io.github.astrovm.PkgDeck.metainfo.xml" "$work/LICENSE"
+touch "$work/crates/pkgdeck/assets/fonts/"{Inter,Selawik,W95FA}-LICENSE.txt
+printf "GPUI license\n" > "$work/crates/pkgdeck/GPUI-LICENSE"
+mkdir -p "$work/vendor/accesskit_unix"
+cp vendor/accesskit_unix/LICENSE-MIT "$work/vendor/accesskit_unix/"
+printf '#!/bin/sh\nexit 77\n' >"$work/scripts/bundle-libs.sh"
+for stub in scripts/appimage-updater.sh scripts/bundle-apt.sh bin/rsvg-convert; do
+    printf '#!/bin/sh\nexit 0\n' >"$work/$stub"
+done
+chmod +x "$work/scripts/"*.sh "$work/bin/rsvg-convert"
+(cd "$work" && PATH="$work/bin:$PATH" PKGDECK_RELEASE_DIR=release scripts/bundle.sh)
+test -f "$work/build/AppDir/usr/lib/libxcb-xkb.so.1"
+cmp "$work/crates/pkgdeck/GPUI-LICENSE" "$work/build/AppDir/usr/share/licenses/pkgdeck/GPUI-APACHE-2.0"
+cmp vendor/accesskit_unix/LICENSE-MIT "$work/build/AppDir/usr/share/licenses/pkgdeck/ACCESSKIT-UNIX-MIT"
+grep -Fq 'install -Dm644 vendor/accesskit_unix/LICENSE-MIT /app/share/licenses/pkgdeck/ACCESSKIT-UNIX-MIT' \
+    "$work/packaging/flatpak/io.github.astrovm.PkgDeck.yml"
+
 for arch in x86_64 aarch64; do
     case "$arch" in x86_64) snap_arch=amd64 ;; aarch64) snap_arch=arm64 ;; esac
     for format in appimage flatpak snap; do
@@ -63,10 +85,22 @@ for arch in x86_64 aarch64; do
     test -f "$work/build/artifacts/$name.AppImage"
     test -f "$work/build/artifacts/$name.flatpak"
     test -f "$work/build/artifacts/$name.snap"
+    test -f "$work/build/snap/usr/lib/libxcb-xkb.so.1"
     grep -Fxq "gh-releases-zsync|astrovm|PkgDeck|latest|PkgDeck-v*-$arch.AppImage.zsync" "$work/update-info"
     grep -Fxq "version: '9.8.7'" "$work/build/snap/meta/snap.yaml"
     grep -Fxq "architectures: [$snap_arch]" "$work/build/snap/meta/snap.yaml"
 done
+
+# A native build has no precollected libraries. It must resolve every binary.
+mv "$work/release/runtime-libs" "$work/portable-libs"
+cat >"$work/scripts/bundle-libs.sh" <<'EOF'
+#!/bin/bash
+set -eu
+[[ $* == 'build/AppDir/usr/lib window build/AppDir/usr/bin/pkd build/AppDir/usr/bin/pkgdeck build/AppDir/usr/libexec/pkgdeck-host-runner' ]] || exit 1
+touch "$1/libnative.so"
+EOF
+(cd "$work" && PATH="$work/bin:$PATH" PKGDECK_RELEASE_DIR=release scripts/bundle.sh)
+test -f "$work/build/AppDir/usr/lib/libnative.so"
 
 (cd "$work" && PATH="$work/bin:$PATH" scripts/flatpak-release-manifest.sh v9.8.7 release.yml)
 grep -Fq 'https://github.com/astrovm/PkgDeck/archive/refs/tags/v9.8.7.tar.gz' "$work/release.yml"
@@ -75,6 +109,22 @@ if grep -q 'cargo-sources' "$work/release.yml"; then
     exit 1
 fi
 grep -Fq -- '--share=network' "$work/release.yml"
+for permission in --socket=wayland --socket=fallback-x11 --device=dri; do
+    grep -Fq -- "$permission" "$work/release.yml"
+done
+runtime=$(sed -n "s/^runtime-version: '\(.*\)'$/\1/p" "$work/release.yml")
+[[ -n $runtime ]]
+for extension in Platform Platform.GL.default Sdk; do
+    grep -Fq "org.freedesktop.$extension//$runtime" .github/workflows/ci.yml
+done
+# The SDK's Rust extension can lag behind GPUI's minimum compiler.
+toolchain=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+[[ -n $toolchain ]]
+for arch in x86_64 aarch64; do
+    grep -Fq "/rust-$toolchain-$arch-unknown-linux-gnu.tar.xz" "$work/release.yml"
+done
+grep -Fq 'prepend-path: /run/build/pkgdeck/toolchain/bin' "$work/release.yml"
+grep -Fq -- '--prefix=/run/build/pkgdeck/toolchain' "$work/release.yml"
 grep -Fq -- '--talk-name=org.kde.StatusNotifierWatcher' "$work/release.yml"
 grep -Fq -- '--talk-name=org.freedesktop.Notifications' "$work/release.yml"
 grep -Fq -- '--system-talk-name=org.freedesktop.PackageKit' "$work/release.yml"

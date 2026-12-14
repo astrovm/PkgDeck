@@ -59,16 +59,17 @@ jobs:
           # The merge commit and its first parent, the base branch.
           fetch-depth: 2
       - name: Split the changed code
-        # About 100 mutants a part ends each part in under an hour. A large
-        # pull request in one job ran past its two hours and lost them all.
+        # Rebuilding and testing the desktop crate takes about 50 seconds
+        # per mutant on Arm. Leave time for setup and slow tests within the
+        # two-hour job, even when a migration changes thousands of lines.
         id: plan
         run: |
           # Not through a pipe: a failed count stops here with its own error.
           output=$(scripts/mutants.sh count HEAD^1)
           count=${output##*$'\n'}
           [[ $count =~ ^[0-9]+$ ]] || { echo "Not a count: $count" >&2; exit 1; }
-          parts=$(( (count + 99) / 100 ))
-          parts=$(( parts < 1 ? 1 : parts > 10 ? 10 : parts ))
+          parts=$(( (count + 74) / 75 ))
+          parts=$(( parts < 1 ? 1 : parts > 64 ? 64 : parts ))
           echo "count=$count" >> "$GITHUB_OUTPUT"
           echo "$count mutants in $parts parts."
           echo "parts=$(jq -cn --argjson n "$parts" '[range(0; $n) | "\(.)/\($n)"]')" >> "$GITHUB_OUTPUT"

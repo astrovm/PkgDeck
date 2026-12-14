@@ -1,9 +1,10 @@
 //! End-to-end paths of the `pkd` binary against synthetic managers in a
 //! temporary PATH and HOME.
+mod terminal;
+
 use serde_json::{json, Value};
 use std::{
     fs,
-    io::Write,
     os::unix::fs::symlink,
     path::PathBuf,
     process::{Command, Output, Stdio},
@@ -57,39 +58,9 @@ impl Fixture {
     }
     /// Runs `pkd` in a pseudo-terminal, typing `answer`.
     fn terminal(&self, args: &str, answer: &str) -> Output {
-        let timeout = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-            .map(|path| path.join("timeout"))
-            .find(|path| path.is_file())
-            .expect("GNU timeout (coreutils) is required for terminal tests");
-        let mut command = Command::new(timeout);
-        command.args(["15s", "/usr/bin/script"]);
-        let invocation = format!("exec \"$PKGDECK_TEST_CLI\" {args}");
-        if cfg!(target_os = "macos") {
-            command.args(["-q", "/dev/null", "/bin/sh", "-c", &invocation]);
-        } else {
-            command.args(["-qec", &invocation, "/dev/null"]);
-        }
-        command
-            .env("PKGDECK_TEST_CLI", env!("CARGO_BIN_EXE_pkd"))
-            .env("SHELL", "/bin/sh")
-            .env("TERM", "xterm-256color")
-            .env("NO_COLOR", "1")
-            .env("PATH", &self.0)
-            .env("HOME", &self.0)
-            .env_remove("XDG_STATE_HOME")
-            .env_remove("SNAP")
-            .env_remove("FLATPAK_ID")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = command.spawn().unwrap();
-        // Keep the pipe open until the command exits so the answer is never
-        // replaced by end of input.
-        let mut input = child.stdin.take().unwrap();
-        input.write_all(answer.as_bytes()).unwrap();
-        let output = child.wait_with_output().unwrap();
-        drop(input);
-        output
+        let mut command = terminal::command(&format!("exec \"$PKGDECK_TEST_CLI\" {args}"));
+        command.env("NO_COLOR", "1").env_remove("XDG_STATE_HOME");
+        terminal::run(&self.0, command, answer)
     }
     fn state(&self) -> Option<Value> {
         let bytes = fs::read(self.0.join("state.json")).ok()?;

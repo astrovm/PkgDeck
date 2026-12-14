@@ -156,16 +156,12 @@ impl Row {
     pub fn batch_cleanable(&self) -> bool {
         self.kind == "cleanup"
     }
-    /// What a failed change names this row by; see `FailedRow::key`.
-    pub fn failure_key(&self) -> String {
-        if self.kind == "cleanup" {
-            cleanup_row_key(&self.source, &self.cleanup_key)
-        } else {
-            self.identity()
-        }
-    }
-    /// What identifies a row across loads and in `propose_checked`.
+    /// Cleanup titles can repeat across projects. Use the controller's task
+    /// key for selection, progress, review and failed changes alike.
     pub fn identity(&self) -> String {
+        if self.batch_cleanable() && !self.cleanup_key.is_empty() {
+            return cleanup_row_key(&self.source, &self.cleanup_key);
+        }
         // The same text as `identity_of(&self.identity_value())`, without
         // building a JSON value first: lists ask for it often.
         fn text(text: &Option<String>) -> Option<&str> {
@@ -203,6 +199,19 @@ impl Row {
 /// The identity of an id-shaped object (a notice's `target`, a progress
 /// row), which carries the same fields as a row.
 pub fn identity_of_row_value(value: &Value) -> String {
+    if let Some(key) = value
+        .get("cleanup_key")
+        .and_then(Value::as_str)
+        .filter(|key| !key.is_empty())
+    {
+        return cleanup_row_key(
+            value
+                .get("source")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            key,
+        );
+    }
     let field = |key: &str| value.get(key).cloned().unwrap_or(Value::Null);
     let text = |key: &str| match field(key) {
         // identity_of normalizes the two optional strings, including
@@ -436,16 +445,7 @@ pub struct FailedRow {
 impl FailedRow {
     /// What it matches a row by: the package, or the cleanup task.
     pub fn key(&self) -> String {
-        match self.target.get("cleanup_key").and_then(Value::as_str) {
-            Some(key) => cleanup_row_key(
-                self.target
-                    .get("source")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default(),
-                key,
-            ),
-            None => identity_of_row_value(&self.target),
-        }
+        identity_of_row_value(&self.target)
     }
 }
 pub fn cleanup_row_key(source: &str, key: &str) -> String {

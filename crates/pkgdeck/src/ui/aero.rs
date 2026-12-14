@@ -4,17 +4,15 @@
 //! window's content; the title on the glass in a white glow; and the
 //! caption buttons hung from the top edge.
 //!
-//! The glass mixes what's behind it the way Windows 7 did: mostly the
-//! blurred desktop, its brightness lighting the glass colour, and a little
-//! plain colour. Where the desktop blurs behind the window that is the
-//! real desktop; elsewhere a painted one stands in for it.
+//! Where the compositor cannot blur, a wallpaper or a painted sky sits
+//! under the same translucent frame.
 
 use super::frame::{Caption, Press, WindowState};
-use super::shade::{self, Axis};
-use super::skin::{lerp, rgb};
-use super::theme::{self, Palette};
-use eframe::egui::{
-    epaint::RectShape, pos2, vec2, Color32, CornerRadius, Painter, Rect, Stroke, StrokeKind,
+use super::shade::{self, frame, rect, Rect};
+use super::skin::{channels, gray, lerp, rgb};
+use gpui::{
+    fill, linear_color_stop, linear_gradient, px, AnyElement, BoxShadow, Corners, Hsla,
+    IntoElement, Pixels, Rgba, Styled, Window,
 };
 
 /// How Windows 7 balances a glass colour of intensity `alpha`, in percent:
@@ -39,225 +37,117 @@ pub fn balances(alpha: u8) -> (u32, u32, u32) {
 /// How bright a desktop the glass is lit for, from 0 to 1.
 const LIGHT: f32 = 0.6;
 
-/// The glass `glass` (alpha its intensity) laid over the desktop as a
-/// plain blend: a premultiplied colour whose alpha hides that much of
-/// what's behind. Windows 7 lit the colour by the brightness behind it; a
-/// blend can't, so it lights it as a fairly bright desktop would.
-/// Windows behind others are clearer.
-pub fn mix(glass: Color32, active: bool) -> Color32 {
-    let [r, g, b, a] = glass.to_srgba_unmultiplied();
+/// GPUI blends straight alpha over the window's backdrop. Windows 7's
+/// afterglow is lit for a desktop of average brightness.
+pub fn mix(glass: Hsla, active: bool) -> Hsla {
+    let [r, g, b, a] = channels(glass);
     let alpha = if active { a } else { (a as f32 * 0.6) as u8 };
     let rgb = [r, g, b].map(|c| c as f32 / 255.0);
     let (color, afterglow, blur) = balances(alpha);
     let [color, afterglow, blur] = [color, afterglow, blur].map(|p| p as f32 / 100.0);
     let (cover, color) = (1.0 - blur, rgb.map(|c| (color + afterglow * LIGHT) * c));
-    let to = |v: f32| (v.clamp(0.0, cover) * 255.0).round() as u8;
-    Color32::from_rgba_premultiplied(to(color[0]), to(color[1]), to(color[2]), to(cover))
+
+    let [r, g, b] = color.map(|c| (c / cover).clamp(0., 1.));
+    Rgba { r, g, b, a: cover }.into()
 }
 
-/// Where the caption buttons hang from the top of `bar`: one group, the
-/// close button widest. Each rect is the button's face, without the
-/// group's lines.
-pub fn captions(bar: Rect) -> Vec<(Caption, Rect)> {
-    // The group's right edge, 9 pixels in from the window's; maximized,
-    // where the bar is the whole width, 2.
-    let right = if bar.left() <= 0.5 {
-        bar.right() - 2.0
-    } else {
-        bar.right() + 1.0
-    };
-    let top = bar.top() + 1.0;
-    let face = |left: f32, width: f32, height: f32| {
-        Rect::from_min_size(pos2(left, top), vec2(width, height))
-    };
-    // Joined, a line apart.
-    let ([minimize, maximize, close], height) = ([27.0, 26.0, 46.0], 18.0);
-    let close = face(right - 1.0 - close, close, height);
-    let maximize = face(close.left() - 1.0 - maximize, maximize, height);
-    let minimize = face(maximize.left() - 1.0 - minimize, minimize, height);
-    vec![
-        (Caption::Minimize, minimize),
-        (Caption::Maximize, maximize),
-        (Caption::Close, close),
-    ]
-}
-
-/// A desktop to see through the glass where the real one can't show: a
-/// pale sky, so the glass takes 7's familiar light blue, or a night one.
-fn painted_desktop(painter: &Painter, full: Rect, radius: CornerRadius, dark: bool) {
-    let (top, bottom) = if dark {
-        (rgb(0x1c2c40), rgb(0x0a1018))
-    } else {
-        (rgb(0xe2edfb), rgb(0xc4d8f2))
-    };
-    shade::gradient(
-        painter,
-        full,
-        radius,
-        Axis::Down,
-        &[(0.0, top), (1.0, bottom)],
-    );
-    shade::gradient(
-        painter,
-        full,
-        radius,
-        Axis::Across,
-        &[
-            (0.0, Color32::from_white_alpha(if dark { 10 } else { 40 })),
-            (0.5, Color32::TRANSPARENT),
-            (1.0, Color32::from_black_alpha(20)),
-        ],
-    );
-}
-
-/// The desktop's wallpaper, blurred, as a texture once `wallpaper` has
-/// loaded it.
-fn wallpaper_texture(
-    ctx: &eframe::egui::Context,
-    wallpaper: impl FnOnce(&eframe::egui::Context) -> Option<std::sync::Arc<crate::backdrop::Wallpaper>>,
-) -> Option<eframe::egui::TextureId> {
-    let id = eframe::egui::Id::unique("pkgdeck-wallpaper");
-    if let Some(texture) = ctx.data(|data| data.get_temp::<eframe::egui::TextureHandle>(id)) {
-        return Some(texture.id());
+pub(super) fn backdrop(
+    wallpaper: Option<AnyElement>,
+    blur: bool,
+    dark: bool,
+    corners: Corners<Pixels>,
+) -> Option<AnyElement> {
+    if blur {
+        return None;
     }
-    let wallpaper = wallpaper(ctx)?;
-    let image = eframe::egui::ColorImage::new(
-        wallpaper.size,
-        wallpaper
-            .pixels
-            .iter()
-            .map(|[r, g, b, _]| Color32::from_rgb(*r, *g, *b))
-            .collect(),
-    );
-    let texture = ctx.load_texture("wallpaper", image, eframe::egui::TextureOptions::LINEAR);
-    let texture_id = texture.id();
-    ctx.data_mut(|data| data.insert_temp(id, texture));
-    Some(texture_id)
-}
-
-/// The part of the wallpaper behind the window `full`: where it sits on
-/// its screen when the desktop says, else the middle of the screen.
-fn wallpaper_uv(ctx: &eframe::egui::Context, full: Rect) -> Rect {
-    let (outer, monitor) = ctx.input(|i| (i.viewport().outer_rect, i.viewport().monitor_size));
-    let monitor = monitor.filter(|m| m.x > 0.0 && m.y > 0.0);
-    match (outer, monitor) {
-        (Some(outer), Some(monitor)) if outer.min != pos2(0.0, 0.0) => {
-            // On a second screen, where it sits on that screen, taking
-            // the screens as the same size.
-            let at = vec2(
-                outer.min.x.rem_euclid(monitor.x),
-                outer.min.y.rem_euclid(monitor.y),
-            );
-            let min = at / monitor;
-            let max = (at + full.size()) / monitor;
-            Rect::from_min_max(min.to_pos2(), max.to_pos2())
+    if let Some(mut wallpaper) = wallpaper {
+        // GPUI clips images to their own radii. The parent's overflow
+        // mask is rectangular and would leave square wallpaper corners.
+        if let Some(image) = wallpaper.downcast_mut::<gpui::Img>() {
+            image.style().corner_radii.top_left = Some(corners.top_left.into());
+            image.style().corner_radii.top_right = Some(corners.top_right.into());
         }
-        (_, Some(monitor)) => {
-            let size = (full.size() / monitor).min(vec2(1.0, 1.0));
-            Rect::from_center_size(pos2(0.5, 0.5), size)
-        }
-        _ => Rect::from_center_size(pos2(0.5, 0.5), vec2(0.6, 0.6)),
+        return Some(wallpaper);
     }
+    Some(
+        shade::art(move |full, w| {
+            let (top, bottom) = if dark {
+                (rgb(0x1c2c40), rgb(0x0a1018))
+            } else {
+                (rgb(0xe2edfb), rgb(0xc4d8f2))
+            };
+            w.paint_quad(fill(full, shade::gradient(top, bottom)).corner_radii(corners));
+            // Fade the highlight and shade independently to the centre.
+            let light = Hsla::white().opacity(if dark { 10. / 255. } else { 40. / 255. });
+            let shadow = Hsla::black().opacity(20. / 255.);
+            for (from, to, start, end) in [
+                (light, light.opacity(0.), 0., 0.5),
+                (shadow.opacity(0.), shadow, 0.5, 1.),
+            ] {
+                let tint = linear_gradient(
+                    90.,
+                    linear_color_stop(from, start),
+                    linear_color_stop(to, end),
+                );
+                w.paint_quad(fill(full, tint).corner_radii(corners));
+            }
+        })
+        .into_any_element(),
+    )
 }
 
-/// The frame around `inner`: glass in `full`, rounded at the top unless
-/// maximized.
-pub fn paint_frame(
-    painter: &Painter,
+pub(super) fn paint_frame(
+    w: &mut Window,
     full: Rect,
     inner: Rect,
-    palette: &Palette,
+    glass: Hsla,
     state: WindowState,
+    corners: Corners<Pixels>,
 ) {
-    let open = !state.maximized;
-    let radius = if open {
-        CornerRadius {
-            nw: 6,
-            ne: 6,
-            sw: 0,
-            se: 0,
-        }
-    } else {
-        CornerRadius::ZERO
-    };
-    let glass = mix(palette.glass, state.active);
-    if !theme::see_through() {
-        match wallpaper_texture(painter.ctx(), crate::platform::wallpaper) {
-            Some(texture) => {
-                let uv = wallpaper_uv(painter.ctx(), full);
-                painter
-                    .add(RectShape::filled(full, radius, Color32::WHITE).with_texture(texture, uv));
-            }
-            None => painted_desktop(painter, full, radius, palette.dark),
-        }
-    }
-    painter.rect_filled(full, radius, glass);
-    if open {
-        painter.rect_stroke(
-            full,
-            radius,
-            Stroke::new(1.0, Color32::from_rgba_premultiplied(8, 14, 24, 230)),
-            StrokeKind::Inside,
-        );
-        let inside = CornerRadius {
-            nw: radius.nw.saturating_sub(1),
-            ne: radius.ne.saturating_sub(1),
-            ..radius
-        };
-        painter.rect_stroke(
-            full.shrink(1.0),
-            inside,
-            Stroke::new(
-                1.0,
-                Color32::from_white_alpha(if state.active { 200 } else { 150 }),
-            ),
-            StrokeKind::Inside,
-        );
-    }
-    // A light line, then a dark one, round the content; maximized, the
-    // screen's edge.
-    if !open {
+    w.paint_quad(fill(full, mix(glass, state.active)).corner_radii(corners));
+    if state.maximized {
         return;
     }
-    painter.rect_stroke(
-        inner.expand(2.0),
-        CornerRadius::ZERO,
-        Stroke::new(1.0, Color32::from_white_alpha(140)),
-        StrokeKind::Inside,
-    );
-    painter.rect_stroke(
-        inner.expand(1.0),
-        CornerRadius::ZERO,
-        Stroke::new(1.0, Color32::from_rgba_premultiplied(8, 16, 32, 180)),
-        StrokeKind::Inside,
-    );
-}
-
-/// The white glow the title sits in, so it reads on any glass.
-pub fn paint_title_glow(painter: &Painter, text: Rect, dark: bool) {
-    let glow = if dark {
-        Color32::from_black_alpha(120)
-    } else {
-        Color32::from_white_alpha(170)
+    frame(w, full, corners, 1., rgb(0x090f1b).opacity(0.90));
+    let inside = Corners {
+        top_left: (corners.top_left - px(1.)).max(px(0.)),
+        top_right: (corners.top_right - px(1.)).max(px(0.)),
+        ..Default::default()
     };
-    // A soft cloud, not a pill: narrower than the text, blurred far out.
-    painter.add(
-        RectShape::filled(text.expand2(vec2(-2.0, -3.0)), CornerRadius::same(8), glow)
-            .with_blur_width(18.0),
+    frame(
+        w,
+        full.inset(px(1.)),
+        inside,
+        1.,
+        Hsla::white().opacity(if state.active { 0.78 } else { 0.59 }),
+    );
+    frame(
+        w,
+        inner.dilate(px(2.)),
+        px(0.),
+        1.,
+        Hsla::white().opacity(0.55),
+    );
+    frame(
+        w,
+        inner.dilate(px(1.)),
+        px(0.),
+        1.,
+        rgb(0x0b172d).opacity(0.71),
     );
 }
 
 /// The look of one button's face: its colours top to bottom, and the glow
 /// rising from its bottom edge.
 struct Face {
-    stops: Vec<(f32, Color32)>,
-    glow: Option<Color32>,
-    halo: Option<Color32>,
-    edge: Color32,
+    stops: Vec<(f32, Hsla)>,
+    glow: Option<Hsla>,
+    halo: Option<Hsla>,
+    edge: Hsla,
 }
 
 fn face_of(caption: Caption, press: Press, active: bool) -> Face {
-    let white = Color32::from_white_alpha;
+    let white = |a: u8| Hsla::white().opacity(f32::from(a) / 255.);
     let red = caption == Caption::Close && (active || press.hovered);
     match (red, press.pressed, press.hovered) {
         (true, true, _) => Face {
@@ -267,7 +157,7 @@ fn face_of(caption: Caption, press: Press, active: bool) -> Face {
                 (0.5, rgb(0x8f1d08)),
                 (1.0, rgb(0xb5482c)),
             ],
-            glow: Some(Color32::from_rgba_unmultiplied(0xf4, 0xb0, 0x60, 150)),
+            glow: Some(rgb(0xf4b060).opacity(150. / 255.)),
             halo: None,
             edge: rgb(0x3a0b05),
         },
@@ -279,8 +169,8 @@ fn face_of(caption: Caption, press: Press, active: bool) -> Face {
                 (0.5, rgb(0xd42809)),
                 (1.0, rgb(0xd8452a)),
             ],
-            glow: Some(Color32::from_rgba_unmultiplied(0xf4, 0xe6, 0x76, 200)),
-            halo: Some(Color32::from_rgba_unmultiplied(0xe6, 0x8e, 0x75, 170)),
+            glow: Some(rgb(0xf4e676).opacity(200. / 255.)),
+            halo: Some(rgb(0xe68e75).opacity(170. / 255.)),
             edge: rgb(0x47100a),
         },
         (true, false, false) => Face {
@@ -303,7 +193,7 @@ fn face_of(caption: Caption, press: Press, active: bool) -> Face {
                 (0.5, rgb(0x092747)),
                 (1.0, rgb(0x0c3a5c)),
             ],
-            glow: Some(Color32::from_rgba_unmultiplied(0x0b, 0xfd, 0xfa, 170)),
+            glow: Some(rgb(0x0bfdfa).opacity(170. / 255.)),
             halo: None,
             edge: rgb(0x0b1a2a),
         },
@@ -314,8 +204,8 @@ fn face_of(caption: Caption, press: Press, active: bool) -> Face {
                 (0.5, rgb(0x1a6ca1)),
                 (1.0, rgb(0x2a85bd)),
             ],
-            glow: Some(Color32::from_rgba_unmultiplied(0x2a, 0xce, 0xda, 210)),
-            halo: Some(Color32::from_rgba_unmultiplied(0x5d, 0xc4, 0xf0, 150)),
+            glow: Some(rgb(0x2aceda).opacity(210. / 255.)),
+            halo: Some(rgb(0x5dc4f0).opacity(150. / 255.)),
             edge: rgb(0x14304a),
         },
         (false, false, false) => Face {
@@ -324,202 +214,241 @@ fn face_of(caption: Caption, press: Press, active: bool) -> Face {
                 (0.0, white(140)),
                 (0.2, white(130)),
                 (0.5, white(55)),
-                (0.5, Color32::from_rgba_premultiplied(0, 4, 20, 56)),
-                (0.75, Color32::from_rgba_premultiplied(0, 4, 20, 50)),
-                (1.0, Color32::from_rgba_premultiplied(5, 12, 25, 40)),
+                (0.5, rgb(0x00125b).opacity(56. / 255.)),
+                (0.75, rgb(0x001466).opacity(50. / 255.)),
+                (1.0, rgb(0x204d9f).opacity(40. / 255.)),
             ],
             glow: None,
             halo: None,
-            edge: Color32::from_rgba_premultiplied(10, 18, 30, if active { 190 } else { 130 }),
+            edge: rgb(0x0d1828).opacity(if active { 0.75 } else { 0.51 }),
         },
     }
 }
 
-/// One caption button with its symbol. The buttons share a group edge:
-/// rounded under the minimize and close buttons, a line between.
-pub fn paint_caption(
-    painter: &Painter,
-    rect: Rect,
-    caption: Caption,
-    press: Press,
-    state: WindowState,
-) {
+pub(super) fn paint(w: &mut Window, b: Rect, caption: Caption, press: Press, state: WindowState) {
     let face = face_of(caption, press, state.active);
-    let round = match caption {
-        Caption::Minimize => CornerRadius {
-            sw: 5,
-            ..CornerRadius::ZERO
-        },
-        Caption::Close => CornerRadius {
-            se: 5,
-            ..CornerRadius::ZERO
-        },
-        Caption::Maximize => CornerRadius::ZERO,
-    };
-    // The edge sits round the face, its top line on the window's own.
-    let edge = rect.expand(1.0);
-    let edge_round = CornerRadius {
-        sw: round.sw.saturating_add(u8::from(round.sw > 0)),
-        se: round.se.saturating_add(u8::from(round.se > 0)),
-        nw: round.nw.saturating_add(u8::from(round.nw > 0)),
-        ne: round.ne.saturating_add(u8::from(round.ne > 0)),
+    let corners = Corners {
+        bottom_left: px(if caption == Caption::Minimize { 5. } else { 0. }),
+        bottom_right: px(if caption == Caption::Close { 5. } else { 0. }),
+        ..Default::default()
     };
     if let Some(halo) = face.halo {
-        painter.add(RectShape::filled(rect.expand(2.0), round, halo).with_blur_width(9.0));
+        w.paint_drop_shadows(
+            b,
+            corners,
+            &[BoxShadow::new(px(0.), px(0.), halo)
+                .blur_radius(px(9.))
+                .spread_radius(px(2.))],
+        );
     }
-    // A white line outside the group, then its dark edge. The group
-    // hangs from the window's top line, so neither crosses it.
-    let halo = edge.expand(1.0);
-    // Only round the group's outside, not between its buttons.
-    let (left, right) = match caption {
-        Caption::Minimize => (halo.left(), rect.right()),
-        Caption::Maximize => (rect.left(), rect.right()),
-        Caption::Close => (rect.left(), halo.right()),
-    };
-    let outside = Rect::from_x_y_ranges(left..=right, halo.y_range());
-    painter.with_clip_rect(outside).rect_stroke(
-        halo,
-        edge_round,
-        Stroke::new(
-            1.0,
-            Color32::from_white_alpha(if state.active { 150 } else { 100 }),
-        ),
-        StrokeKind::Inside,
+    frame(
+        w,
+        b.dilate(px(2.)),
+        corners,
+        1.,
+        Hsla::white().opacity(if state.active { 0.59 } else { 0.39 }),
     );
-    shade::gradient(painter, rect, round, Axis::Down, &face.stops);
-    painter.rect_stroke(
-        edge,
-        edge_round,
-        Stroke::new(1.0, face.edge),
-        StrokeKind::Inside,
-    );
+    shade::bands(w, b, corners, &face.stops);
+    frame(w, b.dilate(px(1.)), corners, 1., face.edge);
     if let Some(glow) = face.glow {
-        // Light pooling up from the bottom edge.
-        let clip = painter.with_clip_rect(rect);
-        let pool = Rect::from_center_size(
-            pos2(rect.center().x, rect.bottom()),
-            vec2(rect.width() * 1.1, rect.height() * 1.3),
-        );
-        let center = pool.center();
-        let reach = pool.size() / 2.0;
-        shade::lit(&clip, &shade::ellipse(pool), center, 6, &|p| {
-            let d = ((p - center) / reach).length().min(1.0);
-            let fade = (1.0 - d / 0.65).clamp(0.0, 1.0);
-            glow.gamma_multiply(fade)
-        });
+        w.paint_quad(fill(b, shade::gradient(glow.opacity(0.), glow)).corner_radii(corners));
     }
-    if caption == Caption::Close && face.glow.is_none() {
-        // Shade at both ends of the red.
-        shade::gradient(
-            painter,
-            rect,
-            round,
-            Axis::Across,
-            &[
-                (0.0, Color32::from_black_alpha(46)),
-                (0.22, Color32::TRANSPARENT),
-                (0.78, Color32::TRANSPARENT),
-                (1.0, Color32::from_black_alpha(46)),
-            ],
-        );
-    }
-    // A white line just inside the face.
-    painter.rect_stroke(
-        rect,
-        round,
-        Stroke::new(
-            1.0,
-            Color32::from_white_alpha(if state.active { 110 } else { 80 }),
-        ),
-        StrokeKind::Inside,
+    frame(
+        w,
+        b,
+        corners,
+        1.,
+        Hsla::white().opacity(if state.active { 0.43 } else { 0.31 }),
     );
-    // The window's white top line runs on across the group.
-    painter.hline(
-        rect.x_range(),
-        rect.top() + 0.5,
-        Stroke::new(
-            1.0,
-            Color32::from_white_alpha(if state.active { 235 } else { 170 }),
-        ),
-    );
+    let mut top = b;
+    top.size.height = px(1.);
+    w.paint_quad(fill(
+        top,
+        Hsla::white().opacity(if state.active { 0.92 } else { 0.67 }),
+    ));
     symbol(
-        painter,
-        rect,
+        w,
+        b,
         caption,
         state.maximized,
         state.active || press.hovered,
     );
 }
 
-/// The button's white symbol with its dark outline, drawn on whole pixels
-/// as Windows drew it.
-fn symbol(painter: &Painter, rect: Rect, caption: Caption, maximized: bool, active: bool) {
+fn symbol(w: &mut Window, b: Rect, caption: Caption, maximized: bool, active: bool) {
     let outline = if active {
         rgb(0x535767)
     } else {
-        lerp(rgb(0x535767), Color32::WHITE, 0.3)
+        lerp(rgb(0x535767), Hsla::white(), 0.3)
     };
-    let white = Color32::from_gray(if active { 250 } else { 235 });
-    let c = rect.center();
-    let at = |x: f32, y: f32, w: f32, h: f32| {
-        Rect::from_min_size(
-            pos2((c.x + x).round(), (rect.top() + y).round()),
-            vec2(w, h),
+    let white = gray(if active { 250 } else { 235 });
+
+    let at = |x: f32, y: f32, width: f32, height: f32| {
+        rect(
+            (f32::from(b.center().x) + x).round(),
+            f32::from(b.top()) + y,
+            width,
+            height,
         )
     };
-    let ring = |outer: Rect, thick: f32| {
-        painter.rect_filled(outer, CornerRadius::ZERO, outline);
-        painter.rect_filled(outer.shrink(1.0), CornerRadius::ZERO, white);
-        let hole = Rect::from_min_max(
-            outer.min + vec2(1.0 + thick, 1.0 + thick + 1.0),
-            outer.max - vec2(1.0 + thick, 1.0 + thick),
-        );
-        painter.rect_filled(hole.expand(1.0), CornerRadius::ZERO, outline);
-        painter.rect_filled(
-            hole,
-            CornerRadius::ZERO,
-            Color32::from_rgba_premultiplied(40, 80, 120, 90),
-        );
+    let ring = |w: &mut Window, area: Rect, thickness: f32| {
+        w.paint_quad(fill(area, outline));
+        w.paint_quad(fill(area.inset(px(1.)), white));
+        let mut hole = area.inset(px(thickness));
+        hole.origin.y += px(1.);
+        hole.size.height -= px(1.);
+        w.paint_quad(fill(hole, outline));
+        w.paint_quad(fill(hole.inset(px(1.)), rgb(0x285078)));
     };
     match caption {
         Caption::Minimize => {
-            let bar = at(-5.0, 9.0, 10.0, 5.0);
-            painter.rect_filled(bar, CornerRadius::ZERO, outline);
-            painter.rect_filled(bar.shrink(1.0), CornerRadius::ZERO, white);
+            let area = at(-5., 9., 10., 5.);
+            w.paint_quad(fill(area, outline));
+            w.paint_quad(fill(area.inset(px(1.)), white));
         }
         Caption::Maximize if maximized => {
-            ring(at(-3.0, 3.0, 9.0, 8.0), 1.0);
-            ring(at(-6.0, 6.0, 9.0, 8.0), 1.0);
+            ring(w, at(-3., 3., 9., 8.), 2.);
+            ring(w, at(-6., 6., 9., 8.), 2.);
         }
-        Caption::Maximize => ring(at(-6.0, 4.0, 12.0, 10.0), 2.0),
+        Caption::Maximize => ring(w, at(-6., 4., 12., 10.), 3.),
         Caption::Close => {
-            let middle = pos2(c.x.round(), (rect.top() + 9.5).round());
-            let (dx, dy) = (4.0, 3.5);
-            for (from, to) in [
-                (middle + vec2(-dx, -dy), middle + vec2(dx, dy)),
-                (middle + vec2(-dx, dy), middle + vec2(dx, -dy)),
-            ] {
-                painter.line_segment([from, to], Stroke::new(5.0, outline));
-            }
-            for (from, to) in [
-                (
-                    middle + vec2(-dx + 0.4, -dy + 0.35),
-                    middle + vec2(dx - 0.4, dy - 0.35),
-                ),
-                (
-                    middle + vec2(-dx + 0.4, dy - 0.35),
-                    middle + vec2(dx - 0.4, -dy + 0.35),
-                ),
-            ] {
-                painter.line_segment([from, to], Stroke::new(3.0, white));
-            }
+            shade::cross(w, b, 3.8, 5., outline);
+            shade::cross(w, b, 3.4, 3., white);
         }
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::{div, ParentElement, TestAppContext};
+
+    struct Desktop {
+        blur: bool,
+        wallpaper: bool,
+        dark: bool,
+    }
+
+    impl gpui::Render for Desktop {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let corners = Corners {
+                top_left: px(6.),
+                top_right: px(6.),
+                ..Default::default()
+            };
+            let wallpaper = self.wallpaper.then(|| {
+                div()
+                    .absolute()
+                    .size_full()
+                    .bg(rgb(0x123456))
+                    .into_any_element()
+            });
+            div()
+                .size_full()
+                .children(backdrop(wallpaper, self.blur, self.dark, corners))
+        }
+    }
+
+    #[gpui::test]
+    fn wallpaper_follows_the_glass_corners(cx: &mut TestAppContext) {
+        let _session = crate::ui::scene::TestSession::new(cx);
+        let cx = cx.add_empty_window();
+        cx.draw(
+            Default::default(),
+            gpui::size(px(800.), px(600.)),
+            |_, _| {
+                // Inspect the styled element before GPUI needs to load any pixels.
+                for radius in [px(6.), px(0.)] {
+                    let corners = Corners {
+                        top_left: radius,
+                        top_right: radius,
+                        ..Default::default()
+                    };
+                    let image = gpui::img("wallpaper")
+                        .rounded_tl(px(1.))
+                        .rounded_tr(px(1.))
+                        .into_any_element();
+                    let mut layer =
+                        backdrop(Some(image), false, false, corners).expect("wallpaper");
+                    let image = layer.downcast_mut::<gpui::Img>().expect("cached image");
+                    assert_eq!(image.style().corner_radii.top_left, Some(radius.into()));
+                    assert_eq!(image.style().corner_radii.top_right, Some(radius.into()));
+                }
+                div()
+            },
+        );
+    }
+
+    #[gpui::test]
+    fn glass_uses_exactly_one_full_window_backdrop(cx: &mut TestAppContext) {
+        let _session = crate::ui::scene::TestSession::new(cx);
+        let (view, cx) = cx.add_window_view(|_, _| Desktop {
+            blur: true,
+            wallpaper: false,
+            dark: false,
+        });
+        for (blur, wallpaper, dark) in [
+            (false, false, false),
+            (false, false, true),
+            (false, true, false),
+            (true, true, false),
+            (true, false, false),
+        ] {
+            view.write(
+                cx,
+                Desktop {
+                    blur,
+                    wallpaper,
+                    dark,
+                },
+            );
+            cx.run_until_parked();
+            cx.update(|w, _| {
+                let full = Rect::new(Default::default(), w.viewport_size()).scale(w.scale_factor());
+                let quads = w.painted_quads();
+                let sky = if dark {
+                    shade::gradient(rgb(0x1c2c40), rgb(0x0a1018))
+                } else {
+                    shade::gradient(rgb(0xe2edfb), rgb(0xc4d8f2))
+                };
+                // GPUI splits a rounded quad into a rectangular interior
+                // and masked edge strips. Inspect the strip at the corner.
+                let painted = quads
+                    .iter()
+                    .find(|q| q.background == sky && q.content_mask.bounds.origin == full.origin);
+                let cached = quads
+                    .iter()
+                    .find(|q| q.background.as_solid() == Some(rgb(0x123456)));
+                assert_eq!(
+                    cached.map(|q| q.bounds),
+                    (!blur && wallpaper).then_some(full)
+                );
+                assert_eq!(
+                    painted.map(|q| q.bounds),
+                    (!blur && !wallpaper).then_some(full)
+                );
+                if let Some(sky) = painted {
+                    let light = Hsla::white().opacity(if dark { 10. / 255. } else { 40. / 255. });
+                    let shade = Hsla::black().opacity(20. / 255.);
+                    for (left, right, start, end) in [
+                        (light, Hsla::white().opacity(0.), 0., 0.5),
+                        (Hsla::black().opacity(0.), shade, 0.5, 1.),
+                    ] {
+                        let tint = linear_gradient(
+                            90.,
+                            linear_color_stop(left, start),
+                            linear_color_stop(right, end),
+                        );
+                        assert!(quads
+                            .iter()
+                            .any(|q| q.bounds == full && q.background == tint));
+                    }
+
+                    assert_eq!(sky.corner_radii.top_left, px(6.).scale(w.scale_factor()));
+                    assert_eq!(sky.corner_radii.bottom_left, px(0.).scale(w.scale_factor()));
+                }
+            });
+        }
+    }
 
     #[test]
     fn windows_7_balances_match_its_swatches() {
@@ -549,59 +478,30 @@ mod tests {
     }
 
     #[test]
-    fn the_wallpaper_is_uploaded_once_and_kept() {
-        let ctx = eframe::egui::Context::default();
-        assert_eq!(wallpaper_texture(&ctx, |_| None), None);
-        let wallpaper = std::sync::Arc::new(crate::backdrop::Wallpaper {
-            size: [2, 1],
-            pixels: vec![[10, 20, 30, 255], [40, 50, 60, 255]],
-        });
-        let texture =
-            wallpaper_texture(&ctx, |_| Some(wallpaper)).expect("the wallpaper's texture");
-        let resolution = ctx
-            .tex_manager()
-            .read()
-            .meta(texture)
-            .map(|meta| meta.resolution);
-        assert_eq!(resolution, Some([2, 1]));
-        // Later frames draw the same texture without reading it again.
-        assert_eq!(
-            wallpaper_texture(&ctx, |_| panic!("the wallpaper was read again")),
-            Some(texture)
-        );
-    }
-
-    #[test]
     fn glass_shows_the_desktop_and_clears_behind_other_windows() {
-        let sky = Color32::from_rgba_unmultiplied(0x74, 0xb8, 0xfc, 0x6b);
+        let sky: Hsla = gpui::rgba(0x74b8fc6b).into();
         let front = mix(sky, true);
         let behind = mix(sky, false);
-        // About half the desktop shows through, more behind other windows.
-        assert!((90..=150).contains(&front.a()), "{front:?}");
-        assert!(behind.a() < front.a());
-        // Valid premultiplied colours, blue over red.
+        assert!((0.49..0.53).contains(&front.a));
+        assert!(behind.a < front.a);
         for glass in [front, behind] {
-            assert!(glass.r() <= glass.a() && glass.g() <= glass.a() && glass.b() <= glass.a());
-            assert!(glass.b() > glass.r());
+            assert!(glass.to_rgb().b > glass.to_rgb().r);
         }
     }
 
     #[test]
-    fn the_buttons_join_with_the_close_widest() {
-        let bar = Rect::from_min_max(pos2(10.0, 0.0), pos2(667.0, 30.0));
-        let seven = captions(bar);
-        let widths: Vec<f32> = seven.iter().map(|(_, r)| r.width()).collect();
-        assert_eq!(widths, [27.0, 26.0, 46.0]);
-        // One line between neighbours; the group ends 9 pixels from the
-        // window's edge, hung under its top line.
-        assert_eq!(seven[1].1.left() - seven[0].1.right(), 1.0);
-        assert_eq!(seven[2].1.left() - seven[1].1.right(), 1.0);
-        assert_eq!(seven[2].1.right(), 667.0);
-        assert!(seven
-            .iter()
-            .all(|(_, r)| r.top() == 1.0 && r.height() == 18.0));
-        // Maximized, the group keeps clear of the screen's edge.
-        let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(800.0, 30.0));
-        assert_eq!(captions(full)[2].1.right(), 797.0);
+    fn only_the_awake_close_button_is_red_at_rest() {
+        let rest = Press::default();
+        assert_ne!(
+            face_of(Caption::Close, rest, true).stops,
+            face_of(Caption::Maximize, rest, true).stops
+        );
+        assert_eq!(
+            face_of(Caption::Close, rest, false).stops,
+            face_of(Caption::Maximize, rest, false).stops
+        );
     }
 }
+
+#[cfg(test)]
+mod paint_tests;

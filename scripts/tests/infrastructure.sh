@@ -3,6 +3,13 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 scripts/tests/release-packages.sh
 scripts/tests/homebrew-style.sh
+# Both Mac jobs must run on Intel without building GNU coreutils from source.
+# The terminal fixtures enforce their own deadline.
+if sed -n '/^  test-macos:$/,/^  [a-z-]*:$/p; /^  package-macos:$/,/^  [a-z-]*:$/p' .github/workflows/ci.yml |
+    grep -E 'coreutils|/libexec/gnubin'; then
+    echo 'The macOS jobs must not depend on Homebrew coreutils.' >&2
+    exit 1
+fi
 # KDE opens links and package files with the highest InitialPreference
 # when nobody picked an app. Discover's Flatpak link handler has 5.
 preference=$(sed -n 's/^InitialPreference=//p' assets/io.github.astrovm.PkgDeck.desktop)
@@ -95,6 +102,60 @@ expect_code() {
         exit 1
     }
 }
+(
+    source scripts/ci/cask-receipt.sh
+    # Homebrew can refuse to load an untrusted tap's recipe after uninstall.
+    # Verify both the installed list and the receipt on disk.
+    mkdir "$work/brew-bin"
+    cat >"$work/brew-bin/brew" <<'BREW'
+#!/bin/sh
+if [ "$*" = '--caskroom' ]; then
+    printf '%s\n' "$PKGDECK_CASKROOM"
+    exit 0
+fi
+[ "$*" = 'info --json=v2 --cask --installed' ] || exit 2
+cat
+exit "${PKGDECK_BREW_STATUS:-0}"
+BREW
+    chmod +x "$work/brew-bin/brew"
+    expect_receipt() {
+        local status=$1
+        shift
+        PATH="$work/brew-bin:$PATH" expect_code "$status" check_cask_receipt "$@"
+    }
+    export PKGDECK_CASKROOM="$work/Caskroom"
+    mkdir -p "$PKGDECK_CASKROOM/app/.metadata"
+    installed="$PKGDECK_CASKROOM/app/.metadata/INSTALL_RECEIPT.json"
+    printf '%s\n' '{"source":{"tap":"pkgdeck/fixtures"}}' >"$installed"
+    receipt='{"casks":[{"full_token":"pkgdeck/fixtures/app","installed":"1.2.3"}]}'
+    expect_receipt 0 pkgdeck/fixtures/app true "$work/receipt" <<<"$receipt"
+    [[ $(cat "$work/receipt") == "$receipt" ]]
+    expect_receipt 1 pkgdeck/fixtures/app false <<<"$receipt"
+    expect_receipt 1 other/tap/app true <<<"$receipt"
+    # An unreadable receipt can be missing from a successful inventory.
+    printf 'broken' >"$installed"
+    expect_receipt 1 pkgdeck/fixtures/app false <<<'{"casks":[]}'
+    (
+        trap 'chmod 700 "$PKGDECK_CASKROOM/app/.metadata"' EXIT
+        chmod 000 "$PKGDECK_CASKROOM/app/.metadata"
+        expect_receipt 1 pkgdeck/fixtures/app false <<<'{"casks":[]}'
+    )
+    rm "$installed"
+    expect_receipt 1 pkgdeck/fixtures/app true <<<"$receipt"
+    expect_receipt 0 pkgdeck/fixtures/app false <<<'{"casks":[]}'
+    PKGDECK_CASKROOM='' expect_receipt 1 pkgdeck/fixtures/app false <<<'{"casks":[]}'
+    expect_receipt 1 pkgdeck/fixtures/app true <<<'{"casks":[]}'
+    for invalid in '' '{}' '{"casks":[{}]}' '{"casks":[{"full_token":"app"}]}' '{"casks":[]} {"casks":[]}'; do
+        expect_receipt 1 pkgdeck/fixtures/app false <<<"$invalid"
+    done
+    PKGDECK_BREW_STATUS=28 expect_receipt 28 pkgdeck/fixtures/app false <<<'{"casks":[]}'
+    # Homebrew can remove the metadata folder or the entire cask directory.
+    for folder in "$PKGDECK_CASKROOM/app/.metadata" "$PKGDECK_CASKROOM/app"; do
+        rmdir "$folder"
+        expect_receipt 0 pkgdeck/fixtures/app false <<<'{"casks":[]}'
+        expect_receipt 1 pkgdeck/fixtures/app true <<<"$receipt"
+    done
+)
 (
     source scripts/ci/snap-store-retry.sh
     mkdir "$work/snap-bin"
@@ -400,14 +461,19 @@ cat "$MUTANT_INVENTORY"
 CARGO
 chmod +x "$checker/bin/cargo-mutants"
 inventory="$checker/names"
-echo "crates/test.rs:42:1: replace f#x" >"$inventory"
-expect_code 1 env PATH="$checker/bin:$PATH" MUTANT_INVENTORY="$inventory" "$checker/scripts/check-mutant-exclusions.sh"
-grep -Fq "Field<'a>::show" "$work/output"
-echo "crates/test.rs:43:2: replace Field<'a>::show" >>"$inventory"
-expect_code 0 env PATH="$checker/bin:$PATH" MUTANT_INVENTORY="$inventory" "$checker/scripts/check-mutant-exclusions.sh"
-echo "crates/test.rs:43:2: replace Field<'a>::show" >"$inventory"
-expect_code 1 env PATH="$checker/bin:$PATH" MUTANT_INVENTORY="$inventory" "$checker/scripts/check-mutant-exclusions.sh"
-grep -Fq 'replace f#x' "$work/output"
+(
+    # Cargo checks CARGO_HOME/bin before PATH for subcommands. Keep an
+    # installed cargo-mutants from taking precedence over this fixture.
+    export CARGO_HOME="$checker" MUTANT_INVENTORY="$inventory"
+    echo "crates/test.rs:42:1: replace f#x" >"$inventory"
+    expect_code 1 "$checker/scripts/check-mutant-exclusions.sh"
+    grep -Fq "Field<'a>::show" "$work/output"
+    echo "crates/test.rs:43:2: replace Field<'a>::show" >>"$inventory"
+    expect_code 0 "$checker/scripts/check-mutant-exclusions.sh"
+    echo "crates/test.rs:43:2: replace Field<'a>::show" >"$inventory"
+    expect_code 1 "$checker/scripts/check-mutant-exclusions.sh"
+    grep -Fq 'replace f#x' "$work/output"
+)
 # Mutation results keep one comment on the pull request, gone once every
 # mutant is caught, through a synthetic GitHub API.
 cat >"$work/bin/gh" <<'GH'
@@ -518,11 +584,27 @@ rm -r "$work/llvm-cov-target"
 expect_code 0 env PATH="$work/bin:$PATH" PODMAN_ARGS="$work/args" PKGDECK_CONTAINER_CACHE="$work/portable" scripts/container.sh portable
 grep -Fxq "$work/portable/target:/workspace/target:rw" "$work/args"
 tail -n 5 "$work/args" | tr '\n' ' ' | grep -Fq 'cargo build --workspace --release --locked'
-# It also copies the X11 libraries the window opens at run time from Ubuntu 22.04.
-tail -n 5 "$work/args" | grep -Fxq 'scripts/bundle-libs.sh target/release/runtime-libs window'
-grep -q 'libxkbcommon-x11-0' containers/portable.Containerfile
+# Resolve the complete dependency tree on the oldest supported Ubuntu.
+grep -Fxq 'scripts/bundle-libs.sh target/release/runtime-libs window target/release/{pkd,pkgdeck,pkgdeck-host-runner}' "$work/args"
+require_packages() {
+    local recipe=$1 package
+    shift
+    for package in "$@"; do
+        grep -Eq "(^|[[:space:]])$package([[:space:]]|$)" "$recipe" || {
+            echo "Missing $package in $recipe"
+            exit 1
+        }
+    done
+}
+for recipe in containers/{development,portable}.Containerfile .github/actions/setup-desktop/action.yml; do
+    require_packages "$recipe" pkg-config libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libfontconfig-dev libfreetype-dev
+done
+for recipe in containers/{development,lifecycle}.Containerfile .github/actions/setup-desktop/action.yml; do
+    require_packages "$recipe" libvulkan1 mesa-vulkan-drivers
+done
+require_packages scripts/ci/appimage-catalog-test.sh libegl1 libgl1-mesa-dri
 # bundle-libs.sh copies the window libraries of this architecture and what they
-# need, and leaves out the AppImage exclude list. Fake ldconfig, ldd and uname
+# need, and leaves out the AppImage exclude list. Fake ldconfig, ldd, objdump and uname
 # describe the system; each fake ldd answer is a file named after the library.
 mkdir -p "$work/libs-bin" "$work/libs-sys" "$work/libs-ldd"
 cat >"$work/libs-bin/ldconfig" <<'LDCONFIG'
@@ -541,23 +623,35 @@ answer=$LIBS_LDD/${1##*/}
 [[ -f $answer ]] || { echo "not a dynamic executable" >&2; exit 1; }
 sed "s|SYS|$LIBS_SYS|g" "$answer"
 LDD
+cat >"$work/libs-bin/objdump" <<'OBJDUMP'
+#!/usr/bin/env bash
+# libpng is linked only by the system FreeType library.
+[[ $1 == -p ]] || exit 1
+echo "  SONAME               ${2##*/}"
+awk '$2 == "=>" && $1 != "libpng16.so.16" {print "  NEEDED               " $1}' "$LIBS_LDD/${2##*/}"
+OBJDUMP
 printf '#!/bin/sh\necho x86_64\n' >"$work/libs-bin/uname"
 chmod +x "$work/libs-bin/"*
-for name in libxkbcommon.so.0 libxkbcommon-x11.so.0 libXcursor.so.1 libXi.so.6 libXrender.so.1 libxcb.so.1 libc.so.6 libstdc++.so.6 ld-linux-x86-64.so.2; do
+for name in libxkbcommon.so.0 libxkbcommon-x11.so.0 libXcursor.so.1 libXi.so.6 libXrender.so.1 libxcb.so.1 libxcb-xkb.so.1 libc.so.6 libstdc++.so.6 ld-linux-x86-64.so.2 libfontconfig.so.1 libfreetype.so.6 libvulkan.so.1; do
     echo "$name" >"$work/libs-sys/$name"
 done
+for name in libfontconfig.so.1 libfreetype.so.6 libvulkan.so.1 libpng16.so.16; do
+    printf '\t%s => SYS/%s (0x1)\n' "$name" "$name"
+done >"$work/libs-ldd/pkgdeck"
+touch "$work/libs-sys/libpng16.so.16" "$work/libs-ldd/libpng16.so.16"
 printf '\tlibc.so.6 => SYS/libc.so.6 (0x1)\n\t/lib64/ld-linux-x86-64.so.2 (0x2)\n' >"$work/libs-ldd/libxkbcommon.so.0"
-printf '\tlibxkbcommon.so.0 => SYS/libxkbcommon.so.0 (0x1)\n\tlibxcb.so.1 => SYS/libxcb.so.1 (0x2)\n\tlibc.so.6 => SYS/libc.so.6 (0x3)\n' >"$work/libs-ldd/libxkbcommon-x11.so.0"
+printf '\tlibxkbcommon.so.0 => SYS/libxkbcommon.so.0 (0x1)\n\tlibxcb.so.1 => SYS/libxcb.so.1 (0x2)\n\tlibxcb-xkb.so.1 => SYS/libxcb-xkb.so.1 (0x3)\n' >"$work/libs-ldd/libxkbcommon-x11.so.0"
+printf '\tlibxcb.so.1 => SYS/libxcb.so.1 (0x1)\n' >"$work/libs-ldd/libxcb-xkb.so.1"
 printf '\tlibXrender.so.1 => SYS/libXrender.so.1 (0x1)\n\tlibstdc++.so.6 => SYS/libstdc++.so.6 (0x2)\n' >"$work/libs-ldd/libXcursor.so.1"
 printf '\tlibc.so.6 => SYS/libc.so.6 (0x1)\n' >"$work/libs-ldd/libXi.so.6"
 printf '\tlibc.so.6 => SYS/libc.so.6 (0x1)\n' >"$work/libs-ldd/libXrender.so.1"
 printf '\tlibmissing.so.1 => not found\n' >"$work/libs-ldd/broken"
 touch "$work/broken" "$work/static"
-bundle_libs() { env PATH="$work/libs-bin:$PATH" LIBS_SYS="$work/libs-sys" LIBS_LDD="$work/libs-ldd" "$@" scripts/bundle-libs.sh "$work/bundled" window; }
+bundle_libs() { env PATH="$work/libs-bin:$PATH" LIBS_SYS="$work/libs-sys" LIBS_LDD="$work/libs-ldd" "$@" scripts/bundle-libs.sh "$work/bundled" window "$work/pkgdeck"; }
 expect_code 0 bundle_libs
-[[ $(find "$work/bundled" -mindepth 1 -printf '%f\n' | LC_ALL=C sort | tr '\n' ' ') == 'libXcursor.so.1 libXi.so.6 libXrender.so.1 libxkbcommon-x11.so.0 libxkbcommon.so.0 ' ]] || {
+[[ $(find "$work/bundled" -mindepth 1 -printf '%f\n' | LC_ALL=C sort | tr '\n' ' ') == 'libXcursor.so.1 libXi.so.6 libXrender.so.1 libxcb-xkb.so.1 libxkbcommon-x11.so.0 libxkbcommon.so.0 ' ]] || {
     find "$work/bundled" -mindepth 1 -printf "%f\n"
-    echo 'bundle-libs.sh must copy the window libraries and libXrender, and nothing on the exclude list'
+    echo 'bundle-libs.sh must copy the window libraries and their dependencies, excluding host libraries'
     exit 1
 }
 [[ $(cat "$work/bundled/libXi.so.6") == libXi.so.6 ]]

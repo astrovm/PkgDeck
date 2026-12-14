@@ -62,13 +62,26 @@ a broken setup shows before the weekly run.
 
 - `crates/pkgdeck/tests/app.rs` runs the window's logic against a fake
   package manager, with no window.
+- `crates/pkgdeck/tests/ui.rs` drives GPUI with mouse and keyboard input
+  and reads its accessibility tree. For optimized tests, use
+  `cargo --config 'profile.release.package.gpui.debug-assertions=true' --config 'profile.release.package.gpui-macros.debug-assertions=true' test --locked --release -p pkgdeck`
+  so the driver can locate controls.
+- On Linux, `cargo test --locked -p pkgdeck --lib ui::scene_tests` compares
+  layout and accessible names at each window size. Set
+  `PKGDECK_UPDATE_LAYOUT=1` to record a reviewed layout change.
 - Unit tests in `crates/pkgdeck/src` cover the list rules, settings, opening
   files and links, and the media cache.
 - `crates/pkgdeck/tests/smoke.rs` opens the real window on Xvfb (Linux).
+- On Linux, `scripts/tests/atspi-cache.sh target/debug/pkgdeck` checks the
+  accessibility notifications on a private display and D-Bus session.
+  It needs Xvfb, xauth, xdotool, at-spi2-core, dbus-bin and dbus-daemon.
 - `scripts/tests/macos-gui.sh` runs `pkgdeck --smoke-test` on macOS and
   checks the menu bar menu.
 - `cargo run -p pkgdeck --example gallery` draws every page to
   `target/gallery/*.png` with no display, so you can check the look by eye.
+  The screenshot examples use reduced motion to show the final frame.
+  Append `-- --check-overlays` to check that Activity and Repositories open
+  fully before capture. This check writes no images.
 
 Coverage skips the drawing code (`crates/pkgdeck/src/ui/`, `platform.rs`,
 `main.rs`) and `pkgdeck-tools`. Everything the window decides is measured.
@@ -81,17 +94,20 @@ For the macOS app bundle and the Linux CLI-only Homebrew package, see
 
 ## SDK and prerequisites
 
-The GUI is drawn with egui, so there's no GUI toolkit or SDK to install.
-`setup-dev.sh` only installs `cargo-llvm-cov`. Rust comes from
-`rust-toolchain.toml`.
+Cargo builds GPUI with the app. Linux uses wgpu on X11 or Wayland.
+macOS uses Metal. `setup-dev.sh` installs `cargo-llvm-cov`. Rust comes
+from `rust-toolchain.toml`.
 
 You need:
 
 - rustup and Cargo
 - a C and C++ compiler
 - `libapt-pkg-dev`, jq, pkg-config, and LLD
-- on Linux, the OpenGL/EGL, X11, Wayland and xkbcommon libraries listed in
-  `.github/actions/setup-desktop/action.yml`
+- on Linux, Fontconfig, FreeType, XCB, xkbcommon, X11, Wayland and the
+  graphics libraries in `.github/actions/setup-desktop/action.yml`. Mesa
+  provides a software Vulkan driver for tests on Xvfb.
+- on macOS, Xcode. Release packages compile the Metal shaders at build
+  time. Check the separate shader compiler with `xcrun metal --version`.
 
 `setup-dev.sh` tells you which commands are missing. It never installs system
 packages or changes permissions.
@@ -101,6 +117,15 @@ To build and run the app:
 ```sh
 source scripts/dev-env.sh
 cargo run --locked -p pkgdeck
+```
+
+If Xcode lacks the Metal compiler, you can still run the app and its
+tests on macOS. These commands ask GPUI to compile the shaders when the
+app starts.
+
+```sh
+cargo run --locked -p pkgdeck --features gpui_platform/runtime_shaders
+cargo test --locked -p pkgdeck --features gpui_platform/runtime_shaders
 ```
 
 `dev-env.sh` only puts LLD on `PATH` when Ubuntu installs it in a versioned
@@ -131,7 +156,7 @@ The workflow is called `CI`. Check names follow `Category / Scope (architecture)
 | `Audit / Known vulnerabilities` | Scans `Cargo.lock` with `osv-scanner`. A new advisory fails it; `osv-scanner.toml` lists the ones accepted for now and why |
 | `Test / Linux (x86_64, aarch64)` | Everything on Linux once per architecture: format and infrastructure checks, the APT helper, and all workspace tests. x86_64 measures them for coverage, the slowest build, so aarch64 also runs clippy and the real sudo/polkit and APT lock tests |
 | `Test / macOS (x86_64, aarch64)` | All core/CLI tests (measured for coverage on Apple Silicon), real app inventory, Homebrew cask ownership and adoption, including recovery from a failed adoption, then real lifecycle tests for every development manager and MacPorts (prebuilt archives only). Pull requests run the lifecycle tests on Apple Silicon only; the Intel runner takes over half an hour for them, and Linux covers the same managers. Release tags without PR proof run them on both. One job per Mac, since only 5 macOS runners run at once |
-| `Mutants / Changed code` | Separate `Mutants` workflow, not required. Mutation testing on the Rust lines the pull request changed, split into parts of about 100 mutants, with one PR comment listing what no test caught. The weekly run covers every mutant in 64 parts, a quarter each week, and reports in the open "Missed mutants" issue |
+| `Mutants / Changed code` | The separate `Mutants` workflow tests changed Rust lines in groups of about 75 mutants, up to 64 groups. One PR comment lists what no test caught. The weekly run covers every mutant in 64 parts, a quarter each week, and reports in the open "Missed mutants" issue |
 | `Coverage / Combined` | The 100% gate: merges the Linux and macOS reports; a line counts once and is covered when a test ran it on any platform |
 | `Test / Podman (x86_64, aarch64)` | CLI build in the development container and CLI APT/Homebrew install/remove tests |
 | `Test / Backends / native (linux-x86_64, linux-aarch64)` | Real DNF, Zypper, apk, XBPS, Snap, Toolbx and Distrobox lifecycle tests, plus Pacman and the AUR on x86_64. On main it only builds the CLI, to save the cache both backend groups restore |
@@ -267,7 +292,7 @@ Flatpak/Snap bridges, FUSE, or a real display.
 - `cargo xtask` runs the Rust acceptance tests: `gui`, `gui-failure`,
   `gui-lifecycle`, `gui-write`, and `apt-lock-probe`. Build it once with
   `cargo build -p pkgdeck-tools`; `scripts/xtask.sh` runs it for package
-  checks. GUI tests drive the egui window on private Xvfb displays with
+  checks. GUI tests drive the GPUI window on private Xvfb displays with
   xdotool, using temporary settings. These
   test tools don't count toward the 100% coverage gate.
 - `scripts/build-apt.sh` builds the separate APT reader (GPL-2.0-or-later)

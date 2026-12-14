@@ -98,6 +98,30 @@ fn went_idle(idle: bool, was_idle: bool) -> bool {
     idle && !was_idle
 }
 
+/// State kept across wakeups while the window is closed. Both the light
+/// Linux startup path and the running GPUI event loop use the same rules.
+pub struct Tray {
+    idle_since: Option<Instant>,
+    was_idle: bool,
+    fresh_due: bool,
+}
+
+impl Tray {
+    /// Only a real Linux session replaces the renderer with a lightweight
+    /// tray process after closing. Smoke tests reopen the same process.
+    pub(crate) fn after_close(smoke_test: bool) -> Self {
+        Self::new(cfg!(target_os = "linux") && !smoke_test)
+    }
+
+    pub fn new(fresh_due: bool) -> Self {
+        Self {
+            idle_since: None,
+            was_idle: true,
+            fresh_due,
+        }
+    }
+}
+
 pub struct App {
     pub ctl: UniquePtr<PackageController>,
     changed: Changed,
@@ -190,7 +214,7 @@ pub struct App {
     pub failure_unseen: bool,
     /// The page an urgent notice came from; only that page shows it.
     pub notice_page: Page,
-    /// Why a change failed on a row, by `Row::failure_key`.
+    /// Why a change failed on a row, keyed by `Row::identity()`.
     pub failed_rows: HashMap<String, String>,
     pub expanded: HashSet<u64>,
     pub scope_choices: HashMap<String, String>,
@@ -449,9 +473,8 @@ impl App {
         self.release_wait_changed = true;
     }
 
-    /// Saves the choice where every job and `pkd` read it, then checks again
-    /// so the lists show it.
-    fn apply_release_wait(&mut self) {
+    /// Write the policy shared with pkd. A final save must not start a check.
+    fn save_release_wait(&mut self) {
         self.release_wait_changed = false;
         self.release_wait_error = self.store.release_wait_path().and_then(|path| {
             self.release_wait.save(&path).err().map(|error| {
@@ -461,9 +484,13 @@ impl App {
                 )
             })
         });
-        self.c().forget_update_list();
-        self.check_updates(true);
-        self.refresh_page();
+    }
+
+    pub(crate) fn save_on_exit(&mut self) {
+        if self.release_wait_changed {
+            self.save_release_wait();
+        }
+        self.save_settings();
     }
 
     pub fn save_settings(&mut self) {
@@ -493,11 +520,16 @@ impl App {
         // that comes too soon after the last waits its turn. Otherwise a
         // worker's reply shows the frame it wakes the window.
         let deferred = self.busy && since_poll < POLL_BUSY;
-        if polling && !deferred {
+        if polling && !deferred && self.window_request != WindowRequest::Quit {
             self.last_poll = now;
             self.c().poll();
         }
         self.react();
+        // Keep collecting the worker's final replies, without starting
+        // another search, check, automatic confirmation or restart.
+        if self.shutting_down() {
+            return POLL_BUSY;
+        }
         if self.search_due.is_some_and(|due| now >= due) {
             self.submit_search();
         }
@@ -535,10 +567,13 @@ impl App {
         }
         self.flashes.retain(|_, at| now.duration_since(*at) < FLASH);
         self.expire_toasts(now);
-        if self.release_wait_changed && !self.dragging {
-            self.apply_release_wait();
-        }
         if !self.dragging {
+            if self.release_wait_changed {
+                self.save_release_wait();
+                self.c().forget_update_list();
+                self.check_updates(true);
+                self.refresh_page();
+            }
             self.save_settings();
         }
         // Workers wake the window when they reply, so it only has to come
@@ -564,7 +599,11 @@ impl App {
         if self.hover_warm.is_some() {
             wait = wait.min(WARM_AFTER);
         }
-        wait.min(self.next_check.saturating_duration_since(now))
+        if self.settings.background_mode {
+            wait.min(self.next_check.saturating_duration_since(now))
+        } else {
+            wait
+        }
     }
 
     pub fn confirmation_text(&self) -> String {
@@ -582,6 +621,9 @@ impl App {
     pub fn take_inputs(&mut self) -> bool {
         let mut asked = false;
         while let Some(input) = self.next_input() {
+            if self.shutting_down() {
+                continue;
+            }
             if !input.is_empty() {
                 self.open_input(&input);
             }
@@ -595,6 +637,10 @@ impl App {
     }
 
     fn platform_event(&mut self, event: Event) {
+        // A queued Open or notification cannot undo an explicit Quit.
+        if self.shutting_down() {
+            return;
+        }
         match event {
             Event::Open => self.window_request = WindowRequest::Show,
             Event::Toggle => {
@@ -605,10 +651,7 @@ impl App {
                 }
             }
             Event::Check => self.check_updates(true),
-            Event::Quit => {
-                self.force_quit = true;
-                self.window_request = WindowRequest::Quit;
-            }
+            Event::Quit => self.quit(),
             Event::NotificationClicked => {
                 self.window_request = WindowRequest::Show;
                 self.open_page(Page::Updates);
@@ -625,6 +668,18 @@ impl App {
                 break;
             }
             self.react_to(&changed);
+        }
+        // A quiet read or background write can run without the busy
+        // indicator. Keep close_pending set through the last reply so
+        // finishing a write cannot trigger a reload.
+        if self.close_pending
+            && !self.busy
+            && !self.writing
+            && !self.reading
+            && !self.ctl.approval_pending()
+        {
+            self.close_pending = false;
+            self.window_request = WindowRequest::Quit;
         }
     }
 
@@ -653,14 +708,36 @@ impl App {
         if has("pending_sources") {
             self.pending = model::parse(self.ctl.pending_sources().as_str());
         }
+        // A worker may finish and a second one start in the same poll.
+        // Keep the transition even when the final flags look unchanged.
+        let previous_activity = self.progress.activity_id;
         if has("progress") {
             self.progress = model::parse(self.ctl.progress().as_str());
+        }
+        if has("busy")
+            || has("reading")
+            || has("writing")
+            || previous_activity != self.progress.activity_id
+        {
+            self.ui.job_id = self.ui.job_id.wrapping_add(1);
         }
         if has("batch_finished") {
             self.batch = model::parse(self.ctl.batch_finished().as_str());
         }
         if has("activity") {
-            self.activity = model::parse(self.ctl.activity().as_str());
+            let activity: Vec<model::Activity> = model::parse(self.ctl.activity().as_str());
+            // Cancel also clears the queue. Protect work that arrived after the press.
+            let queued = |entry: &&model::Activity| entry.state == "queued";
+            if self
+                .activity
+                .iter()
+                .filter(queued)
+                .map(|entry| entry.id)
+                .ne(activity.iter().filter(queued).map(|entry| entry.id))
+            {
+                self.ui.job_id = self.ui.job_id.wrapping_add(1);
+            }
+            self.activity = activity;
         }
         if has("repositories") {
             self.repositories = model::parse(self.ctl.repositories().as_str());
@@ -732,10 +809,6 @@ impl App {
                 self.flash_changed_rows();
                 self.restore_selection();
                 self.done_rows.clear();
-                if self.close_pending {
-                    self.close_pending = false;
-                    self.window_request = WindowRequest::Quit;
-                }
             }
         }
         if self.writing != was_writing {
@@ -844,19 +917,29 @@ impl App {
             && self.platform.notifications_available()
     }
 
-    /// A finished Updates list is the newest count there is, so the badge
-    /// follows it instead of waiting for the next background check. Not a
-    /// list narrowed to some sources, a snapshot still reloading, or rows
-    /// kept on screen while they load.
+    /// Only a complete Updates list can replace the saved count. Opening a
+    /// cached section must not advance the background check schedule.
     fn count_shown_updates(&mut self) {
         if self.page != Page::Updates
             || self.busy
             || self.refreshing
+            || !self.report.failures.is_empty()
             || self.retained.is_some()
             || self.page_sources.contains_key(&Page::Updates)
         {
             return;
         }
+        let checked_at = match self.report.phase.as_str() {
+            "complete" => model::now(),
+            "cached" => {
+                let read = self.report.checked_at.unwrap_or_default();
+                if read <= self.background.last_check.unwrap_or_default() {
+                    return;
+                }
+                read
+            }
+            _ => return,
+        };
         let count = self
             .rows
             .iter()
@@ -876,10 +959,7 @@ impl App {
             .map(|f| serde_json::json!({"source": f.source, "kind": f.kind}))
             .collect();
         state["available"] = count.into();
-        state["last_check"] = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |since| since.as_secs())
-            .into();
+        state["last_check"] = checked_at.into();
         state["notify"] = false.into();
         self.c().set_background_state(state.to_string().into());
     }
@@ -934,6 +1014,7 @@ impl App {
     }
 
     fn confirmation_changed(&mut self, text_changed: bool) {
+        self.ui.confirmation_id = self.ui.confirmation_id.wrapping_add(1);
         let text = self.confirmation_text();
         if text.is_empty() {
             self.confirmation = None;
@@ -964,6 +1045,7 @@ impl App {
     }
 
     pub fn confirm(&mut self, approved: bool) {
+        let approved = approved && !self.shutting_down();
         if !approved {
             self.active_rows.clear();
         }
@@ -974,13 +1056,13 @@ impl App {
     }
 
     fn show_notice(&mut self) {
-        if self.notice.is_empty() {
+        self.ui.notice_id = self.ui.notice_id.wrapping_add(1);
+        self.ui.notice_output = false;
+        if self.notice.is_empty() || !self.notice.is_toast() {
             if self.toast.as_ref().is_some_and(|t| t.from_notice) {
                 self.toast = None;
             }
-            return;
-        }
-        if self.notice.is_toast() {
+        } else {
             // A failure says so calmly, a little longer, and Details opens
             // Activity, which keeps it.
             let failed = self.notice.kind == "error";
@@ -1035,7 +1117,7 @@ impl App {
         if self.failed_rows.is_empty() {
             return None;
         }
-        self.failed_rows.get(&row.failure_key()).map(String::as_str)
+        self.failed_rows.get(&row.identity()).map(String::as_str)
     }
 
     pub fn hide_toast(&mut self) {
@@ -1050,6 +1132,9 @@ impl App {
     pub fn toast_action(&mut self, action: ToastAction) {
         match action {
             ToastAction::Undo => {
+                if self.confirmation.is_some() {
+                    return;
+                }
                 let notice = self.notice.clone();
                 self.hide_toast();
                 let Some(target) = notice.target.as_ref() else {
@@ -1582,6 +1667,11 @@ impl App {
             });
         }
         self.items = items;
+        // A filter can remove the reviewed item without a navigation event.
+        // Cancel that proposal before its controls disappear.
+        if self.review_on_page && self.opened.is_none() && self.selected_index().is_none() {
+            self.deselect();
+        }
     }
 
     pub fn invalidate(&mut self) {
@@ -1675,6 +1765,8 @@ impl App {
             self.c().close_opened();
             self.react();
             self.opened = None;
+        } else if self.selected_row().is_some_and(|row| !row.is_package()) {
+            self.deselect();
         } else {
             self.page_open = false;
         }
@@ -1768,7 +1860,16 @@ impl App {
     // Changes
 
     pub fn can_act(&self) -> bool {
-        !self.checking_updates && (!self.busy || self.writing || self.reading)
+        !self.shutting_down()
+            && self.confirmation.is_none()
+            && !self.checking_updates
+            && (!self.busy || self.writing || self.reading)
+    }
+
+    /// A file preview obscures the selection. A pending review owns its operation
+    /// until the user answers it, even when the list remains visible.
+    pub fn can_propose(&self) -> bool {
+        !self.shutting_down() && self.opened.is_none() && self.confirmation.is_none()
     }
 
     fn review_here(&mut self, identity: &str) {
@@ -1787,33 +1888,28 @@ impl App {
         // are the kept ones, and the controller's may be fewer.
         let row = self.shown_rows()[item.raw].clone();
         let identity = row.identity();
-        self.review_here(&identity);
         let Some(action) = row_action(&row, self.page, &self.catalog) else {
             return;
         };
         if self.retained.is_some() || !self.can_act() {
             return;
         }
+        self.review_here(&identity);
         self.active_rows.insert(identity);
         self.quick_change = true;
         self.c().propose(action.key().into(), item.raw as i32);
         self.react();
     }
 
-    pub fn run_adopt(&mut self, index: usize) {
-        let Some(item) = self.items.get(index).cloned() else {
-            return;
-        };
-        // Items point into the rows on screen: while a reload runs, those
-        // are the kept ones, and the controller's may be fewer.
-        let row = self.shown_rows()[item.raw].clone();
-        self.review_here(&row.identity());
-        if !can_adopt(&row, &self.catalog) || self.retained.is_some() || !self.can_act() {
-            return;
+    /// Manage applies to the package currently visible on its details page.
+    pub fn run_adopt(&mut self) {
+        if self.can_act()
+            && self
+                .selected_row()
+                .is_some_and(|row| can_adopt(row, &self.catalog))
+        {
+            self.propose("adopt");
         }
-        self.active_rows.insert(row.identity());
-        self.c().propose("adopt".into(), item.raw as i32);
-        self.react();
     }
 
     pub fn run_page_action(&mut self) {
@@ -1834,36 +1930,41 @@ impl App {
     /// A change by name for the selection or the whole page: shortcuts,
     /// Update all and Manage all.
     pub fn propose(&mut self, action: &str) {
-        if self.retained.is_some() || self.checking_updates {
+        if !self.can_propose() || self.retained.is_some() || self.checking_updates {
             return;
         }
-        let whole_page = matches!(action, "upgrade-all" | "adopt-all");
-        let selected = self.selected_item().cloned();
-        if whole_page {
-            self.review_on = ReviewOn::Dialog;
-        } else if let Some(identity) = self.selected.clone() {
-            self.review_here(&identity);
-        }
-        match action {
+        let index = match action {
             "upgrade-all" => {
+                self.review_on = ReviewOn::Dialog;
                 let rows = &self.rows;
                 self.active_rows = self.items.iter().map(|i| rows[i.raw].identity()).collect();
+                -1
             }
             "adopt-all" => {
+                self.review_on = ReviewOn::Dialog;
                 let (rows, catalog) = (&self.rows, &self.catalog);
                 self.active_rows = rows
                     .iter()
                     .filter(|row| row.source == "appimage" && can_adopt(row, catalog))
                     .map(Row::identity)
                     .collect();
+                -1
             }
             _ => {
-                if let Some(item) = &selected {
-                    self.active_rows.insert(self.rows[item.raw].identity());
+                let Some(item) = self.selected_item() else {
+                    return;
+                };
+                let raw = item.raw;
+                let row = &self.rows[raw];
+                if !row.is_package() {
+                    return;
                 }
+                let identity = row.identity();
+                self.review_here(&identity);
+                self.active_rows.insert(identity);
+                raw as i32
             }
-        }
-        let index = selected.map_or(-1, |item| item.raw as i32);
+        };
         self.c().propose(action.into(), index);
         self.react();
     }
@@ -1881,7 +1982,7 @@ impl App {
 
     /// Update all, or the checked ones.
     pub fn upgrade_updates(&mut self) {
-        if self.checking_updates || self.updates_to_run() == 0 {
+        if !self.can_propose() || self.checking_updates || self.updates_to_run() == 0 {
             return;
         }
         if self.items.iter().all(|item| {
@@ -1908,7 +2009,7 @@ impl App {
 
     /// Review precisely the checked cleanup tasks shown on this page.
     pub fn clean_selected(&mut self) {
-        if self.retained.is_some() {
+        if !self.can_propose() || self.retained.is_some() {
             return;
         }
         let rows = self.shown_rows();
@@ -1991,13 +2092,8 @@ impl App {
             self.window_request = WindowRequest::Hide;
             return true;
         }
-        if self.busy {
-            self.close_pending = true;
-            self.cancel();
-            return false;
-        }
-        self.window_request = WindowRequest::Quit;
-        true
+        self.begin_shutdown();
+        !self.close_pending
     }
 
     /// Whether a closed window leaves PkgDeck running in the tray.
@@ -2012,53 +2108,82 @@ impl App {
     /// [`SETTLE`]. `start_fresh` returns only if that failed.
     pub fn wait_in_tray(
         &mut self,
-        mut fresh_due: bool,
+        fresh_due: bool,
         mut start_fresh: impl FnMut(&mut App) -> std::io::Error,
     ) -> TrayExit {
-        let mut idle_since: Option<Instant> = None;
-        let mut was_idle = true;
+        let mut tray = Tray::new(fresh_due);
         loop {
-            let now = Instant::now();
-            let wait = self.tick(now).min(Duration::from_millis(500));
-            let mut show = self.take_inputs();
-            match std::mem::take(&mut self.window_request) {
-                WindowRequest::Show => show = true,
-                WindowRequest::Quit => {
-                    self.save_settings();
-                    return TrayExit::Quit;
-                }
-                WindowRequest::None | WindowRequest::Hide => {}
-            }
-            self.sync_tray();
-            let idle = self.idle();
-            if went_idle(idle, was_idle) {
-                crate::memory::release();
-            }
-            was_idle = idle;
-            if show {
-                return TrayExit::Show;
-            }
-            idle_since = if idle { idle_since.or(Some(now)) } else { None };
-            if fresh_due && idle_since.is_some_and(|at| now - at >= SETTLE) {
-                self.save_settings();
-                let error = start_fresh(self);
-                eprintln!("pkgdeck: cannot start fresh in the tray: {error}");
-                fresh_due = false;
-            }
+            let wait = match self.tray_step(&mut tray, &mut start_fresh) {
+                Ok(wait) => wait,
+                Err(exit) => return exit,
+            };
             for event in self.platform.wait(wait) {
                 self.handle(event);
             }
         }
     }
 
+    /// Advances the tray without blocking the platform's event loop.
+    pub fn tray_step(
+        &mut self,
+        tray: &mut Tray,
+        mut start_fresh: impl FnMut(&mut App) -> std::io::Error,
+    ) -> Result<Duration, TrayExit> {
+        let now = Instant::now();
+        let wait = self.tick(now).min(Duration::from_millis(500));
+        let mut show = self.take_inputs();
+        if self.close_pending {
+            return Ok(wait);
+        }
+        match std::mem::take(&mut self.window_request) {
+            WindowRequest::Show => show = true,
+            WindowRequest::Quit => {
+                self.save_settings();
+                return Err(TrayExit::Quit);
+            }
+            WindowRequest::None | WindowRequest::Hide => {}
+        }
+        self.sync_tray();
+        let idle = self.idle();
+        if went_idle(idle, tray.was_idle) {
+            crate::memory::release();
+        }
+        tray.was_idle = idle;
+        if show {
+            return Err(TrayExit::Show);
+        }
+        tray.idle_since = if idle {
+            tray.idle_since.or(Some(now))
+        } else {
+            None
+        };
+        if tray.fresh_due && tray.idle_since.is_some_and(|at| now - at >= SETTLE) {
+            self.save_settings();
+            let error = start_fresh(self);
+            eprintln!("pkgdeck: cannot start fresh in the tray: {error}");
+            tray.fresh_due = false;
+        }
+        Ok(wait)
+    }
+
     pub fn quit(&mut self) {
         self.force_quit = true;
-        if self.busy {
-            self.close_pending = true;
-            self.cancel();
-        } else {
-            self.window_request = WindowRequest::Quit;
-        }
+        self.begin_shutdown();
+    }
+
+    pub(crate) fn shutting_down(&self) -> bool {
+        self.force_quit || self.close_pending || self.window_request == WindowRequest::Quit
+    }
+
+    fn begin_shutdown(&mut self) {
+        self.window_request = WindowRequest::None;
+        self.close_pending = true;
+        self.post_write_reload = false;
+        // Freeze the queue before the next poll can start another job.
+        self.c().shutdown();
+        self.react();
+        self.opening = false;
+        self.save_on_exit();
     }
 
     /// Nothing running, queued, or waiting for an answer.

@@ -452,15 +452,24 @@ fn a_close_while_busy_waits_for_the_job() {
     // Writing to a closing window doesn't reload it.
     let mut app = self::app();
     app.page = Page::Installed;
-    app.close_pending = true;
+    app.settings.background_mode = false;
+    app.c().set_busy(true);
     app.c().set_writing(true);
     app.react();
+    assert!(app.can_act() && app.can_propose());
+    assert!(!app.close_requested());
+    assert!(!app.can_act() && !app.can_propose());
     app.c().set_writing(false);
     app.react();
     assert!(!app.post_write_reload);
     // Only the job's end closes the window.
     assert!(app.close_pending);
     assert_eq!(app.window_request, WindowRequest::None);
+    app.c().set_busy(false);
+    app.react();
+    assert!(!app.close_pending);
+    assert_eq!(app.window_request, WindowRequest::Quit);
+    assert!(!app.can_act() && !app.can_propose());
 }
 
 #[test]
@@ -1084,8 +1093,14 @@ fn row_actions_need_a_row_an_action_and_a_free_controller() {
     app.run_row_action(0);
     assert!(app.confirmation.is_none() && app.active_rows.is_empty());
     app.run_row_action(7);
-    app.run_adopt(7);
-    app.run_adopt(0);
+    app.run_adopt();
+    assert!(app.active_rows.is_empty(), "no selection");
+    app.choose(0, false);
+    app.run_adopt();
+    assert!(
+        app.active_rows.is_empty(),
+        "an unmanaged app without an adopter"
+    );
     app.page = Page::Installed;
     rows(
         &mut app,
@@ -1098,11 +1113,12 @@ fn row_actions_need_a_row_an_action_and_a_free_controller() {
     app.react();
     app.run_row_action(0);
     assert!(app.active_rows.is_empty(), "no change while a read runs");
-    app.run_adopt(1);
+    app.choose(1, false);
+    app.run_adopt();
     assert!(app.active_rows.is_empty(), "no adoption while a read runs");
     app.c().set_busy(false);
     app.react();
-    app.run_adopt(1);
+    app.run_adopt();
     assert!(!app.active_rows.is_empty());
     // Moving all in takes the AppImages PkgDeck can adopt, none else.
     rows(
@@ -1241,17 +1257,12 @@ fn a_source_that_failed_more_than_once_is_one_entry_with_each_reason() {
 
 #[test]
 fn ticks_run_what_is_due() {
-    let mut app = app();
-    // Tray events arrive through the tick. Tests start platforms in
-    // parallel and the newest one hears the tray, so this one claims it.
-    for _ in 0..200 {
-        app.platform = Platform::start(|| {});
-        crate::platform::send(Event::Open);
-        app.tick(Instant::now());
-        if app.window_request == WindowRequest::Show {
-            break;
-        }
+    if !crate::platform::private_events("app::tests::ticks_run_what_is_due") {
+        return;
     }
+    let mut app = app();
+    crate::platform::send(Event::Open);
+    app.tick(Instant::now());
     assert_eq!(app.window_request, WindowRequest::Show);
     app.platform.record_notifications();
     // A background check is due.
@@ -1494,6 +1505,8 @@ fn a_reload_that_ends_empty_clears_the_list() {
 fn a_finished_updates_list_keeps_what_is_waiting() {
     let mut app = app();
     app.page = Page::Updates;
+    app.c()
+        .set_report_state(json!({"phase":"complete"}).to_string().into());
     app.c().set_background_state(
         json!({"last_check": 100, "available": 3, "failures": [{"source": "snap", "kind": "unavailable"}],
                "notify": false, "manual": 1, "waiting": "battery", "driver_in_use": true})
@@ -1518,6 +1531,8 @@ fn what_is_still_waiting_stays_out_of_the_count_and_update_all() {
     let far = u64::MAX / 2;
     let mut app = app();
     app.page = Page::Updates;
+    app.c()
+        .set_report_state(json!({"phase":"complete"}).to_string().into());
     let ready = row("a", json!({"candidate": "2", "update": "available"}));
     let waiting = row(
         "b",
@@ -1562,6 +1577,8 @@ fn what_is_still_waiting_stays_out_of_the_count_and_update_all() {
     // With only that left, Update all has nothing to run and starts nothing.
     let mut app = self::app();
     app.page = Page::Updates;
+    app.c()
+        .set_report_state(json!({"phase":"complete"}).to_string().into());
     rows(&mut app, json!([waiting]));
     assert_eq!(app.background.available, 0);
     assert_eq!(app.updates_to_run(), 0);
@@ -1598,6 +1615,8 @@ fn a_finished_updates_list_sets_the_badge() {
     app.react();
     assert_eq!(app.background.available, 1);
     // The finished list does, quietly.
+    app.c()
+        .set_report_state(json!({"phase":"complete"}).to_string().into());
     app.c().set_rows(updates.to_string().into());
     app.react();
     assert_eq!(app.background.available, 2);
@@ -1780,9 +1799,12 @@ fn sources_can_be_checked_again() {
     assert!(*app.ctl.needs_poll());
 }
 
-#[test]
-fn the_tray_is_idle_only_with_nothing_running_or_waiting() {
-    let mut app = app();
+fn idle_tray_app() -> App {
+    let mut app = test_app(Launch {
+        background: true,
+        ..Launch::default()
+    });
+    app.platform.record_notifications();
     app.c().set_window_open(false);
     // The first check of the sources, from the start, runs even then.
     assert!(!app.idle());
@@ -1792,6 +1814,12 @@ fn the_tray_is_idle_only_with_nothing_running_or_waiting() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(app.idle());
+    app
+}
+
+#[test]
+fn the_tray_is_idle_only_with_nothing_running_or_waiting() {
+    let mut app = idle_tray_app();
     app.busy = true;
     assert!(!app.idle());
     app.busy = false;
@@ -2379,6 +2407,7 @@ fn row_buttons_on_kept_rows_wait_for_the_reload() {
     let mut app = app();
     app.page = Page::Installed;
     rows(&mut app, json!([row("a", json!({})), row("b", json!({}))]));
+    app.choose(1, false);
     // A reload streams fewer rows than the list it keeps on screen.
     app.retained = Some(app.rows.clone());
     app.c().set_busy(true);
@@ -2386,7 +2415,7 @@ fn row_buttons_on_kept_rows_wait_for_the_reload() {
     rows(&mut app, json!([row("a", json!({}))]));
     assert_eq!(app.items.len(), 2);
     app.run_row_action(1);
-    app.run_adopt(1);
+    app.run_adopt();
     assert!(app.active_rows.is_empty());
 }
 
@@ -2544,6 +2573,72 @@ fn memory_goes_back_only_when_work_has_just_ended() {
     assert!(!went_idle(false, true));
 }
 
+#[test]
+fn the_tray_restarts_once_after_continuous_idle_time() {
+    if !crate::platform::private_events(
+        "app::tests::the_tray_restarts_once_after_continuous_idle_time",
+    ) {
+        return;
+    }
+    let mut app = idle_tray_app();
+    let mut tray = Tray::new(true);
+    let step =
+        |app: &mut App, tray: &mut Tray| app.tray_step(tray, |_| panic!("unexpected restart"));
+    let period = Ok(Duration::from_millis(500));
+    app.window_request = WindowRequest::Hide;
+    assert_eq!(step(&mut app, &mut tray), period);
+    assert_eq!(app.window_request, WindowRequest::None);
+    assert!(tray.was_idle && tray.idle_since.is_some());
+
+    // Even when the old deadline has passed, a new review blocks restart.
+    let old = Instant::now() - SETTLE;
+    tray.idle_since = Some(old);
+    app.c().set_confirmation("Review the update".into());
+    assert_eq!(step(&mut app, &mut tray), period);
+    assert!(app.confirm_open && !tray.was_idle);
+    assert_eq!(tray.idle_since, None);
+    assert!(tray.fresh_due);
+    app.c().set_confirmation(QString::default());
+    let resumed = Instant::now();
+    assert_eq!(step(&mut app, &mut tray), period);
+    assert!(tray.was_idle && !app.confirm_open);
+    assert!(tray.idle_since.is_some_and(|at| at >= resumed));
+
+    // An Open already waiting in the queue wins over a due restart.
+    tray.idle_since = Some(old);
+    crate::platform::send(Event::Open);
+    assert_eq!(step(&mut app, &mut tray), Err(TrayExit::Show));
+    assert!(tray.fresh_due);
+    assert_eq!(app.window_request, WindowRequest::None);
+
+    // A failed replacement leaves this process answering the tray. Saving
+    // is required even during a drag, when tick would normally skip it.
+    app.dragging = true;
+    app.sort = Some((Column::Version, false));
+    let mut attempts = 0;
+    assert_eq!(
+        app.tray_step(&mut tray, |app| {
+            attempts += 1;
+            assert_eq!(app.settings.sort_column, "version");
+            assert!(!app.settings.sort_ascending);
+            std::io::Error::other("test restart failed")
+        }),
+        period
+    );
+    assert_eq!(attempts, 1);
+    assert!(!tray.fresh_due);
+    assert_eq!(tray.idle_since, Some(old));
+    assert_eq!(step(&mut app, &mut tray), period);
+    crate::platform::send(Event::Open);
+    assert_eq!(step(&mut app, &mut tray), Err(TrayExit::Show));
+    assert_eq!(app.window_request, WindowRequest::None);
+    app.sort = Some((Column::Summary, true));
+    crate::platform::send(Event::Quit);
+    assert_eq!(step(&mut app, &mut tray), Err(TrayExit::Quit));
+    assert!(app.force_quit && app.settings.sort_ascending);
+    assert_eq!(app.settings.sort_column, "summary");
+}
+
 // The tray loop shows the menu bar icon and waits on the NSApplication,
 // which tests don't have: these run on Linux.
 
@@ -2608,22 +2703,17 @@ fn a_second_launch_shows_the_window_and_opens_only_a_real_input() {
 #[cfg(target_os = "linux")]
 #[test]
 fn the_tray_answers_its_menu_while_it_waits() {
-    // Tests start platforms in parallel and the newest one hears the
-    // tray, so this one claims it until its Quit arrives. A wait whose
-    // Quit another test's platform heard ends once it settled, without
-    // the menu's Quit.
-    let quit = (0..200).any(|_| {
-        let mut app = app();
-        // The menu answers while the tray waits for its next event.
-        let menu = std::thread::spawn(|| {
-            std::thread::sleep(Duration::from_millis(50));
-            crate::platform::send(Event::Quit);
-        });
-        app.wait_in_tray(true, quit_instead);
-        menu.join().expect("the menu's thread ends");
-        app.force_quit
+    if !crate::platform::private_events("app::tests::the_tray_answers_its_menu_while_it_waits") {
+        return;
+    }
+    let mut app = app();
+    let menu = std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_millis(50));
+        crate::platform::send(Event::Quit);
     });
-    assert!(quit, "the tray heard its Quit");
+    assert_eq!(app.wait_in_tray(true, quit_instead), TrayExit::Quit);
+    menu.join().expect("the menu's thread ends");
+    assert!(app.force_quit, "the tray heard its Quit");
 }
 
 #[cfg(target_os = "linux")]
@@ -2901,4 +2991,601 @@ fn updates_are_not_checked_again_while_a_review_waits() {
     app.refresh_page();
     assert!(!app.checking_updates);
     assert!(!app.busy);
+}
+
+#[test]
+fn disabling_background_checks_does_not_leave_an_expired_wakeup() {
+    let mut app = app();
+    app.settings.background_mode = false;
+    app.c().set_needs_poll(false);
+    let now = Instant::now();
+    app.next_check = now;
+    assert_eq!(app.tick(now), SLEEP);
+}
+
+#[test]
+fn quit_wins_over_later_tray_commands_in_the_same_batch() {
+    for later in [Event::Open, Event::Toggle, Event::NotificationClicked] {
+        let mut app = idle_tray_app();
+        let mut tray = Tray::new(false);
+        let page = app.page;
+        app.handle(Event::Quit);
+        app.handle(later);
+        assert_eq!(
+            app.tray_step(&mut tray, |_| panic!("not restarting")),
+            Err(TrayExit::Quit)
+        );
+        assert!(app.force_quit);
+        assert_eq!(app.page, page);
+    }
+}
+
+#[test]
+fn tray_quit_cancels_the_queue_and_polls_the_running_write_to_completion() {
+    use pkgdeck_app::controller::ffi::create_synthetic_controller_with_activity;
+    use pkgdeck_core::{
+        activity::{History, State},
+        fake::Fake,
+        package::Capability,
+    };
+
+    fn engine(
+        _: &[String],
+        _: bool,
+        _: pkgdeck_core::host::Authorization,
+        _: &pkgdeck_core::process::Cancellation,
+    ) -> Result<Engine, pkgdeck_core::engine::EngineError> {
+        let packages = ["first", "second"].map(|name| {
+            serde_json::from_value(json!({
+                "id": {"backend":"flatpak","name":name,"architecture":"all","scope":"system"},
+                "display_name":name,"summary":"","installed_version":"1","update":"current"
+            }))
+            .expect("synthetic installed package")
+        });
+        let mut engine = Engine::default();
+        engine.register(
+            Fake::new("flatpak", &[Capability::Installed, Capability::Remove])
+                .listing(packages.into()),
+        )?;
+        Ok(engine)
+    }
+
+    struct ActivityDir(std::path::PathBuf);
+    impl Drop for ActivityDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let path = std::env::temp_dir().join(format!("pkgdeck-tray-quit-{}", std::process::id()));
+    std::fs::create_dir(&path).expect("private activity directory");
+    let dir = ActivityDir(path);
+    let path = dir.0.join("activity.json");
+    let history = History::new(path.clone());
+    let (store, mut settings) = Store::open(None, None);
+    settings.source_list = "flatpak".into();
+    settings.tray_icon = crate::settings::TrayIcon::Never;
+    let mut app = App::with_controller(
+        create_synthetic_controller_with_activity(engine, path),
+        settings,
+        store,
+        Platform::start(|| {}),
+        Launch::default(),
+    );
+    app.platform.record_notifications();
+    app.c().set_window_open(false);
+    app.open_page(Page::Installed);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !app.idle() {
+        assert!(
+            Instant::now() < deadline,
+            "installed packages never arrived"
+        );
+        app.c().poll();
+        app.react();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(app.rows.len(), 2);
+
+    // No poll between confirmations. Even a fast worker still owns the
+    // first change until the controller processes its final reply.
+    for index in [0, 1] {
+        app.c().propose("remove".into(), index);
+        app.c().confirm(true);
+        app.react();
+    }
+    assert!(app.busy && app.writing);
+    let entries = history.entries().expect("queued changes");
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].state, State::Running);
+    assert_eq!(entries[1].state, State::Queued);
+
+    app.handle(Event::Quit);
+    assert_eq!(app.window_request, WindowRequest::None);
+    assert!(app.force_quit && app.close_pending);
+    assert!(app.ctl.status().as_str().starts_with("Cancelling"));
+    let entries = history.entries().expect("cancelled queue");
+    assert_eq!(entries[0].state, State::Running);
+    assert_eq!(entries[1].state, State::Cancelled);
+
+    let mut tray = Tray::new(true);
+    loop {
+        app.last_poll = Instant::now() - POLL_BUSY;
+        match app.tray_step(&mut tray, |_| panic!("restarted during shutdown")) {
+            Err(TrayExit::Quit) => break,
+            Err(TrayExit::Show) => panic!("showed the window during shutdown"),
+            Ok(_) => {
+                assert!(Instant::now() < deadline, "the write did not settle");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+    assert!(!app.busy && !app.writing && !app.post_write_reload);
+    assert!(!app.notice.is_empty(), "the final reply must reach the app");
+    let entries = history.entries().expect("final activity");
+    assert!(entries[0].finished_at.is_some());
+    assert_eq!(entries[1].state, State::Cancelled);
+}
+
+#[test]
+fn tray_quit_cancels_a_read_and_ignores_commands_until_it_finishes() {
+    let mut app = idle_tray_app();
+    app.open_page(Page::Installed);
+    assert!(app.busy && app.reading && !app.writing);
+    app.handle(Event::Open);
+    app.handle(Event::Quit);
+    assert!(app.ctl.status().as_str().starts_with("Cancelling"));
+    for event in [
+        Event::Open,
+        Event::Toggle,
+        Event::NotificationClicked,
+        Event::Quit,
+    ] {
+        app.handle(event);
+        assert_eq!(app.window_request, WindowRequest::None);
+        assert_eq!(app.page, Page::Installed);
+    }
+    app.search_due = Some(Instant::now());
+    app.next_check = Instant::now();
+    let check = app.next_check;
+    app.last_poll = Instant::now();
+    assert_eq!(app.tick(app.last_poll), POLL_BUSY);
+    assert!(app.search_due.is_some());
+    assert_eq!(app.next_check, check);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while app.window_request == WindowRequest::None {
+        assert!(Instant::now() < deadline, "the read did not settle");
+        app.tick(app.last_poll + POLL_BUSY);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(!app.busy && !app.reading);
+    assert_eq!(app.window_request, WindowRequest::Quit);
+}
+
+#[test]
+fn tray_quit_waits_for_a_background_write_without_a_busy_transition() {
+    let mut app = idle_tray_app();
+    app.c().set_writing(true);
+    app.react();
+    assert!(app.writing && !app.busy);
+    app.handle(Event::Quit);
+    let mut tray = Tray::new(true);
+    assert!(app
+        .tray_step(&mut tray, |_| panic!("unexpected restart"))
+        .is_ok());
+    app.c().set_writing(false);
+    app.c().set_notification_history("final history".into());
+    assert_eq!(
+        app.tray_step(&mut tray, |_| panic!("unexpected restart")),
+        Err(TrayExit::Quit)
+    );
+    assert_eq!(app.settings.notification_history, "final history");
+}
+
+#[test]
+fn tray_quit_cancels_a_quiet_read_even_when_the_window_is_not_busy() {
+    let mut app = idle_tray_app();
+    app.open_page(Page::Installed);
+    // A quiet reload has a reader behind cached rows without a busy indicator.
+    app.c().set_busy(false);
+    app.react();
+    assert!(app.reading && !app.busy);
+    app.handle(Event::Quit);
+    assert!(app.ctl.status().as_str().starts_with("Cancelling"));
+    assert_eq!(app.window_request, WindowRequest::None);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while app.window_request == WindowRequest::None {
+        assert!(Instant::now() < deadline, "quiet read never ended");
+        app.tick(Instant::now());
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(!app.reading);
+    assert_eq!(app.window_request, WindowRequest::Quit);
+}
+
+#[test]
+fn shutdown_waits_for_an_approval_already_requested_without_a_package_job() {
+    let mut app = app();
+    app.c().allow_system_updates(true);
+    assert!(*app.ctl.needs_poll());
+    app.quit();
+    assert!(app.close_pending && app.force_quit);
+    assert_eq!(app.window_request, WindowRequest::None);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.window_request != WindowRequest::Quit {
+        assert!(Instant::now() < deadline, "quit did not settle");
+        app.c().poll();
+        app.react();
+        std::thread::yield_now();
+    }
+    assert_eq!(
+        app.ctl.approval_error().to_string(),
+        "PkgDeck's system helper is not installed"
+    );
+}
+
+#[test]
+fn closing_polls_a_busy_job_at_the_deadline_and_stops_after_quit() {
+    let mut app = app();
+    app.settings.background_mode = false;
+    app.c().set_busy(true);
+    app.react();
+    assert!(!app.close_requested());
+    app.handle(Event::Open);
+    assert_eq!(app.window_request, WindowRequest::None);
+
+    let start = app.last_poll;
+    let due = start + POLL_BUSY;
+    app.tick(due - Duration::from_millis(1));
+    assert_eq!(app.last_poll, start);
+    app.tick(due);
+    assert_eq!(app.last_poll, due);
+
+    app.c().set_busy(false);
+    app.react();
+    assert_eq!(app.window_request, WindowRequest::Quit);
+    app.handle(Event::Open);
+    assert_eq!(app.window_request, WindowRequest::Quit);
+    app.c().set_needs_poll(true);
+    app.tick(due + POLL_BUSY);
+    assert_eq!(app.last_poll, due);
+}
+
+#[test]
+fn a_quiet_read_or_write_replaces_the_cancel_target_even_within_one_poll() {
+    let mut app = app();
+    app.c().set_reading(true);
+    app.react();
+    let read = app.ui.job_id;
+    // The old job ends and another starts before the window reacts.
+    app.c().set_reading(false);
+    app.c().set_reading(true);
+    app.react();
+    assert!(app.reading && !app.busy);
+    assert_ne!(app.ui.job_id, read);
+
+    app.c().set_reading(false);
+    app.c().set_writing(true);
+    app.react();
+    let write = app.ui.job_id;
+    app.c().set_writing(false);
+    app.c().set_writing(true);
+    app.react();
+    assert!(app.writing && !app.busy);
+    assert_ne!(app.ui.job_id, write);
+}
+
+#[test]
+fn progress_keeps_the_cancel_target_until_the_activity_changes() {
+    let mut app = app();
+    app.c().set_writing(true);
+    app.c().set_progress(r#"{"activity_id":7,"done":1}"#.into());
+    app.react();
+    let job = app.ui.job_id;
+    app.c().set_progress(r#"{"activity_id":7,"done":2}"#.into());
+    app.react();
+    assert_eq!(app.ui.job_id, job);
+    app.c().set_progress(r#"{"activity_id":8,"done":0}"#.into());
+    app.react();
+    assert_ne!(app.ui.job_id, job);
+}
+
+#[test]
+fn filtering_cancels_a_row_review_only_when_the_row_disappears() {
+    let mut app = app();
+    app.page = Page::Installed;
+    rows(
+        &mut app,
+        json!([row("gimp", json!({})), row("htop", json!({}))]),
+    );
+    app.choose(0, true);
+    app.propose("remove");
+    app.c().set_confirmation("Remove GIMP?".into());
+    app.react();
+    assert!(app.review_on_page);
+    assert!(!app.can_propose());
+
+    app.filter = "gim".into();
+    app.invalidate();
+    app.refresh_items();
+    assert!(app.review_on_page);
+    assert_eq!(app.confirmation_text(), "Remove GIMP?");
+    assert_eq!(app.active_rows, HashSet::from([app.rows[0].identity()]));
+
+    app.filter = "htop".into();
+    app.invalidate();
+    app.refresh_items();
+    assert!(app.selected.is_none() && !app.page_open);
+    assert!(!app.review_on_page && app.confirmation_text().is_empty());
+    assert!(app.active_rows.is_empty());
+    assert!(app.can_propose());
+}
+
+#[test]
+fn a_file_preview_blocks_list_proposals_and_keeps_its_review_when_filtered() {
+    let mut app = app();
+    app.page = Page::Installed;
+    rows(&mut app, json!([row("htop", json!({}))]));
+    let package = row("archive", json!({"installed": null, "candidate": "1"}));
+    app.c().set_opened(
+        json!({"package": package, "action": "Install"})
+            .to_string()
+            .into(),
+    );
+    app.react();
+    assert!(!app.can_propose());
+    app.run_page_action();
+    app.c().set_confirmation("Install archive?".into());
+    app.react();
+    assert!(app.review_on_page);
+
+    app.filter = "missing".into();
+    app.invalidate();
+    app.refresh_items();
+    assert!(app.items.is_empty() && app.selected.is_none());
+    assert!(app.review_on_page);
+    assert_eq!(app.confirmation_text(), "Install archive?");
+}
+
+#[test]
+fn updating_checked_packages_waits_for_the_check_and_stops_at_shutdown() {
+    let mut app = app();
+    app.page = Page::Updates;
+    rows(
+        &mut app,
+        json!([
+            row("a", json!({"update": "available", "candidate": "2"})),
+            row("b", json!({"update": "available", "candidate": "2"}))
+        ]),
+    );
+    // A partial selection bypasses the separate guards in propose("upgrade-all").
+    let skipped = app.rows[0].clone();
+    app.set_row_checked(&skipped, false);
+    assert_eq!(app.updates_to_run(), 1);
+    app.c().set_busy(true);
+    app.c().set_writing(true);
+    app.checking_updates = true;
+    app.react();
+    app.upgrade_updates();
+    assert!(app.active_rows.is_empty());
+
+    app.c().set_writing(false);
+    app.c().set_busy(false);
+    app.react();
+    app.upgrade_updates();
+    assert_eq!(app.active_rows, HashSet::from([app.rows[1].identity()]));
+    app.confirm(false);
+    app.quit();
+    assert_eq!(app.updates_to_run(), 1);
+    app.upgrade_updates();
+    assert!(app.active_rows.is_empty());
+}
+
+#[test]
+fn only_regular_linux_windows_restart_in_the_tray_after_close() {
+    if !crate::platform::private_events(
+        "app::tests::only_regular_linux_windows_restart_in_the_tray_after_close",
+    ) {
+        return;
+    }
+    for smoke in [true, false] {
+        let mut app = idle_tray_app();
+        let mut tray = Tray::after_close(smoke);
+        tray.idle_since = Some(Instant::now() - SETTLE);
+        let mut starts = 0;
+        for _ in 0..2 {
+            let wait = app.tray_step(&mut tray, |_| {
+                starts += 1;
+                std::io::Error::other("restart failed")
+            });
+            assert_eq!(wait, Ok(Duration::from_millis(500)));
+        }
+        assert_eq!(starts, usize::from(!smoke && cfg!(target_os = "linux")));
+    }
+}
+
+#[test]
+fn quitting_before_the_next_tick_saves_the_last_release_wait_without_rechecking() {
+    use pkgdeck_core::release_wait::ReleaseWait;
+    let dir = std::env::temp_dir().join(format!("pkgdeck-quit-policy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let file = dir.join("release-wait.json");
+    for (quit, hours) in [(true, 48), (false, 72)] {
+        let mut app = app();
+        app.store = Store::open(Some(dir.clone()), None).0;
+        app.settings.background_mode = false;
+        app.dragging = quit;
+        let wait = ReleaseWait {
+            enabled: true,
+            hours,
+            skipped: vec!["editor".into()],
+        };
+        app.set_release_wait(wait.clone());
+        if quit {
+            app.quit();
+        } else {
+            assert!(app.close_requested());
+        }
+        assert_eq!(ReleaseWait::load(&file), wait);
+        assert!(!app.release_wait_changed);
+        assert_eq!(app.release_wait_error, None);
+        assert!(!app.checking_updates && !app.reading && !app.writing);
+        assert_eq!(app.window_request, WindowRequest::Quit);
+    }
+    std::fs::remove_dir_all(dir).expect("remove policy fixture");
+}
+
+#[test]
+fn an_unfinished_updates_load_keeps_the_saved_badge_and_check_time() {
+    let mut app = app();
+    app.c().set_background_state(
+        json!({"last_check": 100, "available": 4, "failures": [], "notify": false})
+            .to_string()
+            .into(),
+    );
+    app.react();
+    app.page = Page::Updates;
+    for phase in ["", "loading", "stale", "cancelled"] {
+        app.c().set_busy(true);
+        app.c()
+            .set_report_state(json!({"phase":phase}).to_string().into());
+        app.react();
+        app.c().set_busy(false);
+        app.react();
+        assert_eq!(app.background.available, 4, "{phase}");
+        assert_eq!(app.background.last_check, Some(100), "{phase}");
+    }
+    app.c().set_busy(true);
+    app.react();
+    app.c()
+        .set_report_state(json!({"phase":"complete"}).to_string().into());
+    app.c().set_busy(false);
+    app.react();
+    assert_eq!(app.background.available, 0);
+}
+
+#[test]
+fn failed_and_incomplete_sources_cannot_replace_a_full_update_count() {
+    for phase in ["failed", "partial", "cached", "unsupported"] {
+        let mut app = app();
+        app.c().set_background_state(
+            json!({"last_check":100,"available":4,"failures":[],"notify":false})
+                .to_string()
+                .into(),
+        );
+        app.react();
+        let saved = app.settings.last_background_state.clone();
+        app.page = Page::Updates;
+        app.c().set_busy(true);
+        app.react();
+        let mut report = json!({"phase":phase,"checked_at":200});
+        if phase != "unsupported" {
+            report["failures"] = json!([{"source":"flatpak","kind":"failed","detail":"offline"}]);
+        }
+        if matches!(phase, "partial" | "cached") {
+            report["successful_sources"] = json!(["apt"]);
+            app.c().set_rows(
+                json!([row("a", json!({"candidate":"2","update":"available"}))])
+                    .to_string()
+                    .into(),
+            );
+        }
+        app.c().set_report_state(report.to_string().into());
+        app.c().set_busy(false);
+        app.react();
+        assert_eq!(app.background.available, 4, "{phase}");
+        assert_eq!(app.background.last_check, Some(100), "{phase}");
+        assert_eq!(app.settings.last_background_state, saved, "{phase}");
+    }
+}
+
+#[test]
+fn a_first_cached_update_check_uses_the_original_read_time() {
+    let mut app = app();
+    assert_eq!(app.background.last_check, None);
+    app.page = Page::Updates;
+    app.c().set_report_state(
+        json!({"phase":"cached","checked_at":200,"successful_sources":["apt"]})
+            .to_string()
+            .into(),
+    );
+    rows(
+        &mut app,
+        json!([row("a", json!({"candidate":"2","update":"available"}))]),
+    );
+    assert_eq!(app.background.available, 1);
+    assert_eq!(app.background.last_check, Some(200));
+}
+
+#[test]
+fn an_update_snapshot_counts_only_when_newer_and_keeps_its_read_time() {
+    for (read, available, last) in [
+        (None, 4, 100),
+        (Some(-1), 4, 100),
+        (Some(99), 4, 100),
+        (Some(100), 4, 100),
+        (Some(101), 1, 101),
+    ] {
+        let mut app = app();
+        app.c().set_background_state(
+            json!({"last_check":100,"available":4,"failures":[],"notify":false})
+                .to_string()
+                .into(),
+        );
+        app.react();
+        app.page = Page::Updates;
+        app.c().set_report_state(
+            json!({"phase":"cached","checked_at":read})
+                .to_string()
+                .into(),
+        );
+        rows(
+            &mut app,
+            json!([row("a", json!({"candidate":"2","update":"available"}))]),
+        );
+        assert_eq!(app.background.available, available, "{read:?}");
+        assert_eq!(app.background.last_check, Some(last), "{read:?}");
+    }
+}
+
+#[test]
+fn narrowing_sources_removes_retained_rows_before_the_reload_finishes() {
+    let mut app = app();
+    app.page = Page::Installed;
+    app.rows_page = Some(Page::Installed);
+    app.catalog = serde_json::from_value(json!([
+        {"source":"apt","name":"APT","available":true,"capabilities":["installed"]},
+        {"source":"flatpak","name":"Flatpak","available":true,"capabilities":["installed"]}
+    ]))
+    .expect("sources");
+    app.rows = serde_json::from_value(json!([
+        row("keep", json!({})),
+        row("hide", json!({"source":"flatpak"}))
+    ]))
+    .expect("installed packages");
+    app.set_page_sources(Page::Installed, ["apt".into()].into());
+    let retained = app.retained.as_ref().expect("old rows during load");
+    assert_eq!(retained.len(), 1);
+    assert_eq!(retained[0].name, "keep");
+}
+
+#[test]
+fn package_commands_refuse_a_selected_cleanup_task() {
+    let mut app = app();
+    app.page = Page::Clean;
+    rows(
+        &mut app,
+        json!([{
+            "kind": "cleanup", "name": "build files", "source": "projects",
+            "cleanup_key": "/project/target", "cleanup_kind": "build"
+        }]),
+    );
+    app.choose(0, true);
+    assert!(app.selected_row().is_some_and(|row| !row.is_package()));
+    assert!(app.can_propose());
+    for action in ["install", "remove", "upgrade"] {
+        app.propose(action);
+        assert_eq!(app.review_on, ReviewOn::Dialog, "{action}");
+        assert!(app.active_rows.is_empty(), "{action}");
+        assert!(app.confirmation.is_none() && !app.busy, "{action}");
+    }
 }

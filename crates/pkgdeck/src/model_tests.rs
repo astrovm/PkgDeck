@@ -190,7 +190,7 @@ fn failed_rows_match_their_package_or_cleanup_task() {
     let row: Row = serde_json::from_value(json!({"kind": "package", "name": "htop",
         "source": "apt", "architecture": "x86_64", "scope": "system"}))
     .unwrap();
-    assert_eq!(package.key(), row.failure_key());
+    assert_eq!(package.key(), row.identity());
     let task: FailedRow = serde_json::from_value(
         json!({"target": {"source": "projects", "cleanup_key": "worktrees:/a"}, "reason": "busy"}),
     )
@@ -198,8 +198,8 @@ fn failed_rows_match_their_package_or_cleanup_task() {
     let cleanup: Row = serde_json::from_value(json!({"kind": "cleanup", "name": "a worktrees",
         "source": "projects", "cleanup_key": "worktrees:/a"}))
     .unwrap();
-    assert_eq!(task.key(), cleanup.failure_key());
-    assert_ne!(task.key(), row.failure_key());
+    assert_eq!(task.key(), cleanup.identity());
+    assert_ne!(task.key(), row.identity());
 }
 
 #[test]
@@ -1855,5 +1855,17 @@ fn settings_say_when_cua_driver_waits_to_go_idle() {
         .waiting_text()
         .as_deref(),
         Some("APT updates wait for builds to finish. Cua Driver updates wait until it's idle")
+    );
+}
+
+#[test]
+fn only_cleanup_tasks_with_a_key_use_it_as_their_identity() {
+    let package = row(json!({})).identity();
+    let key = "project:/a/demo";
+    assert_eq!(row(json!({"kind":"cleanup"})).identity(), package);
+    assert_eq!(row(json!({"cleanup_key":key})).identity(), package);
+    assert_eq!(
+        row(json!({"kind":"cleanup","cleanup_key":key})).identity(),
+        cleanup_row_key("apt", key)
     );
 }

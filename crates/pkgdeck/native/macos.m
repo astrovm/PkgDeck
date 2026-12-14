@@ -182,7 +182,7 @@ void pkgdeck_mac_activate(void) {
 // window is see-through for glass, and recent macOS leaves the title bar
 // unfilled, so a style with the system's frame fills it with its own
 // colour. `fill` 0 makes it see-through again. Light or dark comes from
-// the theme egui hands winit.
+// the window appearance.
 void pkgdeck_mac_fill_window(void *view, int fill, unsigned char r, unsigned char g, unsigned char b) {
     NSWindow *window = [(NSView *)view window];
     if (!window) return;
@@ -191,27 +191,25 @@ void pkgdeck_mac_fill_window(void *view, int fill, unsigned char r, unsigned cha
         : [NSColor clearColor];
 }
 
-// macOS 27 keeps the system's traffic lights: the content runs up under a
-// see-through title bar, and an empty toolbar makes the bar as tall as
-// PkgDeck's own, with the lights in its middle. `unified` 0 puts the usual
-// title bar back. Changes only what differs, so it can run every frame.
-// Returns 0 while the window has no title bar yet: winit puts it back after
-// the frame that asks, and resets the style mask when it does.
-int pkgdeck_mac_unify_title_bar(void *view, int unified) {
+// GPUI can hide the native controls, but a custom frame also needs the
+// title bar's space. macOS 27 uses that space with the native lights over
+// the sidebar. Only that style needs a toolbar to center the lights.
+int pkgdeck_mac_unify_title_bar(void *view, int unified, int custom) {
     NSWindow *window = [(NSView *)view window];
     if (!window) return 1;
     NSWindowStyleMask mask = window.styleMask;
     if (unified && !(mask & NSWindowStyleMaskTitled)) return 0;
-    NSWindowStyleMask want = unified
+    BOOL full = unified || custom;
+    NSWindowStyleMask want = full
         ? mask | NSWindowStyleMaskFullSizeContentView
         : mask & ~NSWindowStyleMaskFullSizeContentView;
     if (want != mask) {
         window.styleMask = want;
-        // As winit does after changing the mask, or keys stop arriving.
+        // Changing the mask can reset the first responder.
         [window makeFirstResponder:(NSView *)view];
     }
-    if (window.titlebarAppearsTransparent != (BOOL)unified) window.titlebarAppearsTransparent = unified;
-    NSWindowTitleVisibility title = unified ? NSWindowTitleHidden : NSWindowTitleVisible;
+    if (window.titlebarAppearsTransparent != full) window.titlebarAppearsTransparent = full;
+    NSWindowTitleVisibility title = full ? NSWindowTitleHidden : NSWindowTitleVisible;
     if (window.titleVisibility != title) window.titleVisibility = title;
     if (unified && !window.toolbar) {
         NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"io.github.astrovm.PkgDeck"];
@@ -230,13 +228,7 @@ int pkgdeck_mac_unify_title_bar(void *view, int unified) {
     return 1;
 }
 
-// Hide the Dock icon while only the menu bar icon is left, and bring it back.
-void pkgdeck_mac_set_dock_visible(int visible) {
-    [[NSApplication sharedApplication] setActivationPolicy:visible ? NSApplicationActivationPolicyRegular : NSApplicationActivationPolicyAccessory];
-}
-
-// While no window is open the toolkit's loop isn't running, so the menu bar
-// icon's clicks are handed out here, for up to `seconds`.
+// Synchronous tray tests can run without the application event loop.
 void pkgdeck_mac_pump(double seconds) {
     @autoreleasepool {
         NSDate *until = [NSDate dateWithTimeIntervalSinceNow:seconds];
@@ -250,41 +242,6 @@ void pkgdeck_mac_pump(double seconds) {
             until = [NSDate dateWithTimeIntervalSinceNow:0];
         }
     }
-}
-
-// Opening PkgDeck again (its Dock icon, Finder, Launchpad, Spotlight) while
-// no window is open brings the window back. Only that "reopen" event does:
-// macOS also makes an app active on its own, as when the app in front
-// closes, and that must not show the window.
-static BOOL pkgdeck_watching_reopen = NO;
-
-@interface PkgDeckReopenHandler : NSObject
-@end
-@implementation PkgDeckReopenHandler
-- (void)reopen:(NSAppleEventDescriptor *)event withReplyEvent:(NSAppleEventDescriptor *)reply {
-    if (pkgdeck_watching_reopen) {
-        if (pkgdeck_mac_event) pkgdeck_mac_event(PKGDECK_OPEN);
-        return;
-    }
-    // With the window up, what AppKit does by itself: bring it back.
-    [NSApp unhide:nil];
-    for (NSWindow *window in [NSApp windows]) {
-        if ([window isMiniaturized]) [window deminiaturize:nil];
-    }
-}
-@end
-
-static PkgDeckReopenHandler *pkgdeck_reopen_handler = nil;
-void pkgdeck_mac_watch_reopen(int watching) {
-    pkgdeck_watching_reopen = watching != 0;
-    if (!watching) return;
-    // AppKit installs its own handler as it finishes launching, which can
-    // come after this, so it is set again each time.
-    if (!pkgdeck_reopen_handler) pkgdeck_reopen_handler = [[PkgDeckReopenHandler alloc] init];
-    [[NSAppleEventManager sharedAppleEventManager] setEventHandler:pkgdeck_reopen_handler
-                                                       andSelector:@selector(reopen:withReplyEvent:)
-                                                     forEventClass:kCoreEventClass
-                                                        andEventID:kAEReopenApplication];
 }
 
 // The menu bar menu's item titles, one per line, or "" without the icon.

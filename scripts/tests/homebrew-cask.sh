@@ -14,7 +14,7 @@ dist=$(cd "${1:?Usage: homebrew-cask.sh <package folder>}" && pwd)
 failed=''
 trap 'failed="line $LINENO: $BASH_COMMAND"; (( BASH_SUBSHELL )) || echo "homebrew-cask FAILED at $failed" >&2' ERR
 version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)
-brew tap-new --no-git astrovm/pkgdeck
+HOMEBREW_DEVELOPER=1 brew tap-new --no-git astrovm/pkgdeck
 # As the install docs say: Homebrew 6+ only loads trusted third-party taps.
 brew trust astrovm/pkgdeck
 cleanup() {
@@ -35,6 +35,7 @@ if xattr -p com.apple.quarantine /Applications/PkgDeck.app 2>/dev/null; then
     exit 1
 fi
 "$(brew --prefix)/bin/pkd" --version | grep -F pkd
+cmp crates/pkgdeck/GPUI-LICENSE /Applications/PkgDeck.app/Contents/Resources/licenses/GPUI-APACHE-2.0
 bash scripts/tests/macos-gui.sh "$(brew --prefix)/bin/pkgdeck"
 brew uninstall --cask astrovm/pkgdeck/pkgdeck
 test ! -e /Applications/PkgDeck.app

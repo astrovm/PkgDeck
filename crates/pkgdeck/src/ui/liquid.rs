@@ -3,38 +3,15 @@
 //! symbols show when the pointer is over the group.
 
 use super::frame::{Caption, Press, WindowState};
+use super::shade::{self, Rect};
 use super::skin::{darker, gray, rgb};
-use eframe::egui::{pos2, vec2, Color32, Painter, Pos2, Rect, Shape, Stroke};
-
-/// The light's diameter and the distance between two lights' centres, as
-/// measured on a macOS 26 window at 2x.
-const DIAMETER: f32 = 14.0;
-const PITCH: f32 = 23.0;
-/// How far the first light's centre is from the window's left edge. It is
-/// as far from the top, so the bar is twice this tall.
-const INSET: f32 = 26.0;
-
-/// Close, minimize and zoom at the left of `bar`, level with its middle.
-pub fn captions(bar: Rect) -> Vec<(Caption, Rect)> {
-    let y = bar.center().y;
-    [Caption::Close, Caption::Minimize, Caption::Maximize]
-        .into_iter()
-        .enumerate()
-        .map(|(index, caption)| {
-            let x = bar.left() + INSET + index as f32 * PITCH;
-            (
-                caption,
-                Rect::from_center_size(pos2(x, y), vec2(18.0, 18.0)),
-            )
-        })
-        .collect()
-}
+use gpui::{fill, point, px, Hsla, PathBuilder, Window};
 
 /// How wide the deeper rim around a light's colour is.
 const RIM: f32 = 0.5;
 
 /// The rim around a light's colour.
-fn rim_hue(caption: Caption) -> Color32 {
+fn rim_hue(caption: Caption) -> Hsla {
     match caption {
         Caption::Close => rgb(0xe63835),
         Caption::Minimize => rgb(0xeebb0b),
@@ -43,7 +20,7 @@ fn rim_hue(caption: Caption) -> Color32 {
 }
 
 /// A light's colour.
-fn hue(caption: Caption) -> Color32 {
+fn hue(caption: Caption) -> Hsla {
     match caption {
         Caption::Close => rgb(0xec6765),
         Caption::Minimize => rgb(0xf2ca44),
@@ -51,86 +28,68 @@ fn hue(caption: Caption) -> Color32 {
     }
 }
 
-/// One light. `press.group` is whether the pointer is on any of the three.
-pub fn paint_light(
-    painter: &Painter,
-    rect: Rect,
-    caption: Caption,
-    press: Press,
-    dark: bool,
-    state: WindowState,
-) {
-    let center = rect.center();
-    let radius = DIAMETER / 2.0;
-    let lit = state.active || press.group;
+fn colors(caption: Caption, press: Press, dark: bool, active: bool) -> (Hsla, Hsla) {
+    let lit = active || press.group;
     let base = if lit {
         hue(caption)
-    } else if dark {
-        gray(0x59)
     } else {
-        gray(0xcf)
+        gray(if dark { 0x59 } else { 0xcf })
     };
-    let base = if press.pressed {
-        darker(base, 0.2)
-    } else {
-        base
-    };
-    // A flat disc: the colour inside a rim one shade deeper, and a faint
-    // ring just outside it that keeps the light apart from the bar.
-    let rim = if !lit {
-        darker(base, 0.08)
-    } else if press.pressed {
-        darker(rim_hue(caption), 0.2)
-    } else {
+    let rim = if lit {
         rim_hue(caption)
+    } else {
+        darker(base, 0.08)
     };
-    painter.circle_filled(center, radius, rim);
-    painter.circle_filled(center, radius - RIM, base);
-    painter.circle_stroke(
-        center,
-        radius + 0.25,
-        Stroke::new(
-            0.5,
-            if dark {
-                Color32::from_white_alpha(36)
-            } else {
-                Color32::from_black_alpha(26)
-            },
-        ),
-    );
-    if press.group && state.active {
-        symbol(painter, center, caption, state.maximized);
+    if press.pressed {
+        (darker(base, 0.2), darker(rim, 0.2))
+    } else {
+        (base, rim)
     }
 }
 
-/// The symbol on a light, in dark ink.
-fn symbol(painter: &Painter, center: Pos2, caption: Caption, maximized: bool) {
-    let ink = Color32::from_black_alpha(165);
-    let stroke = Stroke::new(1.25, ink);
+pub(super) fn paint(
+    w: &mut Window,
+    area: Rect,
+    caption: Caption,
+    press: Press,
+    state: WindowState,
+    dark: bool,
+) {
+    let (base, rim) = colors(caption, press, dark, state.active);
+    let disc = area.inset(px(2.));
+    w.paint_quad(fill(disc, rim).corner_radii(px(7.)));
+    w.paint_quad(fill(disc.inset(px(RIM)), base).corner_radii(px(7. - RIM)));
+    let line = if dark {
+        Hsla::white().opacity(0.14)
+    } else {
+        Hsla::black().opacity(0.10)
+    };
+    shade::frame(w, disc.dilate(px(0.5)), px(7.5), 0.5, line);
+    if !press.group {
+        return;
+    }
+    let ink = Hsla::black().opacity(0.65);
     match caption {
-        Caption::Close => {
-            let d = 2.3;
-            painter.line_segment([center + vec2(-d, -d), center + vec2(d, d)], stroke);
-            painter.line_segment([center + vec2(-d, d), center + vec2(d, -d)], stroke);
-        }
-        Caption::Minimize => {
-            painter.line_segment([center + vec2(-2.7, 0.0), center + vec2(2.7, 0.0)], stroke);
-        }
+        Caption::Close => shade::cross(w, area, 2.3, 1.25, ink),
+        Caption::Minimize => shade::line(w, area.center(), &[(-2.7, 0.), (2.7, 0.)], 1.25, ink),
         Caption::Maximize => {
-            // Two right triangles, their square corners out to the window's
-            // corners; in toward the middle when it already fills the screen.
-            let (corner, leg) = if maximized { (0.5, 2.8) } else { (3.0, 3.2) };
-            for sign in [1.0_f32, -1.0] {
-                let at = center + vec2(sign * corner, -sign * corner);
-                painter.add(Shape::convex_polygon(
-                    vec![
+            let (corner, leg) = if state.maximized {
+                (0.5, -2.8)
+            } else {
+                (3., 3.2)
+            };
+            for sign in [1., -1.] {
+                let at = area.center() + point(px(sign * corner), px(-sign * corner));
+                let mut path = PathBuilder::fill();
+                path.add_polygon(
+                    &[
                         at,
-                        at + vec2(-sign * leg, 0.0) * if maximized { -1.0 } else { 1.0 },
-                        at + vec2(0.0, sign * leg) * if maximized { -1.0 } else { 1.0 },
+                        at + point(px(-sign * leg), px(0.)),
+                        at + point(px(0.), px(sign * leg)),
                     ],
-                    ink,
-                    Stroke::NONE,
-                ));
+                    true,
+                );
+                shade::paint(w, path, ink);
             }
         }
     }
@@ -139,72 +98,87 @@ fn symbol(painter: &Painter, center: Pos2, caption: Caption, maximized: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
-    fn the_lights_sit_in_a_row_inside_a_narrow_sidebar() {
-        let bar = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 52.0));
-        let lights = captions(bar);
-        let order: Vec<_> = lights.iter().map(|(caption, _)| *caption).collect();
-        assert_eq!(
-            order,
-            [Caption::Close, Caption::Minimize, Caption::Maximize]
-        );
-        // Level with the bar's middle, and the last clear of the 96 pixel
-        // rail the sidebar shrinks to.
-        for (_, rect) in &lights {
-            assert_eq!(rect.center().y, bar.center().y);
+    fn traffic_lights_dim_until_the_pointer_returns() {
+        for c in [Caption::Close, Caption::Minimize, Caption::Maximize] {
+            let rest = Press::default();
+            assert_eq!(colors(c, rest, false, true), (hue(c), rim_hue(c)));
+            let hovered = Press {
+                group: true,
+                ..rest
+            };
+            assert_eq!(colors(c, hovered, false, false), (hue(c), rim_hue(c)));
+            for (dark, v) in [(true, 0x59), (false, 0xcf)] {
+                assert_eq!(
+                    colors(c, rest, dark, false),
+                    (gray(v), darker(gray(v), 0.08))
+                );
+            }
         }
-        assert!(lights[2].1.right() < 96.0);
-        assert!(lights[0].1.right() < lights[1].1.left());
-    }
-
-    /// The circles one light paints, in order.
-    fn circles(caption: Caption, press: Press, dark: bool, active: bool) -> Vec<(f32, Color32)> {
-        let rect = Rect::from_center_size(pos2(26.0, 26.0), vec2(18.0, 18.0));
-        let state = WindowState {
-            maximized: false,
-            active,
-        };
-        super::super::theme::painted(|ui| {
-            paint_light(ui.painter(), rect, caption, press, dark, state);
-        })
-        .into_iter()
-        .filter_map(|shape| match shape {
-            Shape::Circle(circle) => Some((circle.radius, circle.fill)),
-            _ => None,
-        })
-        .collect()
     }
 
     #[test]
-    fn a_light_is_a_flat_disc_in_a_deeper_rim() {
-        let rest = Press::default();
-        for caption in [Caption::Close, Caption::Minimize, Caption::Maximize] {
-            let discs = circles(caption, rest, false, true);
-            // The rim, then the colour inside it, then a bare ring around
-            // both: no lens, no sheen.
-            assert_eq!(
-                discs[..2],
-                [(7.0, rim_hue(caption)), (6.5, hue(caption))],
-                "{caption:?}"
-            );
-            assert_eq!(discs.len(), 3);
-            assert_eq!(discs[2].0, 7.25);
-        }
-        // Behind another window the lights go grey, rim and all.
-        for (dark, grey) in [(false, 0xcf), (true, 0x59)] {
-            let discs = circles(Caption::Close, rest, dark, false);
-            assert_eq!(discs[1].1, gray(grey));
-            assert_eq!(discs[0].1, darker(gray(grey), 0.08));
-        }
-        // Pressed, both shades deepen.
-        let pressed = Press {
-            pressed: true,
+    fn group_hover_shows_the_dash_and_reverses_the_zoom_arrows_after_zoom() {
+        use crate::ui::adwaita::paint_tests::{assert_strokes, render, state, REST};
+        use crate::ui::shade::rect;
+        let area = rect(17., 3., 18., 18.);
+        let hover = Press {
             group: true,
-            ..rest
+            ..REST
         };
-        let discs = circles(Caption::Close, pressed, false, true);
-        assert_eq!(discs[0].1, darker(rim_hue(Caption::Close), 0.2));
-        assert_eq!(discs[1].1, darker(hue(Caption::Close), 0.2));
+        let ink = Hsla::black().opacity(0.65);
+        render(
+            move |w| {
+                paint(
+                    w,
+                    area,
+                    Caption::Minimize,
+                    hover,
+                    state(false, false),
+                    false,
+                )
+            },
+            |w| {
+                assert_strokes(w, 1, ink, rect(22.675, 11.375, 6.65, 1.25));
+            },
+        );
+
+        // Each pair of right triangles points to opposite corners. After
+        // zoom the right angles move to the middle and the legs face out.
+        for (zoomed, upper, lower) in [
+            (
+                false,
+                [(29., 9.), (25.8, 9.), (29., 12.2)],
+                [(23., 15.), (26.2, 15.), (23., 11.8)],
+            ),
+            (
+                true,
+                [(26.5, 11.5), (29.3, 11.5), (26.5, 8.7)],
+                [(25.5, 12.5), (22.7, 12.5), (25.5, 15.3)],
+            ),
+        ] {
+            render(
+                move |w| paint(w, area, Caption::Maximize, hover, state(true, zoomed), true),
+                |w| {
+                    let scene = w.rendered_scene();
+                    let scale = w.scale_factor();
+                    assert_eq!(scene.paths.len(), 2);
+                    for (path, vertices) in scene.paths.iter().zip([upper, lower]) {
+                        let mut fills = Vec::new();
+                        let mut edges = Vec::new();
+                        path.append_to(&mut fills, &mut edges, &mut Vec::new());
+                        assert_eq!(fills[0].color.as_solid(), Some(ink));
+                        for (x, y) in vertices {
+                            assert!(
+                                edges.iter().flat_map(|e| [e.p0, e.p1]).any(|p| {
+                                    (p.x / scale - x).abs() < 0.01 && (p.y / scale - y).abs() < 0.01
+                                }),
+                                "missing vertex ({x}, {y}), zoomed = {zoomed}"
+                            );
+                        }
+                    }
+                },
+            );
+        }
     }
 }

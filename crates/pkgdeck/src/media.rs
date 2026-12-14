@@ -2,10 +2,7 @@
 //! with curl, on its own thread, and stays on disk for a week under
 //! `~/.cache/pkgdeck/media`, which is kept under 64 MB.
 
-use eframe::egui::{
-    self,
-    load::{Bytes, BytesLoadResult, BytesLoader, BytesPoll, LoadError},
-};
+use gpui::{Image, ImageFormat};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
@@ -22,7 +19,7 @@ const CACHE_LIMIT: u64 = 64 * 1024 * 1024;
 #[derive(Clone)]
 enum Entry {
     Loading,
-    Ready(Arc<[u8]>),
+    Ready(Arc<Image>),
     Failed(String),
 }
 
@@ -137,31 +134,37 @@ impl WebLoader {
     }
 }
 
-impl BytesLoader for WebLoader {
-    fn id(&self) -> &str {
-        egui::generate_loader_id!(WebLoader)
-    }
+/// GPUI decodes the image asynchronously. Sniff the bytes because a URL
+/// (especially one served by a package registry) need not have an extension.
+fn image(bytes: Vec<u8>) -> Result<Arc<Image>, String> {
+    let format = match image::guess_format(&bytes) {
+        Ok(image::ImageFormat::Png) => ImageFormat::Png,
+        Ok(image::ImageFormat::Jpeg) => ImageFormat::Jpeg,
+        Ok(image::ImageFormat::Gif) => ImageFormat::Gif,
+        Ok(image::ImageFormat::WebP) => ImageFormat::Webp,
+        _ if bytes.windows(4).take(4096).any(|part| part == b"<svg") => ImageFormat::Svg,
+        _ => return Err("Unsupported image format".into()),
+    };
+    Ok(Arc::new(Image::from_bytes(format, bytes)))
+}
 
-    fn load(&self, ctx: &egui::Context, uri: &str) -> BytesLoadResult {
+impl WebLoader {
+    /// Starts each HTTPS download once. Pending images wake the window when
+    /// ready. Paths go through GPUI's file loader instead.
+    pub fn load(&self, uri: &str) -> Result<Option<Arc<Image>>, String> {
         if !uri.starts_with("https://") {
-            return Err(LoadError::NotSupported);
+            return Err("An HTTPS URL is required".into());
         }
         let mut entries = self.entries.lock().expect("media lock");
         match entries.get(uri) {
-            Some(Entry::Ready(bytes)) => {
-                return Ok(BytesPoll::Ready {
-                    size: None,
-                    bytes: Bytes::Shared(bytes.clone()),
-                    mime: None,
-                })
-            }
-            Some(Entry::Failed(error)) => return Err(LoadError::Loading(error.clone())),
-            Some(Entry::Loading) => return Ok(BytesPoll::Pending { size: None }),
+            Some(Entry::Ready(image)) => return Ok(Some(image.clone())),
+            Some(Entry::Failed(error)) => return Err(error.clone()),
+            Some(Entry::Loading) => return Ok(None),
             None => {}
         }
         entries.insert(uri.to_owned(), Entry::Loading);
         drop(entries);
-        let (url, entries, ctx) = (uri.to_owned(), self.entries.clone(), ctx.clone());
+        let (url, entries) = (uri.to_owned(), self.entries.clone());
         let (directory, curl) = (self.directory.clone(), self.curl.clone());
         std::thread::spawn(move || {
             let cached = directory.as_ref().map(|dir| cache_file(dir, &url));
@@ -180,31 +183,31 @@ impl BytesLoader for WebLoader {
                     result
                 }
             };
-            let entry = match result {
-                Ok(bytes) => Entry::Ready(bytes.into()),
+            let entry = match result.and_then(image) {
+                Ok(image) => Entry::Ready(image),
                 Err(error) => Entry::Failed(error),
             };
             entries.lock().expect("media lock").insert(url, entry);
-            ctx.request_repaint();
+            crate::wake();
         });
-        Ok(BytesPoll::Pending { size: None })
+        Ok(None)
     }
 
-    fn forget(&self, uri: &str) {
+    pub fn forget(&self, uri: &str) {
         self.entries.lock().expect("media lock").remove(uri);
     }
 
-    fn forget_all(&self) {
+    pub fn forget_all(&self) {
         self.entries.lock().expect("media lock").clear();
     }
 
-    fn byte_size(&self) -> usize {
+    pub fn byte_size(&self) -> usize {
         self.entries
             .lock()
             .expect("media lock")
             .values()
             .map(|entry| match entry {
-                Entry::Ready(bytes) => bytes.len(),
+                Entry::Ready(image) => image.bytes.len(),
                 _ => 0,
             })
             .sum()
@@ -307,20 +310,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    fn wait_ready(loader: &WebLoader, ctx: &egui::Context, url: &str) -> BytesLoadResult {
-        for _ in 0..500 {
-            if !matches!(loader.load(ctx, url), Ok(BytesPoll::Pending { .. })) {
-                break;
+    fn wait_ready(loader: &WebLoader, url: &str) -> Result<Arc<Image>, String> {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(image) = loader.load(url)? {
+                return Ok(image);
             }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "image did not finish loading: {url}"
+            );
             std::thread::sleep(Duration::from_millis(10));
         }
-        loader.load(ctx, url)
     }
-    fn bytes(result: BytesLoadResult) -> Vec<u8> {
-        match result {
-            Ok(BytesPoll::Ready { bytes, .. }) => bytes.to_vec(),
-            _ => vec![],
+
+    #[test]
+    fn detection_uses_the_image_not_the_file_extension() {
+        for (bytes, expected) in [
+            (b"\x89PNG\r\n\x1a\n".as_slice(), ImageFormat::Png),
+            (b"\xff\xd8\xff", ImageFormat::Jpeg),
+            (b"GIF89a", ImageFormat::Gif),
+            (b"RIFF....WEBP", ImageFormat::Webp),
+            (b"<?xml version='1.0'?><svg/>", ImageFormat::Svg),
+        ] {
+            assert_eq!(image(bytes.to_vec()).expect("supported").format, expected);
         }
+        assert!(image(b"not an image".to_vec()).is_err());
     }
 
     #[test]
@@ -331,65 +346,43 @@ mod tests {
         pkgdeck_core::test_support::write_executable(
             &curl,
             "#!/bin/sh\nwhile [ \"$1\" != --output ]; do shift; done\nout=$2; shift 3\n\
-             case \"$1\" in *fail*) exit 22;; esac\necho \"$1\" >> \"$out.count\"; printf %s \"$1\" > \"$out\"\n",
+             case \"$1\" in *fail*) exit 22;; esac\necho \"$1\" >> \"$out.count\"; printf GIF89a%s \"$1\" > \"$out\"\n",
         )
         .unwrap();
         let cache = dir.join("cache");
         let loader = WebLoader::with_curl(Some(cache.clone()), curl.clone());
-        let ctx = egui::Context::default();
         let url = "https://example.invalid/icon.png";
-        assert!(matches!(
-            loader.load(&ctx, url),
-            Ok(BytesPoll::Pending { .. })
-        ));
+        assert!(matches!(loader.load(url), Ok(None)));
         assert_eq!(loader.byte_size(), 0, "nothing counts while loading");
-        assert_eq!(bytes(wait_ready(&loader, &ctx, url)), url.as_bytes());
-        assert!(!loader.id().is_empty());
-        assert!(bytes(Err(LoadError::NotSupported)).is_empty());
+        let loaded = wait_ready(&loader, url).expect("from curl");
+        assert_eq!(loaded.bytes, format!("GIF89a{url}").as_bytes());
+        assert!(Arc::ptr_eq(
+            &loaded,
+            &wait_ready(&loader, url).expect("same image")
+        ));
         assert!(WebLoader::new(None).directory.is_none());
-        assert_eq!(loader.byte_size(), url.len());
+        assert_eq!(loader.byte_size(), url.len() + 6);
         // A second loader reads the file without downloading.
         let again = WebLoader::with_curl(Some(cache.clone()), curl.clone());
-        assert!(matches!(
-            wait_ready(&again, &ctx, url),
-            Ok(BytesPoll::Ready { .. })
-        ));
+        assert!(wait_ready(&again, url).is_ok());
         let count = cache_file(&cache, url).with_extension("partial.count");
         assert_eq!(std::fs::read_to_string(count).unwrap().lines().count(), 1);
         // Failures are remembered until forgotten.
-        assert!(matches!(
-            wait_ready(&loader, &ctx, "https://example.invalid/fail.png"),
-            Err(LoadError::Loading(_))
-        ));
+        assert!(wait_ready(&loader, "https://example.invalid/fail.png").is_err());
         loader.forget("https://example.invalid/fail.png");
         assert!(
-            matches!(
-                loader.load(&ctx, "https://example.invalid/fail.png"),
-                Ok(BytesPoll::Pending { .. })
-            ),
+            matches!(loader.load("https://example.invalid/fail.png"), Ok(None)),
             "a forgotten failure is tried again"
         );
-        assert!(matches!(
-            wait_ready(&loader, &ctx, "https://example.invalid/fail.png"),
-            Err(LoadError::Loading(_))
-        ));
+        assert!(wait_ready(&loader, "https://example.invalid/fail.png").is_err());
         loader.forget_all();
         assert_eq!(loader.byte_size(), 0);
         // Other schemes belong to other loaders.
-        assert!(matches!(
-            loader.load(&ctx, "file:///x.png"),
-            Err(LoadError::NotSupported)
-        ));
-        assert!(matches!(
-            loader.load(&ctx, "http://x/y.png"),
-            Err(LoadError::NotSupported)
-        ));
+        assert!(loader.load("file:///x.png").is_err());
+        assert!(loader.load("http://x/y.png").is_err());
         // Without a cache folder images still load.
         let uncached = WebLoader::with_curl(None, curl);
-        assert!(matches!(
-            wait_ready(&uncached, &ctx, url),
-            Ok(BytesPoll::Ready { .. })
-        ));
+        assert!(wait_ready(&uncached, url).is_ok());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -424,14 +417,6 @@ mod tests {
             "one byte more lets the oldest go"
         );
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn egui_finds_the_loader_by_its_name() {
-        let ctx = egui::Context::default();
-        assert!(!ctx.is_loader_installed("pkgdeck::media::WebLoader"));
-        ctx.add_bytes_loader(Arc::new(WebLoader::new(None)));
-        assert!(ctx.is_loader_installed("pkgdeck::media::WebLoader"));
     }
 
     #[test]

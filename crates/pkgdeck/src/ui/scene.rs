@@ -1,19 +1,223 @@
-//! Test support: what a frame put on screen, as reviewed text.
-//!
-//! A scene lists every shape the frame painted (text with its place, size
-//! and colour; rectangles, lines, paths, circles and meshes with their
-//! geometry and colours) and every control in the accessibility tree (role,
-//! name, bounds, state). Tests compare scenes with the reviewed copies in
-//! `tests/fixtures/scenes`. Set `PKGDECK_UPDATE_LAYOUT=1` to write the
-//! copies again after a reviewed change to the layout or the drawing.
-use eframe::egui::{self, epaint, Color32, Pos2, Rect};
-use egui_kittest::{kittest::NodeT, Harness};
-use std::{collections::BTreeMap, fmt::Write as _, path::PathBuf};
+//! Stable layout and accessibility snapshots for GPUI's test platform.
+//! The headless gallery separately exercises native text shaping and the GPU.
+use super::window::Window;
+use crate::{
+    app::Launch,
+    model::Page,
+    platform::Platform,
+    settings::{Appearance, Store, Style},
+    App,
+};
+use gpui::{
+    px, size, Bounds, Hsla, Modifiers, Pixels, ScaledPixels, TestAppContext, VisualTestContext,
+    WindowHandle,
+};
+use pkgdeck_app::controller::ffi::create_synthetic_controller;
+use serde_json::{json, Value};
 
-/// Coordinates within this many points of the reviewed copy still match.
-/// Float results can differ in the last bits between CPUs; a layout change
-/// moves something by at least a pixel.
-const TOLERANCE: f64 = 0.26;
+pub(super) fn app_with(page: Page, style: Style, appearance: Appearance, rows: Value) -> App {
+    let (store, settings) = Store::open(None, None);
+    let mut platform = Platform::start(|| {});
+    platform.record_notifications();
+    platform.record_links();
+    let mut app = App::with_controller(
+        create_synthetic_controller(|_, _, _, _| Ok(pkgdeck_core::engine::Engine::default())),
+        settings,
+        store,
+        platform,
+        Launch::default(),
+    );
+    app.settings.reduce_motion = true;
+    app.settings.automatic_style = false;
+    app.settings.style = style;
+    app.settings.appearance = appearance;
+    app.page = page;
+    app.c()
+        .set_report_state(json!({"phase":"complete"}).to_string().into());
+    app.c().set_rows(rows.to_string().into());
+    app.react();
+    app.page = page;
+    app.invalidate();
+    with_catalog(app)
+}
+
+/// The sources a typical Linux desktop has, one of them missing.
+fn catalog() -> Vec<crate::model::Source> {
+    serde_json::from_value(json!([
+        {"source": "apt", "name": "APT", "summary": "Debian packages", "available": true,
+         "capabilities": ["search", "install", "remove", "update", "repositories"]},
+        {"source": "flatpak", "name": "Flatpak", "summary": "Sandboxed apps", "available": true,
+         "capabilities": ["search", "install", "remove", "update", "repositories"]},
+        {"source": "snap", "name": "Snap", "summary": "Snap packages", "available": false,
+         "availability_kind": "not_running", "check_failed": true,
+         "capabilities": ["search", "install"]},
+        {"source": "appimage", "name": "AppImage", "summary": "Portable apps", "available": true,
+         "capabilities": ["install", "remove", "update"]},
+    ]))
+    .expect("a catalog")
+}
+
+fn with_catalog(mut app: App) -> App {
+    app.catalog = catalog();
+    app.enabled = ["apt", "flatpak", "appimage"].map(str::to_owned).into();
+    app
+}
+
+/// Own the app until the last borrowed visual context is out of scope.
+/// GPUI 0.3's test macro quits the platform, but TestAppContext::quit is
+/// what frees add_window_view's contexts and shuts down the windows.
+pub(super) struct TestSession(TestAppContext);
+
+impl TestSession {
+    pub(super) fn new(cx: &TestAppContext) -> Self {
+        Self(cx.clone())
+    }
+}
+
+impl Drop for TestSession {
+    fn drop(&mut self) {
+        self.0.quit();
+        self.0.run_until_parked();
+    }
+}
+
+pub(super) struct Fixture {
+    pub cx: VisualTestContext,
+    pub root: WindowHandle<Window>,
+    _session: TestSession,
+}
+
+impl Fixture {
+    pub fn new(app: App, [w, h]: [f32; 2]) -> Self {
+        let mut test = TestAppContext::single();
+        test.update(crate::setup);
+        let root = test.open_window(size(px(w), px(h)), |_, cx| Window::new(app, cx));
+        let mut cx = VisualTestContext::from_window(root.into(), &test);
+        cx.simulate_accessibility_activation();
+        let mut view = Self {
+            cx,
+            root,
+            _session: TestSession(test),
+        };
+        view.draw();
+        view
+    }
+
+    pub fn draw(&mut self) {
+        // Resolve the viewport size, then the thumb and auto-focus.
+        for _ in 0..3 {
+            self.cx.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                window.refresh();
+            });
+            self.cx.run_until_parked();
+        }
+    }
+
+    pub fn row(&mut self, name: &str) -> Bounds<Pixels> {
+        self.root
+            .update(&mut self.cx, |view, _, _| {
+                let index = view
+                    .app
+                    .items
+                    .iter()
+                    .position(|item| view.app.shown_rows()[item.raw].title() == name)
+                    .expect("fixture row");
+                view.list.bounds_for_item(index).expect("visible row")
+            })
+            .expect("read test window")
+    }
+
+    /// Use each test platform's application shortcut modifier.
+    pub fn keys(&mut self, keys: &str) {
+        if self.cx.cx.read(|cx| cx.platform_info().is_mac()) {
+            self.cx.simulate_keystrokes(&keys.replace("ctrl-", "cmd-"));
+        } else {
+            self.cx.simulate_keystrokes(keys);
+        }
+    }
+}
+
+pub(super) struct Scratch(pub(super) std::path::PathBuf);
+
+impl Scratch {
+    pub(super) fn new(name: &str) -> Self {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "pkgdeck-settings-{name}-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&dir).expect("new settings directory");
+        Self(dir)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.0).expect("remove temporary settings");
+    }
+}
+
+impl Fixture {
+    pub(super) fn read_app<R>(&self, read: impl FnOnce(&App) -> R) -> R {
+        self.root
+            .read_with(&self.cx, |view, _| read(&view.app))
+            .expect("open window")
+    }
+
+    pub(super) fn change_app(&mut self, change: impl FnOnce(&mut App)) {
+        self.root
+            .update(&mut self.cx, |view, _, cx| {
+                change(&mut view.app);
+                cx.notify();
+            })
+            .expect("update window");
+        self.draw();
+    }
+
+    #[track_caller]
+    pub(super) fn control(&mut self, name: &'static str) -> Bounds<Pixels> {
+        self.cx
+            .debug_bounds(name)
+            .unwrap_or_else(|| panic!("missing {name}"))
+    }
+
+    pub(super) fn click(&mut self, name: &'static str) {
+        let position = self.control(name).center();
+        self.cx
+            .simulate_mouse_move(position, None, Modifiers::default());
+        self.cx.simulate_click(position, Modifiers::default());
+        self.draw();
+    }
+
+    pub(super) fn aria(&mut self, role: &str, name: &str) -> Option<Value> {
+        let tree = self
+            .cx
+            .update(|window, _| window.debug_a11y_tree_json())
+            .expect("accessibility active");
+        let tree: Value = serde_json::from_str(&tree).expect("GPUI frame");
+        tree["nodes"]
+            .as_object()
+            .expect("nodes")
+            .values()
+            .map(|node| &node["aria"])
+            .find(|node| node["role"] == role && (node["label"] == name || node["value"] == name))
+            .cloned()
+    }
+
+    #[track_caller]
+    pub(super) fn button_enabled(&mut self, name: &str) -> bool {
+        let node = self
+            .aria("Button", name)
+            .unwrap_or_else(|| panic!("missing button {name}"));
+        node["on_action"]
+            .as_array()
+            .is_some_and(|actions| actions.iter().any(|a| a == "Click"))
+    }
+}
 
 fn n(value: f32) -> String {
     if value.is_finite() {
@@ -25,244 +229,91 @@ fn n(value: f32) -> String {
     }
 }
 
-fn p(pos: Pos2) -> String {
-    format!("{},{}", n(pos.x), n(pos.y))
+fn rect(bounds: Bounds<ScaledPixels>) -> String {
+    format!(
+        "{},{}..{},{}",
+        n(bounds.origin.x.0),
+        n(bounds.origin.y.0),
+        n(bounds.right().0),
+        n(bounds.bottom().0)
+    )
+}
+fn color(value: Hsla) -> String {
+    format!("#{:08x}", u32::from(value.to_rgb()))
 }
 
-fn r(rect: Rect) -> String {
-    format!("{}..{}", p(rect.min), p(rect.max))
-}
-
-fn c(color: Color32) -> String {
-    let [red, green, blue, alpha] = color.to_array();
-    format!("#{red:02x}{green:02x}{blue:02x}{alpha:02x}")
-}
-
-fn stroke(stroke: epaint::Stroke) -> String {
-    format!("{}/{}", n(stroke.width), c(stroke.color))
-}
-
-fn path_stroke(stroke: &epaint::PathStroke) -> String {
-    let color = match &stroke.color {
-        epaint::ColorMode::Solid(color) => c(*color),
-        epaint::ColorMode::UV(_) => "uv".into(),
-    };
-    format!("{}/{color}", n(stroke.width))
-}
-
-fn bounds(points: impl IntoIterator<Item = Pos2>) -> String {
-    r(Rect::from_points(&points.into_iter().collect::<Vec<_>>()))
-}
-
-/// Adds `shape`, after a `clip` line when its clip differs from the last.
-fn shape(clip_rect: Rect, shape: &egui::Shape, clip: &mut String, out: &mut Vec<String>) {
-    let current = r(clip_rect);
-    let line = match shape {
-        egui::Shape::Noop | egui::Shape::Callback(_) => return,
-        egui::Shape::Clear(rect) => format!("clear {}", r(*rect)),
-        egui::Shape::Vec(shapes) => {
-            for inner in shapes {
-                self::shape(clip_rect, inner, clip, out);
+/// Read the actual draw commands and frame tree. Ephemeral node handles,
+/// creation sites, and timestamps are deliberately absent from the fixtures.
+pub(super) fn capture(view: &mut Fixture) -> Vec<String> {
+    view.cx.update(|window, _| {
+        let mut out = Vec::new();
+        let mut clip = String::new();
+        for quad in window.painted_quads() {
+            let mask = rect(quad.content_mask.bounds);
+            if mask != clip {
+                out.push(format!("clip {mask}"));
+                clip = mask;
             }
-            return;
-        }
-        egui::Shape::Text(text) => {
-            let colors = text
-                .galley
-                .job
-                .sections
-                .iter()
-                .map(|section| c(section.format.color))
-                .collect::<Vec<_>>()
+            let fill = quad
+                .background
+                .as_solid()
+                .map(color)
+                .unwrap_or_else(|| format!("{:?}", quad.background));
+            let corners = quad.corner_radii;
+            let border = quad.border_widths;
+            let radii = [
+                corners.top_left,
+                corners.top_right,
+                corners.bottom_right,
+                corners.bottom_left,
+            ]
+            .map(|v| n(v.0))
+            .join(",");
+            let widths = [border.top, border.right, border.bottom, border.left]
+                .map(|v| n(v.0))
                 .join(",");
-            let size = text.galley.size();
-            let mut line = if is_local_time(text.galley.text()) {
-                // The clock time depends on the time zone, and so does its
-                // width. Its right edge and line stay put.
-                format!(
-                    "text <local time> right {} y {} height {} ink {colors}",
-                    n(text.pos.x + size.x),
-                    n(text.pos.y),
-                    n(size.y),
-                )
-            } else {
-                format!(
-                    "text {:?} at {} size {},{} ink {colors}",
-                    text.galley.text(),
-                    p(text.pos),
-                    n(size.x),
-                    n(size.y),
-                )
-            };
-            // Only what differs from a plain text shape.
-            if colors != c(text.fallback_color) {
-                let _ = write!(line, " fallback {}", c(text.fallback_color));
-            }
-            if let Some(color) = text.override_text_color {
-                let _ = write!(line, " override {}", c(color));
-            }
-            if text.opacity_factor != 1.0 {
-                let _ = write!(line, " opacity {}", n(text.opacity_factor));
-            }
-            if text.angle != 0.0 {
-                let _ = write!(line, " angle {}", n(text.angle));
-            }
-            if text.underline != epaint::Stroke::NONE {
-                let _ = write!(line, " underline {}", stroke(text.underline));
-            }
-            line
+            out.push(format!(
+                "quad {} {fill} {radii} {widths} {}",
+                rect(quad.bounds),
+                color(quad.border_color)
+            ));
         }
-        egui::Shape::Rect(rect) => {
-            let mut line = format!(
-                "rect {} radius {:?} fill {}",
-                r(rect.rect),
-                rect.corner_radius,
-                c(rect.fill),
-            );
-            if rect.stroke != epaint::Stroke::NONE {
-                let _ = write!(
-                    line,
-                    " stroke {} {:?}",
-                    stroke(rect.stroke),
-                    rect.stroke_kind
-                );
-            }
-            if rect.blur_width != 0.0 {
-                let _ = write!(line, " blur {}", n(rect.blur_width));
-            }
-            if rect.angle != 0.0 {
-                let _ = write!(line, " angle {}", n(rect.angle));
-            }
-            if rect.brush.is_some() {
-                line.push_str(" image");
-            }
-            line
+        for underline in window.painted_underlines() {
+            out.push(format!(
+                "line {} {} {}",
+                rect(underline.bounds),
+                color(underline.color),
+                n(underline.thickness.0)
+            ));
         }
-        egui::Shape::LineSegment { points, stroke: s } => {
-            format!(
-                "line {} {} stroke {}",
-                p(points[0]),
-                p(points[1]),
-                stroke(*s)
-            )
-        }
-        egui::Shape::Path(path) => format!(
-            "path {} closed {} fill {} stroke {} points {}",
-            path.points.len(),
-            path.closed,
-            c(path.fill),
-            path_stroke(&path.stroke),
-            path.points
-                .iter()
-                .map(|point| p(*point))
-                .collect::<Vec<_>>()
-                .join(" "),
-        ),
-        egui::Shape::Circle(circle) => format!(
-            "circle {} radius {} fill {} stroke {}",
-            p(circle.center),
-            n(circle.radius),
-            c(circle.fill),
-            stroke(circle.stroke),
-        ),
-        egui::Shape::Ellipse(ellipse) => format!(
-            "ellipse {} radius {},{} fill {} stroke {}",
-            p(ellipse.center),
-            n(ellipse.radius.x),
-            n(ellipse.radius.y),
-            c(ellipse.fill),
-            stroke(ellipse.stroke),
-        ),
-        egui::Shape::Band(band) => format!(
-            "band {} fill {} stroke {}",
-            band.points.len(),
-            c(band.fill),
-            stroke(band.stroke),
-        ),
-        egui::Shape::Mesh(mesh) => {
-            // Meshes are image quads and gradients: their place, texture and
-            // the sum of their colours stand for the whole.
-            let mut sum = [0u64; 4];
-            for vertex in &mesh.vertices {
-                for (total, part) in sum.iter_mut().zip(vertex.color.to_array()) {
-                    *total += u64::from(part);
+        let tree: Value =
+            serde_json::from_str(&window.debug_a11y_tree_json().expect("accessibility active"))
+                .expect("GPUI frame");
+        let nodes = tree["nodes"].as_object().expect("accessibility nodes");
+        assert!(!nodes.is_empty());
+        let mut ids: Vec<_> = nodes.keys().collect();
+        ids.sort_by_key(|key| (key.len(), *key));
+        for id in ids {
+            let mut aria = nodes[id]["aria"].clone();
+            for field in ["label", "value", "description", "tooltip"] {
+                if let Some(text) = aria[field].as_str() {
+                    let normalized = if is_local_time(text) {
+                        "<local time>".into()
+                    } else {
+                        without_local_time(text)
+                    };
+                    aria[field] = Value::String(normalized);
                 }
             }
-            if mesh.vertices.is_empty() {
-                return;
-            }
-            format!(
-                "mesh {} vertices {} indices {:?} bounds {} colours {:?}",
-                mesh.vertices.len(),
-                mesh.indices.len(),
-                mesh.texture_id,
-                bounds(mesh.vertices.iter().map(|vertex| vertex.pos)),
-                sum,
-            )
+            let focus = if tree["gpui_focus"].as_str() == Some(id.as_str()) {
+                " focused"
+            } else {
+                ""
+            };
+            out.push(format!("node {aria}{focus}"));
         }
-        egui::Shape::QuadraticBezier(curve) => format!(
-            "quadratic {} fill {} stroke {}",
-            curve
-                .points
-                .iter()
-                .map(|point| p(*point))
-                .collect::<Vec<_>>()
-                .join(" "),
-            c(curve.fill),
-            path_stroke(&curve.stroke),
-        ),
-        egui::Shape::CubicBezier(curve) => format!(
-            "cubic {} fill {} stroke {}",
-            curve
-                .points
-                .iter()
-                .map(|point| p(*point))
-                .collect::<Vec<_>>()
-                .join(" "),
-            c(curve.fill),
-            path_stroke(&curve.stroke),
-        ),
-    };
-    if *clip != current {
-        out.push(format!("clip {current}"));
-        *clip = current;
-    }
-    out.push(line);
-}
-
-/// The frame the harness drew last, shapes first, then the controls.
-pub fn capture<State>(harness: &Harness<'_, State>) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut clip = String::new();
-    for clipped in &harness.output().shapes {
-        shape(clipped.clip_rect, &clipped.shape, &mut clip, &mut out);
-    }
-    for node in harness.root().children_recursive() {
-        let access = node.accesskit_node();
-        let label = without_local_time(&access.label().unwrap_or_default());
-        let value = access.value().unwrap_or_default();
-        if label.is_empty() && value.is_empty() {
-            continue;
-        }
-        let mut line = format!("node {:?} {label:?} at {}", access.role(), r(node.rect()));
-        if !value.is_empty() {
-            let _ = write!(line, " value {value:?}");
-        }
-        if access.is_disabled() {
-            line.push_str(" disabled");
-        }
-        if let Some(toggled) = access.toggled() {
-            let _ = write!(line, " toggled {toggled:?}");
-        }
-        if let Some(selected) = access.is_selected() {
-            let _ = write!(line, " selected {selected}");
-        }
-        if access.is_focused() {
-            line.push_str(" focused");
-        }
-        out.push(line);
-    }
-    out
+        out
+    })
 }
 
 /// "14:05" or "Oct 8, 14:05", as `model::time_or_date` writes them.
@@ -296,79 +347,5 @@ fn without_local_time(label: &str) -> String {
             format!("{}{WAIT}<local time>{}", &label[..start], &rest[end..])
         }
         None => label.to_owned(),
-    }
-}
-
-fn tokens(line: &str) -> Vec<&str> {
-    line.split([' ', ',', '/'])
-        .flat_map(|token| token.split(".."))
-        .filter(|token| !token.is_empty())
-        .collect()
-}
-
-fn same(actual: &str, expected: &str) -> bool {
-    let (a, b) = (tokens(actual), tokens(expected));
-    a.len() == b.len()
-        && a.iter().zip(&b).all(|(a, b)| {
-            a == b
-                || matches!((a.parse::<f64>(), b.parse::<f64>()),
-                    (Ok(a), Ok(b)) if (a - b).abs() < TOLERANCE)
-        })
-}
-
-/// Compares the scenes with the reviewed copy named `name`.
-pub fn check(name: &str, scenes: &BTreeMap<String, Vec<String>>) {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/scenes")
-        .join(format!("{name}.txt"));
-    let mut text = String::new();
-    for (scene, lines) in scenes {
-        let _ = writeln!(text, "== {scene}");
-        for line in lines {
-            let _ = writeln!(text, "{line}");
-        }
-    }
-    if std::env::var_os("PKGDECK_UPDATE_LAYOUT").is_some() {
-        std::fs::create_dir_all(path.parent().expect("the fixture has a folder"))
-            .expect("the fixture folder can be made");
-        std::fs::write(&path, text).expect("the fixture can be written");
-        return;
-    }
-    let reviewed = std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-    let mut expected: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    let mut current = None;
-    for line in reviewed.lines() {
-        if let Some(scene) = line.strip_prefix("== ") {
-            current = Some(scene);
-            expected.entry(scene).or_default();
-        } else if let Some(scene) = current {
-            expected.entry(scene).or_default().push(line);
-        }
-    }
-    assert_eq!(
-        scenes.keys().map(String::as_str).collect::<Vec<_>>(),
-        expected.keys().copied().collect::<Vec<_>>(),
-        "{name}: the scenes differ"
-    );
-    for (scene, lines) in scenes {
-        let reviewed = &expected[scene.as_str()];
-        for (index, (actual, wanted)) in lines.iter().zip(reviewed).enumerate() {
-            assert!(
-                same(actual, wanted),
-                "{name}/{scene} line {index}:\n  drawn:    {actual}\n  reviewed: {wanted}"
-            );
-        }
-        assert_eq!(
-            lines.len(),
-            reviewed.len(),
-            "{name}/{scene}: drawn {} lines, reviewed {}; first extra: {:?}",
-            lines.len(),
-            reviewed.len(),
-            lines.get(reviewed.len()).or(None).map_or_else(
-                || reviewed.get(lines.len()).copied().unwrap_or_default(),
-                String::as_str
-            ),
-        );
     }
 }

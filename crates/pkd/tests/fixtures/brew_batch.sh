@@ -2,6 +2,14 @@
 set -euo pipefail
 case "$1" in
     --prefix) echo "$HOME" ;;
+    update)
+        [[ $# == 1 ]]
+        # A slow refresh must not let the driver send shortcuts before
+        # the Updates page has finished reading the package list.
+        if [[ -f $HOME/slow ]]; then
+            /bin/sleep 2
+        fi
+        ;;
     info)
         if [[ -f $HOME/query-fails ]]; then
             echo 'synthetic query failure' >&2

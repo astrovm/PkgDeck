@@ -2,8 +2,6 @@ app-id: io.github.astrovm.PkgDeck
 runtime: org.freedesktop.Platform
 runtime-version: '25.08'
 sdk: org.freedesktop.Sdk
-sdk-extensions:
-  - org.freedesktop.Sdk.Extension.rust-stable
 command: pkgdeck
 finish-args:
   - --share=ipc
@@ -83,12 +81,17 @@ modules:
   - name: pkgdeck
     buildsystem: simple
     build-options:
-      append-path: /usr/lib/sdk/rust-stable/bin
+      prepend-path: /run/build/pkgdeck/toolchain/bin
       build-args:
         - --share=network
       env:
         CARGO_HOME: /run/build/pkgdeck/cargo
     build-commands:
+      # GPUI requires Rust 1.100. Keep the pinned compiler in the build
+      # directory so the installed app contains only the release binaries.
+      - >-
+        ./rust-dist/install.sh --prefix=/run/build/pkgdeck/toolchain --disable-ldconfig
+        --components=rustc,cargo,rust-std-${FLATPAK_ARCH}-unknown-linux-gnu
       - cargo build --release --locked -p pkgdeck -p pkd
       - cargo build --release --locked -p pkgdeck-core --bin pkgdeck-host-runner
       - CPPFLAGS=-I/app/include LDFLAGS=-L/app/lib bash scripts/build-apt.sh target/release
@@ -102,11 +105,23 @@ modules:
       - install -Dm644 assets/io.github.astrovm.PkgDeck.desktop /app/share/applications/io.github.astrovm.PkgDeck.desktop
       - install -Dm644 assets/io.github.astrovm.PkgDeck.metainfo.xml /app/share/metainfo/io.github.astrovm.PkgDeck.metainfo.xml
       - install -Dm644 assets/io.github.astrovm.PkgDeck.svg /app/share/icons/hicolor/scalable/apps/io.github.astrovm.PkgDeck.svg
-      # The fonts built into pkgdeck carry their own licenses.
+      # Include the licenses for GPUI, AccessKit Unix and the embedded fonts.
       - install -Dm644 LICENSE /app/share/licenses/pkgdeck/LICENSE
+      - install -Dm644 crates/pkgdeck/GPUI-LICENSE /app/share/licenses/pkgdeck/GPUI-APACHE-2.0
+      - install -Dm644 vendor/accesskit_unix/LICENSE-MIT /app/share/licenses/pkgdeck/ACCESSKIT-UNIX-MIT
       - install -Dm644 crates/pkgdeck/assets/fonts/Inter-LICENSE.txt /app/share/licenses/pkgdeck/INTER-OFL
       - install -Dm644 crates/pkgdeck/assets/fonts/Selawik-LICENSE.txt /app/share/licenses/pkgdeck/SELAWIK-OFL
       - install -Dm644 crates/pkgdeck/assets/fonts/W95FA-LICENSE.txt /app/share/licenses/pkgdeck/W95FA-OFL
     sources:
       - type: dir
         path: ../..
+      - type: archive
+        only-arches: [x86_64]
+        url: https://static.rust-lang.org/dist/2026-11-27/rust-1.100.1-x86_64-unknown-linux-gnu.tar.xz
+        sha256: cf0d1dc00dbccc0bc63ec0bdb3da8bafe3e969cb3fbfa36dc5e6205467a50fea
+        dest: rust-dist
+      - type: archive
+        only-arches: [aarch64]
+        url: https://static.rust-lang.org/dist/2026-11-27/rust-1.100.1-aarch64-unknown-linux-gnu.tar.xz
+        sha256: 480fe52727ce7372f0b2597c24e462bb3f25d1dc534a05c3e003cf7254e69153
+        dest: rust-dist

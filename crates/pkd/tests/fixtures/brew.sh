@@ -24,6 +24,7 @@ case "$1" in
                 [[ $# == 1 ]]
                 # A slow index refresh, as `brew update` can be on a busy runner.
                 if [[ -f $HOME/slow-update ]]; then
+                    echo "$$" > "$HOME/update-pid"
                     /bin/sleep "$(/bin/cat "$HOME/slow-update")"
                 fi
                 if [[ -f $HOME/fail-update ]]; then
