@@ -72,35 +72,38 @@ fn the_entire_row_and_remove_target_stop_before_the_scrollbar() {
 
 #[test]
 fn switching_scrollbar_width_preserves_unseen_rows_at_the_same_viewport_width() {
-    let app = packages(Style::Aqua, TextSize::Normal, Appearance::Light);
-    let mut f = Fixture::new(app, [1100., 640.]);
-    let list = f
-        .root
-        .read_with(&f.cx, |view, _| view.list.clone())
-        .expect("list");
-    let width = list.viewport_bounds().size.width;
-    for (style, inset) in [(Style::Fluent, 9.), (Style::Aqua, 16.)] {
-        f.change_app(|app| {
-            app.settings.style = style;
-        });
-        let area = list.viewport_bounds();
-        assert_eq!(area.size.width, width);
-        assert_eq!(
-            list.bounds_for_item(0).expect("first").size.width,
-            width - px(inset)
-        );
-        assert_eq!(
-            list.max_offset_for_scrollbar().y,
-            px(6000.) - area.size.height
-        );
-        list.scroll_to_end();
-        f.draw();
-        assert_eq!(
-            list.bounds_for_item(99).expect("last").bottom(),
-            area.bottom()
-        );
-        list.scroll_to(gpui::ListOffset::default());
-        f.draw();
+    for text in [TextSize::Normal, TextSize::Larger] {
+        let app = packages(Style::Aqua, text, Appearance::Light);
+        let scale = text.zoom();
+        let mut f = Fixture::new(app, [1100., 640.]);
+        let list = f
+            .root
+            .read_with(&f.cx, |view, _| view.list.clone())
+            .expect("list");
+        let width = list.viewport_bounds().size.width;
+        for (style, inset) in [(Style::Fluent, 9.), (Style::Aqua, 16.)] {
+            f.change_app(|app| {
+                app.settings.style = style;
+            });
+            let area = list.viewport_bounds();
+            assert_eq!(area.size.width, width);
+            assert_eq!(
+                list.bounds_for_item(0).expect("first").size.width,
+                width - px(inset * scale)
+            );
+            assert_eq!(
+                list.max_offset_for_scrollbar().y,
+                px(6000. * scale) - area.size.height
+            );
+            list.scroll_to_end();
+            f.draw();
+            assert_eq!(
+                list.bounds_for_item(99).expect("last").bottom(),
+                area.bottom()
+            );
+            list.scroll_to(gpui::ListOffset::default());
+            f.draw();
+        }
     }
 }
 

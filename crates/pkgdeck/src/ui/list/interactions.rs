@@ -1593,3 +1593,66 @@ fn row_commands_hold_position_when_selection_and_focus_change() {
         assert_eq!(before, f.control("Remove alpha from APT"));
     }
 }
+
+#[test]
+fn the_updates_heading_separates_ready_waiting_and_kept_packages() {
+    let until = pkgdeck_core::release_wait::now() + 3600;
+    let app = app(
+        Page::Updates,
+        json!([
+            {"kind":"package","name":"kernel","source":"apt","installed":"1","update":"kept_back"},
+            {"kind":"package","name":"player","source":"apt","installed":"1","candidate":"2","update":"available","waiting_until":until}
+        ]),
+    );
+    let mut f = Fixture::new(app, WIDE);
+    assert_eq!(f.read_app(super::heading_text), "1 waiting, 1 kept back");
+    for name in [
+        "Select all tasks",
+        "Select all",
+        "Select none",
+        "Update all",
+    ] {
+        assert!(
+            f.cx.debug_bounds(name).is_none(),
+            "{name} appeared without an eligible update"
+        );
+    }
+    f.change_app(|app| {
+        app.rows[1].waiting_until = None;
+        app.invalidate();
+    });
+    assert_eq!(f.read_app(super::heading_text), "1 update, 1 kept back");
+    assert!(f.button_enabled("Update all"));
+    f.control("Select all tasks");
+}
+
+#[test]
+fn the_focus_ring_follows_only_the_keyboard_selected_package() {
+    let mut app = packages(Page::Installed);
+    app.settings.text_size = crate::settings::TextSize::Larger;
+    let mut f = Fixture::new(app, [1500., 1000.]);
+    let ring = |f: &mut Fixture, name| {
+        let button = f.control(name);
+        f.cx.update(|w, _| {
+            let bounds = button.scale(w.scale_factor());
+            // GPUI represents the square focus border as clipped fills.
+            w.painted_quads().into_iter().any(|q| {
+                q.bounds == bounds
+                    && q.content_mask.bounds.left() == bounds.left()
+                    && q.content_mask.bounds.size.width == px(2.).scale(w.scale_factor())
+            })
+        })
+    };
+    let before = f.control("Remove alpha from APT");
+    f.keys("ctrl-l home");
+    f.draw();
+    assert!(ring(&mut f, "alpha"));
+    assert!(!ring(&mut f, "beta"));
+    assert_eq!(before, f.control("Remove alpha from APT"));
+    f.keys("ctrl-f");
+    f.draw();
+    assert!(!ring(&mut f, "alpha"));
+    f.click("beta");
+    assert_eq!(f.read_app(App::selected_index), Some(1));
+    assert!(!ring(&mut f, "beta"));
+}

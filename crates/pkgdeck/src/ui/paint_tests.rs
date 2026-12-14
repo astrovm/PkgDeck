@@ -134,6 +134,18 @@ fn hover_reaches_the_visible_face_of_the_refresh_button_in_each_theme() {
             f.cx.simulate_mouse_move(gpui::Point::default(), None, Modifiers::none());
             f.draw();
             assert!(face(&mut f) == resting);
+            f.change_app(|app| {
+                app.busy = true;
+                app.writing = true;
+            });
+            assert!(!f.button_enabled("Refresh"));
+            let disabled = face(&mut f);
+            f.cx.simulate_mouse_move(bounds.center(), None, Modifiers::none());
+            f.draw();
+            assert!(
+                face(&mut f) == disabled,
+                "{style:?} highlights a disabled button"
+            );
         }
     }
     assert!(
