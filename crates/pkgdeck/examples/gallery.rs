@@ -4,7 +4,8 @@
 //! the shots whose name has `text`; `--styles`, `--mixes` and
 //! `--accents` render more. `--check-overlays` checks the first frame of a
 //! drawer and a dialog without writing images. `--measure-lists` times
-//! warm GPUI redraws separately from startup and image encoding.
+//! warm GPUI redraws separately from startup and image encoding. Add
+//! `--styles` to measure all nine styles instead of Modern alone.
 
 mod support;
 
@@ -485,8 +486,21 @@ fn long_list(app: &mut App, page: Page, count: usize) {
 // Time the work done by the application and GPUI to prepare a frame.
 // No screenshot readback, window server, frame pacing or package queries.
 fn measure_lists() {
-    use std::time::{Duration, Instant};
+    use pkgdeck::settings::Style;
+    let styles: &[Style] = if std::env::args().any(|arg| arg == "--styles") {
+        &Style::ALL
+    } else {
+        &[Style::Modern]
+    };
     let mut renderer = Renderer::new();
+    for &style in styles {
+        println!("{}", style.name());
+        measure_style(&mut renderer, style);
+    }
+}
+
+fn measure_style(renderer: &mut Renderer, style: pkgdeck::settings::Style) {
+    use std::time::{Duration, Instant};
     for (page, filtered, mixed) in [
         (Page::Installed, false, false),
         (Page::Updates, false, false),
@@ -511,7 +525,7 @@ fn measure_lists() {
                 app.filter = "editor".into();
             }
             app.settings.automatic_style = false;
-            app.settings.style = pkgdeck::settings::Style::Modern;
+            app.settings.style = style;
             let view = renderer.show_app([1180., 780.], app);
             let frame = Duration::from_millis(16);
             for _ in 0..10 {
