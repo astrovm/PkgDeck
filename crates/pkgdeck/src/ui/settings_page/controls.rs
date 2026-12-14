@@ -68,9 +68,7 @@ impl Window {
                     .flex_grow_1()
                     .gap(unit(2.))
                     .child(label(name))
-                    .when(!hint.is_empty(), |d| {
-                        d.child(self.muted(hint.to_owned()).text_size(unit(12.5)))
-                    }),
+                    .when(!hint.is_empty(), |d| d.child(self.muted(hint.to_owned()))),
             )
             .child(control)
     }

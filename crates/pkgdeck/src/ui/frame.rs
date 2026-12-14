@@ -762,7 +762,11 @@ fn title_bar(
             Family::Glass if !state.maximized => -2.,
             _ => 4.,
         };
-        let hue = if p.dark && p.tint != rgb(0x2f68d8) {
+        let hue = if matches!(family, Family::Luna | Family::Retro) {
+            // These bars already use the accent as their background.
+            // Use its pale tint for the cube next to the white title.
+            lerp(p.deep, Hsla::white(), 0.72)
+        } else if p.dark && p.tint != rgb(0x2f68d8) {
             p.bright
         } else {
             p.tint

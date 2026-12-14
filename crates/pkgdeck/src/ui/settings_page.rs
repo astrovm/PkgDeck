@@ -167,7 +167,7 @@ impl Window {
             .child(self.scrolling(Track::Area(scroll), page, window, cx))
     }
 
-    fn settings_section(&self, title: &'static str) -> Div {
+    fn settings_section(&self, heading: &'static str) -> Div {
         let spacing = self.skin.scheme.density.scale();
         self.skin
             .panel()
@@ -178,17 +178,15 @@ impl Window {
             .px(unit(18.))
             .py(unit(16. * spacing))
             .gap(unit(14. * spacing))
-            .text_size(unit(14.5))
+            .text_size(unit(14.))
             .line_height(unit(20.))
-            .when(!title.is_empty(), |d| {
+            .when(!heading.is_empty(), |d| {
                 d.child(
-                    label(title)
-                        .id(format!("settings-heading-{title}"))
+                    title(heading)
+                        .id(format!("settings-heading-{heading}"))
                         .role(Role::Heading)
-                        .aria_label(title)
-                        .aria_level(2)
-                        .text_size(unit(14.))
-                        .font_weight(FontWeight::SEMIBOLD),
+                        .aria_label(heading)
+                        .aria_level(2),
                 )
             })
     }

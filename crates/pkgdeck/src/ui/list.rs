@@ -1001,7 +1001,7 @@ impl Window {
             .child(
                 label(title.to_owned())
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(unit(14.5))
+                    .text_size(unit(15.))
                     .truncate(),
             )
             .when(!line.is_empty(), |d| {
@@ -1032,19 +1032,44 @@ impl Window {
             } else {
                 version
             };
-            name = name.child(
+            // Two separate ellipses leave neither the version nor the
+            // description readable on a short line. Keep warnings separate
+            // so a long version can never push them out of view.
+            let details = if version.is_empty() {
+                row().child(summary())
+            } else if failed.is_none() && package.summary.is_empty() {
+                self.muted(version).text_color(version_ink).truncate()
+            } else if failed.is_none() && cols.name < 200. {
+                let text: gpui::SharedString = format!("{version} · {}", package.summary).into();
+                let detail = gpui::StyledText::new(text.clone()).with_highlights([(
+                    0..version.len(),
+                    gpui::HighlightStyle {
+                        color: Some(version_ink),
+                        ..Default::default()
+                    },
+                )]);
+                let line = div()
+                    .id(("summary", index))
+                    .role(Role::Label)
+                    .aria_label(text.clone())
+                    .text_size(unit(13.))
+                    .line_height(unit(18.))
+                    .text_color(muted)
+                    .truncate()
+                    .child(detail);
+                div().child(hint(line, self.skin, text))
+            } else {
                 row()
                     .gap(unit(8.))
-                    .when(!version.is_empty(), |d| {
-                        d.child(
-                            self.muted(version)
-                                .text_color(version_ink)
-                                .max_w(unit(cols.name * 0.55))
-                                .truncate(),
-                        )
-                    })
-                    .child(summary()),
-            );
+                    .child(
+                        self.muted(version)
+                            .text_color(version_ink)
+                            .max_w(unit(cols.name * 0.55))
+                            .truncate(),
+                    )
+                    .child(summary())
+            };
+            name = name.child(details);
             cell = cell.child(name);
         } else {
             let update = package.has_update() || package.kept_back();

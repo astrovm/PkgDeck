@@ -613,12 +613,22 @@ fn narrow_rows_give_the_version_and_description_one_shared_line() {
     let mut app = packages(Page::Installed);
     app.rows[0].summary = "A document viewer".into();
     app.rows[1].summary = "Supports PDF and ePub".into();
-    let mut f = Fixture::new(app, [360., 480.]);
-    for text in ["2 · A document viewer", "1 · Supports PDF and ePub"] {
-        let line = f.aria("Label", text).expect("one line of package details");
-        assert_eq!(line["description"], text);
+    app.settings.text_size = crate::settings::TextSize::Larger;
+    let mut f = Fixture::new(app, [360., 560.]);
+    for (width, size) in [
+        (360., crate::settings::TextSize::Larger),
+        (384., crate::settings::TextSize::Normal),
+    ] {
+        f.change_app(|app| app.settings.text_size = size);
+        f.cx.simulate_resize(gpui::size(px(width), px(560.)));
+        f.draw();
+        for text in ["2 · A document viewer", "1 · Supports PDF and ePub"] {
+            let line = f.aria("Label", text).expect("one line of package details");
+            assert_eq!(line["description"], text);
+        }
     }
-    f.cx.simulate_resize(gpui::size(px(530.), px(480.)));
+    // 68 sidebar, 28 padding, 89 row controls and the full 200 for text.
+    f.cx.simulate_resize(gpui::size(px(385.), px(560.)));
     f.draw();
     assert!(f.aria("Label", "A document viewer").is_some());
     assert!(f.aria("Label", "2").is_some());

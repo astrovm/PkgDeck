@@ -68,8 +68,8 @@ fn density_scales_section_padding_and_row_spacing_together() {
         let theme = f.control("Theme-Light");
         let colours = f.control("Palette-Classic");
         // Between sections are two one-point borders, a 14-point gap
-        // and the next section's 20-point heading.
-        let between = theme.top() - last_card.bottom() - px(36.);
+        // and the next section's 22-point heading.
+        let between = theme.top() - last_card.bottom() - px(38.);
         assert!(
             (between - px(2. * padding + gap)).abs() < px(1.5),
             "{density:?}"

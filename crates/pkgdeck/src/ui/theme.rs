@@ -399,25 +399,24 @@ pub fn init(cx: &mut App) {
 
 /// Use GPUI's system font resolver for installed faces and script fallback.
 pub fn font_family(scheme: Scheme) -> SharedString {
+    // Font installation is a session property. Don't check the file
+    // system while drawing each frame of a transition.
+    static TAHOMA: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        cfg!(target_os = "macos")
+            || std::path::Path::new("/usr/share/wine/fonts/tahoma.ttf").is_file()
+            || std::path::Path::new("/usr/share/fonts/truetype/wine/tahoma.ttf").is_file()
+    });
     match scheme.typeface {
         Typeface::Inter => "Inter",
         Typeface::System => ".SystemUIFont",
         Typeface::Style => match scheme.style.family() {
             Family::Retro => "W95FA",
             Family::Glass | Family::Fluent => "Selawik",
-            Family::Luna
-                if cfg!(target_os = "macos")
-                    || std::path::Path::new("/usr/share/wine/fonts/tahoma.ttf").is_file()
-                    || std::path::Path::new("/usr/share/fonts/truetype/wine/tahoma.ttf")
-                        .is_file() =>
-            {
-                "Tahoma"
-            }
-            Family::Luna => "DejaVu Sans Condensed",
+            Family::Luna if *TAHOMA => "Tahoma",
             Family::Gel if cfg!(target_os = "macos") => "Lucida Grande",
             Family::Gel => "DejaVu Sans",
             Family::Breeze => "Noto Sans",
-            Family::Modern | Family::Liquid | Family::Adwaita => "Inter",
+            Family::Luna | Family::Modern | Family::Liquid | Family::Adwaita => "Inter",
         },
     }
     .into()

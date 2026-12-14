@@ -761,7 +761,7 @@ and **About**.
   red, orange, green, teal, graphite, navy or lavender. The last swatch picks
   any colour; PkgDeck lightens or darkens it until it reads well. Blue is the
   default in every style. The accent also colours the PkgDeck logo in the
-  sidebar, the title bar and the tray (Linux). On macOS, the Dock keeps the
+  title bar or sidebar, and in the Linux tray. On macOS, the Dock keeps the
   installed app icon and the menu bar follows the system's light or dark appearance.
 - **Tint backgrounds** (off by default, under **Accent**): when on, the accent
   tints the background, panels and buttons, the same way in every accent. Leave
@@ -779,8 +779,8 @@ and **About**.
 - **Font**: **Style**, **Inter** or **System**. **Style** is the style's own
   font, or a free copy of it: MS Sans Serif's pixels for Windows 98, Tahoma
   for XP, Segoe UI for Windows 7 and Windows 11, Lucida Grande for Mac OS X
-  Tiger, and Noto Sans for KDE Plasma 6. Where one isn't installed, the closest font that is. macOS 27
-  and GNOME 51 use Inter, which GNOME's Adwaita Sans is drawn from.
+  Tiger, and Noto Sans for KDE Plasma 6. Windows XP uses the bundled Inter
+  font when Tahoma is unavailable. Modern, macOS 27 and GNOME 51 also use Inter.
 - **Text size**: **Small**, **Normal**, **Large** or **Larger**. Everything
   scales with the text.
 - **Animations**: turn motion on or off. When the system turns motion off
