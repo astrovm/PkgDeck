@@ -1612,6 +1612,7 @@ fn update_counts_follow_the_shown_rows_and_checks_even_when_lengths_match() {
     let only_a = app.updates_at(14);
     assert_eq!((only_a.selected, only_a.bytes), (1, u64::MAX));
     assert_ne!(only_a.key, only_b.key);
+    assert_ne!(app.unchecked, HashSet::from([app.rows[0].identity()]));
     app.unchecked.clear();
     assert_eq!(app.updates_at(15).key, all.key);
 
@@ -1632,6 +1633,30 @@ fn update_counts_follow_the_shown_rows_and_checks_even_when_lengths_match() {
     assert_eq!(app.updates_heading(), "1 waiting");
     assert_eq!(app.updates_to_run(), 0);
     assert_eq!(app.updates_at(u64::MAX).selected, 1);
+}
+
+#[test]
+fn a_partial_update_cannot_use_positions_from_retained_rows() {
+    let mut app = app();
+    app.page = Page::Updates;
+    rows(
+        &mut app,
+        json!([
+            row("a", json!({"update":"available"})),
+            row("b", json!({"update":"available"}))
+        ]),
+    );
+    app.unchecked.insert(app.rows[0].identity());
+    assert_eq!(app.updates_to_run(), 1);
+    app.retained = Some(app.rows.clone());
+    app.c().set_busy(true);
+    rows(&mut app, json!([row("new", json!({"update":"available"}))]));
+    assert_eq!(app.items.len(), 2);
+    assert_eq!(app.rows.len(), 1);
+    assert_eq!(app.updates_to_run(), 1);
+    app.upgrade_updates();
+    assert!(app.active_rows.is_empty());
+    assert!(app.confirmation.is_none());
 }
 
 #[test]
