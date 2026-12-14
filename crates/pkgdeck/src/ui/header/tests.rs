@@ -1260,3 +1260,45 @@ fn applying_and_clearing_a_source_filter_preserve_excluded_updates() {
     app.open_page(Page::Installed);
     assert!(app.unchecked.is_empty(), "leaving Updates resets its batch");
 }
+
+#[test]
+fn updates_waiting_for_a_release_have_no_batch_controls() {
+    let app = app(
+        Page::Updates,
+        json!([
+            {"kind":"package","name":"alpha","source":"apt","installed":"1","candidate":"2","update":"available","waiting_until":u64::MAX},
+            {"kind":"package","name":"beta","source":"apt","installed":"1","candidate":"2","update":"kept_back"}
+        ]),
+    );
+    let mut f = Fixture::new(app, WIDE);
+    f.read_app(|app| {
+        assert_eq!(app.items.len(), 2);
+        assert!(super::BatchSelection::of(app).is_none());
+    });
+    for name in [
+        "Select all tasks",
+        "Select none",
+        "Select all",
+        "Update all",
+    ] {
+        assert!(f.cx.debug_bounds(name).is_none(), "{name}");
+    }
+}
+
+#[test]
+fn updates_wait_for_current_results_even_when_a_write_can_queue_more_changes() {
+    let mut f = Fixture::new(updates(), WIDE);
+    f.change_app(|app| {
+        app.busy = true;
+        app.writing = true;
+        app.retained = Some(app.rows.clone());
+    });
+    assert!(!f.button_enabled("Update all"));
+    f.change_app(|app| {
+        let beta = app.rows[1].identity();
+        app.unchecked.insert(beta);
+    });
+    assert!(!f.button_enabled("Update selected (1)"));
+    f.change_app(|app| app.retained = None);
+    assert!(f.button_enabled("Update selected (1)"));
+}

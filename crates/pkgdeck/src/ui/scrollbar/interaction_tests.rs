@@ -108,6 +108,41 @@ fn switching_scrollbar_width_preserves_unseen_rows_at_the_same_viewport_width() 
 }
 
 #[test]
+fn a_resize_and_style_change_together_keep_every_row_in_the_scroll_range() {
+    let mut f = Fixture::new(
+        packages(Style::Fluent, TextSize::Normal, Appearance::Dark),
+        [1100., 640.],
+    );
+    let list = f
+        .root
+        .read_with(&f.cx, |view, _| view.list.clone())
+        .expect("list");
+    let width = list.viewport_bounds().size.width;
+    // If only the outer edge is tracked, or the gutter is added instead of
+    // removed, the new inner width can go unnoticed in a combined resize.
+    for (style, outer, inset) in [(Style::Aqua, -7., 16.), (Style::Fluent, 0., 9.)] {
+        f.root
+            .update(&mut f.cx, |view, _, cx| {
+                view.app.settings.style = style;
+                cx.notify();
+            })
+            .expect("open window");
+        f.cx.simulate_resize(gpui::size(px(1100. + outer), px(640.)));
+        f.draw();
+        let viewport = list.viewport_bounds();
+        assert_eq!(viewport.size.width, width + px(outer));
+        assert_eq!(
+            list.bounds_for_item(0).expect("first row").size.width,
+            width + px(outer - inset)
+        );
+        assert_eq!(
+            list.max_offset_for_scrollbar().y + viewport.size.height,
+            px(6000.)
+        );
+    }
+}
+
+#[test]
 fn classic_track_is_opaque_and_scroll_arrows_use_control_ink() {
     for style in [Style::Retro, Style::Luna, Style::Glass, Style::Aqua] {
         for appearance in [Appearance::Dark, Appearance::Light] {
@@ -401,5 +436,29 @@ fn a_selected_source_icon_has_its_own_surface_and_separators_stop_inside_each_ro
                 );
             });
         }
+    }
+}
+
+#[test]
+fn the_last_package_does_not_have_a_separator_against_the_frame() {
+    for count in [1, 2, 3] {
+        let mut app = packages(Style::Modern, TextSize::Normal, Appearance::Light);
+        app.rows.truncate(count);
+        app.invalidate();
+        let mut f = Fixture::new(app, [1180., 720.]);
+        let last = f.row(&format!("tool-{:03}", count - 1));
+        f.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let bounds = last.scale(scale);
+            assert!(
+                !window.painted_quads().iter().any(|q| {
+                    q.bounds.bottom() == bounds.bottom()
+                        && q.bounds.left().0 == bounds.left().0 + 12. * scale
+                        && q.bounds.right().0 == bounds.right().0 - 12. * scale
+                        && q.bounds.size.height.0 == scale
+                }),
+                "bottom divider after row {count}"
+            );
+        });
     }
 }

@@ -3776,6 +3776,10 @@ fn update_counts_match_each_checked_subset_with_held_and_delayed_rows() {
             )
         ]),
     );
+    // Replacing all exclusions must also replace the previous total.
+    assert_eq!(app.updates_to_run(), 3);
+    app.unchecked = app.rows.iter().map(Row::identity).collect();
+    assert_eq!(app.updates_to_run(), 0);
     let mut keys = HashSet::new();
     // Visit every subset in Gray-code order. Only one check mark changes
     // between draws, including when the edited row is unavailable.
@@ -3872,6 +3876,7 @@ fn typing_in_installed_keeps_scope_choices_and_uses_the_latest_order() {
     assert_eq!(app.items.len(), 4);
     app.choose(0, true);
     app.choose_scope(1);
+    assert!(app.installed_order.get().is_some());
     let chosen = app.selected.clone();
     for (query, expected) in [
         (" EdIT ", vec![3]),
@@ -3881,6 +3886,10 @@ fn typing_in_installed_keeps_scope_choices_and_uses_the_latest_order() {
         ("", vec![3, 0, 1, 4]),
     ] {
         app.set_filter(query);
+        assert!(
+            app.installed_order.get().is_some(),
+            "typing should reuse the sorted rows"
+        );
         app.refresh_items();
         let raw: Vec<_> = app.items.iter().map(|i| i.raw).collect();
         assert_eq!(raw, expected, "query {query}");
@@ -3889,6 +3898,7 @@ fn typing_in_installed_keeps_scope_choices_and_uses_the_latest_order() {
     }
     app.sort = Some((Column::Name, false));
     app.invalidate();
+    assert!(app.installed_order.get().is_none());
     app.set_filter("e");
     app.refresh_items();
     assert_eq!(app.selected_index(), Some(3));

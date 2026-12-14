@@ -690,3 +690,36 @@ fn closing_keeps_the_scaled_sidebar_band_aligned_with_the_title_bar() {
         }));
     });
 }
+
+#[test]
+fn tab_keeps_the_toolbar_and_all_its_labels_in_place() {
+    let mut moved = Vec::new();
+    for style in Style::ALL {
+        for text in [TextSize::Normal, TextSize::Larger] {
+            let mut app = installed(1);
+            app.settings.style = style;
+            app.settings.text_size = text;
+            let (mut f, _) = underlined(app);
+            let names = ["All sources", "Activity", "Refresh"];
+            let positions = |f: &mut Fixture| {
+                names.map(|name| {
+                    let button = f.control(name);
+                    let (icon, label) = icon_and_label(f, name);
+                    (button, icon.bounds, label.bounds)
+                })
+            };
+            let before = positions(&mut f);
+            f.keys("ctrl-f");
+            for name in names {
+                f.keys("shift-tab");
+                f.draw();
+                let focus = super::focused_control(&mut f, "shift-tab", name);
+                assert!(focus.contains(name), "{focus}");
+                if before != positions(&mut f) {
+                    moved.push((style, text, name));
+                }
+            }
+        }
+    }
+    assert!(moved.is_empty(), "focus moved the toolbar: {moved:?}");
+}

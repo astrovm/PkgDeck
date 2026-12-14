@@ -1656,3 +1656,102 @@ fn the_focus_ring_follows_only_the_keyboard_selected_package() {
     assert_eq!(f.read_app(App::selected_index), Some(1));
     assert!(!ring(&mut f, "beta"));
 }
+
+#[test]
+fn the_selection_follows_a_package_that_moves_one_place_when_filtering() {
+    let mut app = app(
+        Page::Installed,
+        json!([
+            {"kind":"package","source":"apt","name":"alpha","installed":"1"},
+            {"kind":"package","source":"apt","name":"beta","installed":"1"},
+            {"kind":"package","source":"apt","name":"delta","installed":"1"}
+        ]),
+    );
+    app.settings.style = Style::Retro;
+    app.platform.set_system_motion(false);
+    app.settings.reduce_motion = false;
+    app.page_changed -= Duration::from_secs(1);
+    let mut f = Fixture::new(app, WIDE);
+    let ink = f
+        .root
+        .read_with(&f.cx, |v, _| v.skin.palette.deep)
+        .expect("highlight");
+    f.keys("ctrl-l home down");
+    f.draw();
+    f.cx.cx.executor().advance_clock(Duration::from_secs(1));
+    f.draw();
+    assert!(row_fill(&mut f, "beta", ink) > 0.8);
+    for (filter, other) in [("e", "delta"), ("", "alpha")] {
+        f.change_app(|app| app.set_filter(filter));
+        for ms in [0, 35, 120] {
+            f.cx.cx.executor().advance_clock(Duration::from_millis(ms));
+            f.draw();
+            assert_eq!(row_fill(&mut f, other, ink), 0., "{other} at {ms} ms");
+            assert!(row_fill(&mut f, "beta", ink) > 0.8);
+        }
+    }
+}
+
+#[test]
+fn a_pending_update_leaves_room_for_the_clock_and_remove_at_medium_width() {
+    let mut shifted = Vec::new();
+    for style in Style::ALL {
+        let mut app = packages(Page::Installed);
+        app.settings.style = style;
+        app.settings.text_size = crate::settings::TextSize::Larger;
+        app.rows[0].update = "available".into();
+        app.rows[0].waiting_until = Some(u64::MAX);
+        let mut f = Fixture::new(app, [900., 650.]);
+        let first = f.control("Remove alpha from APT");
+        let second = f.control("Remove beta from APT");
+        let row = f.row("alpha");
+        let width = f
+            .root
+            .read_with(&f.cx, |view, _| view.list_width)
+            .expect("list width");
+        assert!((560. ..640.).contains(&width), "{style:?} {width}");
+        if first.right() != second.right() || (row.right() - first.right() - px(15.)).abs() > px(1.)
+        {
+            shifted.push((
+                style,
+                row.right() - first.right(),
+                row.right() - second.right(),
+            ));
+        }
+    }
+    assert!(
+        shifted.is_empty(),
+        "misaligned package actions: {shifted:?}"
+    );
+}
+
+#[test]
+fn resizing_a_column_keeps_its_divider_under_the_pointer() {
+    let mut shifted = Vec::new();
+    for style in Style::ALL {
+        for text in [
+            crate::settings::TextSize::Normal,
+            crate::settings::TextSize::Larger,
+        ] {
+            let mut app = packages(Page::Updates);
+            app.settings.style = style;
+            app.settings.text_size = text;
+            let mut f = Fixture::new(app, WIDE);
+            let from = f.control("Resize name").center();
+            let to = point(from.x + px(35.), from.y);
+            f.cx.simulate_mouse_move(from, None, Modifiers::none());
+            f.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+            f.cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+            f.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+            f.draw();
+            let after = f.control("Resize name").center();
+            if after.x != to.x {
+                shifted.push((style, text, after.x - to.x));
+            }
+        }
+    }
+    assert!(
+        shifted.is_empty(),
+        "divider moved away from the pointer: {shifted:?}"
+    );
+}
