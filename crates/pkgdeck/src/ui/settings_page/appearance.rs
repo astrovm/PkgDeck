@@ -160,9 +160,9 @@ impl Window {
             .role(Role::RadioGroup)
             .aria_label("Style")
             .flex_wrap()
-            // Automatic and the nine desktops form two aligned rows on
-            // wide screens. Keep the same tile size as the page narrows.
-            .max_w(unit(5. * 110. + 4. * 14.))
+            // Five cards fit the widest section. Centre short rows when
+            // fewer fit, without changing any card's hit target.
+            .justify_center()
             .gap_x(unit(14.))
             .gap_y(unit(12.))
             .children(

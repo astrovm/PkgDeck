@@ -1755,6 +1755,9 @@ impl App {
             });
         }
         self.items = items;
+        // An old index may now belong to a different package. Only glide
+        // between neighbours while the list order is unchanged.
+        self.ui.last_selection = None;
         self.hidden_selection.take();
         self.unchecked.summary.set(None);
         // A filter can remove the reviewed item without a navigation event.
@@ -1985,7 +1988,10 @@ impl App {
     /// A file preview obscures the selection. A pending review owns its operation
     /// until the user answers it, even when the list remains visible.
     pub fn can_propose(&self) -> bool {
-        !self.shutting_down() && self.opened.is_none() && self.confirmation.is_none()
+        !self.shutting_down()
+            && self.opened.is_none()
+            && self.confirmation.is_none()
+            && self.retained.is_none()
     }
 
     fn review_here(&mut self, identity: &str) {
@@ -2046,7 +2052,7 @@ impl App {
     /// A change by name for the selection or the whole page: shortcuts,
     /// Update all and Manage all.
     pub fn propose(&mut self, action: &str) {
-        if !self.can_propose() || self.retained.is_some() || self.checking_updates {
+        if !self.can_propose() || self.checking_updates {
             return;
         }
         let index = match action {
@@ -2135,7 +2141,7 @@ impl App {
 
     /// Update all, or the checked ones.
     pub fn upgrade_updates(&mut self) {
-        if !self.can_propose() || self.checking_updates || self.retained.is_some() {
+        if !self.can_propose() || self.checking_updates {
             return;
         }
         let summary = self.update_summary();
@@ -2165,7 +2171,7 @@ impl App {
 
     /// Review precisely the checked cleanup tasks shown on this page.
     pub fn clean_selected(&mut self) {
-        if !self.can_propose() || self.retained.is_some() {
+        if !self.can_propose() {
             return;
         }
         let rows = self.shown_rows();

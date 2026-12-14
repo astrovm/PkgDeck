@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{model::Tone, settings::Family, App};
 use gpui::{
-    div, img, prelude::*, relative, rems, Animation, AnimationExt, Div, ElementId, Focusable,
+    div, img, prelude::*, px, relative, rems, Animation, AnimationExt, Div, ElementId, Focusable,
     FontWeight, Hsla, MouseButton, ObjectFit, Rems, Role, SharedString, Stateful, Toggled,
     Window as NativeWindow,
 };
@@ -240,6 +240,16 @@ impl Button {
             .map(ElementId::from)
             .or(self.id)
             .unwrap_or_else(|| self.text.clone().into());
+        // An outline uses two pixels, while each face reserves either one
+        // or none. Keep their sum with the label padding stable on Tab.
+        let padding = unit(if self.compact { 9. } else { 12. });
+        let rem = px(16. * view.scale);
+        let edge = base
+            .style()
+            .border_widths
+            .left
+            .unwrap_or_default()
+            .to_pixels(rem);
         base.id(id)
             .role(Role::Button)
             .debug_selector(|| self.text.to_string())
@@ -256,9 +266,7 @@ impl Button {
             .text_color(ink)
             .text_size(unit(if self.compact { 13. } else { 14. }))
             .line_height(unit(18.))
-            .when(!self.icon_only, |d| {
-                d.px(unit(if self.compact { 9. } else { 12. }))
-            })
+            .when(!self.icon_only, |d| d.px(padding))
             .when(self.selected, |d| d.aria_selected(true))
             .when(!self.enabled, |d| {
                 d.opacity(0.5)
@@ -277,7 +285,14 @@ impl Button {
                         }
                     })
                     .active(|d| d.opacity(0.82))
-                    .focus_visible(|d| d.border_2().border_color(p.accent))
+                    .focus_visible(|d| {
+                        let d = d.border_2().border_color(p.accent);
+                        if self.icon_only {
+                            d
+                        } else {
+                            d.px(padding.to_pixels(rem) + edge - px(2.))
+                        }
+                    })
                     .on_click(cx.listener(move |view, _, window, cx| {
                         cx.stop_propagation();
                         if self.job.is_none_or(|(_, id)| id == view.app.ui.job_id) {

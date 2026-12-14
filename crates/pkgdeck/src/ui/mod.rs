@@ -84,6 +84,7 @@ pub struct State {
     pub focus_list: bool,
     pub keyboard_nav: bool,
     pub reveal_selection: bool,
+    pub(crate) last_selection: Option<usize>,
     pub started: bool,
     pub settings_tab: SettingsTab,
     pub cleanup_choices_open: bool,

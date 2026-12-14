@@ -226,7 +226,15 @@ impl Columns {
     fn new(app: &App, width: f32) -> Self {
         let check = matches!(app.page, Page::Updates | Page::Clean);
         let icon = width >= 420.;
-        let action = if width < 360. { 62. } else { 76. };
+        // Allow a 32-point status and a 30-point button beside the track.
+        // The classic styles also leave room for their bevel at small zoom.
+        let action = if width < 360. {
+            62.
+        } else if app.settings.style.family().flat() {
+            76.
+        } else {
+            80.
+        };
         let available =
             (width - 27. - if check { 32. } else { 0. } - if icon { 48. } else { 0. } - action)
                 .max(60.);
@@ -315,9 +323,14 @@ impl Window {
         }
         header = header.child(div().w(unit(48.)));
         // The pointer tracks the middle of each 12-point divider.
+        let edge = if self.skin.scheme.style == crate::settings::Style::Retro {
+            2.
+        } else {
+            1.
+        };
         let start = self.sidebar_width
             + self.margin()
-            + 1.
+            + edge / self.scale
             + 12.
             + if cols.check { 32. } else { 0. }
             + 48.
@@ -661,7 +674,7 @@ impl Window {
             .aria_label("Packages")
             .when(focused, |d| d.border_color(self.skin.palette.accent));
         if count == 0 {
-            self.last_selection = None;
+            self.app.ui.last_selection = None;
             return panel.child(self.empty(cx));
         }
         if !cols.compact() {
@@ -688,11 +701,11 @@ impl Window {
             .app
             .selected_index()
             .filter(|_| !self.app.reduce_motion());
-        let previous = std::mem::replace(&mut self.last_selection, selection);
+        let previous = std::mem::replace(&mut self.app.ui.last_selection, selection);
         let rows = if let Some(index) = selection {
             // An arrow step glides. A jump must never highlight the packages
             // it skips, even when the list is scrolled to the destination.
-            let playback = if changed_page || previous.is_none_or(|old| old.abs_diff(index) > 1) {
+            let playback = if previous.is_none_or(|old| old.abs_diff(index) > 1) {
                 SpringPlayback::Completed
             } else {
                 SpringPlayback::Running
