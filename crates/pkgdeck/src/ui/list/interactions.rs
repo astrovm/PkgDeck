@@ -1879,8 +1879,7 @@ fn a_sliding_highlight_never_leaves_white_letters_on_a_white_row() {
     }
 }
 
-#[test]
-fn rapid_arrow_repeats_keep_the_highlight_within_one_step_of_the_selection() {
+fn animated_rows(style: Style) -> (Fixture, gpui::Hsla) {
     let mut app = app(
         Page::Installed,
         serde_json::Value::Array(
@@ -1893,17 +1892,72 @@ fn rapid_arrow_repeats_keep_the_highlight_within_one_step_of_the_selection() {
                 .collect(),
         ),
     );
-    app.settings.style = Style::Retro;
+    app.settings.style = style;
     app.platform.set_system_motion(false);
     app.settings.reduce_motion = false;
     app.page_changed -= Duration::from_secs(1);
     let mut f = Fixture::new(app, WIDE);
     let ink = f
         .root
-        .read_with(&f.cx, |v, _| v.skin.palette.deep)
+        .read_with(&f.cx, |v, _| {
+            if style == Style::Modern {
+                v.skin.palette.selection
+            } else {
+                v.skin.palette.deep
+            }
+        })
         .expect("highlight");
     f.keys("ctrl-l home");
     f.draw();
+    (f, ink)
+}
+
+#[test]
+fn a_jump_resets_the_repeat_interval_for_the_next_step() {
+    let (mut f, ink) = animated_rows(Style::Retro);
+    f.keys("down");
+    f.draw();
+    f.cx.cx.executor().advance_clock(Duration::from_millis(20));
+    f.keys("end");
+    f.draw();
+    f.cx.cx.executor().advance_clock(Duration::from_millis(20));
+    f.keys("up");
+    f.draw();
+    assert_eq!(f.read_app(|a| a.selected_index()), Some(3));
+    assert!(row_fill(&mut f, "row4", ink) > 0.8);
+}
+
+#[test]
+fn a_slow_arrow_repeat_only_paints_the_two_rows_in_transit() {
+    let (mut f, ink) = animated_rows(Style::Modern);
+    for (key, start) in [("down", 0usize), ("up", 4)] {
+        for offset in 1..5 {
+            let current = start.abs_diff(offset);
+            f.keys(key);
+            f.draw();
+            let previous = start.abs_diff(offset - 1);
+            assert!(row_fill(&mut f, &format!("row{previous}"), ink) > 0.8);
+            for ms in [16, 16, 16, 16, 16, 16, 5] {
+                if offset > 1 {
+                    let before = start.abs_diff(offset - 2);
+                    let fill = row_fill(&mut f, &format!("row{before}"), ink);
+                    assert_eq!(
+                        fill, 0.,
+                        "row {before} still painted after {key} to {current}"
+                    );
+                }
+                f.cx.cx.executor().advance_clock(Duration::from_millis(ms));
+                f.draw();
+            }
+        }
+        f.cx.cx.executor().advance_clock(Duration::from_secs(1));
+        f.draw();
+    }
+}
+
+#[test]
+fn rapid_arrow_repeats_keep_the_highlight_within_one_step_of_the_selection() {
+    let (mut f, ink) = animated_rows(Style::Retro);
     for (key, from, to) in [("down", 0_usize, 4_usize), ("up", 4, 0)] {
         for offset in 1..=4 {
             let current = from.abs_diff(offset);
@@ -1936,23 +1990,14 @@ fn rapid_arrow_repeats_keep_the_highlight_within_one_step_of_the_selection() {
 #[test]
 fn a_pause_between_steps_restores_the_glide_after_keyboard_repeat() {
     for pause in [99, 100] {
-        let mut app = packages(Page::Installed);
-        app.settings.style = Style::Retro;
-        app.platform.set_system_motion(false);
-        app.settings.reduce_motion = false;
-        app.page_changed -= Duration::from_secs(1);
-        let mut f = Fixture::new(app, WIDE);
-        let ink = f
-            .root
-            .read_with(&f.cx, |v, _| v.skin.palette.deep)
-            .expect("highlight");
-        f.keys("ctrl-l home down");
+        let (mut f, ink) = animated_rows(Style::Retro);
+        f.keys("down");
         f.draw();
         f.cx.cx.executor().advance_clock(Duration::from_millis(20));
         f.draw();
         f.keys("up");
         f.draw();
-        assert_eq!(row_fill(&mut f, "beta", ink), 0.);
+        assert_eq!(row_fill(&mut f, "row1", ink), 0.);
         f.cx.cx
             .executor()
             .advance_clock(Duration::from_millis(pause));
@@ -1960,9 +2005,9 @@ fn a_pause_between_steps_restores_the_glide_after_keyboard_repeat() {
         f.keys("down");
         f.draw();
         if pause < 100 {
-            assert!(row_fill(&mut f, "beta", ink) > 0.8);
+            assert!(row_fill(&mut f, "row1", ink) > 0.8);
         } else {
-            assert!(row_fill(&mut f, "alpha", ink) > 0.8);
+            assert!(row_fill(&mut f, "row0", ink) > 0.8);
         }
     }
 }
