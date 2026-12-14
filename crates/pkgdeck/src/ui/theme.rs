@@ -397,23 +397,33 @@ pub fn init(cx: &mut App) {
     }
 }
 
+fn xp_face(installed: impl Fn(&str) -> bool) -> &'static str {
+    if [
+        "/System/Library/Fonts/Supplemental/Tahoma.ttf",
+        "/usr/share/wine/fonts/tahoma.ttf",
+        "/usr/share/fonts/truetype/wine/tahoma.ttf",
+    ]
+    .into_iter()
+    .any(installed)
+    {
+        "Tahoma"
+    } else {
+        "Inter"
+    }
+}
+
 /// Use GPUI's system font resolver for installed faces and script fallback.
 pub fn font_family(scheme: Scheme) -> SharedString {
+    // Probe fonts once, outside the per-frame work of transitions.
+    static XP_FACE: std::sync::LazyLock<&str> =
+        std::sync::LazyLock::new(|| xp_face(|path| std::path::Path::new(path).is_file()));
     match scheme.typeface {
         Typeface::Inter => "Inter",
         Typeface::System => ".SystemUIFont",
         Typeface::Style => match scheme.style.family() {
             Family::Retro => "W95FA",
             Family::Glass | Family::Fluent => "Selawik",
-            Family::Luna
-                if cfg!(target_os = "macos")
-                    || std::path::Path::new("/usr/share/wine/fonts/tahoma.ttf").is_file()
-                    || std::path::Path::new("/usr/share/fonts/truetype/wine/tahoma.ttf")
-                        .is_file() =>
-            {
-                "Tahoma"
-            }
-            Family::Luna => "DejaVu Sans Condensed",
+            Family::Luna => *XP_FACE,
             Family::Gel if cfg!(target_os = "macos") => "Lucida Grande",
             Family::Gel => "DejaVu Sans",
             Family::Breeze => "Noto Sans",
@@ -613,7 +623,15 @@ pub(super) fn icon_at(name: &str, size: f32, color: Hsla, style: Option<Style>, 
                     ink = outline.opacity(color.a);
                     width = 1.3;
                 }
-                (top.opacity(color.a), bottom.opacity(color.a))
+                // The original outlines are nearly black. For a light foreground,
+                // reverse the shading so the handles, spokes and edges still read
+                // against dark controls. Keep the hue and disabled opacity.
+                if color.l > 0.55 {
+                    ink = lerp(hue, Hsla::white(), 0.42).opacity(color.a);
+                    (hue.opacity(color.a), outline.opacity(color.a))
+                } else {
+                    (top.opacity(color.a), bottom.opacity(color.a))
+                }
             } else {
                 let fill = if luminance(color) < 0.5 {
                     lerp(color, Hsla::white(), 0.62).alpha(color.a)
@@ -1296,21 +1314,27 @@ mod tests {
     }
 
     #[test]
+    fn xp_uses_bundled_inter_when_tahoma_is_missing() {
+        assert_eq!(xp_face(|_| false), "Inter");
+        for path in [
+            "/System/Library/Fonts/Supplemental/Tahoma.ttf",
+            "/usr/share/wine/fonts/tahoma.ttf",
+            "/usr/share/fonts/truetype/wine/tahoma.ttf",
+        ] {
+            assert_eq!(xp_face(|name| name == path), "Tahoma");
+        }
+    }
+
+    #[test]
     fn style_faces_honour_the_typeface_override() {
-        let tahoma = cfg!(target_os = "macos")
+        let tahoma = std::path::Path::new("/System/Library/Fonts/Supplemental/Tahoma.ttf")
+            .is_file()
             || ["/usr/share/wine/fonts", "/usr/share/fonts/truetype/wine"]
                 .iter()
                 .any(|dir| std::path::Path::new(dir).join("tahoma.ttf").is_file());
         for (style, name) in [
             (Style::Retro, "W95FA"),
-            (
-                Style::Luna,
-                if tahoma {
-                    "Tahoma"
-                } else {
-                    "DejaVu Sans Condensed"
-                },
-            ),
+            (Style::Luna, if tahoma { "Tahoma" } else { "Inter" }),
             (
                 Style::Aqua,
                 if cfg!(target_os = "macos") {

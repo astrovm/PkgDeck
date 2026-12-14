@@ -4,7 +4,7 @@
 use super::shade::{self, art, frame, rect, Rect};
 use super::skin::{gray, ink_on, lerp, retro_edge, rgb, Skin};
 use super::theme::{self, Palette};
-use crate::settings::{Family, Style};
+use crate::settings::{Family, Style, Typeface};
 use gpui::{
     canvas, div, fill, point, px, size, AnyElement, BoxShadow, Corners, CursorStyle, Decorations,
     Div, FontWeight, HitboxBehavior, Hsla, InteractiveElement, MouseButton, MouseDownEvent,
@@ -296,6 +296,16 @@ pub(super) fn corners(skin: Skin, state: WindowState) -> Corners<Pixels> {
 }
 
 /// The title and content use the same coordinates as the resize handles.
+pub(super) fn content_bounds(style: Style, window: &Window) -> Rect {
+    let full = Rect::new(point(px(0.), px(0.)), window.viewport_size());
+    let linux = native_linux(window).then(|| window.window_decorations());
+    let Some(frame) = effective(style, desktop(), linux) else {
+        return full;
+    };
+    let state = WindowState::of(window, frame.tiling);
+    layout(frame.metrics, full, state.maximized).1
+}
+
 fn layout(metrics: Metrics, full: Rect, maximized: bool) -> (Rect, Rect) {
     let (side, top) = if maximized {
         (px(0.), px(0.))
@@ -739,12 +749,8 @@ fn title_bar(
     if bold {
         title = title.font_weight(FontWeight::BOLD);
     }
-    if family == Family::Luna
-        && skin.scheme.typeface == crate::settings::Typeface::Style
-        && trebuchet_installed()
-    {
-        title = title.font_family("Trebuchet MS");
-    }
+    static TREBUCHET: std::sync::LazyLock<bool> = std::sync::LazyLock::new(trebuchet_installed);
+    title = title_with_font(title, skin.scheme, || *TREBUCHET);
     if icon {
         let inset = match family {
             Family::Fluent => 12.,
@@ -752,7 +758,10 @@ fn title_bar(
             Family::Glass if !state.maximized => -2.,
             _ => 4.,
         };
-        let hue = if p.dark && p.tint != rgb(0x2f68d8) {
+        // Keep the stock blue cube. For a chosen accent, use its dark-mode
+        // shade on coloured captions so a face cannot match the bar itself.
+        let dark_bar = p.dark || matches!(family, Family::Retro | Family::Luna);
+        let hue = if dark_bar && p.tint != rgb(0x2f68d8) {
             p.bright
         } else {
             p.tint
@@ -802,6 +811,18 @@ fn title_bar(
         );
     }
     title.child(text.child("PkgDeck"))
+}
+
+/// Only the default XP caption can override the window's font.
+fn title_with_font(title: Div, scheme: theme::Scheme, has_trebuchet: impl FnOnce() -> bool) -> Div {
+    if scheme.style.family() == Family::Luna
+        && scheme.typeface == Typeface::Style
+        && has_trebuchet()
+    {
+        title.font_family("Trebuchet MS")
+    } else {
+        title
+    }
 }
 
 fn trebuchet_installed() -> bool {
@@ -1298,6 +1319,27 @@ mod tests {
         }
     }
 
+    #[test]
+    fn luna_respects_the_font_choice_with_and_without_trebuchet() {
+        let mut scheme = sample(Style::Luna, false).0.scheme;
+        let mut title = title_with_font(div(), scheme, || true);
+        assert_eq!(
+            title.text_style().font_family.as_deref(),
+            Some("Trebuchet MS")
+        );
+        let mut fallback = title_with_font(div(), scheme, || false);
+        assert!(fallback.text_style().font_family.is_none());
+
+        for typeface in [Typeface::Inter, Typeface::System] {
+            scheme.typeface = typeface;
+            let mut title = title_with_font(div(), scheme, || panic!("explicit font"));
+            assert!(title.text_style().font_family.is_none());
+        }
+        let breeze = sample(Style::Breeze, false).0.scheme;
+        let mut title = title_with_font(div(), breeze, || panic!("non-XP caption"));
+        assert!(title.text_style().font_family.is_none());
+    }
+
     #[gpui::test]
     fn luna_respects_the_selected_font_and_a_disabled_window_menu(cx: &mut TestAppContext) {
         let _session = crate::ui::scene::TestSession::new(cx);
@@ -1338,7 +1380,7 @@ mod tests {
                     .font_family
                     .is_none());
                 // The title must inherit Inter even on a machine with Trebuchet.
-                skin.scheme.typeface = crate::settings::Typeface::Inter;
+                skin.scheme.typeface = Typeface::Inter;
                 let mut title = bar(skin);
                 assert!(title.text_style().font_family.is_none());
                 div().size_full().font_family("Inter").child(title)

@@ -14,8 +14,9 @@ use pkgdeck_app::{
 };
 use serde_json::Value;
 use std::{
-    cell::RefCell,
+    cell::{Cell, OnceCell, RefCell},
     collections::{HashMap, HashSet},
+    hash::{DefaultHasher, Hash, Hasher},
     pin::Pin,
     rc::Rc,
     time::{Duration, Instant},
@@ -122,6 +123,78 @@ impl Tray {
     }
 }
 
+/// All the Updates controls use the same rows, check marks and release time.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct UpdateSummary {
+    as_of: u64,
+    next_release: Option<u64>,
+    waiting: usize,
+    kept_back: usize,
+    pub total: usize,
+    pub selected: usize,
+    pub bytes: u64,
+    pub key: u64,
+}
+
+impl UpdateSummary {
+    // A release can become ready without any change to the rows.
+    // A clock adjustment can also put it back on hold.
+    fn valid_at(&self, now: u64) -> bool {
+        now >= self.as_of && self.next_release.is_none_or(|until| now < until)
+    }
+}
+
+/// Any edit to the check marks invalidates the summary, including replacing
+/// one unchecked package with another without changing the count.
+#[derive(Debug, Default)]
+pub struct UncheckedUpdates {
+    ids: HashSet<String>,
+    summary: Cell<Option<UpdateSummary>>,
+}
+
+impl UncheckedUpdates {
+    fn set_checked(&mut self, row: &Row, checked: bool, now: u64) {
+        if row.kept_back() || row.waiting_until_at(now).is_some() {
+            return;
+        }
+        if checked {
+            self.remove(&row.identity());
+        } else {
+            self.insert(row.identity());
+        }
+    }
+}
+
+impl std::ops::Deref for UncheckedUpdates {
+    type Target = HashSet<String>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.ids
+    }
+}
+
+impl std::ops::DerefMut for UncheckedUpdates {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.summary.set(None);
+        &mut self.ids
+    }
+}
+
+impl FromIterator<String> for UncheckedUpdates {
+    fn from_iter<T: IntoIterator<Item = String>>(iter: T) -> Self {
+        Self {
+            ids: iter.into_iter().collect(),
+            ..Self::default()
+        }
+    }
+}
+
+impl PartialEq<HashSet<String>> for UncheckedUpdates {
+    fn eq(&self, other: &HashSet<String>) -> bool {
+        &self.ids == other
+    }
+}
+
 pub struct App {
     pub ctl: UniquePtr<PackageController>,
     changed: Changed,
@@ -139,6 +212,9 @@ pub struct App {
 
     // What the controller says.
     pub rows: Vec<Row>,
+    /// Fallback when the report does not list failures. These index the
+    /// controller's current rows, even while the window retains older rows.
+    failure_rows: OnceCell<Vec<usize>>,
     pub details: Details,
     pub notice: Notice,
     pub progress: Progress,
@@ -177,6 +253,7 @@ pub struct App {
     pub sort: Option<(Column, bool)>,
     pub items: Vec<Item>,
     items_stale: bool,
+    installed_order: OnceCell<ListOrder>,
     /// Rows parsed lately, by their text. Going back to a page sends the
     /// same text again, and parsing thousands of rows took a frame or more.
     parsed: Vec<(u64, Vec<Row>)>,
@@ -186,14 +263,17 @@ pub struct App {
     pub rows_page: Option<Page>,
     pub selected: Option<String>,
     /// Where the selection was last found in `items`.
-    selected_hint: std::cell::Cell<usize>,
+    selected_hint: Cell<usize>,
+    /// A filtered selection is still valid when its row comes back. Avoid
+    /// serializing every visible package's identity again on each redraw.
+    hidden_selection: OnceCell<String>,
     /// The Flatpak group of the selected row, to find its other copy if
     /// this one goes away.
     selected_group: Option<String>,
     /// The selected package's page is open beside the list.
     pub page_open: bool,
     pub cursor_moved: bool,
-    pub unchecked: HashSet<String>,
+    pub unchecked: UncheckedUpdates,
     pub active_rows: HashSet<String>,
     pub flashes: HashMap<String, Instant>,
     /// Updates that failed last time or need the password.
@@ -325,6 +405,7 @@ impl App {
             platform,
             launch,
             rows: vec![],
+            failure_rows: OnceCell::new(),
             details: Details::default(),
             notice: Notice::default(),
             progress: Progress::default(),
@@ -353,15 +434,17 @@ impl App {
             sort,
             items: vec![],
             items_stale: true,
+            installed_order: OnceCell::new(),
             parsed: vec![],
             retained: None,
             rows_page: None,
             selected: None,
             selected_hint: Default::default(),
+            hidden_selection: OnceCell::new(),
             selected_group: None,
             page_open: false,
             cursor_moved: false,
-            unchecked: HashSet::new(),
+            unchecked: UncheckedUpdates::default(),
             active_rows: HashSet::new(),
             done_rows: HashSet::new(),
             batch: model::BatchResult::default(),
@@ -700,7 +783,7 @@ impl App {
                 &self.settings.search_hint,
             );
             self.settings.search_hint = hint;
-            self.items_stale = true;
+            self.invalidate();
         }
         if has("report_state") {
             self.report = model::parse(self.ctl.report_state().as_str());
@@ -759,7 +842,7 @@ impl App {
                     self.flash_changed_rows();
                 }
             }
-            self.items_stale = true;
+            self.invalidate();
             self.restore_selection();
         }
         if has("details") {
@@ -805,7 +888,7 @@ impl App {
                 {
                     self.rows = self.parse_rows();
                 }
-                self.items_stale = true;
+                self.invalidate();
                 self.flash_changed_rows();
                 self.restore_selection();
                 self.done_rows.clear();
@@ -1257,50 +1340,43 @@ impl App {
         self.c().set_cleanup_preferences(json.into());
     }
     pub fn row_checked(&self, row: &Row) -> bool {
-        if row.kind == "cleanup" {
-            row.batch_cleanable()
-                && self.settings.cleanup.includes(
-                    &pkgdeck_core::package::CleanupId {
-                        backend: row.source.clone(),
-                        key: row.cleanup_key.clone(),
-                    },
-                    row.cleanup_opt_in,
-                )
+        if row.batch_cleanable() {
+            self.settings
+                .cleanup
+                .includes(&row.cleanup_id(), row.cleanup_opt_in)
         } else {
             // What's still waiting isn't updated with the others, so it's
             // never shown as selected.
-            !row.kept_back()
-                && row.waiting_until().is_none()
-                && !self.unchecked.contains(&row.identity())
+            !row.kept_back() && row.waiting_until().is_none() && self.update_checked(row)
         }
     }
+
+    /// The caller already checked the release wait and hold.
+    fn update_checked(&self, row: &Row) -> bool {
+        self.unchecked.is_empty() || !self.unchecked.contains(&row.identity())
+    }
+
     pub fn set_row_checked(&mut self, row: &Row, checked: bool) {
-        if row.kind == "cleanup" {
-            self.settings.cleanup.set_included(
-                pkgdeck_core::package::CleanupId {
-                    backend: row.source.clone(),
-                    key: row.cleanup_key.clone(),
-                },
-                checked,
-            );
-            self.sync_cleanup_preferences();
-        } else if row.kept_back() || row.waiting_until().is_some() {
-        } else if checked {
-            self.unchecked.remove(&row.identity());
+        if row.batch_cleanable() {
+            self.set_cleanup_checked(row.cleanup_id(), checked);
         } else {
-            self.unchecked.insert(row.identity());
+            self.unchecked
+                .set_checked(row, checked, pkgdeck_core::release_wait::now());
         }
     }
+
+    fn set_cleanup_checked(&mut self, id: pkgdeck_core::package::CleanupId, checked: bool) {
+        self.settings.cleanup.set_included(id, checked);
+        self.sync_cleanup_preferences();
+    }
+
     /// Whether Select all checks `row`. A cleanup that starts unchecked
     /// (one that may delete data, or sccache, see
     /// `CleanupPreferences::starts_unchecked`) is only ever checked on its own.
     pub fn select_all_checks(&self, row: &Row) -> bool {
-        let waits = row.kind == "cleanup"
+        let waits = row.batch_cleanable()
             && pkgdeck_core::package::CleanupPreferences::starts_unchecked(
-                &pkgdeck_core::package::CleanupId {
-                    backend: row.source.clone(),
-                    key: row.cleanup_key.clone(),
-                },
+                &row.cleanup_id(),
                 row.cleanup_opt_in,
             );
         !row.kept_back()
@@ -1309,21 +1385,22 @@ impl App {
             && !(waits && !self.row_checked(row))
     }
     pub fn set_all_checked(&mut self, checked: bool) {
-        let rows: Vec<_> = self
-            .items
-            .iter()
-            .filter_map(|item| self.shown_rows().get(item.raw))
-            .filter(|row| {
-                if checked {
-                    self.select_all_checks(row)
-                } else {
-                    self.page != Page::Clean || row.batch_cleanable()
+        let now = pkgdeck_core::release_wait::now();
+        let rows = self.retained.as_deref().unwrap_or(&self.rows);
+        // Only cleanup eligibility depends on the previous preferences.
+        // Collect those keys before changing them. Updates can be set in place.
+        let mut tasks = Vec::new();
+        for row in self.items.iter().filter_map(|item| rows.get(item.raw)) {
+            if row.batch_cleanable() {
+                if !checked || self.select_all_checks(row) {
+                    tasks.push(row.cleanup_id());
                 }
-            })
-            .cloned()
-            .collect();
-        for row in rows {
-            self.set_row_checked(&row, checked);
+            } else if self.page != Page::Clean {
+                self.unchecked.set_checked(row, checked, now);
+            }
+        }
+        for task in tasks {
+            self.set_cleanup_checked(task, checked);
         }
     }
 
@@ -1508,7 +1585,7 @@ impl App {
             Page::Search | Page::Settings => {}
             _ => self.reload(false, false),
         }
-        self.items_stale = true;
+        self.invalidate();
     }
 
     pub fn typed_query(&mut self) {
@@ -1549,7 +1626,7 @@ impl App {
             self.retained = None;
             self.result_query.clear();
             self.rows.clear();
-            self.items_stale = true;
+            self.invalidate();
             self.c()
                 .load("Search".into(), "".into(), "".into(), false, false);
             self.react();
@@ -1561,7 +1638,12 @@ impl App {
             self.selected = None;
             self.page_open = false;
         }
-        self.unchecked.clear();
+        // Changing a source filter reloads this page. Keep the user's
+        // exclusions, even for hidden rows. Navigation clears them in
+        // open_page and a forced post-write reload starts a new batch.
+        if force {
+            self.unchecked.clear();
+        }
         let sources = self.sources_csv(page);
         let sudo = self.launch.sudo;
         self.c().load(
@@ -1576,7 +1658,7 @@ impl App {
         if !self.busy {
             self.retained = None;
         }
-        self.items_stale = true;
+        self.invalidate();
     }
 
     /// Takes the controller's rows as `page`'s when the ones held are
@@ -1590,7 +1672,7 @@ impl App {
         }
         self.rows = self.parse_rows();
         self.rows_page = Some(page);
-        self.items_stale = true;
+        self.invalidate();
     }
 
     pub fn retry_source(&mut self, source: &str) {
@@ -1656,7 +1738,13 @@ impl App {
             sort: self.sort,
             scope_choices: Some(&self.scope_choices),
         };
-        let mut items = visible(rows, &options);
+        let mut items = if self.page == Page::Installed {
+            self.installed_order
+                .get_or_init(|| ListOrder::new(rows, &options))
+                .filter(rows, &options)
+        } else {
+            visible(rows, &options)
+        };
         if narrowing {
             let q = self.query.trim().to_lowercase();
             items.retain(|item| {
@@ -1667,6 +1755,11 @@ impl App {
             });
         }
         self.items = items;
+        // An old index may now belong to a different package. Only glide
+        // between neighbours while the list order is unchanged.
+        self.ui.last_selection = None;
+        self.hidden_selection.take();
+        self.unchecked.summary.set(None);
         // A filter can remove the reviewed item without a navigation event.
         // Cancel that proposal before its controls disappear.
         if self.review_on_page && self.opened.is_none() && self.selected_index().is_none() {
@@ -1674,8 +1767,18 @@ impl App {
         }
     }
 
+    /// Narrow the current list without repeating its source lookup and sort.
+    pub fn set_filter(&mut self, text: &str) {
+        self.filter.clear();
+        self.filter.push_str(text);
+        self.items_stale = true;
+    }
+
     pub fn invalidate(&mut self) {
         self.items_stale = true;
+        self.installed_order.take();
+        self.failure_rows.take();
+        self.unchecked.summary.set(None);
     }
 
     // -----------------------------------------------------------------------
@@ -1705,7 +1808,22 @@ impl App {
         if is_selected(last) {
             return Some(last);
         }
-        let index = (0..self.items.len()).find(|&index| is_selected(index))?;
+        if self.hidden_selection.get() == Some(identity) {
+            return None;
+        }
+        // A filter can move the selection or hide it entirely. Decode the
+        // package name once to narrow the search, then check the full key.
+        // Cleanup keys are not package tuples, so compare them as before.
+        let package = serde_json::from_str::<[Value; 6]>(identity).ok();
+        let name = package.as_ref().and_then(|id| id[1].as_str());
+        let Some(index) = self.items.iter().position(|item| {
+            rows.get(item.raw).is_some_and(|row| {
+                name.is_none_or(|n| row.name == n) && row.identity() == *identity
+            })
+        }) else {
+            self.hidden_selection.get_or_init(|| identity.clone());
+            return None;
+        };
         self.selected_hint.set(index);
         Some(index)
     }
@@ -1731,6 +1849,7 @@ impl App {
             return;
         };
         let raw = item.raw;
+        self.selected_hint.set(index);
         let identity = self.rows[raw].identity();
         let group = shown_flatpak_group(&self.rows, item);
         if let Some(group) = group.clone().filter(|_| !item.variants.is_empty()) {
@@ -1848,7 +1967,7 @@ impl App {
         if let Some(group) = shown_flatpak_group(&self.rows, &item) {
             self.scope_choices.insert(group, identity.clone());
         }
-        self.items_stale = true;
+        self.invalidate();
         self.refresh_items();
         self.selected = Some(identity);
         self.c().select(raw as i32);
@@ -1869,7 +1988,10 @@ impl App {
     /// A file preview obscures the selection. A pending review owns its operation
     /// until the user answers it, even when the list remains visible.
     pub fn can_propose(&self) -> bool {
-        !self.shutting_down() && self.opened.is_none() && self.confirmation.is_none()
+        !self.shutting_down()
+            && self.opened.is_none()
+            && self.confirmation.is_none()
+            && self.retained.is_none()
     }
 
     fn review_here(&mut self, identity: &str) {
@@ -1930,7 +2052,7 @@ impl App {
     /// A change by name for the selection or the whole page: shortcuts,
     /// Update all and Manage all.
     pub fn propose(&mut self, action: &str) {
-        if !self.can_propose() || self.retained.is_some() || self.checking_updates {
+        if !self.can_propose() || self.checking_updates {
             return;
         }
         let index = match action {
@@ -1969,39 +2091,79 @@ impl App {
         self.react();
     }
 
+    pub(crate) fn update_summary(&self) -> UpdateSummary {
+        self.updates_at(pkgdeck_core::release_wait::now())
+    }
+
+    fn updates_at(&self, now: u64) -> UpdateSummary {
+        if let Some(summary) = self.unchecked.summary.get().filter(|s| s.valid_at(now)) {
+            return summary;
+        }
+        let mut summary = UpdateSummary {
+            as_of: now,
+            ..UpdateSummary::default()
+        };
+        let mut target = DefaultHasher::new();
+        Page::Updates.hash(&mut target);
+        let rows = self.shown_rows();
+        for row in self.items.iter().filter_map(|item| rows.get(item.raw)) {
+            if let Some(until) = row.waiting_until_at(now) {
+                summary.waiting += 1;
+                summary.next_release = Some(summary.next_release.map_or(until, |at| at.min(until)));
+            } else if row.kept_back() {
+                summary.kept_back += 1;
+            } else if row.is_package() {
+                summary.total += 1;
+                let checked = self.update_checked(row);
+                row.package_identity().hash(&mut target);
+                checked.hash(&mut target);
+                if checked {
+                    summary.selected += 1;
+                    summary.bytes = summary.bytes.saturating_add(row.bytes.unwrap_or(0));
+                }
+            }
+        }
+        summary.key = target.finish();
+        self.unchecked.summary.set(Some(summary));
+        summary
+    }
+
+    pub(crate) fn updates_heading(&self) -> String {
+        let summary = self.update_summary();
+        model::updates_heading(self.items.len(), summary.waiting, summary.kept_back)
+    }
+
     /// How many updates the Updates button would run: the checked ones,
     /// which never include what's still waiting.
     pub fn updates_to_run(&self) -> usize {
-        let rows = self.shown_rows();
-        self.items
-            .iter()
-            .filter_map(|item| rows.get(item.raw))
-            .filter(|row| row.is_package() && self.row_checked(row))
-            .count()
+        self.update_summary().selected
     }
 
     /// Update all, or the checked ones.
     pub fn upgrade_updates(&mut self) {
-        if !self.can_propose() || self.checking_updates || self.updates_to_run() == 0 {
+        if !self.can_propose() || self.checking_updates {
             return;
         }
-        if self.items.iter().all(|item| {
-            let row = &self.shown_rows()[item.raw];
-            !row.selectable_update() || self.row_checked(row)
-        }) {
+        let summary = self.update_summary();
+        if summary.selected == 0 {
+            return;
+        }
+        if summary.selected == summary.total {
             self.propose("upgrade-all");
             return;
         }
         self.review_on = ReviewOn::Dialog;
-        let rows = &self.rows;
-        let checked: Vec<&Row> = self
-            .items
-            .iter()
-            .map(|item| &rows[item.raw])
-            .filter(|row| row.is_package() && self.row_checked(row))
-            .collect();
-        let identities: Vec<Value> = checked.iter().map(|row| row.identity_value()).collect();
-        self.active_rows = checked.iter().map(|row| row.identity()).collect();
+        let mut identities = Vec::with_capacity(summary.selected);
+        self.active_rows.clear();
+        for row in self.items.iter().map(|item| &self.rows[item.raw]) {
+            if row.selectable_update_at(summary.as_of) {
+                let identity = row.identity();
+                if !self.unchecked.contains(&identity) {
+                    self.active_rows.insert(identity);
+                    identities.push(row.identity_value());
+                }
+            }
+        }
         let json = Value::Array(identities).to_string();
         self.c().propose_checked(json.into());
         self.react();
@@ -2009,7 +2171,7 @@ impl App {
 
     /// Review precisely the checked cleanup tasks shown on this page.
     pub fn clean_selected(&mut self) {
-        if !self.can_propose() || self.retained.is_some() {
+        if !self.can_propose() {
             return;
         }
         let rows = self.shown_rows();
@@ -2022,13 +2184,7 @@ impl App {
         if checked.is_empty() {
             return;
         }
-        let ids: Vec<_> = checked
-            .iter()
-            .map(|row| pkgdeck_core::package::CleanupId {
-                backend: row.source.clone(),
-                key: row.cleanup_key.clone(),
-            })
-            .collect();
+        let ids: Vec<_> = checked.iter().map(|row| row.cleanup_id()).collect();
         let active = checked.iter().map(|row| row.identity()).collect();
         let json = serde_json::to_string(&ids).unwrap_or_default();
         self.review_on = ReviewOn::Dialog;
@@ -2242,9 +2398,19 @@ impl App {
     pub fn read_failures(&self) -> Vec<Failure> {
         let sources = self.effective_sources(self.page);
         let mut failures: Vec<Failure> = if self.report.failures.is_empty() {
-            self.rows
+            self.failure_rows
+                .get_or_init(|| {
+                    self.rows
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, row)| {
+                            row.kind == "failure" && row.failure_kind != "unsupported"
+                        })
+                        .map(|(raw, _)| raw)
+                        .collect()
+                })
                 .iter()
-                .filter(|row| row.kind == "failure" && row.failure_kind != "unsupported")
+                .filter_map(|&raw| self.rows.get(raw))
                 .map(|row| Failure {
                     source: row.source.clone(),
                     kind: row.failure_kind.clone(),

@@ -607,6 +607,67 @@ fn compact_rows_keep_update_and_cleanup_information_without_repeating_cache() {
 }
 
 #[test]
+fn narrow_rows_give_the_version_and_description_one_shared_line() {
+    // This is the spare space in a 360 pt window with large text. Keep the
+    // version readable, with a single truncation point and the full tooltip.
+    let mut app = packages(Page::Installed);
+    app.rows[0].summary = "A document viewer".into();
+    app.rows[1].summary = "Supports PDF and ePub".into();
+    app.settings.text_size = crate::settings::TextSize::Larger;
+    let mut f = Fixture::new(app, [360., 560.]);
+    for (width, size) in [
+        (360., crate::settings::TextSize::Larger),
+        (384., crate::settings::TextSize::Normal),
+    ] {
+        f.change_app(|app| app.settings.text_size = size);
+        f.cx.simulate_resize(gpui::size(px(width), px(560.)));
+        f.draw();
+        for text in ["2 · A document viewer", "1 · Supports PDF and ePub"] {
+            let line = f.aria("Label", text).expect("one line of package details");
+            assert!(line.get("description").is_none(), "read each line once");
+        }
+    }
+    // 68 sidebar, 28 padding, 89 row controls and the full 200 for text.
+    f.cx.simulate_resize(gpui::size(px(385.), px(560.)));
+    f.draw();
+    assert!(f.aria("Label", "A document viewer").is_some());
+    assert!(f.aria("Label", "2").is_some());
+}
+
+#[test]
+fn a_narrow_row_highlights_only_the_update_version() {
+    use gpui::{div, ParentElement};
+    let app = app(
+        Page::Updates,
+        json!([{
+            "kind":"package", "source":"apt", "name":"editor",
+            "installed":"1", "candidate":"2", "update":"available", "summary":"Edit text"
+        }]),
+    );
+    paint_list(
+        app,
+        [300., 100.],
+        |view, window, cx| {
+            let cols = Columns::new(&view.app, 300.);
+            div()
+                .size_full()
+                .child(view.package_row(0, cols, 78., None, window, cx))
+        },
+        |view, window| {
+            let p = view.skin.palette;
+            let lines = window.painted_underlines();
+            let version = lines
+                .iter()
+                .find(|l| l.color == p.accent)
+                .expect("2 from 1 in the accent colour");
+            assert!(lines.iter().any(|l| l.color == p.muted
+                && l.bounds.left() >= version.bounds.right()
+                && l.bounds.top() == version.bounds.top()));
+        },
+    );
+}
+
+#[test]
 fn a_long_version_leaves_room_for_the_summary_and_wide_rows_show_two_lines() {
     use gpui::{div, ParentElement};
     for width in [400., 800.] {
@@ -639,6 +700,19 @@ fn a_long_version_leaves_room_for_the_summary_and_wide_rows_show_two_lines() {
                     assert!(summary[0].bounds.size.width.0 / scale > 115.);
                 } else {
                     assert_eq!(summary.len(), 2);
+                    // The actions column keeps the text clear of a pair of
+                    // buttons even if this row needs only one.
+                    let edge = summary
+                        .iter()
+                        .map(|run| {
+                            run.bounds.right().0.min(run.content_mask.bounds.right().0) / scale
+                        })
+                        .max_by(f32::total_cmp)
+                        .expect("last ink");
+                    assert!(
+                        (width - 92. ..=width - 72.).contains(&edge),
+                        "summary ends at {edge} of {width}"
+                    );
                     let gap = summary[1].bounds.top().0 - summary[0].bounds.top().0;
                     assert!((gap.abs() / scale - 18.).abs() < 1.);
                 }
@@ -1184,7 +1258,8 @@ fn the_list_focus_border_follows_keyboard_navigation() {
                 .into_iter()
                 .find(|q| {
                     q.bounds.contains(&first.center().scale(scale))
-                        && q.bounds.size.width == (first.size.width + px(2.)).scale(scale)
+                        // Nine pixels for the scroll track and two for the border.
+                        && q.bounds.size.width == (first.size.width + px(11.)).scale(scale)
                         && q.border_widths.left.0 > 0.
                 })
                 .expect("list panel around the rows");
@@ -1539,4 +1614,489 @@ fn selection_glides_between_rows_and_snaps_when_motion_is_reduced() {
     f.draw();
     assert!(row_fill(&mut f, "alpha", ink) > 0.8);
     assert_eq!(row_fill(&mut f, "beta", ink), 0.);
+}
+
+#[test]
+fn home_and_end_do_not_sweep_selection_across_unrelated_packages() {
+    let mut app = app(
+        Page::Installed,
+        json!([
+            {"kind":"package","source":"apt","name":"alpha","installed":"1"},
+            {"kind":"package","source":"apt","name":"beta","installed":"1"},
+            {"kind":"package","source":"apt","name":"gamma","installed":"1"}
+        ]),
+    );
+    app.settings.style = Style::Retro;
+    app.platform.set_system_motion(false);
+    app.settings.reduce_motion = false;
+    app.page_changed -= Duration::from_secs(1);
+    let mut f = Fixture::new(app, WIDE);
+    let ink = f
+        .root
+        .read_with(&f.cx, |v, _| v.skin.palette.deep)
+        .expect("highlight");
+    f.keys("ctrl-l home");
+    f.draw();
+    for (key, destination) in [("end", "gamma"), ("home", "alpha")] {
+        f.keys(key);
+        for ms in [0, 35, 120] {
+            f.cx.cx.executor().advance_clock(Duration::from_millis(ms));
+            f.draw();
+            assert!(row_fill(&mut f, destination, ink) > 0.8, "{key} +{ms}");
+            assert_eq!(row_fill(&mut f, "beta", ink), 0.);
+        }
+    }
+}
+
+#[test]
+fn row_commands_hold_position_when_selection_and_focus_change() {
+    for style in Style::ALL {
+        let mut app = packages(Page::Installed);
+        app.settings.style = style;
+        let mut f = Fixture::new(app, WIDE);
+        let before = f.control("Remove alpha from APT");
+        f.keys("ctrl-l home");
+        f.draw();
+        let focused = f.control("Remove alpha from APT");
+        assert_eq!(
+            before, focused,
+            "keyboard selection moved a {style:?} action"
+        );
+        f.keys("down");
+        f.draw();
+        assert_eq!(before, f.control("Remove alpha from APT"));
+    }
+}
+
+#[test]
+fn the_updates_heading_separates_ready_waiting_and_kept_packages() {
+    let until = pkgdeck_core::release_wait::now() + 3600;
+    let app = app(
+        Page::Updates,
+        json!([
+            {"kind":"package","name":"kernel","source":"apt","installed":"1","update":"kept_back"},
+            {"kind":"package","name":"player","source":"apt","installed":"1","candidate":"2","update":"available","waiting_until":until}
+        ]),
+    );
+    let mut f = Fixture::new(app, WIDE);
+    assert_eq!(f.read_app(super::heading_text), "1 waiting, 1 kept back");
+    for name in [
+        "Select all tasks",
+        "Select all",
+        "Select none",
+        "Update all",
+    ] {
+        assert!(
+            f.cx.debug_bounds(name).is_none(),
+            "{name} appeared without an eligible update"
+        );
+    }
+    f.change_app(|app| {
+        app.rows[1].waiting_until = None;
+        app.invalidate();
+    });
+    assert_eq!(f.read_app(super::heading_text), "1 update, 1 kept back");
+    assert!(f.button_enabled("Update all"));
+    f.control("Select all tasks");
+}
+
+#[test]
+fn the_focus_ring_follows_only_the_keyboard_selected_package() {
+    let mut app = packages(Page::Installed);
+    app.settings.text_size = crate::settings::TextSize::Larger;
+    let mut f = Fixture::new(app, [1500., 1000.]);
+    let ring = |f: &mut Fixture, name| {
+        let button = f.control(name);
+        f.cx.update(|w, _| {
+            let bounds = button.scale(w.scale_factor());
+            // GPUI represents the square focus border as clipped fills.
+            w.painted_quads().into_iter().any(|q| {
+                q.bounds == bounds
+                    && q.content_mask.bounds.left() == bounds.left()
+                    && q.content_mask.bounds.size.width == px(2.).scale(w.scale_factor())
+            })
+        })
+    };
+    let before = f.control("Remove alpha from APT");
+    f.keys("ctrl-l home");
+    f.draw();
+    assert!(ring(&mut f, "alpha"));
+    assert!(!ring(&mut f, "beta"));
+    assert_eq!(before, f.control("Remove alpha from APT"));
+    f.keys("ctrl-f");
+    f.draw();
+    assert!(!ring(&mut f, "alpha"));
+    f.click("beta");
+    assert_eq!(f.read_app(App::selected_index), Some(1));
+    assert!(!ring(&mut f, "beta"));
+}
+
+#[test]
+fn the_selection_follows_a_package_that_moves_one_place_when_filtering() {
+    let mut app = app(
+        Page::Installed,
+        json!([
+            {"kind":"package","source":"apt","name":"alpha","installed":"1"},
+            {"kind":"package","source":"apt","name":"beta","installed":"1"},
+            {"kind":"package","source":"apt","name":"delta","installed":"1"}
+        ]),
+    );
+    app.settings.style = Style::Retro;
+    app.platform.set_system_motion(false);
+    app.settings.reduce_motion = false;
+    app.page_changed -= Duration::from_secs(1);
+    let mut f = Fixture::new(app, WIDE);
+    let ink = f
+        .root
+        .read_with(&f.cx, |v, _| v.skin.palette.deep)
+        .expect("highlight");
+    f.keys("ctrl-l home down");
+    f.draw();
+    f.cx.cx.executor().advance_clock(Duration::from_secs(1));
+    f.draw();
+    assert!(row_fill(&mut f, "beta", ink) > 0.8);
+    for (filter, other) in [("e", "delta"), ("", "alpha")] {
+        f.change_app(|app| app.set_filter(filter));
+        for ms in [0, 35, 120] {
+            f.cx.cx.executor().advance_clock(Duration::from_millis(ms));
+            f.draw();
+            assert_eq!(row_fill(&mut f, other, ink), 0., "{other} at {ms} ms");
+            assert!(row_fill(&mut f, "beta", ink) > 0.8);
+        }
+    }
+}
+
+#[test]
+fn a_pending_update_leaves_room_for_the_clock_and_remove_at_medium_width() {
+    let mut shifted = Vec::new();
+    for style in Style::ALL {
+        let mut app = packages(Page::Installed);
+        app.settings.style = style;
+        app.settings.text_size = crate::settings::TextSize::Larger;
+        app.rows[0].update = "available".into();
+        app.rows[0].waiting_until = Some(u64::MAX);
+        let mut f = Fixture::new(app, [900., 650.]);
+        let first = f.control("Remove alpha from APT");
+        let second = f.control("Remove beta from APT");
+        let row = f.row("alpha");
+        let width = f
+            .root
+            .read_with(&f.cx, |view, _| view.list_width)
+            .expect("list width");
+        assert!((560. ..640.).contains(&width), "{style:?} {width}");
+        if first.right() != second.right() || (row.right() - first.right() - px(15.)).abs() > px(1.)
+        {
+            shifted.push((
+                style,
+                row.right() - first.right(),
+                row.right() - second.right(),
+            ));
+        }
+    }
+    assert!(
+        shifted.is_empty(),
+        "misaligned package actions: {shifted:?}"
+    );
+}
+
+#[test]
+fn status_and_both_image_actions_cannot_extend_into_the_scrollbar() {
+    let mut app = images();
+    app.settings.style = Style::Retro;
+    app.settings.text_size = crate::settings::TextSize::Larger;
+    app.rows[0].update = "available".into();
+    app.rows[0].waiting_until = Some(u64::MAX);
+    let mut f = Fixture::new(app, [900., 650.]);
+    let a = f.control(PULL);
+    let b = f.control("Pull beta from Podman images, User");
+    assert_eq!(a.right(), b.right(), "same action column for all rows");
+    let remove = f.control("Remove alpha from Docker images, User");
+    assert!(remove.right() + px(14.) <= f.row("alpha").right());
+
+    // The status must not push the version out from under its heading.
+    let rows = [f.row("alpha"), f.row("beta")];
+    let divider = f.control("Resize version");
+    f.underline();
+    f.cx.update(|window, _| {
+        let scale = window.scale_factor();
+        let lines = window.painted_underlines();
+        let bar = divider.scale(scale);
+        let heading = lines
+            .iter()
+            .filter(|l| {
+                l.bounds.left() >= bar.right()
+                    && l.bounds.top() >= bar.top()
+                    && l.bounds.bottom() <= bar.bottom()
+            })
+            .map(|l| l.bounds.left().0)
+            .min_by(f32::total_cmp)
+            .expect("Version heading");
+        for row in rows {
+            let bounds = row.scale(scale);
+            let version = lines
+                .iter()
+                .filter(|l| bounds.contains(&l.bounds.center()))
+                .map(|l| l.bounds.left().0)
+                .max_by(f32::total_cmp)
+                .expect("version");
+            assert!(
+                (version - heading).abs() <= 1.,
+                "version {version}, heading {heading}"
+            );
+        }
+    });
+}
+
+#[test]
+fn resizing_a_column_keeps_its_divider_under_the_pointer() {
+    let mut shifted = Vec::new();
+    for style in Style::ALL {
+        for text in [
+            crate::settings::TextSize::Normal,
+            crate::settings::TextSize::Larger,
+        ] {
+            let mut app = packages(Page::Updates);
+            app.settings.style = style;
+            app.settings.text_size = text;
+            let mut f = Fixture::new(app, WIDE);
+            let from = f.control("Resize name").center();
+            let to = point(from.x + px(35.), from.y);
+            f.cx.simulate_mouse_move(from, None, Modifiers::none());
+            f.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+            f.cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+            f.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+            f.draw();
+            let after = f.control("Resize name").center();
+            if after.x != to.x {
+                shifted.push((style, text, after.x - to.x));
+            }
+        }
+    }
+    assert!(
+        shifted.is_empty(),
+        "divider moved away from the pointer: {shifted:?}"
+    );
+}
+
+#[test]
+fn a_sliding_highlight_never_leaves_white_letters_on_a_white_row() {
+    use gpui::{div, ParentElement};
+
+    for style in [Style::Retro, Style::Luna, Style::Aqua, Style::Liquid] {
+        // Both directions, just before and after the selection changes rows.
+        for delta in [-0.52_f32, -0.5, -0.48, 0.48, 0.5, 0.52] {
+            for (width, height) in [(800., 50.), (480., 78.)] {
+                let mut app = packages(Page::Installed);
+                app.settings.style = style;
+                app.settings.appearance = Appearance::Light;
+                app.selected = Some(app.rows[1].identity());
+                paint_list(
+                    app,
+                    [width, height],
+                    move |view, window, cx| {
+                        let cols = Columns::new(&view.app, width);
+                        div().size_full().child(view.package_row(
+                            1,
+                            cols,
+                            height,
+                            Some(1. + delta),
+                            window,
+                            cx,
+                        ))
+                    },
+                    |view, w| {
+                        let selected = view.skin.selected_ink().expect("opaque selection");
+                        let face = w
+                            .painted_quads()
+                            .into_iter()
+                            .find(|q| {
+                                q.bounds.size.width.0 > width - 40.
+                                    && (q.background.as_solid() == Some(view.skin.palette.deep)
+                                        || (style == Style::Aqua
+                                            && q.background.as_solid().is_none()))
+                            })
+                            .expect("sliding face");
+                        let lines = w.painted_underlines();
+                        assert!(lines.len() >= 3);
+                        for line in lines {
+                            // Sample the letters above the baseline, not just their underline.
+                            for dy in [2., 10.] {
+                                let mut at = line.bounds.center();
+                                at.y.0 -= dy;
+                                let filled = face.bounds.contains(&at)
+                                    && face.content_mask.bounds.contains(&at);
+                                assert_eq!(filled, delta.abs() <= 0.5, "{style:?} {delta} {at:?}");
+                                assert_eq!(
+                                    filled,
+                                    line.color == selected,
+                                    "{style:?} {delta} {at:?}"
+                                );
+                            }
+                        }
+                    },
+                );
+            }
+        }
+    }
+}
+
+fn animated_rows(style: Style, appearance: Appearance) -> (Fixture, gpui::Hsla) {
+    let mut app = app_with(
+        Page::Installed,
+        style,
+        appearance,
+        Value::Array(
+            (0..5)
+                .map(|i| {
+                    json!({
+                        "kind":"package", "source":"apt", "name":format!("row{i}"), "installed":"1"
+                    })
+                })
+                .collect(),
+        ),
+    );
+    app.platform.set_system_motion(false);
+    app.settings.reduce_motion = false;
+    app.page_changed -= Duration::from_secs(1);
+    let mut f = Fixture::new(app, WIDE);
+    let ink = f
+        .root
+        .read_with(&f.cx, |v, _| {
+            if style == Style::Modern {
+                v.skin.palette.selection
+            } else {
+                v.skin.palette.deep
+            }
+        })
+        .expect("highlight");
+    f.keys("ctrl-l home");
+    f.draw();
+    (f, ink)
+}
+
+#[test]
+fn a_jump_resets_the_repeat_interval_for_the_next_step() {
+    let (mut f, ink) = animated_rows(Style::Retro, Appearance::Dark);
+    f.keys("down");
+    f.draw();
+    f.cx.cx.executor().advance_clock(Duration::from_millis(20));
+    f.keys("end");
+    f.draw();
+    f.cx.cx.executor().advance_clock(Duration::from_millis(20));
+    f.keys("up");
+    f.draw();
+    assert_eq!(f.read_app(|a| a.selected_index()), Some(3));
+    assert!(row_fill(&mut f, "row4", ink) > 0.8);
+}
+
+#[test]
+fn steady_key_repeats_stay_in_step_between_display_frames() {
+    let (mut f, ink) = animated_rows(Style::Modern, Appearance::Light);
+    let clock = f.cx.cx.executor().clone();
+    // Four presses 90 ms apart. At 60 Hz the frames that show these steps
+    // arrive 83, 100 and 83 ms apart. The input rate stays the same.
+    let mut previous_delay = 0;
+    for (row, delay) in [10, 3, 13, 6].into_iter().enumerate() {
+        clock.advance_clock(Duration::from_millis(90 - previous_delay));
+        f.cx.update(|window, cx| {
+            window.dispatch_keystroke(gpui::Keystroke::parse("down").expect("arrow key"), cx);
+            // Test windows draw when this update returns.
+            clock.advance_clock(Duration::from_millis(delay));
+        });
+        f.draw();
+        let fill = row_fill(&mut f, &format!("row{}", row + 1), ink);
+        if row == 0 {
+            assert!(fill < 0.5);
+        } else {
+            assert!(fill > 0.8, "repeat {row} fell behind: {fill}");
+        }
+        previous_delay = delay;
+    }
+}
+
+#[test]
+fn a_slow_arrow_repeat_only_paints_the_two_rows_in_transit() {
+    for style in [Style::Modern, Style::Retro] {
+        for appearance in [Appearance::Light, Appearance::Dark] {
+            let (mut f, ink) = animated_rows(style, appearance);
+            for (key, start) in [("down", 0usize), ("up", 4)] {
+                for offset in 1..5 {
+                    let current = start.abs_diff(offset);
+                    let previous = start.abs_diff(offset - 1);
+                    f.keys(key);
+                    f.draw();
+                    assert!(row_fill(&mut f, &format!("row{previous}"), ink) > 0.8);
+                    for ms in [16, 16, 16, 16, 16, 16, 5] {
+                        for row in 0..5 {
+                            if row != previous && row != current {
+                                assert_eq!(row_fill(&mut f, &format!("row{row}"), ink), 0.,
+                                    "{style:?} {appearance:?}: row {row} painted after {key} to {current}");
+                            }
+                        }
+                        f.cx.cx.executor().advance_clock(Duration::from_millis(ms));
+                        f.draw();
+                    }
+                }
+                f.cx.cx.executor().advance_clock(Duration::from_secs(1));
+                f.draw();
+            }
+        }
+    }
+}
+
+#[test]
+fn rapid_arrow_repeats_keep_the_highlight_within_one_step_of_the_selection() {
+    let (mut f, ink) = animated_rows(Style::Retro, Appearance::Dark);
+    for (key, from, to) in [("down", 0_usize, 4_usize), ("up", 4, 0)] {
+        for offset in 1..=4 {
+            let current = from.abs_diff(offset);
+            f.keys(key);
+            f.draw();
+            assert_eq!(f.read_app(|app| app.selected_index()), Some(current));
+            // Hold the arrow key at 50 repeats a second. No part of the
+            // highlight should be left on a package two steps away.
+            if offset > 1 {
+                assert!(row_fill(&mut f, &format!("row{current}"), ink) > 0.8);
+            }
+            for row in 0_usize..5 {
+                if row.abs_diff(current) > 1 {
+                    assert_eq!(
+                        row_fill(&mut f, &format!("row{row}"), ink),
+                        0.,
+                        "row {row} still highlighted after {key} to {current}"
+                    );
+                }
+            }
+            f.cx.cx.executor().advance_clock(Duration::from_millis(20));
+            f.draw();
+        }
+        f.cx.cx.executor().advance_clock(Duration::from_secs(1));
+        f.draw();
+        assert!(row_fill(&mut f, &format!("row{to}"), ink) > 0.8);
+    }
+}
+
+#[test]
+fn a_pause_between_steps_restores_the_glide_after_keyboard_repeat() {
+    for pause in [99, 100] {
+        let (mut f, ink) = animated_rows(Style::Retro, Appearance::Dark);
+        f.keys("down");
+        f.draw();
+        f.cx.cx.executor().advance_clock(Duration::from_millis(20));
+        f.draw();
+        f.keys("up");
+        f.draw();
+        assert_eq!(row_fill(&mut f, "row1", ink), 0.);
+        f.cx.cx
+            .executor()
+            .advance_clock(Duration::from_millis(pause));
+        f.draw();
+        f.keys("down");
+        f.draw();
+        if pause < 100 {
+            assert!(row_fill(&mut f, "row1", ink) > 0.8);
+        } else {
+            assert!(row_fill(&mut f, "row0", ink) > 0.8);
+        }
+    }
 }

@@ -1083,7 +1083,15 @@ fn flatpak_scope_merge_needs_packages_from_both_scopes() {
             flatpak(first_kind, first_source, first),
             flatpak(second_kind, second_source, second),
         ];
-        let items = visible(&rows, &options);
+        let order = ListOrder::new(&rows, &options);
+        // Scanning scopes is the expensive part of filtering. Never send
+        // an unrelated package or a non-package to that scan.
+        if merge {
+            assert_eq!(order.scope_pairs, [true, true]);
+        } else {
+            assert!(order.scope_pairs.is_empty());
+        }
+        let items = order.filter(&rows, &options);
         if merge {
             assert_eq!(items.len(), 1);
             assert_eq!(items[0].variants.len(), 2);
@@ -1092,6 +1100,24 @@ fn flatpak_scope_merge_needs_packages_from_both_scopes() {
             assert!(items.iter().all(|item| item.variants.is_empty()));
         }
     }
+}
+
+#[test]
+fn scope_candidates_skip_single_copies_even_when_both_scopes_have_other_apps() {
+    let app = |name, scope| row(json!({"name":name, "source":"flatpak", "scope":scope}));
+    let system = json!("system");
+    let user = json!({"user": {"uid": 1}});
+    let rows = [
+        app("a", system.clone()),
+        app("b", user.clone()),
+        app("c", user),
+        app("c", system),
+    ];
+    assert!(possible_scope_pairs(&rows, &[0, 1]).is_empty());
+    assert_eq!(
+        possible_scope_pairs(&rows, &[3, 2, 0, 1]),
+        [false, false, true, true]
+    );
 }
 
 #[test]

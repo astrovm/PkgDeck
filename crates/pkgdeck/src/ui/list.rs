@@ -8,7 +8,7 @@ use crate::{
 };
 use gpui::{
     div, list, prelude::*, px, AnimationExt, AnyElement, ClickEvent, Div, FontWeight, Role,
-    SpringAnimation, SpringConfig, Toggled, Window as NativeWindow,
+    SpringAnimation, SpringPlayback, Toggled, Window as NativeWindow,
 };
 use std::collections::HashSet;
 
@@ -24,18 +24,7 @@ fn heading_text(app: &App) -> String {
         }
     }
     if app.page == Page::Updates {
-        let rows = app.shown_rows();
-        let waiting = app
-            .items
-            .iter()
-            .filter(|item| rows[item.raw].waiting_until().is_some())
-            .count();
-        let kept_back = app
-            .items
-            .iter()
-            .filter(|item| rows[item.raw].kept_back())
-            .count();
-        return model::updates_heading(count, waiting, kept_back);
+        return app.updates_heading();
     }
     let noun = match app.page {
         Page::Clean => "cleanup task",
@@ -237,7 +226,15 @@ impl Columns {
     fn new(app: &App, width: f32) -> Self {
         let check = matches!(app.page, Page::Updates | Page::Clean);
         let icon = width >= 420.;
-        let action = if width < 360. { 62. } else { 76. };
+        // Allow a 32-point status and a 30-point button beside the track.
+        // The classic styles also leave room for their bevel at small zoom.
+        let action = if width < 360. {
+            62.
+        } else if app.settings.style.family().flat() {
+            76.
+        } else {
+            80.
+        };
         let available =
             (width - 27. - if check { 32. } else { 0. } - if icon { 48. } else { 0. } - action)
                 .max(60.);
@@ -326,9 +323,14 @@ impl Window {
         }
         header = header.child(div().w(unit(48.)));
         // The pointer tracks the middle of each 12-point divider.
+        let edge = if self.skin.scheme.style == crate::settings::Style::Retro {
+            2.
+        } else {
+            1.
+        };
         let start = self.sidebar_width
             + self.margin()
-            + 1.
+            + edge / self.scale
             + 12.
             + if cols.check { 32. } else { 0. }
             + 48.
@@ -369,11 +371,11 @@ impl Window {
                     .h_full()
                     .w(unit(width))
                     .cursor_pointer()
-                    .text_size(unit(11.))
+                    .text_size(unit(12.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(if sorted.is_some() { p.accent } else { p.muted })
+                    .text_color(if sorted.is_some() { p.accent } else { p.ink })
                     .hover(|d| d.bg(p.hover))
-                    .focus_visible(|d| d.border_1().border_color(p.accent))
+                    .focus_visible(|d| d.shadow(focus_ring(p.accent, 1.)))
                     .child(label(text).truncate())
                     .on_click(cx.listener(move |view, _, _, cx| {
                         let app = &mut view.app;
@@ -652,6 +654,11 @@ impl Window {
         let mut panel = self
             .skin
             .panel()
+            // The Windows 98 bevel is a painted inset, not a layout border.
+            .when(
+                self.skin.scheme.style == crate::settings::Style::Retro,
+                |d| d.p(px(2.)),
+            )
             .relative()
             .flex()
             .flex_col()
@@ -666,7 +673,9 @@ impl Window {
             .role(Role::List)
             .aria_label("Packages")
             .when(focused, |d| d.border_color(self.skin.palette.accent));
+        let navigation_at = self.app.ui.navigation_at.take();
         if count == 0 {
+            self.app.ui.last_selection = None;
             return panel.child(self.empty(cx));
         }
         if !cols.compact() {
@@ -681,24 +690,52 @@ impl Window {
             view.package_row(index, cols, height, position, window, cx)
         });
         let state = self.list.clone();
+        let gutter = unit(self.scrollbar_width());
         let render = move |position| {
             list(state, move |index, window, cx| {
                 paint((index, position), window, cx)
             })
             .size_full()
+            .pr(gutter)
         };
-        let rows = if let Some(index) = self
+        let selection = self
             .app
             .selected_index()
-            .filter(|_| !self.app.reduce_motion())
-        {
+            .filter(|_| !self.app.reduce_motion());
+        let previous = std::mem::replace(&mut self.app.ui.last_selection, selection);
+        let rows = if let Some(index) = selection {
+            // Glide one step. When input outruns the spring, follow the
+            // current row immediately instead of trailing the keyboard.
+            let playback = match previous.map(|old| old.abs_diff(index)) {
+                Some(0) => SpringPlayback::Running,
+                Some(1) => {
+                    let now = navigation_at.unwrap_or_else(|| cx.background_executor().now());
+                    let last = self.app.ui.last_selection_step.replace(now);
+                    if last.is_some_and(|at| {
+                        now.duration_since(at) < std::time::Duration::from_millis(100)
+                    }) {
+                        SpringPlayback::Completed
+                    } else {
+                        SpringPlayback::Running
+                    }
+                }
+                _ => {
+                    self.app.ui.last_selection_step = None;
+                    SpringPlayback::Completed
+                }
+            };
             let target = index as f32;
             div()
                 .size_full()
                 .with_spring(
                     "list-selection",
-                    SpringAnimation::new(SpringConfig::new(1600., 80., 1.)).to(target),
+                    SpringAnimation::new(CONTROL_SPRING)
+                        .to(target)
+                        .playback(playback),
                     move |body, position| {
+                        // A new step can start before the spring settles.
+                        // Limit the glide to the two adjacent rows.
+                        let position = position.clamp(target - 1., target + 1.);
                         body.child(render((position != target).then_some(position)))
                     },
                 )
@@ -725,7 +762,8 @@ impl Window {
         if uri.is_empty() {
             icon = icon
                 .rounded(self.skin.round(9.))
-                .bg(p.accent.opacity(0.1))
+                // A translucent backing would disappear on a solid selection.
+                .bg(super::skin::lerp(p.surface, p.accent, 0.1))
                 .child(self.icon(
                     fallback,
                     22.,
@@ -808,11 +846,13 @@ impl Window {
         let operation = action.map_or("", model::Action::key);
         let p = self.skin.palette;
         let offset = moving.map(|position| position - index as f32);
-        let solid = if offset.map_or(selected, |delta| delta.abs() < 0.5) {
-            self.skin.selected_ink()
-        } else {
-            None
-        };
+        // At a tie give the destination the highlight, so there is never
+        // a frame where both rows have lost it.
+        let covers_text = offset.map_or(selected, |delta| {
+            delta.abs() < 0.5 || (selected && delta.abs() == 0.5)
+        });
+        let selection_ink = self.skin.selected_ink();
+        let solid = selection_ink.filter(|_| covers_text);
         let muted = solid.unwrap_or(p.muted);
         let ink = solid.unwrap_or(p.ink);
         let accent = solid.unwrap_or(p.accent);
@@ -821,22 +861,30 @@ impl Window {
         let version = model::version_text(package);
         let accessible = accessible_name(package, &line, held, waiting, failed);
         let mut surface = if selected && moving.is_none() {
-            self.skin.selection()
+            // Keep the checkbox, label and action in place when a bevel appears.
+            div().child(self.skin.selection().absolute().inset_0())
         } else {
             div()
                 .rounded(self.skin.round(9.))
                 .when_some(self.skin.row_stripe(index), |d, stripe| d.bg(stripe))
         };
-        // Clip the moving selection to each row. The highlight stays under
-        // its text even as GPUI recycles offscreen rows during a long jump.
+        // A solid selection reverses the ink of the whole row at its
+        // midpoint. Keep its moving edge in the padding so the fill and
+        // ink switch together. Translucent styles can glide under text.
         if let Some(delta) = offset.filter(|d| d.abs() < 1.) {
+            let shift = if selection_ink.is_some() {
+                let edge = if covers_text { 0. } else { delta.signum() };
+                edge + (delta - edge) * 0.14
+            } else {
+                delta
+            };
             surface = surface.child(
                 div().absolute().inset_0().overflow_hidden().child(
                     self.skin
                         .selection()
                         .absolute()
                         .size_full()
-                        .top(gpui::relative(delta)),
+                        .top(gpui::relative(shift)),
                 ),
             );
         }
@@ -861,7 +909,7 @@ impl Window {
             .relative()
             .px(unit(6.))
             .mx(unit(6.))
-            // Keep the border inside the height estimated for unseen rows.
+            // Keep the separator inside the height estimated for unseen rows.
             .h(unit(height - 4. - 1. / self.scale))
             .my(unit(2.))
             .flex_shrink_0()
@@ -878,7 +926,11 @@ impl Window {
             .when(!selected, |d| d.hover(|d| d.bg(p.hover)))
             .when(
                 selected && app.ui.keyboard_nav && self.list_focus.is_focused(window),
-                |d| d.border_2().border_color(p.accent),
+                |d| {
+                    d.px(px(6. * self.scale - 2.))
+                        .border_2()
+                        .border_color(solid.unwrap_or(p.accent))
+                },
             )
             .when(!retaining, |d| {
                 let id = identity.clone();
@@ -945,11 +997,11 @@ impl Window {
         let mut name = column()
             .justify_center()
             .w(unit(cols.name))
-            .flex_shrink_0()
+            .when(!cols.compact(), |d| d.flex_shrink_0())
             .child(
                 label(title.to_owned())
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(unit(14.5))
+                    .text_size(unit(15.))
                     .truncate(),
             )
             .when(!line.is_empty(), |d| {
@@ -980,19 +1032,44 @@ impl Window {
             } else {
                 version
             };
-            name = name.child(
+            // Two separate ellipses leave neither the version nor the
+            // description readable on a short line. Keep warnings separate
+            // so a long version can never push them out of view.
+            let details = if version.is_empty() {
+                row().child(summary())
+            } else if failed.is_none() && package.summary.is_empty() {
+                self.muted(version).text_color(version_ink).truncate()
+            } else if failed.is_none() && cols.name < 200. {
+                let text: gpui::SharedString = format!("{version} · {}", package.summary).into();
+                let detail = gpui::StyledText::new(text.clone()).with_highlights([(
+                    0..version.len(),
+                    gpui::HighlightStyle {
+                        color: Some(version_ink),
+                        ..Default::default()
+                    },
+                )]);
+                let line = div()
+                    .id(("summary", index))
+                    .role(Role::Label)
+                    .aria_label(text.clone())
+                    .text_size(unit(13.))
+                    .line_height(unit(18.))
+                    .text_color(muted)
+                    .truncate()
+                    .child(detail);
+                div().child(tooltip(line, self.skin, text))
+            } else {
                 row()
                     .gap(unit(8.))
-                    .when(!version.is_empty(), |d| {
-                        d.child(
-                            self.muted(version)
-                                .text_color(version_ink)
-                                .max_w(unit(cols.name * 0.55))
-                                .truncate(),
-                        )
-                    })
-                    .child(summary()),
-            );
+                    .child(
+                        self.muted(version)
+                            .text_color(version_ink)
+                            .max_w(unit(cols.name * 0.55))
+                            .truncate(),
+                    )
+                    .child(summary())
+            };
+            name = name.child(details);
             cell = cell.child(name);
         } else {
             let update = package.has_update() || package.kept_back();
@@ -1012,7 +1089,10 @@ impl Window {
                 column()
                     .ml(unit(12.))
                     .w(unit(cols.version))
-                    .flex_shrink_0()
+                    // A status and two commands can exceed the action slot.
+                    // Only the final text column can give up space without
+                    // moving values out from under their headings.
+                    .when(cols.summary, |d| d.flex_shrink_0())
                     .child(
                         label(value)
                             .truncate()
@@ -1032,7 +1112,7 @@ impl Window {
             .justify_end()
             .ml_auto()
             .flex_shrink_0()
-            .min_w(unit(cols.action));
+            .min_w(unit(cols.action - self.scrollbar_width()));
         if let Some(held) = held {
             actions = actions.child(mark(held.icon(), held.tip().into(), warning));
         } else if let Some(until) = waiting.filter(|_| !cols.check) {
@@ -1113,8 +1193,6 @@ impl Window {
         column()
             .w_full()
             .flex_shrink_0()
-            .border_b_1()
-            .border_color(p.line.opacity(0.55))
             .when_some(item.group.as_ref(), |d, group| {
                 d.child(
                     row()
@@ -1135,6 +1213,15 @@ impl Window {
                 )
             })
             .child(cell.child(actions))
+            .child(
+                div()
+                    .mx(unit(12.))
+                    .h(px(1.))
+                    .flex_shrink_0()
+                    .when(index + 1 < app.items.len(), |line| {
+                        line.bg(p.line.opacity(0.55))
+                    }),
+            )
             .into_any_element()
     }
 }

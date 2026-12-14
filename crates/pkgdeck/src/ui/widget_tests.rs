@@ -675,12 +675,14 @@ fn seamless_dividers_resize_the_sidebar_in_the_title_bar() {
             f.cx.debug_bounds("Resize sidebar")
                 .expect("sidebar divider");
         let at = gpui::point(divider.center().x, px(20.));
-        let to = gpui::point(px(284.), px(21.));
+        let inset = if style == Style::Liquid { 0. } else { 1. };
+        let to = gpui::point(px(284. + inset), px(21.));
         f.cx.simulate_mouse_move(at, None, Modifiers::default());
         f.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
         f.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
         f.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
         f.draw();
+        assert_eq!(f.control("Resize sidebar in title bar").center().x, to.x);
         f.root
             .read_with(&f.cx, |view, _| {
                 assert_eq!(view.app.settings.sidebar_width, 284., "{style:?}");

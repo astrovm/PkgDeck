@@ -66,10 +66,10 @@ fn density_scales_section_padding_and_row_spacing_together() {
         f.change_app(|app| app.settings.density = density);
         let last_card = f.control("style-GNOME 51");
         let theme = f.control("Theme-Light");
-        let colours = f.control("Colours-Classic");
+        let colours = f.control("Palette-Classic");
         // Between sections are two one-point borders, a 14-point gap
-        // and the next section's 20-point heading.
-        let between = theme.top() - last_card.bottom() - px(36.);
+        // and the next section's 22-point heading.
+        let between = theme.top() - last_card.bottom() - px(38.);
         assert!(
             (between - px(2. * padding + gap)).abs() < px(1.5),
             "{density:?}"
@@ -126,5 +126,112 @@ fn disabling_checks_dims_the_login_switch_and_locks_the_interval_units() {
         });
         f.click("Check every-Weeks");
         assert_eq!(f.read_app(|app| app.settings.check_interval), minutes);
+    }
+}
+
+#[test]
+fn all_ten_choices_fill_two_balanced_rows_on_a_wide_settings_page() {
+    for text in [TextSize::Small, TextSize::Normal, TextSize::Larger] {
+        let mut app = settings(Tab::Appearance);
+        app.settings.text_size = text;
+        let mut f = Fixture::new(app, [1600., 1500.]);
+        let a = f.control("style-Automatic");
+        let b = f.control("style-Modern");
+        let e = f.control("style-Windows 7");
+        let second = f.control("style-Windows 11");
+        let last = f.control("style-GNOME 51");
+        assert!(b.left() - a.right() >= px(9. * text.zoom()));
+        assert_eq!(a.top(), e.top());
+        assert!(second.top() > a.bottom());
+        assert_eq!(a.left(), second.left());
+        assert_eq!(e.right(), last.right());
+        assert_eq!(second.top(), last.top());
+    }
+}
+
+#[test]
+fn accent_choices_wrap_evenly_without_shrinking_the_hit_targets() {
+    for (style, width, text, counts) in [
+        (Style::Modern, 900., TextSize::Normal, vec![11]),
+        (Style::Modern, 460., TextSize::Normal, vec![6, 5]),
+        (Style::Retro, 360., TextSize::Normal, vec![6, 5]),
+        (Style::Adwaita, 360., TextSize::Larger, vec![3, 3, 3, 2]),
+        (Style::Retro, 450., TextSize::Larger, vec![6, 5]),
+        (Style::Modern, 518., TextSize::Normal, vec![11]),
+        (Style::Modern, 517., TextSize::Normal, vec![6, 5]),
+        (Style::Modern, 340., TextSize::Normal, vec![6, 5]),
+        (Style::Modern, 339., TextSize::Normal, vec![4, 4, 3]),
+    ] {
+        let mut app = settings(Tab::Appearance);
+        app.settings.style = style;
+        app.settings.text_size = text;
+        let mut f = Fixture::new(app, [width, 2600.]);
+        let mut rows = Vec::new();
+        let mut last_y = None;
+        for name in Accent::ALL
+            .map(Accent::name)
+            .into_iter()
+            .chain(["Custom accent"])
+        {
+            let bounds = f.control(name);
+            assert!(
+                (bounds.size.width - px(26. * text.zoom())).abs() < px(1.),
+                "{name}"
+            );
+            assert!(bounds.right() < px(width), "{style:?} {width} {name}");
+            if last_y != Some(bounds.top()) {
+                rows.push(0);
+                last_y = Some(bounds.top());
+            }
+            *rows.last_mut().expect("accent row") += 1;
+        }
+        assert_eq!(rows, counts, "{style:?} width {width}, {text:?}");
+    }
+}
+
+#[test]
+fn tab_does_not_move_the_thumb_of_a_switch() {
+    for on in [false, true] {
+        let mut app = settings(Tab::Appearance);
+        app.settings.tint_backgrounds = on;
+        let mut f = Fixture::new(app, [1200., 1500.]);
+        let thumb = |f: &mut Fixture| {
+            let toggle = f.control("Tint backgrounds");
+            f.cx.update(|window, _| {
+                let scale = window.scale_factor();
+                let bounds = toggle.scale(scale);
+                window
+                    .rendered_scene()
+                    .quads
+                    .iter()
+                    .rev()
+                    .find(|q| {
+                        bounds.contains(&q.bounds.center())
+                            && (q.bounds.size.width.0 / scale - 18.).abs() < 1.
+                    })
+                    .expect("switch thumb")
+                    .bounds
+            })
+        };
+        let before = thumb(&mut f);
+        f.click("Lavender");
+        f.keys("tab tab");
+        f.draw();
+        assert!(crate::ui::scene::capture(&mut f)
+            .iter()
+            .any(|line| line.ends_with(" focused") && line.contains("Tint backgrounds")));
+        assert_eq!(thumb(&mut f), before);
+        f.cx.update(|window, _| {
+            let ring = window
+                .rendered_scene()
+                .shadows
+                .iter()
+                .find(|s| s.inset.as_bool() && s.bounds.contains(&before.center()))
+                .expect("switch focus ring");
+            assert_eq!(
+                (ring.shape_bounds.left() - ring.bounds.left()).0,
+                2. * window.scale_factor()
+            );
+        });
     }
 }

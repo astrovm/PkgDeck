@@ -3,7 +3,9 @@
 //! `cargo run -p pkgdeck --example gallery`. `--only <text>` renders just
 //! the shots whose name has `text`; `--styles`, `--mixes` and
 //! `--accents` render more. `--check-overlays` checks the first frame of a
-//! drawer and a dialog without writing images.
+//! drawer and a dialog without writing images. `--measure-lists` times
+//! warm GPUI redraws separately from startup and image encoding. Add
+//! `--styles` to measure all nine styles instead of Modern alone.
 
 mod support;
 
@@ -235,6 +237,7 @@ impl Gallery {
         }
         let mut app = sample_app();
         prepare(&mut app);
+        app.settings.automatic_style = false;
         app.settings.appearance = if dark {
             pkgdeck::settings::Appearance::Dark
         } else {
@@ -467,7 +470,115 @@ fn accents(gallery: &mut Gallery) {
     }
 }
 
+fn long_list(app: &mut App, page: Page, count: usize) {
+    offline(app, page);
+    let sample = app.rows[0].clone();
+    app.rows = (0..count)
+        .map(|i| {
+            let mut row = sample.clone();
+            row.name = format!("org.example.Editor{i}");
+            row.display_name = format!("Editor {i:05}");
+            row
+        })
+        .collect();
+}
+
+// Time the work done by the application and GPUI to prepare a frame.
+// No screenshot readback, window server, frame pacing or package queries.
+fn measure_lists() {
+    use pkgdeck::settings::Style;
+    let styles: &[Style] = if std::env::args().any(|arg| arg == "--styles") {
+        &Style::ALL
+    } else {
+        &[Style::Modern]
+    };
+    let mut renderer = Renderer::new();
+    for &style in styles {
+        println!("{}", style.name());
+        measure_style(&mut renderer, style);
+    }
+}
+
+fn measure_style(renderer: &mut Renderer, style: pkgdeck::settings::Style) {
+    use std::time::{Duration, Instant};
+    for (page, filtered, mixed) in [
+        (Page::Installed, false, false),
+        (Page::Updates, false, false),
+        (Page::Installed, true, false),
+        (Page::Installed, true, true),
+    ] {
+        for count in [100, 10_000] {
+            let mut app = sample_app();
+            long_list(&mut app, page, count);
+            if mixed {
+                // Also cover a large system installation with user packages.
+                for row in app.rows.iter_mut().step_by(10) {
+                    row.scope = json!({"user":{"uid":1000}});
+                }
+            }
+            if filtered {
+                // Type a filter that hides only the selected package.
+                let last = app.rows.last_mut().expect("selected package");
+                last.name = "org.example.Player".into();
+                last.display_name = "Player".into();
+                app.selected = Some(last.identity());
+                app.filter = "editor".into();
+            }
+            app.settings.automatic_style = false;
+            app.settings.style = style;
+            let view = renderer.show_app([1180., 780.], app);
+            let frame = Duration::from_millis(16);
+            for _ in 0..10 {
+                renderer.frame(frame);
+            }
+            renderer.cx.update(|cx| {
+                let app = &view.read(cx).app;
+                assert_eq!(app.items.len(), count - usize::from(filtered));
+                assert_eq!(app.selected.is_some(), filtered);
+                assert!(app.selected_index().is_none());
+            });
+            let mut samples = Vec::with_capacity(100);
+            for _ in 0..100 {
+                let start = Instant::now();
+                renderer.frame(frame);
+                samples.push(start.elapsed().as_micros());
+            }
+            samples.sort_unstable();
+            let scope = if mixed { " mixed" } else { "" };
+            let state = if filtered { " filtered" } else { "" };
+            println!(
+                "{page:?}{scope}{state} {count} rows, median {} us, p95 {} us",
+                samples[49], samples[94]
+            );
+            if filtered {
+                // Type and erase the final letter while the same selection
+                // stays hidden. Include rebuilding the list in the frame.
+                samples.clear();
+                for i in 0..100 {
+                    let start = Instant::now();
+                    renderer.cx.update(|cx| {
+                        view.update(cx, |view, _| {
+                            view.app
+                                .set_filter(if i % 2 == 0 { "edito" } else { "editor" });
+                        });
+                    });
+                    renderer.frame(frame);
+                    samples.push(start.elapsed().as_micros());
+                }
+                samples.sort_unstable();
+                println!(
+                    "{page:?}{scope} typing {count} rows, median {} us, p95 {} us",
+                    samples[49], samples[94]
+                );
+            }
+        }
+    }
+}
+
 fn main() {
+    if std::env::args().any(|arg| arg == "--measure-lists") {
+        return measure_lists();
+    }
     if std::env::args().any(|arg| arg == "--check-overlays") {
         return check_overlays();
     }
@@ -519,6 +630,18 @@ fn main() {
                     offline(app, Page::Installed);
                 },
             );
+            // A narrow scrolling list, at the largest text setting.
+            gallery.render(
+                &format!("style-{name}-rows-{mode}"),
+                [900., 570.],
+                dark,
+                |app| {
+                    app.settings.style = style;
+                    app.settings.text_size = pkgdeck::settings::TextSize::Larger;
+                    long_list(app, Page::Installed, 100);
+                    app.selected = Some(app.rows[1].identity());
+                },
+            );
             // A row chosen, as each style marks it.
             gallery.render(
                 &format!("style-{name}-selected-{mode}"),
@@ -552,6 +675,7 @@ fn main() {
                     app.settings.style = style;
                     app.settings.accent = Accent::Blue;
                     offline(app, Page::Updates);
+                    app.background.available = 0;
                     app.rows.clear();
                     app.invalidate();
                 },

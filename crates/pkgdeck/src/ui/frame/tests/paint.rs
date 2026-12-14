@@ -203,6 +203,93 @@ fn only_xp_and_light_aqua_offset_a_second_copy_of_the_title(cx: &mut TestAppCont
     }
 }
 
+fn title_faces(w: &Window) -> Vec<gpui::PathPaint> {
+    let mut paths = Vec::new();
+    for path in &w.rendered_scene().paths {
+        path.append_to(&mut paths, &mut Vec::new(), &mut Vec::new());
+    }
+    paths.retain(|p| p.bounds.center().x.0 < 32. * w.scale_factor());
+    paths
+}
+
+#[gpui::test]
+fn title_bars_use_the_original_three_faces_even_when_inactive(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
+    let (view, cx) = cx.add_window_view(|_, _| Header(sample(Style::Luna, false).0, 0.));
+    for style in [
+        Style::Retro,
+        Style::Luna,
+        Style::Glass,
+        Style::Breeze,
+        Style::Fluent,
+    ] {
+        for dark in [false, true] {
+            let scheme = theme::Scheme {
+                style,
+                tint_window_bar: true,
+                ..Default::default()
+            };
+            let palette = Palette::of(scheme, dark);
+            view.write(cx, Header(Skin { scheme, palette }, 0.));
+            for active in [true, false] {
+                if active {
+                    cx.update(|w, _| w.activate_window());
+                } else {
+                    cx.deactivate_window();
+                }
+                cx.run_until_parked();
+                cx.update(|w, _| {
+                    let paths = title_faces(w);
+                    let scale = w.scale_factor();
+                    assert_eq!(paths.len(), 3, "{style:?} dark={dark} active={active}");
+                    for (ink, width, height) in [
+                        (0x60a5fa, 12., 7.),
+                        (0x2563eb, 6., 10.5),
+                        (0x3b82f6, 6., 10.5),
+                    ] {
+                        let shape = rect(0., 0., width, height).scale(scale);
+                        assert!(
+                            paths.iter().any(|p| p.color.as_solid() == Some(rgb(ink))
+                                && p.bounds.size == shape.size),
+                            "{style:?} dark={dark} active={active} face={ink:x}"
+                        );
+                    }
+                });
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn a_navy_accent_cannot_hide_a_cube_face_on_a_navy_title_bar(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
+    let (view, cx) = cx.add_window_view(|_, _| Header(sample(Style::Retro, false).0, 0.));
+    for style in [Style::Retro, Style::Luna] {
+        for dark in [false, true] {
+            let scheme = theme::Scheme {
+                style,
+                accent: crate::settings::Accent::Navy,
+                tint_window_bar: true,
+                ..Default::default()
+            };
+            let palette = Palette::of(scheme, dark);
+            view.write(cx, Header(Skin { scheme, palette }, 0.));
+            cx.run_until_parked();
+            cx.update(|w, _| {
+                let paths = title_faces(w);
+                assert_eq!(paths.len(), 3);
+                for face in paths {
+                    let ink = face.color.as_solid().expect("solid logo");
+                    assert!(
+                        theme::contrast(ink, palette.bar) >= 3.,
+                        "{style:?} dark={dark}"
+                    );
+                }
+            });
+        }
+    }
+}
+
 #[gpui::test]
 fn logos_keep_their_insets_and_glass_glows_behind_one_line(cx: &mut TestAppContext) {
     let _session = crate::ui::scene::TestSession::new(cx);

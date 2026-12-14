@@ -301,7 +301,9 @@ impl Window {
         };
         self.scale = scheme.text_size.zoom();
         window.set_rem_size(px(16. * self.scale));
-        let viewport = window.viewport_size();
+        // Size columns and overlays to the usable space. A client frame can
+        // consume 20 px horizontally and a full title bar vertically.
+        let viewport = frame::content_bounds(scheme.style, window).size;
         self.width = f32::from(viewport.width) / self.scale;
         self.height = f32::from(viewport.height) / self.scale;
         if !self.app.window_visible {

@@ -7,7 +7,7 @@ mod tests;
 
 use super::text::selectable;
 use super::{
-    widgets::{column, hint, label, row as line, title, unit, Button},
+    widgets::{column, enter_remaining, hint, label, row as line, title, unit, Button},
     window::Window,
 };
 use crate::{
@@ -18,7 +18,7 @@ use gpui::{
     div, prelude::*, relative, AnimationExt, Div, KeyDownEvent, Role, ScrollHandle, Stateful,
     Window as NativeWindow,
 };
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// The launch settings being edited, for one row.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -201,11 +201,6 @@ fn controls() -> Div {
     line().flex_wrap().gap(unit(6.))
 }
 
-/// Once the duration has elapsed, paint the final state without asking for another frame.
-fn transition_progress(elapsed: Duration, duration: Duration) -> Option<f32> {
-    (elapsed < duration).then(|| elapsed.div_duration_f32(duration))
-}
-
 impl Window {
     pub(super) fn detail(
         &mut self,
@@ -261,15 +256,15 @@ impl Window {
             Origin::Selected { .. } => format!("detail-{identity}-{}", row.cleanup_key),
         };
         if origin.opened() && !self.app.reduce_motion() {
-            let entered = window.use_keyed_state(format!("enter-{key}"), cx, |_, _| Instant::now());
-            if let Some(elapsed) =
-                transition_progress(entered.read(cx).elapsed(), Duration::from_millis(180))
+            let now: Instant = cx.background_executor().now();
+            let entered = window.use_keyed_state(format!("enter-{key}"), cx, |_, _| now);
+            if let Some(remaining) =
+                enter_remaining(now.saturating_duration_since(*entered.read(cx)))
             {
-                let remaining = (1. - elapsed).powi(3);
                 card = card
                     .relative()
-                    .left(unit(32. * remaining))
-                    .opacity(1. - remaining);
+                    .left(unit(12. * remaining))
+                    .opacity(1. - 0.25 * remaining);
                 window.request_animation_frame();
             }
         }
@@ -292,15 +287,12 @@ impl Window {
             let opened = origin.opened();
             if let Some(data) = details.as_ref().filter(|d| show_body(d, opened)) {
                 let body = self.package_body(&row, data, origin, inner, window, cx);
-                let fade = transition_progress(
-                    self.app.details_loaded.elapsed(),
-                    Duration::from_millis(140),
-                );
-                if let Some(elapsed) = fade.filter(|_| !self.app.reduce_motion()) {
+                let fade = enter_remaining(self.app.details_loaded.elapsed());
+                if let Some(remaining) = fade.filter(|_| !self.app.reduce_motion()) {
                     window.request_animation_frame();
                     sections.extend(
                         body.into_iter()
-                            .map(|part| part.opacity(0.55 + 0.45 * elapsed)),
+                            .map(|part| part.opacity(1. - 0.25 * remaining)),
                     );
                 } else {
                     sections.extend(body);

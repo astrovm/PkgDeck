@@ -6,12 +6,22 @@ use super::{
     theme::{self, Palette},
     window::Window,
 };
-use crate::{model::Tone, App};
+use crate::{model::Tone, settings::Family, App};
 use gpui::{
-    div, img, prelude::*, relative, rems, Animation, AnimationExt, Div, ElementId, Focusable,
+    div, img, prelude::*, px, relative, rems, Animation, AnimationExt, Div, ElementId, Focusable,
     FontWeight, Hsla, MouseButton, ObjectFit, Rems, Role, SharedString, Stateful, Toggled,
     Window as NativeWindow,
 };
+
+/// Critically damped. A switch or selection covers 96% of its travel in 100 ms.
+pub(super) const CONTROL_SPRING: gpui::SpringConfig = gpui::SpringConfig::new(2500., 100., 1.);
+
+/// Short, front-loaded motion for navigation, dialogs and new content.
+/// Return None at the deadline so an idle view requests no further frames.
+pub(super) fn enter_remaining(elapsed: std::time::Duration) -> Option<f32> {
+    const DURATION: std::time::Duration = std::time::Duration::from_millis(120);
+    (elapsed < DURATION).then(|| (1. - elapsed.div_duration_f32(DURATION)).powi(3))
+}
 
 pub(super) fn repeating(milliseconds: u64) -> Animation {
     Animation::new(std::time::Duration::from_millis(milliseconds))
@@ -22,6 +32,13 @@ pub(super) fn repeating(milliseconds: u64) -> Animation {
 /// Scale layout and type together, independently of display pixel density.
 pub fn unit(value: f32) -> Rems {
     rems(value / 16.)
+}
+
+/// Keep the focus ring out of layout for controls with fixed geometry.
+pub(super) fn focus_ring(ink: Hsla, width: f32) -> Vec<gpui::BoxShadow> {
+    vec![gpui::BoxShadow::new(px(0.), px(0.), ink)
+        .spread_radius(px(width))
+        .inset()]
 }
 
 pub fn row() -> Div {
@@ -205,6 +222,20 @@ impl Button {
         } else {
             skin.button(self.primary)
         };
+        // Classic gradients paint over the background. Put their hover
+        // highlight above the artwork, still behind the label and symbol.
+        let family = skin.scheme.style.family();
+        let painted = !self.plain && matches!(family, Family::Luna | Family::Glass | Family::Gel);
+        if painted && self.enabled && !self.primary && !self.selected {
+            base = base.group("button-face").child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(skin.round(9.))
+                    .when(family == Family::Gel, |d| d.rounded_full())
+                    .group_hover("button-face", |d| d.bg(p.accent.opacity(0.14))),
+            );
+        }
         // Inherit the ink chosen for the face, including for an icon.
         let ink = if self.danger && !self.primary {
             p.danger
@@ -216,6 +247,16 @@ impl Button {
             .map(ElementId::from)
             .or(self.id)
             .unwrap_or_else(|| self.text.clone().into());
+        // An outline uses two pixels, while each face reserves either one
+        // or none. Keep their sum with the label padding stable on Tab.
+        let padding = unit(if self.compact { 9. } else { 12. });
+        let rem = px(16. * view.scale);
+        let edge = base
+            .style()
+            .border_widths
+            .left
+            .unwrap_or_default()
+            .to_pixels(rem);
         base.id(id)
             .role(Role::Button)
             .debug_selector(|| self.text.to_string())
@@ -232,9 +273,7 @@ impl Button {
             .text_color(ink)
             .text_size(unit(if self.compact { 13. } else { 14. }))
             .line_height(unit(18.))
-            .when(!self.icon_only, |d| {
-                d.px(unit(if self.compact { 9. } else { 12. }))
-            })
+            .when(!self.icon_only, |d| d.px(padding))
             .when(self.selected, |d| d.aria_selected(true))
             .when(!self.enabled, |d| {
                 d.opacity(0.5)
@@ -244,14 +283,23 @@ impl Button {
                 d.keyboard_control()
                     .cursor_pointer()
                     .hover(|d| {
-                        if self.primary {
-                            d.opacity(0.89)
+                        if self.primary || self.selected {
+                            d.opacity(0.94)
+                        } else if painted {
+                            d
                         } else {
                             d.bg(p.hover)
                         }
                     })
-                    .active(|d| d.opacity(0.72))
-                    .focus_visible(|d| d.border_2().border_color(p.accent))
+                    .active(|d| d.opacity(0.82))
+                    .focus_visible(|d| {
+                        let d = d.border_2().border_color(p.accent);
+                        if self.icon_only {
+                            d
+                        } else {
+                            d.px(padding.to_pixels(rem) + edge - px(2.))
+                        }
+                    })
                     .on_click(cx.listener(move |view, _, window, cx| {
                         cx.stop_propagation();
                         if self.job.is_none_or(|(_, id)| id == view.app.ui.job_id) {
@@ -265,7 +313,12 @@ impl Button {
                     .tooltip(move |_, cx| cx.new(|_| Tooltip(skin, tip.clone())).into())
             })
             .when_some(self.icon, |d, name| {
-                d.child(view.icon(&name, if self.compact { 15. } else { 17. }, ink))
+                let size = if self.compact { 15. } else { 17. };
+                d.child(if self.selected || self.primary || self.danger {
+                    view.symbol(&name, size, ink)
+                } else {
+                    view.icon(&name, size, ink)
+                })
             })
             .when(!self.icon_only, |d| {
                 d.child(div().min_w_0().child(self.text).truncate())
@@ -408,7 +461,7 @@ impl Window {
                     .bg(p.surface)
                     .border_color(p.strong_line)
                     .when(checked, |d| {
-                        d.bg(p.accent).border_color(p.accent).child(self.icon(
+                        d.bg(p.accent).border_color(p.accent).child(self.symbol(
                             "installed",
                             14.,
                             p.accent_ink,
@@ -428,10 +481,7 @@ impl Window {
                 app.query = value.to_owned();
                 app.typed_query();
             }
-            Field::Filter => {
-                app.filter = value.to_owned();
-                app.invalidate();
-            }
+            Field::Filter => app.set_filter(value),
             Field::Picker => app.ui.picker_search = value.to_owned(),
             Field::Link => app.ui.open_link = value.to_owned(),
             Field::RepoName | Field::RepoUrl => {
@@ -622,8 +672,12 @@ impl RenderOnce for DownloadedPicture {
 
 pub(super) fn hint(item: Stateful<Div>, skin: Skin, tip: impl Into<SharedString>) -> Stateful<Div> {
     let tip = tip.into();
-    item.aria_description(tip.clone())
-        .tooltip(move |_, cx| cx.new(|_| Tooltip(skin, tip.clone())).into())
+    tooltip(item.aria_description(tip.clone()), skin, tip)
+}
+
+/// When the control already announces the full text, only add its hover preview.
+pub(super) fn tooltip(item: Stateful<Div>, skin: Skin, tip: SharedString) -> Stateful<Div> {
+    item.tooltip(move |_, cx| cx.new(|_| Tooltip(skin, tip.clone())).into())
 }
 
 const OUTPUT_LINE: f32 = 17.;

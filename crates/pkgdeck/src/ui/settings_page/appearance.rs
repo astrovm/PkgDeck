@@ -160,8 +160,11 @@ impl Window {
             .role(Role::RadioGroup)
             .aria_label("Style")
             .flex_wrap()
-            .gap_x(unit(4.))
-            .gap_y(unit(10.))
+            // Five cards fit the widest section. Centre short rows when
+            // fewer fit, without changing any card's hit target.
+            .justify_center()
+            .gap_x(unit(14.))
+            .gap_y(unit(12.))
             .children(
                 std::iter::once(None)
                     .chain(Style::ALL.map(Some))
@@ -229,11 +232,22 @@ impl Window {
     fn swatches(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let p = self.skin.palette;
         let all = Accent::ALL.into_iter().chain([Accent::Custom]);
+        // Eleven, six or four 26-point targets with 8-point gaps. Reserve
+        // up to 56 points for the scroll track, bevel and section padding.
+        // Let max_w_full wrap to three per line at the largest text size.
+        let width = if self.content_width() >= 422. {
+            366.
+        } else if self.content_width() >= 252. {
+            196.
+        } else {
+            128.
+        };
         row()
             .id("swatches")
             .role(Role::RadioGroup)
             .aria_label("Accent")
             .flex_wrap()
+            .w(unit(width))
             .max_w_full()
             .gap(unit(8.))
             .py(unit(4.))
@@ -287,7 +301,18 @@ impl Window {
                     .child(if custom && !current {
                         colour_wheel()
                     } else {
-                        div().size(unit(18.)).rounded_full().bg(color)
+                        row()
+                            .size(unit(18.))
+                            .rounded_full()
+                            .bg(color)
+                            .justify_center()
+                            .when(current, |d| {
+                                d.child(self.symbol(
+                                    "installed",
+                                    13.,
+                                    crate::ui::skin::ink_on(color),
+                                ))
+                            })
                     })
                     .on_click(cx.listener(move |view, _, _, cx| {
                         let state = &mut view.app.ui.settings;
@@ -399,7 +424,7 @@ impl Window {
         if style == Style::Modern {
             let theme = if self.skin.palette.dark {
                 self.choices(
-                    "Colours",
+                    "Palette",
                     [
                         ("Charcoal", DarkTheme::Charcoal),
                         ("Black", DarkTheme::Black),
@@ -412,7 +437,7 @@ impl Window {
                 )
             } else {
                 self.choices(
-                    "Colours",
+                    "Palette",
                     [
                         ("Classic", LightTheme::Classic),
                         ("White", LightTheme::White),

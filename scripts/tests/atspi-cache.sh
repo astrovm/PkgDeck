@@ -15,7 +15,7 @@ fi
 
 mkdir -p "$XDG_CONFIG_HOME/pkgdeck"
 cat > "$XDG_CONFIG_HOME/pkgdeck/window.json" <<'JSON'
-{"setupAsked":true,"sourceList":"fixture-unavailable","autoUpdate":false,"autoClean":false,"backgroundMode":false,"reduceMotion":true,"checkInterval":0}
+{"setupAsked":true,"autoUpdate":false,"autoClean":false,"backgroundMode":false,"reduceMotion":true,"checkInterval":0}
 JSON
 
 bus() {
@@ -27,13 +27,14 @@ address=$(bus org.a11y.Bus.GetAddress | awk -F'"' '/string/ {print $2}')
 log="$HOME/signals"
 stdbuf -oL dbus-monitor --address "$address" "type='signal',interface='org.a11y.atspi.Cache'" > "$log" &
 monitor=$!
-"$2" &
+# An unknown source leaves the package filter empty, loading all backends.
+"$2" --from apt &
 pid=$!
 cleanup() {
-    kill "$pid" "$monitor" 2>/dev/null || true
-    wait "$pid" "$monitor" || true
+    kill "$@" 2>/dev/null || true
+    wait "$@" || true
 }
-trap cleanup EXIT
+trap 'cleanup "$pid" "$monitor"' EXIT
 
 # Each cache signal carries one structure. The first field in AddAccessible
 # is itself a structure. The reference in RemoveAccessible starts with a string.
@@ -66,3 +67,9 @@ window=$(xdotool search --sync --onlyvisible --limit 1 --pid "$pid")
 xdotool windowfocus --sync "$window"
 xdotool key --clearmodifiers ctrl+j
 expect_signal RemoveAccessible string
+
+# Let GPUI shut down its package workers before HOME is removed.
+xdotool key --clearmodifiers Escape ctrl+q
+wait "$pid"
+trap - EXIT
+cleanup "$monitor"

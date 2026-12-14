@@ -1217,6 +1217,27 @@ fn failures_come_from_the_report_or_failure_rows() {
 }
 
 #[test]
+fn failure_rows_follow_fresh_results_while_the_old_list_is_retained() {
+    let mut app = app();
+    app.page = Page::Updates;
+    let package = row("a", json!({"update":"available"}));
+    let failure =
+        json!({"kind":"failure","source":"apt","failure_kind":"failed","summary":"offline"});
+    rows(&mut app, json!([package, package, package]));
+    assert!(app.read_failures().is_empty());
+    app.retained = Some(app.rows.clone());
+    app.c().set_busy(true);
+    rows(&mut app, json!([package, failure]));
+    assert_eq!(app.items.len(), 3);
+    assert_eq!(app.read_failures()[0].detail.as_deref(), Some("offline"));
+    rows(&mut app, json!([failure, package]));
+    assert_eq!(app.read_failures()[0].source, "apt");
+    app.c().set_busy(false);
+    rows(&mut app, json!([package, package]));
+    assert!(app.read_failures().is_empty());
+}
+
+#[test]
 fn a_source_that_failed_more_than_once_is_one_entry_with_each_reason() {
     let mut app = app();
     app.page = Page::Updates;
@@ -1527,6 +1548,126 @@ fn a_finished_updates_list_keeps_what_is_waiting() {
 }
 
 #[test]
+fn update_counts_are_reused_until_the_next_release_even_if_the_clock_moves_back() {
+    let mut app = app();
+    app.page = Page::Updates;
+    let waits = |name, until| row(name, json!({"update":"available","waiting_until":until}));
+    rows(
+        &mut app,
+        json!([
+            waits("late", 300),
+            waits("early", 200),
+            waits("also early", 200),
+            row("held", json!({"update":"kept_back","waiting_until":150})),
+            row("ready", json!({"update":"available"})),
+            row("source", json!({"kind":"source"})),
+        ]),
+    );
+    for (now, built, waiting, selectable) in [
+        (100, 100, 3, 1),
+        (100, 100, 3, 1),
+        (199, 100, 3, 1),
+        (200, 200, 1, 3),
+        (299, 200, 1, 3),
+        (300, 300, 0, 4),
+        (301, 300, 0, 4),
+        (199, 199, 3, 1),
+    ] {
+        let summary = app.updates_at(now);
+        assert_eq!(summary.as_of, built, "at {now}");
+        assert!(summary.valid_at(now), "another draw at {now}");
+        assert_eq!(summary.waiting, waiting);
+        assert_eq!(summary.kept_back, 1);
+        assert_eq!(summary.total, selectable);
+        assert_eq!(summary.selected, selectable);
+        assert_eq!(
+            app.rows
+                .iter()
+                .filter(|row| row.selectable_update_at(now))
+                .count(),
+            selectable
+        );
+    }
+    assert_eq!(app.updates_heading(), "5 updates, 1 kept back");
+    assert_eq!(app.updates_to_run(), 4);
+}
+
+#[test]
+fn update_counts_follow_the_shown_rows_and_checks_even_when_lengths_match() {
+    let mut app = app();
+    app.page = Page::Updates;
+    rows(
+        &mut app,
+        json!([
+            row("a", json!({"update":"available","bytes":u64::MAX})),
+            row("b", json!({"update":"available","bytes":42})),
+            row(
+                "c",
+                json!({"source":"snap","update":"available","waiting_until":u64::MAX})
+            ),
+        ]),
+    );
+    let all = app.updates_at(10);
+    assert_eq!((all.total, all.selected, all.bytes), (2, 2, u64::MAX));
+    assert_eq!(app.updates_at(11).as_of, 10);
+    assert_eq!(app.updates_heading(), "2 updates, 1 waiting");
+    app.unchecked.insert(app.rows[0].identity());
+    let only_b = app.updates_at(12);
+    assert_eq!((only_b.selected, only_b.bytes), (1, 42));
+    assert_eq!(app.updates_at(13).as_of, 12);
+    app.unchecked.remove(&app.rows[0].identity());
+    app.unchecked.insert(app.rows[1].identity());
+    let only_a = app.updates_at(14);
+    assert_eq!((only_a.selected, only_a.bytes), (1, u64::MAX));
+    assert_ne!(only_a.key, only_b.key);
+    assert_ne!(app.unchecked, HashSet::from([app.rows[0].identity()]));
+    app.unchecked.clear();
+    assert_eq!(app.updates_at(15).key, all.key);
+
+    app.retained = Some(app.rows.clone());
+    app.rows[0].update = "kept_back".into();
+    app.invalidate();
+    app.refresh_items();
+    assert_eq!(app.updates_at(16).key, all.key);
+    app.retained = None;
+    app.invalidate();
+    app.refresh_items();
+    assert_eq!(app.updates_heading(), "1 update, 1 waiting, 1 kept back");
+    assert_eq!(app.updates_to_run(), 1);
+    app.page_sources
+        .insert(Page::Updates, HashSet::from(["snap".into()]));
+    app.invalidate();
+    app.refresh_items();
+    assert_eq!(app.updates_heading(), "1 waiting");
+    assert_eq!(app.updates_to_run(), 0);
+    assert_eq!(app.updates_at(u64::MAX).selected, 1);
+}
+
+#[test]
+fn a_partial_update_cannot_use_positions_from_retained_rows() {
+    let mut app = app();
+    app.page = Page::Updates;
+    rows(
+        &mut app,
+        json!([
+            row("a", json!({"update":"available"})),
+            row("b", json!({"update":"available"}))
+        ]),
+    );
+    app.unchecked.insert(app.rows[0].identity());
+    assert_eq!(app.updates_to_run(), 1);
+    app.retained = Some(app.rows.clone());
+    app.c().set_busy(true);
+    rows(&mut app, json!([row("new", json!({"update":"available"}))]));
+    assert_eq!(app.items.len(), 2);
+    assert_eq!(app.rows.len(), 1);
+    assert_eq!(app.updates_to_run(), 1);
+    app.upgrade_updates();
+    assert!(app.active_rows.is_empty());
+    assert!(app.confirmation.is_none());
+}
+
+#[test]
 fn what_is_still_waiting_stays_out_of_the_count_and_update_all() {
     let far = u64::MAX / 2;
     let mut app = app();
@@ -1565,6 +1706,7 @@ fn what_is_still_waiting_stays_out_of_the_count_and_update_all() {
     let c_row = app.rows[2].clone();
     assert_eq!(app.updates_to_run(), 1);
     assert!(!app.row_checked(&a));
+    app.active_rows.insert(a.identity());
     app.upgrade_updates();
     assert_eq!(app.active_rows, HashSet::from([c_row.identity()]));
     app.active_rows.clear();
@@ -1938,6 +2080,33 @@ fn select_all_never_checks_a_task_that_deletes_data() {
     assert!((0..4).all(|index| !app.row_checked(&row(index))));
     app.set_all_checked(true);
     assert!(!app.row_checked(&row(3)));
+}
+
+#[test]
+fn the_heading_toggle_changes_only_ready_updates_in_the_shown_sources() {
+    let mut app = app();
+    app.page = Page::Updates;
+    app.page_sources
+        .insert(Page::Updates, HashSet::from(["apt".into()]));
+    rows(
+        &mut app,
+        json!([
+            row("a", json!({"update":"available"})),
+            row("b", json!({"update":"kept_back"})),
+            row("c", json!({"update":"available","waiting_until":u64::MAX})),
+            row("d", json!({"update":"available","source":"snap"})),
+        ]),
+    );
+    let shown = app.rows[0].identity();
+    let hidden = app.rows[3].identity();
+    app.unchecked.insert(hidden.clone());
+    assert_eq!(app.updates_to_run(), 1);
+    app.set_all_checked(false);
+    assert_eq!(app.unchecked, HashSet::from([shown, hidden.clone()]));
+    assert_eq!(app.updates_to_run(), 0);
+    app.set_all_checked(true);
+    assert_eq!(app.unchecked, HashSet::from([hidden]));
+    assert_eq!(app.updates_to_run(), 1);
 }
 
 #[test]
@@ -3588,4 +3757,159 @@ fn package_commands_refuse_a_selected_cleanup_task() {
         assert!(app.active_rows.is_empty(), "{action}");
         assert!(app.confirmation.is_none() && !app.busy, "{action}");
     }
+}
+
+#[test]
+fn update_counts_match_each_checked_subset_with_held_and_delayed_rows() {
+    let mut app = app();
+    app.page = Page::Updates;
+    rows(
+        &mut app,
+        json!([
+            row("alpha", json!({"update":"available","bytes":16})),
+            row("beta", json!({"update":"available","bytes":256})),
+            row("gamma", json!({"update":"available"})),
+            row("held", json!({"update":"kept_back","bytes":4096})),
+            row(
+                "wait",
+                json!({"update":"available","waiting_until":u64::MAX,"bytes":65536})
+            )
+        ]),
+    );
+    // Replacing all exclusions must also replace the previous total.
+    assert_eq!(app.updates_to_run(), 3);
+    app.unchecked = app.rows.iter().map(Row::identity).collect();
+    assert_eq!(app.updates_to_run(), 0);
+    let mut keys = HashSet::new();
+    // Visit every subset in Gray-code order. Only one check mark changes
+    // between draws, including when the edited row is unavailable.
+    for step in 0..32u32 {
+        let mask = step ^ (step >> 1);
+        for (i, row) in app.rows.iter().enumerate() {
+            if mask & (1 << i) == 0 {
+                app.unchecked.remove(&row.identity());
+            } else {
+                app.unchecked.insert(row.identity());
+            }
+        }
+        let expected = (!mask) & 7;
+        let summary = app.update_summary();
+        assert_eq!(
+            (summary.waiting, summary.kept_back, summary.total),
+            (1, 1, 3)
+        );
+        assert_eq!(summary.selected, expected.count_ones() as usize);
+        assert_eq!(
+            summary.bytes,
+            u64::from(expected & 1) * 16 + u64::from(expected & 2) * 128
+        );
+        for (i, row) in app.rows.iter().enumerate() {
+            assert_eq!(
+                app.row_checked(row),
+                expected & (1 << i) != 0,
+                "{mask} {}",
+                row.name
+            );
+        }
+        keys.insert(summary.key);
+    }
+    assert_eq!(
+        keys.len(),
+        8,
+        "only ready packages affect the selection guard"
+    );
+}
+
+#[test]
+fn a_hidden_selection_comes_back_and_never_blocks_a_new_pick() {
+    let mut app = app();
+    app.page = Page::Installed;
+    rows(
+        &mut app,
+        json!([
+            row("painter", json!({})),
+            row("reader", json!({})),
+            row("writer", json!({}))
+        ]),
+    );
+    let filter = |app: &mut App, query: &str| {
+        app.filter = query.to_owned();
+        app.invalidate();
+        app.refresh_items();
+    };
+    app.choose(1, false);
+    assert_eq!(app.selected_index(), Some(1));
+    filter(&mut app, "ter");
+    assert!(app.selected_index().is_none());
+    assert!(app.selected_row().is_none());
+    assert_eq!(app.items.len(), 2);
+    filter(&mut app, "");
+    assert_eq!(app.selected_row().expect("restored").name, "reader");
+    filter(&mut app, "ter");
+    assert!(app.selected_row().is_none());
+    app.choose(0, false);
+    filter(&mut app, "");
+    assert_eq!(app.selected_row().expect("new selection").name, "painter");
+}
+
+#[test]
+fn typing_in_installed_keeps_scope_choices_and_uses_the_latest_order() {
+    let mut app = app();
+    app.page = Page::Installed;
+    let rows_in_both_scopes = json!([
+        row("player", json!({"source":"flatpak", "summary":"music"})),
+        row(
+            "reader",
+            json!({"source":"flatpak", "summary":"book", "scope":{"user":{"uid":1}}})
+        ),
+        row(
+            "editor",
+            json!({"source":"flatpak", "summary":"system edit"})
+        ),
+        row(
+            "editor",
+            json!({"source":"flatpak", "summary":"user edit", "scope":{"user":{"uid":1}}})
+        ),
+        row("writer", json!({"source":"apt", "summary":"write"}))
+    ]);
+    rows(&mut app, rows_in_both_scopes);
+    assert_eq!(app.items.len(), 4);
+    app.choose(0, true);
+    app.choose_scope(1);
+    assert!(app.installed_order.get().is_some());
+    let chosen = app.selected.clone();
+    for (query, expected) in [
+        (" EdIT ", vec![3]),
+        ("system", vec![2]),
+        ("usEr", vec![3]),
+        ("absent", vec![]),
+        ("", vec![3, 0, 1, 4]),
+    ] {
+        app.set_filter(query);
+        assert!(
+            app.installed_order.get().is_some(),
+            "typing should reuse the sorted rows"
+        );
+        app.refresh_items();
+        let raw: Vec<_> = app.items.iter().map(|i| i.raw).collect();
+        assert_eq!(raw, expected, "query {query}");
+        assert_eq!(app.selected, chosen);
+        assert_eq!(app.selected_index(), expected.iter().position(|&i| i == 3));
+    }
+    app.sort = Some((Column::Name, false));
+    app.invalidate();
+    assert!(app.installed_order.get().is_none());
+    app.set_filter("e");
+    app.refresh_items();
+    assert_eq!(app.selected_index(), Some(3));
+    assert_eq!(app.items[3].variants, [2, 3]);
+    rows(
+        &mut app,
+        json!([row("editor", json!({"source":"flatpak"}))]),
+    );
+    app.set_filter("edit");
+    app.refresh_items();
+    assert_eq!(app.items.len(), 1);
+    assert_eq!(app.items[0].raw, 0);
+    assert!(app.items[0].variants.is_empty());
 }

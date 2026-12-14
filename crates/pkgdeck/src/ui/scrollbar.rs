@@ -153,6 +153,16 @@ impl Thumb {
 }
 
 impl Window {
+    /// Keep the scroll track inside the wheel hitbox, but outside every
+    /// item's paint and click bounds, even before the first measurement.
+    pub(super) fn scrollbar_width(&self) -> f32 {
+        if self.skin.scheme.style.family().flat() {
+            9.
+        } else {
+            16.
+        }
+    }
+
     pub(super) fn scrolling_list(
         &self,
         state: ListState,
@@ -161,17 +171,23 @@ impl Window {
         window: &NativeWindow,
         cx: &mut Context<Self>,
     ) -> Div {
-        let width = state.viewport_bounds().size.width;
+        let gutter = unit(self.scrollbar_width()).to_pixels(window.rem_size());
         let hint = px(estimated_height * self.scale);
         self.scrolling(Track::List(state.clone()), content, window, cx)
             .on_children_prepainted(move |_, window, _| {
-                // GPUI invalidates all height hints when it learns the viewport
-                // width. Restore the offscreen estimates so End and the thumb
-                // can reach rows that have never been laid out.
-                if state.viewport_bounds().size.width != width {
-                    state.clone().with_uniform_item_height(hint);
-                    window.request_animation_frame();
-                }
+                // GPUI clears all height estimates when the inner width changes,
+                // including an inset change at the same window size. Restore
+                // offscreen estimates so End and the thumb can reach every row.
+                let layout = (state.viewport_bounds().size.width, gutter);
+                window.with_global_id("item-width".into(), |id, window| {
+                    window.with_element_state(id, |last, window| {
+                        if last != Some(layout) {
+                            state.clone().with_uniform_item_height(hint);
+                            window.request_animation_frame();
+                        }
+                        ((), layout)
+                    })
+                });
             })
     }
 
@@ -200,7 +216,6 @@ impl Window {
             return pane;
         };
         let p = self.skin.palette;
-        let width = if g.arrow > 0. { 16. } else { 9. };
         let thumb = match family {
             Family::Retro => self.skin.button(false),
             Family::Glass | Family::Luna => self.skin.button(false).rounded(px(3.)),
@@ -209,17 +224,16 @@ impl Window {
                 .bg(shade::across(skin::lighter(p.accent, 0.42), p.deep))
                 .border_1()
                 .border_color(p.deep),
-            _ => div().rounded_full().bg(p.muted.opacity(0.56)).mx(unit(2.)),
+            _ => div().rounded_full().bg(p.muted.opacity(0.78)).mx(unit(2.)),
         };
         let mut bar = div()
             .absolute()
             .right_0()
             .top_0()
-            .w(unit(width))
+            .w(unit(self.scrollbar_width()))
             .h_full()
-            .occlude()
-            // The bar occludes the package rows and the window hitbox.
-            // Forward movement here until the pointer leaves the bar.
+            .block_mouse_except_scroll()
+            // The bar owns pointer drags. Pass wheel events to the list.
             .on_mouse_move(cx.listener(Self::mouse_move))
             .id("scrollbar")
             .role(Role::ScrollBar)
@@ -227,7 +241,7 @@ impl Window {
             .aria_min_numeric_value(0.)
             .aria_max_numeric_value(f64::from(g.max))
             .aria_numeric_value(f64::from(g.offset))
-            .when(g.arrow > 0., |d| d.bg(p.line))
+            .when(!family.flat(), |d| d.bg(skin::lerp(p.surface, p.ink, 0.08)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |view, event: &MouseDownEvent, window, cx| {
@@ -257,7 +271,7 @@ impl Window {
                         .flex()
                         .justify_center()
                         .items_center()
-                        .child(self.icon(name, 12., p.ink)),
+                        .child(self.symbol(name, 12., p.ink)),
                 );
             }
         }

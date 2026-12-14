@@ -89,22 +89,11 @@ fn actionable(node: &Value, action: &str) -> bool {
 // The synthetic font has no glyph pixels. Inherited underlines expose the
 // label colours in the same positions as the text.
 fn underlined(mut f: Fixture) -> (Fixture, Palette) {
-    struct Underlined(gpui::Entity<Window>);
-    impl Render for Underlined {
-        fn render(&mut self, _: &mut NativeWindow, _: &mut Context<Self>) -> impl IntoElement {
-            div().size_full().underline().child(self.0.clone())
-        }
-    }
-
     let palette = f
         .root
         .read_with(&f.cx, |view, _| view.skin.palette)
         .expect("settings palette");
-    let view = f.root.root(&mut f.cx).expect("settings view");
-    f.cx.update(|window, cx| {
-        window.replace_root(cx, |_, _| Underlined(view));
-    });
-    f.draw();
+    f.underline();
     (f, palette)
 }
 

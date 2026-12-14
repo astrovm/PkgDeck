@@ -84,6 +84,9 @@ pub struct State {
     pub focus_list: bool,
     pub keyboard_nav: bool,
     pub reveal_selection: bool,
+    pub(crate) last_selection: Option<usize>,
+    last_selection_step: Option<std::time::Instant>,
+    navigation_at: Option<std::time::Instant>,
     pub started: bool,
     pub settings_tab: SettingsTab,
     pub cleanup_choices_open: bool,
@@ -312,6 +315,9 @@ impl Window {
         };
         app.ui.keyboard_nav = true;
         app.ui.reveal_selection = true;
+        // Frame intervals can straddle the repeat threshold even while
+        // key presses arrive at a steady rate.
+        app.ui.navigation_at = Some(cx.background_executor().now());
         app.choose(target, false);
         true
     }
@@ -411,9 +417,15 @@ impl Window {
             .debug_selector(|| id.to_owned())
     }
 
-    fn mouse_move(&mut self, event: &MouseMoveEvent, _: &mut NativeWindow, cx: &mut Context<Self>) {
+    fn mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &mut NativeWindow,
+        cx: &mut Context<Self>,
+    ) {
         let Some(drag) = &self.drag else { return };
-        let x = f32::from(event.position.x) / self.scale;
+        let origin = frame::content_bounds(self.skin.scheme.style, window).left();
+        let x = f32::from(event.position.x - origin) / self.scale;
         match drag {
             Drag::Resize(splitter) => match splitter {
                 Splitter::Sidebar => {
@@ -460,10 +472,36 @@ impl Window {
         }
     }
 
+    fn page_inset(&self) -> f32 {
+        if self.height < 540. {
+            10.
+        } else {
+            20.
+        }
+    }
+
     fn sidebar(&self, rail: bool, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let skin = self.skin;
         let p = skin.palette;
         let hue = theme::logo_tint(skin.scheme.accent, skin.scheme.custom_accent);
+        // Align the cube with the navigation icons, and the app name
+        // with their labels. The whole row scales with the page heading.
+        let brand = row()
+            .h(unit(40.))
+            .flex_shrink_0()
+            .mb(unit(if self.height < 540. { 4. } else { 12. }))
+            .gap(unit(6.))
+            .when(rail, |d| d.justify_center())
+            .when(!rail, |d| d.pl(unit(6.)))
+            .child(theme::logo(hue, 32. * self.scale).debug_selector(|| "Sidebar icon".into()))
+            .when(!rail, |d| {
+                d.child(
+                    title("PkgDeck")
+                        .debug_selector(|| "Sidebar name".into())
+                        .text_size(unit(19.))
+                        .line_height(unit(26.)),
+                )
+            });
         let mut bar = skin
             .sidebar()
             .flex()
@@ -474,34 +512,29 @@ impl Window {
             .flex_shrink_0()
             .px(unit(if rail { 12. } else { 16. }))
             .gap(unit(4.))
-            .pt(unit(if self.height < 470. { 8. } else { 18. }))
+            .pt(unit(self.page_inset()))
             .id("sidebar")
             .role(Role::Navigation)
             .aria_label("Pages")
-            .child(
-                row()
-                    .h(unit(42.))
-                    .mb(unit(if self.height < 470. { 6. } else { 20. }))
-                    .gap(unit(10.))
-                    .when(rail, |d| d.justify_center())
-                    .when(!rail, |d| d.pl(unit(4.)))
-                    .child(theme::logo(hue, 30. * self.scale))
-                    .when(!rail, |d| {
-                        d.child(title("PkgDeck").text_size(unit(19.)).line_height(unit(26.)))
-                    }),
-            );
+            .child(brand);
         for (index, page) in Page::ALL.into_iter().enumerate() {
             let active = self.app.page == page;
             let item = if active {
-                skin.selection()
+                div()
+                    .rounded(skin.round(9.))
+                    .child(skin.selection().absolute().inset_0())
             } else {
                 div().rounded(skin.round(9.))
             };
             let selected_ink = active.then(|| skin.selected_ink()).flatten();
             let ink = selected_ink.unwrap_or(p.ink);
+            let count = self.app.background.available;
+            let badge = page == Page::Updates && count > 0;
+            let stacked = rail && badge;
+            let size = if stacked { 16. } else { 20. };
             let icon = match selected_ink {
-                Some(ink) => self.symbol(page.icon(), 20., ink),
-                None => self.icon(page.icon(), 20., if active { p.accent } else { p.muted }),
+                Some(ink) => self.symbol(page.icon(), size, ink),
+                None => self.icon(page.icon(), size, if active { p.accent } else { p.muted }),
             };
             let mut item = item
                 .id(("nav", index))
@@ -520,8 +553,16 @@ impl Window {
                 .aria_selected(active)
                 .aria_keyshortcuts(settings_page::keys(&format!("Ctrl+{}", index + 1)))
                 .when(!active, |d| d.hover(|d| d.bg(p.hover)))
-                .focus_visible(|d| d.border_2().border_color(p.accent))
+                .focus_visible(|d| {
+                    let d = d.border_2().border_color(selected_ink.unwrap_or(p.accent));
+                    if rail {
+                        d
+                    } else {
+                        d.px(gpui::px(12. * self.scale - 2.))
+                    }
+                })
                 .when(rail, |d| d.justify_center())
+                .when(stacked, |d| d.flex_col().gap(unit(2.)))
                 .when(!rail, |d| d.px(unit(12.)))
                 .child(icon)
                 .when(!rail, |d| {
@@ -537,13 +578,20 @@ impl Window {
                     navigate(&mut view.app, page);
                     view.changed(cx);
                 }));
-            if rail {
+            if stacked {
+                item = widgets::hint(item, skin, format!("Updates ({count})"));
+            } else if rail {
                 item = widgets::hint(item, skin, page.name());
             }
-            if page == Page::Updates && self.app.background.available > 0 {
+            if badge {
+                let text = if stacked && count > 999 {
+                    "999+".to_owned()
+                } else {
+                    count.to_string()
+                };
                 item = item.child(
-                    self.badge(self.app.background.available.to_string())
-                        .when(rail, |d| d.absolute().right(unit(-4.)).top(unit(-2.))),
+                    self.badge(text)
+                        .when(rail, |d| d.h(unit(16.)).px(unit(4.)).line_height(unit(14.))),
                 );
             }
             bar = bar.child(item);
@@ -578,7 +626,7 @@ impl Window {
             .flex_1()
             .h_full()
             .px(unit(margin))
-            .py(unit(if self.height < 540. { 10. } else { 20. }))
+            .py(unit(self.page_inset()))
             .gap(unit(gap))
             .child(self.header(cx));
         if self.app.opened.is_some() {
@@ -587,16 +635,18 @@ impl Window {
         match self.app.page {
             Page::Settings => return content.child(self.settings(window, cx)),
             Page::Search | Page::Installed => {
-                let (field, name, value) = if self.app.page == Page::Search {
+                let (field, name, hint, value) = if self.app.page == Page::Search {
                     (
                         Field::Search,
                         "Search apps and packages",
+                        "Search packages",
                         self.app.query.clone(),
                     )
                 } else {
                     (
                         Field::Filter,
                         "Filter installed packages",
+                        "Filter packages",
                         self.app.filter.clone(),
                     )
                 };
@@ -604,7 +654,7 @@ impl Window {
                     row()
                         .h(unit(38.))
                         .flex_shrink_0()
-                        .child(self.field(field, name, name, value, window, cx)),
+                        .child(self.field(field, name, hint, value, window, cx)),
                 );
             }
             _ => {}
@@ -860,13 +910,11 @@ impl Render for Window {
         };
         let mut content = self.content(window, cx);
         if !self.app.reduce_motion() {
-            let t = (self.app.page_changed.elapsed().as_secs_f32() / 0.16).clamp(0., 1.);
-            if t < 1. {
-                let remaining = (1. - t).powi(3);
+            if let Some(remaining) = enter_remaining(self.app.page_changed.elapsed()) {
                 content = content
                     .relative()
-                    .top(unit(10. * remaining))
-                    .opacity(1. - 0.65 * remaining);
+                    .top(unit(6. * remaining))
+                    .opacity(1. - 0.25 * remaining);
                 window.request_animation_frame();
             }
         }

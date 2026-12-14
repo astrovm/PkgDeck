@@ -33,11 +33,20 @@ pub(super) struct BatchSelection {
 
 impl BatchSelection {
     pub(super) fn of(app: &App) -> Option<Self> {
-        let clean = match app.page {
-            Page::Updates => false,
-            Page::Clean => true,
-            _ => return None,
-        };
+        if app.page == Page::Updates {
+            let updates = app.update_summary();
+            return (updates.total > 0).then_some(Self {
+                clean: false,
+                total: updates.total,
+                selected: updates.selected,
+                bytes: updates.bytes,
+                missing: updates.selected < updates.total,
+                key: updates.key,
+            });
+        }
+        if app.page != Page::Clean {
+            return None;
+        }
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut target = DefaultHasher::new();
         app.page.hash(&mut target);
@@ -46,11 +55,7 @@ impl BatchSelection {
         let mut missing = false;
         let mut bytes = 0u64;
         for row in app.items.iter().filter_map(|i| app.shown_rows().get(i.raw)) {
-            if !(if clean {
-                row.batch_cleanable()
-            } else {
-                row.selectable_update()
-            }) {
+            if !row.batch_cleanable() {
                 continue;
             }
             total += 1;
@@ -60,7 +65,7 @@ impl BatchSelection {
             if checked {
                 selected += 1;
                 bytes = bytes.saturating_add(row.bytes.unwrap_or(0));
-            } else if !clean || app.select_all_checks(row) {
+            } else if app.select_all_checks(row) {
                 missing = true;
             }
         }
@@ -69,7 +74,7 @@ impl BatchSelection {
         }
         missing.hash(&mut target);
         Some(Self {
-            clean,
+            clean: true,
             total,
             selected,
             bytes,
@@ -102,6 +107,7 @@ impl Window {
             .text_size(unit(11.))
             .line_height(unit(15.))
             .font_weight(FontWeight::BOLD)
+            .debug_selector(|| format!("Badge {text}"))
             .child(text)
     }
 
@@ -466,21 +472,7 @@ impl Window {
         let toggle = toggle.show(
             self,
             cx,
-            selection.guard(move |app| {
-                if clean {
-                    app.set_all_checked(missing);
-                } else if missing {
-                    app.unchecked.clear();
-                } else {
-                    app.unchecked = app
-                        .items
-                        .iter()
-                        .filter_map(|i| app.shown_rows().get(i.raw))
-                        .filter(|row| row.selectable_update())
-                        .map(model::Row::identity)
-                        .collect();
-                }
-            }),
+            selection.guard(move |app| app.set_all_checked(missing)),
         );
         buttons = buttons.child(toggle.track_focus(&self.batch_footer_focus));
         if clean && selected > 0 {
@@ -508,13 +500,13 @@ impl Window {
                 .id(("batch-clean", selection.key))
                 .show(self, cx, selection.guard(App::clean_selected)),
             );
-        } else if !clean && app.updates_to_run() > 0 {
+        } else if !clean && selected > 0 {
             let name = if !missing {
                 "Update all".to_owned()
             } else if width < 560. {
                 "Update".to_owned()
             } else {
-                format!("Update selected ({})", app.updates_to_run())
+                format!("Update selected ({selected})")
             };
             buttons = buttons.child(
                 Button::new(name)

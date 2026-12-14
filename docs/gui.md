@@ -113,7 +113,9 @@ These controls work on every package page:
 - The sources filter, **All sources** until you pick some, filters the
   current page. Each source shows its icon.
   It also lists sources you can't use, with the reason.
-- Each tick in the sources filter applies right away.
+- Each tick in the sources filter applies right away. On **Updates**,
+  **Select all** and **Select none** change only the available updates you
+  can see. Packages you unchecked stay unchecked when you clear the filter.
 - While a filter is on, the **×** at the end of its button clears it.
 - **Refresh** in the page header gets fresh package data. **Ctrl+R** does the same.
 
@@ -750,17 +752,18 @@ and **About**.
   - Picking a style never changes the accent or **Tint backgrounds**.
   - KDE 3, KDE 4 and GNOME 2 were removed. If you had one picked, PkgDeck
     switches you to **KDE Plasma 6** or **GNOME 51**.
-- **Colours** (Modern only): the colours of the mode on screen. In dark mode, **Charcoal**
-  (neutral grey, the default), **Black** (for OLED screens) or **Slate** (the
-  blue-grey of earlier versions). In light mode, **Classic** (blue-grey, the
-  default), **White** (neutral grey) or **Paper** (warm). Each mode keeps its
-  own choice.
+- **Palette** (Modern only) sets the colours for the current mode. Each
+  mode remembers its own choice. Dark mode offers **Charcoal** (neutral grey,
+  the default), **Black** (for OLED screens) and **Slate** (blue-grey).
+  Light mode offers **Classic** (blue-grey, the default), **White** (neutral
+  grey) and **Paper** (warm).
 - **Accent**: the colour of buttons, selection and links. Blue, purple, pink,
   red, orange, green, teal, graphite, navy or lavender. The last swatch picks
   any colour; PkgDeck lightens or darkens it until it reads well. Blue is the
   default in every style. The accent also colours the PkgDeck logo in the
-  sidebar, the title bar and the tray (Linux). On macOS, the Dock keeps the
-  installed app icon and the menu bar follows the system's light or dark appearance.
+  sidebar and the Linux tray. Some title bars also show a tinted icon. On
+  macOS, the Dock keeps the installed app icon. The menu bar follows the
+  system's light or dark appearance.
 - **Tint backgrounds** (off by default, under **Accent**): when on, the accent
   tints the background, panels and buttons, the same way in every accent. Leave
   it off to keep those greys neutral. The accent still colours selection, links
@@ -777,8 +780,8 @@ and **About**.
 - **Font**: **Style**, **Inter** or **System**. **Style** is the style's own
   font, or a free copy of it: MS Sans Serif's pixels for Windows 98, Tahoma
   for XP, Segoe UI for Windows 7 and Windows 11, Lucida Grande for Mac OS X
-  Tiger, and Noto Sans for KDE Plasma 6. Where one isn't installed, the closest font that is. macOS 27
-  and GNOME 51 use Inter, which GNOME's Adwaita Sans is drawn from.
+  Tiger, and Noto Sans for KDE Plasma 6. Windows XP uses the bundled Inter
+  font when Tahoma is unavailable. Modern, macOS 27 and GNOME 51 also use Inter.
 - **Text size**: **Small**, **Normal**, **Large** or **Larger**. Everything
   scales with the text.
 - **Animations**: turn motion on or off. When the system turns motion off

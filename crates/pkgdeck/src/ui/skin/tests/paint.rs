@@ -26,6 +26,37 @@ fn middle(w: &Window, y: f32) -> &Quad {
 }
 
 #[test]
+fn xp_keeps_one_inset_panel_across_the_sidebar_widths() {
+    for (width, inset) in [(60., 4.), (100., 6.), (180., 8.)] {
+        render_control(
+            move || {
+                div().child(
+                    light(Style::Luna)
+                        .sidebar()
+                        .absolute()
+                        .w(px(width))
+                        .h_full(),
+                )
+            },
+            |w| {
+                let area = rect(inset, inset, width - 2. * inset, 24. - 2. * inset);
+                // GPUI can split one rounded panel into several clipped quads.
+                let mut panels = w
+                    .rendered_scene()
+                    .quads
+                    .iter()
+                    .filter(|q| q.background.as_solid() == Some(rgb(0xd6dff7)))
+                    .peekable();
+                assert!(panels.peek().is_some());
+                for panel in panels {
+                    assert_eq!(panel.bounds, area.scale(w.scale_factor()));
+                }
+            },
+        );
+    }
+}
+
+#[test]
 fn light_panels_and_idle_fields_keep_their_desktop_edges() {
     let adwaita = rgb(0x323237);
     for (style, panel, field) in [
@@ -156,6 +187,22 @@ fn selected_icons_share_the_label_ink_in_every_style() {
     }
 }
 
+// A rounded control paints a border quad over its fill, with transparent
+// pixels across the middle. Inspect those layers separately.
+fn header_fill(w: &Window, y: f32) -> &Quad {
+    let at = point(px(40.), px(y)).scale(w.scale_factor());
+    w.rendered_scene()
+        .quads
+        .iter()
+        .rev()
+        .find(|q| {
+            q.bounds.contains(&at)
+                && q.content_mask.bounds.contains(&at)
+                && q.background.as_solid().is_none_or(|ink| ink.a > 0.)
+        })
+        .expect("header fill")
+}
+
 #[test]
 fn luna_and_glass_headers_end_in_a_one_pixel_separator() {
     for (style, bottom, separator) in [
@@ -167,12 +214,10 @@ fn luna_and_glass_headers_end_in_a_one_pixel_separator() {
             move || skin.header(),
             |w| {
                 let face = gradient(Hsla::white(), rgb(bottom));
-                assert_eq!(middle(w, 22.5).background, face, "{style:?}");
-                assert_eq!(
-                    middle(w, 23.5).background.as_solid(),
-                    Some(rgb(separator)),
-                    "{style:?}"
-                );
+                assert_eq!(header_fill(w, 22.5).background, face, "{style:?}");
+                let edge = middle(w, 23.5);
+                assert_eq!(edge.border_widths.bottom, px(1.).scale(w.scale_factor()));
+                assert_eq!(edge.border_color, rgb(separator), "{style:?}");
             },
         );
     }
@@ -211,4 +256,75 @@ fn aqua_header_shine_breaks_at_the_midpoint() {
             }
         },
     );
+}
+
+#[test]
+fn column_headers_follow_the_inside_of_the_panel_and_stand_out_from_rows() {
+    for style in Style::ALL {
+        for dark in [false, true] {
+            let mut skin = light(style);
+            skin.palette = Palette::of(skin.scheme, dark);
+            let p = skin.palette;
+            render_control(
+                move || skin.header(),
+                |w| {
+                    let top = header_fill(w, 0.5);
+                    if style.family().flat() {
+                        let face = top.background.as_solid().expect("header surface");
+                        let expected = lerp(p.surface, p.ink, if dark { 0.055 } else { 0.035 });
+                        assert_eq!(face, expected, "{style:?} {dark}");
+                        assert_ne!(face, p.surface);
+                        assert_eq!(top.corner_radii.bottom_right.0, 0.);
+                        assert_eq!(top.corner_radii.bottom_left.0, 0.);
+                    }
+                    let r = (f32::from(skin.round(12.)) - 1.).max(0.) * w.scale_factor();
+                    assert_eq!(top.corner_radii.top_left.0, r, "{style:?}");
+                    assert_eq!(top.corner_radii.top_right.0, r, "{style:?}");
+                },
+            );
+        }
+    }
+}
+
+#[test]
+fn tiger_selection_text_and_symbols_contrast_at_both_ends_of_the_gradient() {
+    use crate::settings::Accent;
+    for (accent, dark, ink, shine) in [
+        (0xff8a00, true, Hsla::black(), true),
+        (0x808080, false, Hsla::black(), true),
+        (0x2f68d8, false, Hsla::white(), false),
+        (0x000000, false, Hsla::white(), true),
+    ] {
+        let scheme = Scheme {
+            style: Style::Aqua,
+            accent: Accent::Custom,
+            custom_accent: Some(rgb(accent)),
+            ..Scheme::default()
+        };
+        let skin = Skin {
+            scheme,
+            palette: Palette::of(scheme, dark),
+        };
+        let face = skin.palette.deep;
+        let (top, bottom) = if shine {
+            (lighter(face, 0.3), face)
+        } else {
+            (face, darker(face, 0.24))
+        };
+        render_control(
+            move || skin.selection().underline().child("Row"),
+            |w| {
+                let actual = w.painted_underlines()[0].color;
+                assert_eq!(skin.selected_ink(), Some(actual));
+                assert_eq!(actual, ink, "accent #{accent:06x}");
+                assert!(w
+                    .painted_quads()
+                    .iter()
+                    .any(|q| q.background == gradient(top, bottom)));
+                for band in [top, bottom] {
+                    assert!(theme::contrast(actual, band) >= 4.5, "accent #{accent:06x}");
+                }
+            },
+        );
+    }
 }

@@ -451,57 +451,28 @@ impl Skin {
                 .child(art(move |b, w| retro_edge(w, b, p.canvas, true))),
             Family::Luna => {
                 let hue = super::luna::base(p.deep);
-                let (top, bottom, ink) = if p.dark {
-                    (p.surface, p.canvas, p.bright)
+                // One continuous Explorer task pane. A separate fixed-height
+                // heading behind the navigation cuts across scaled controls.
+                let (top, bottom, inside, line) = if p.dark {
+                    (
+                        p.surface,
+                        p.canvas,
+                        darker(p.surface, 0.12),
+                        Hsla::white().opacity(0.08),
+                    )
                 } else {
                     (
                         super::luna::recolor(0x7ba2e7, hue),
                         super::luna::recolor(0x6375d6, hue),
-                        super::luna::recolor(0x215dc6, hue),
+                        super::luna::recolor(0xd6dff7, hue),
+                        Hsla::white(),
                     )
                 };
-                // The task box sits inside the coloured Explorer pane.
-                div()
-                    .bg(gradient(top, bottom))
-                    .text_color(ink)
-                    .child(art(move |b, w| {
-                        let margin = (b.size.width * 0.06).clamp(px(4.), px(12.));
-                        let area = b.inset(margin);
-                        let inside = if p.dark {
-                            darker(p.surface, 0.12)
-                        } else {
-                            super::luna::recolor(0xd6dff7, hue)
-                        };
-                        w.paint_quad(fill(area, inside).corner_radii(px(4.)));
-                        let mut strip = area;
-                        strip.size.height = px(48.).min(area.size.height);
-                        let end = if p.dark {
-                            p.surface
-                        } else {
-                            super::luna::recolor(0xc6d3f7, hue)
-                        };
-                        w.paint_quad(
-                            fill(
-                                strip,
-                                super::shade::across(
-                                    if p.dark {
-                                        lighter(p.surface, 0.14)
-                                    } else {
-                                        Hsla::white()
-                                    },
-                                    end,
-                                ),
-                            )
-                            .corner_radii(px(4.)),
-                        );
-                        frame(
-                            w,
-                            area,
-                            px(4.),
-                            1.,
-                            Hsla::white().opacity(if p.dark { 0.08 } else { 1. }),
-                        );
-                    }))
+                div().bg(gradient(top, bottom)).child(art(move |b, w| {
+                    let area = b.inset((b.size.width * 0.06).clamp(px(4.), px(8.)));
+                    w.paint_quad(fill(area, inside).corner_radii(px(4.)));
+                    frame(w, area, px(4.), 1., line);
+                }))
             }
             Family::Glass if p.dark => {
                 pane(Hsla::black().opacity(0.235), Hsla::white().opacity(0.094))
@@ -515,8 +486,9 @@ impl Skin {
     /// Some styles paint solid selections. Text and icons share their contrasting ink.
     pub fn selected_ink(&self) -> Option<Hsla> {
         match self.family() {
-            Family::Liquid | Family::Retro | Family::Luna => Some(ink_on(self.palette.deep)),
-            Family::Gel => Some(Hsla::white()),
+            Family::Liquid | Family::Retro | Family::Luna | Family::Gel => {
+                Some(ink_on(self.palette.deep))
+            }
             _ => None,
         }
     }
@@ -589,17 +561,36 @@ impl Skin {
                 .border_1()
                 .border_color(p.accent.opacity(0.75)),
             Family::Adwaita => div().rounded(self.round(6.)).bg(p.ink.opacity(0.1)),
-            Family::Gel => div()
-                .bg(gradient(lighter(p.deep, 0.3), darker(p.deep, 0.1)))
-                .text_color(Hsla::white())
-                .border_t_1()
-                .border_color(lighter(p.deep, 0.5)),
+            Family::Gel => {
+                // Keep Tiger's shine on bright accents and very dark ones.
+                // On midtones, shade down from the accent so white text
+                // stays readable even at the light end of the gradient.
+                let ink = ink_on(p.deep);
+                let shine = lighter(p.deep, 0.3);
+                let fill = if theme::contrast(ink, shine) >= 4.5 {
+                    gradient(shine, p.deep)
+                } else {
+                    gradient(p.deep, darker(p.deep, 0.24))
+                };
+                div()
+                    .bg(fill)
+                    .text_color(ink)
+                    .border_t_1()
+                    .border_color(lighter(p.deep, 0.5))
+            }
         }
     }
 
     pub fn header(&self) -> Div {
         let p = self.palette;
-        let base = div().border_b_1().border_color(p.line);
+        // The list panel clips to a rectangle. Follow its inside edge so
+        // the header fill cannot square off the panel's top corners.
+        let radius = (self.round(12.) - px(1.)).max(px(0.));
+        let base = div()
+            .rounded_tl(radius)
+            .rounded_tr(radius)
+            .border_b_1()
+            .border_color(p.line);
         match self.family() {
             Family::Retro => base
                 .bg(p.canvas)
@@ -627,7 +618,11 @@ impl Skin {
                 bands(
                     w,
                     b,
-                    px(0.),
+                    gpui::Corners {
+                        top_left: radius,
+                        top_right: radius,
+                        ..Default::default()
+                    },
                     &[
                         (0., lighter(face, 0.22)),
                         (0.5, lighter(face, 0.12)),
@@ -636,7 +631,7 @@ impl Skin {
                     ],
                 );
             })),
-            _ => base.bg(p.surface),
+            _ => base.bg(lerp(p.surface, p.ink, if p.dark { 0.055 } else { 0.035 })),
         }
     }
 }

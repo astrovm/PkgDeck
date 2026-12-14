@@ -1,8 +1,14 @@
 //! Pointer input shared by the title bar, sidebar and package list.
-use super::{installed, px, Fixture, Modifiers, MouseButton, Style, TextSize};
-use crate::model::{Column, Confirmation};
+use super::{
+    app_with, installed, px, Appearance, Fixture, Modifiers, MouseButton, Page, Style, TextSize,
+};
+use crate::{
+    model::{Column, Confirmation},
+    ui::skin::Skin,
+};
 use gpui::{
-    point, ExternalPaths, FileDropEvent, MouseDownEvent, NavigationDirection, Pixels, Point,
+    point, ExternalPaths, FileDropEvent, MouseDownEvent, NavigationDirection, PathPaint, Pixels,
+    Point, Underline,
 };
 
 const SIZE: [f32; 2] = [1280., 800.];
@@ -119,7 +125,11 @@ fn dragging_details_uses_scaled_content_and_saves_on_release_outside_the_window(
 
 #[test]
 fn sidebar_snaps_to_the_rail_below_120_and_expands_to_at_least_168() {
-    for (style, rail) in [(Style::Modern, 68.), (Style::Fluent, 96.)] {
+    for (style, rail, inset) in [
+        (Style::Modern, 68., 0.),
+        (Style::Fluent, 96., 1.),
+        (Style::Glass, 68., 10.),
+    ] {
         let mut app = installed(1);
         app.settings.style = style;
         let mut f = Fixture::new(app, SIZE);
@@ -132,7 +142,7 @@ fn sidebar_snaps_to_the_rail_below_120_and_expands_to_at_least_168() {
             (480., 360., 360.),
         ] {
             f.cx.simulate_mouse_move(
-                point(px(x), at.y),
+                point(px(x + inset), at.y),
                 Some(MouseButton::Left),
                 Modifiers::default(),
             );
@@ -155,12 +165,12 @@ fn the_title_bar_extends_only_an_available_seamless_sidebar_divider() {
     let mut app = installed(1);
     app.settings.style = Style::Fluent;
     app.settings.text_size = TextSize::Larger;
-    let mut f = Fixture::new(app, [1024., 800.]);
+    let mut f = Fixture::new(app, [1026., 800.]);
     assert!(f.cx.debug_bounds(HANDLE).is_none());
-    f.cx.simulate_resize(gpui::size(px(1025.), px(800.)));
+    f.cx.simulate_resize(gpui::size(px(1027.), px(800.)));
     f.draw();
-    // At 125% the sidebar first expands at 1025px. The title bar and
-    // page should both resize from the same point on the divider.
+    // The 1025 px content at 125% has a one-pixel frame on each side.
+    // Title bar and page resize from the same point on the divider.
     let sidebar = f.control("Resize sidebar");
     let title = f.control(HANDLE);
     assert_eq!(title.center().x, sidebar.center().x);
@@ -176,11 +186,95 @@ fn the_title_bar_extends_only_an_available_seamless_sidebar_divider() {
 }
 
 #[test]
+fn every_style_keeps_the_large_sidebar_cube_clear_of_the_frame_and_navigation() {
+    for style in Style::ALL {
+        for (size, text) in [
+            (SIZE, TextSize::Normal),
+            ([900., 650.], TextSize::Larger),
+            ([700., 440.], TextSize::Small),
+            ([360., 400.], TextSize::Larger),
+        ] {
+            let mut app = installed(1);
+            app.settings.style = style;
+            app.settings.text_size = text;
+            let mut f = Fixture::new(app, size);
+            let search = f.control("Search");
+            let logo = f.control("Sidebar icon");
+            let zoom = text.zoom();
+            assert!(
+                (f32::from(logo.size.width) - 32. * zoom).abs() <= 1.,
+                "{style:?} {text:?}"
+            );
+            assert_eq!(logo.size.height, logo.size.width);
+            assert!(
+                logo.bottom() + px(6. * zoom) <= search.top(),
+                "{style:?} {text:?}"
+            );
+            if size[0] < 1000. {
+                assert!((logo.center().x - search.center().x).abs() <= px(1.));
+            } else {
+                let name = f.control("Sidebar name");
+                assert!(name.left() > logo.right());
+                assert!((name.center().y - logo.center().y).abs() <= px(1.));
+            }
+            if size[0] > 360. {
+                let refresh = f.control("Refresh");
+                let dy = f32::from(logo.center().y - refresh.center().y) / zoom;
+                assert!(dy.abs() <= 5., "{style:?} {text:?} off by {dy}");
+            }
+            assert!(
+                f.control("Settings").bottom() < px(size[1]),
+                "{style:?} {text:?}"
+            );
+            f.cx.update(|window, _| {
+                let scale = window.scale_factor();
+                let mut paints = Vec::new();
+                for path in &window.rendered_scene().paths {
+                    path.append_to(&mut paints, &mut Vec::new(), &mut Vec::new());
+                }
+                let bounds = logo.scale(scale);
+                let faces = paints
+                    .iter()
+                    .filter(|p| bounds.contains(&p.bounds.center()));
+                assert_eq!(faces.count(), 3, "missing sidebar cube on {style:?}");
+                // No decorative edge may cross the cube, even with larger text.
+                for q in window.painted_quads() {
+                    if q.bounds.left() <= bounds.left() && q.bounds.right() >= bounds.right() {
+                        for y in [q.bounds.top(), q.bounds.bottom()] {
+                            assert!(
+                                y <= bounds.top() || y >= bounds.bottom(),
+                                "{style:?} {text:?} frame at {y:?}"
+                            );
+                        }
+                    }
+                }
+            });
+        }
+    }
+}
+
+#[test]
+fn narrow_failures_remain_separate_from_the_version_and_keep_their_warning() {
+    let mut app = installed(2);
+    for (row, reason) in app.rows.iter().zip(["Permission denied", "Disk full"]) {
+        app.failed_rows.insert(row.identity(), reason.into());
+    }
+    app.rows[0].summary.clear();
+    app.rows[1].summary = "A file viewer".into();
+    let mut f = Fixture::new(app, [360., 520.]);
+    for reason in ["Permission denied", "Disk full"] {
+        assert!(f.aria("Label", reason).is_some(), "{reason}");
+    }
+    assert!(f.aria("Label", "A file viewer").is_none());
+}
+
+#[test]
 fn the_sidebar_logo_scales_with_text_and_keeps_its_inset() {
     let mut app = installed(1);
     app.settings.text_size = TextSize::Small;
     let mut f = Fixture::new(app, SIZE);
     let nav = f.control("Installed");
+    let logo = f.control("Sidebar icon");
     f.cx.update(|window, _| {
         let (mut paints, mut curves, mut tiles) = (Vec::new(), Vec::new(), Vec::new());
         for path in &window.rendered_scene().paths {
@@ -191,12 +285,100 @@ fn the_sidebar_logo_scales_with_text_and_keeps_its_inset() {
             .find(|p| p.color.as_solid() == Some(gpui::Hsla::from(gpui::rgb(0x60a5fa))))
             .expect("top of the sidebar cube")
             .bounds;
-        // The top face spans 3/4 of a 30px square inset 4px from the buttons.
+        // The top face spans 3/4 of a 32px square inset 6px from the buttons.
         let scale = window.scale_factor();
-        let center = f32::from(nav.left()) + (4. + 15.) * 0.9;
+        let center = f32::from(nav.left()) + (6. + 16.) * 0.9;
         assert!((top.center().x.0 / scale - center).abs() <= 1.);
-        assert!((top.size.width.0 / scale - 30. * 0.9 * 0.75).abs() < 0.01);
+        assert!((top.size.width.0 / scale - f32::from(logo.size.width) * 0.75).abs() < 0.01);
     });
+}
+
+// GPUI's test font has no glyph pixels. An inherited underline gives us the
+// position and colour of each real label without changing its layout.
+fn underlined(app: crate::App) -> (Fixture, Skin) {
+    let mut f = Fixture::new(app, SIZE);
+    let skin = f.root.read_with(&f.cx, |view, _| view.skin).expect("skin");
+    f.underline();
+    (f, skin)
+}
+
+fn icon_and_label(f: &mut Fixture, name: &'static str) -> (PathPaint, Underline) {
+    let button = f.control(name);
+    f.cx.update(|window, _| {
+        let bounds = button.scale(window.scale_factor());
+        let scene = window.rendered_scene();
+        let (mut paints, mut curves, mut tiles) = (Vec::new(), Vec::new(), Vec::new());
+        for path in &scene.paths {
+            path.append_to(&mut paints, &mut curves, &mut tiles);
+        }
+        let mut icons = paints
+            .into_iter()
+            .filter(|p| bounds.contains(&p.bounds.center()));
+        let mut labels = scene
+            .underlines
+            .iter()
+            .filter(|l| bounds.contains(&l.bounds.center()));
+        let icon = icons
+            .next()
+            .unwrap_or_else(|| panic!("missing {name} icon"));
+        let label = labels
+            .next()
+            .unwrap_or_else(|| panic!("missing {name} label"));
+        assert!(icons.next().is_none(), "extra {name} icon strokes");
+        assert!(labels.next().is_none(), "wrapped {name} label");
+        assert!(
+            !icon.bounds.is_empty() && !label.bounds.is_empty(),
+            "{name}"
+        );
+        (icon, *label)
+    })
+}
+
+#[test]
+fn tab_keeps_wide_sidebar_icons_and_labels_in_place_at_each_text_size() {
+    for style in Style::ALL {
+        for text in [
+            TextSize::Small,
+            TextSize::Normal,
+            TextSize::Large,
+            TextSize::Larger,
+        ] {
+            let mut app = installed(1);
+            app.settings.style = style;
+            app.settings.text_size = text;
+            let (mut f, skin) = underlined(app);
+            for (name, ring) in [
+                ("Search", skin.palette.accent),
+                (
+                    "Installed",
+                    skin.selected_ink().unwrap_or(skin.palette.accent),
+                ),
+            ] {
+                let button = f.control(name);
+                let outlined = |f: &mut Fixture| {
+                    f.cx.update(|window, _| {
+                        let bounds = button.scale(window.scale_factor());
+                        window
+                            .rendered_scene()
+                            .quads
+                            .iter()
+                            .any(|q| q.bounds == bounds && q.border_color == ring)
+                    })
+                };
+                let (icon, label) = icon_and_label(&mut f, name);
+                assert!(!outlined(&mut f), "{style:?} {text:?} {name}");
+                f.keys("tab");
+                f.draw();
+                assert!(outlined(&mut f), "{style:?} {text:?} {name}");
+                let (focused_icon, focused_label) = icon_and_label(&mut f, name);
+                assert_eq!(
+                    (focused_icon.bounds, focused_label.bounds),
+                    (icon.bounds, label.bounds),
+                    "{style:?} {text:?} {name}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -223,16 +405,85 @@ fn sidebar_hover_preserves_the_selected_page_highlight() {
 }
 
 #[test]
-fn updates_badge_overhangs_only_the_rail_and_moves_with_the_button() {
+fn hovering_package_actions_and_the_selected_filter_keeps_icons_in_the_label_ink() {
+    use gpui::Styled;
+    use serde_json::json;
+
+    for style in Style::ALL {
+        for appearance in [Appearance::Light, Appearance::Dark] {
+            let mut app = app_with(
+                Page::Installed,
+                style,
+                appearance,
+                json!([{
+                    "kind":"package", "name":"tool", "source":"apt",
+                    "installed":"1", "candidate":"2", "update":"available"
+                }]),
+            );
+            app.page_sources.insert(
+                Page::Installed,
+                ["apt".to_owned(), "flatpak".to_owned()].into(),
+            );
+            app.refresh_items();
+            app.choose(0, true);
+            let (mut f, skin) = underlined(app);
+            let p = skin.palette;
+            let primary = skin
+                .button(true)
+                .text_style()
+                .color
+                .expect("primary button ink");
+            for (name, ink, opacity, hover_fill) in [
+                ("Update", primary, 0.94, false),
+                (
+                    "2 sources",
+                    skin.selected_ink().unwrap_or(p.accent),
+                    0.94,
+                    false,
+                ),
+                ("Remove", p.danger, 1., true),
+            ] {
+                let button = f.control(name);
+                for (at, expected, fill) in [
+                    (button.center(), ink.opacity(opacity), hover_fill),
+                    (point(px(0.), px(0.)), ink, false),
+                ] {
+                    f.cx.simulate_mouse_move(at, None, Modifiers::none());
+                    f.draw();
+                    let context = format!("{style:?} {appearance:?} {name} at {at:?}");
+                    let (icon, label) = icon_and_label(&mut f, name);
+                    assert_eq!(label.color, expected, "{context}");
+                    assert_eq!(icon.color.as_solid(), Some(expected), "{context}");
+                    let tint = match style {
+                        Style::Luna | Style::Glass | Style::Aqua => p.accent.opacity(0.14),
+                        _ => p.hover,
+                    };
+                    let painted = f.cx.update(|window, _| {
+                        let bounds = button.scale(window.scale_factor());
+                        window.rendered_scene().quads.iter().any(|q| {
+                            q.bounds == bounds
+                                && q.content_mask.bounds.contains(&bounds.center())
+                                && q.background.as_solid() == Some(tint)
+                        })
+                    });
+                    assert_eq!(painted, fill, "{context}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn updates_badge_stays_inside_the_button_and_clear_of_the_arrow() {
     let mut app = installed(1);
-    app.background.available = 7;
-    let mut f = Fixture::new(app, [819., 469.]);
+    app.background.available = 143;
+    let mut f = Fixture::new(app, [819., 539.]);
     let accent = f
         .root
         .read_with(&f.cx, |view, _| view.skin.palette.accent)
         .expect("palette");
     let compact = f.control("Updates").top();
-    for (width, height, shift) in [(819., 469., 0.), (819., 470., 24.), (820., 470., 24.)] {
+    for (width, height, shift) in [(819., 539., 0.), (819., 540., 18.), (820., 540., 18.)] {
         f.cx.simulate_resize(gpui::size(px(width), px(height)));
         f.draw();
         let button = f.control("Updates");
@@ -244,20 +495,91 @@ fn updates_badge_overhangs_only_the_rail_and_moves_with_the_button() {
                 .painted_quads()
                 .into_iter()
                 .find(|q| {
-                    q.background.as_solid() == Some(accent)
-                        && q.bounds.size.height.0 == 19. * scale
-                        && button.contains(&q.bounds.center())
+                    q.background.as_solid() == Some(accent) && button.contains(&q.bounds.center())
                 })
                 .expect("update count on the Updates button")
                 .bounds;
+            let mut paths = Vec::new();
+            for path in &window.rendered_scene().paths {
+                path.append_to(&mut paths, &mut Vec::new(), &mut Vec::new());
+            }
+            let arrow = paths
+                .iter()
+                .find(|p| button.contains(&p.bounds.center()))
+                .expect("update arrow")
+                .bounds;
+            assert!(badge.left() >= button.left() && badge.right() <= button.right());
+            assert!(badge.top() >= button.top() && badge.bottom() <= button.bottom());
             if width < 820. {
-                assert_eq!(badge.right().0, button.right().0 + 4. * scale);
-                assert_eq!(badge.top().0, button.top().0 - 2. * scale);
+                assert_eq!(badge.size.height.0, 16. * scale);
+                assert!((badge.center().x.0 - arrow.center().x.0).abs() <= scale);
+                assert!(badge.top().0 >= arrow.bottom().0 + scale);
             } else {
+                assert_eq!(badge.size.height.0, 19. * scale);
                 assert_eq!(badge.right().0, button.right().0 - 12. * scale);
                 assert!((badge.center().y.0 - button.center().y.0).abs() <= scale);
+                assert!(badge.left() > arrow.right());
             }
         });
+    }
+}
+
+#[test]
+fn the_updates_rail_keeps_the_exact_count_in_its_hint() {
+    let mut f = Fixture::new(installed(1), [480., 620.]);
+    for (count, selector) in [
+        (999, "Badge 999"),
+        (1000, "Badge 999+"),
+        (98765, "Badge 999+"),
+    ] {
+        f.change_app(|app| app.background.available = count);
+        let button = f.aria("Button", "Updates").expect("updates");
+        assert_eq!(button["description"], format!("Updates ({count})"));
+        assert!(f.cx.debug_bounds(selector).is_some(), "{button}");
+    }
+    f.cx.simulate_resize(gpui::size(px(1100.), px(620.)));
+    f.draw();
+    assert!(f.cx.debug_bounds("Badge 98765").is_some());
+}
+
+#[test]
+fn clearing_the_update_count_removes_the_badge_and_its_hint() {
+    let mut f = Fixture::new(installed(1), [480., 620.]);
+    f.change_app(|app| app.background.available = 3);
+    assert!(f.cx.debug_bounds("Badge 3").is_some());
+    assert_eq!(
+        f.aria("Button", "Updates").expect("updates")["description"],
+        "Updates (3)"
+    );
+    assert_eq!(
+        f.aria("Button", "Installed").expect("installed")["description"],
+        "Installed"
+    );
+
+    f.change_app(|app| app.background.available = 0);
+    assert!(f.cx.debug_bounds("Badge 3").is_none());
+    assert!(f.cx.debug_bounds("Badge 0").is_none());
+    assert_eq!(
+        f.aria("Button", "Updates").expect("updates")["description"],
+        "Updates"
+    );
+}
+
+#[test]
+fn compact_filter_hints_keep_the_full_accessible_label() {
+    let mut app = installed(1);
+    app.settings.text_size = TextSize::Larger;
+    app.settings.style = Style::Adwaita;
+    let mut f = Fixture::new(app, [360., 400.]);
+    for (page, label, hint) in [
+        ("Installed", "Filter installed packages", "Filter packages"),
+        ("Search", "Search apps and packages", "Search packages"),
+    ] {
+        f.click(page);
+        let node = f
+            .aria("TextInput", label)
+            .expect("unchanged accessible label");
+        assert_eq!(node["placeholder"], hint, "{node}");
     }
 }
 
@@ -329,17 +651,17 @@ fn page_content_slides_and_fades_then_stops_requesting_frames() {
     assert_eq!(opacity, 1.);
     f.change_app(|app| app.settings.reduce_motion = false);
     let (start, opacity, pending) = frame(&mut f);
-    assert_eq!(start, top + px(10.));
-    assert!((opacity - 0.35).abs() < 0.001);
+    assert_eq!(start, top + px(6.));
+    assert!((opacity - 0.75).abs() < 0.001);
     assert!(pending > idle);
 
-    // After a quarter of the duration at most 42.2% of the slide remains.
+    // After one third of the duration less than 30% of the slide remains.
     f.change_app(|app| app.page_changed = Instant::now() - Duration::from_millis(40));
     let (moving, opacity, _) = frame(&mut f);
-    assert!((top..=top + px(5.)).contains(&moving));
-    assert!((0.725..=1.).contains(&opacity));
+    assert!((top..=top + px(2.)).contains(&moving));
+    assert!((0.925..=1.).contains(&opacity));
 
-    f.change_app(|app| app.page_changed = Instant::now() - Duration::from_millis(160));
+    f.change_app(|app| app.page_changed = Instant::now() - Duration::from_millis(120));
     assert_eq!(frame(&mut f), (top, 1., idle));
 }
 
@@ -511,4 +833,90 @@ fn closing_keeps_the_scaled_sidebar_band_aligned_with_the_title_bar() {
                 && q.bounds.size.height.0 > 12. * scale
         }));
     });
+}
+
+#[test]
+fn tab_keeps_the_toolbar_and_all_its_labels_in_place() {
+    let mut moved = Vec::new();
+    for style in Style::ALL {
+        for text in [TextSize::Normal, TextSize::Larger] {
+            let mut app = installed(1);
+            app.settings.style = style;
+            app.settings.text_size = text;
+            let (mut f, _) = underlined(app);
+            let names = ["All sources", "Activity", "Refresh"];
+            let positions = |f: &mut Fixture| {
+                names.map(|name| {
+                    let button = f.control(name);
+                    let (icon, label) = icon_and_label(f, name);
+                    (button, icon.bounds, label.bounds)
+                })
+            };
+            let before = positions(&mut f);
+            f.keys("ctrl-f");
+            for name in names {
+                f.keys("shift-tab");
+                f.draw();
+                let focus = super::focused_control(&mut f, "shift-tab", name);
+                assert!(focus.contains(name), "{focus}");
+                if before != positions(&mut f) {
+                    moved.push((style, text, name));
+                }
+            }
+        }
+    }
+    assert!(moved.is_empty(), "focus moved the toolbar: {moved:?}");
+}
+
+#[test]
+fn tab_keeps_column_labels_aligned_with_the_rows() {
+    for style in Style::ALL {
+        let mut app = installed(1);
+        app.settings.style = style;
+        let (mut f, _) = underlined(app);
+        f.keys("ctrl-f");
+        let labels = |f: &mut Fixture| {
+            let center = f.control("Resize name").center();
+            let left = f.control("tool-0000").left();
+            f.cx.update(|window, _| {
+                let scale = window.scale_factor();
+                let y = center.scale(scale).y.0;
+                let mut lines = window
+                    .painted_underlines()
+                    .into_iter()
+                    .filter(|u| {
+                        u.bounds.left() > left.scale(scale)
+                            && (u.bounds.top().0 - y).abs() < 13. * scale
+                    })
+                    .map(|u| u.bounds)
+                    .collect::<Vec<_>>();
+                // GPUI groups paint commands by overlap with the focus ring.
+                lines.sort_by(|a, b| a.left().0.total_cmp(&b.left().0));
+                lines
+            })
+        };
+        let before = labels(&mut f);
+        assert_eq!(before.len(), 3);
+        for _ in 0..5 {
+            f.keys("tab");
+            f.draw();
+            if super::focused_control(&mut f, "tab", "Name").contains("Name") {
+                break;
+            }
+        }
+        assert!(super::focused_control(&mut f, "tab", "Name").contains("Name"));
+        assert_eq!(labels(&mut f), before, "{style:?}");
+        f.cx.update(|window, _| {
+            let ring = window
+                .rendered_scene()
+                .shadows
+                .iter()
+                .find(|s| s.inset.as_bool() && s.bounds.contains(&before[0].center()))
+                .expect("Name focus ring");
+            assert_eq!(
+                (ring.shape_bounds.left() - ring.bounds.left()).0,
+                window.scale_factor()
+            );
+        });
+    }
 }

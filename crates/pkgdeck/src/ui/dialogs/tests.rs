@@ -5,7 +5,7 @@ use crate::{
     settings::{Appearance, Style, TextSize},
     ui::scene::{app_with, Fixture},
 };
-use gpui::{point, size, Modifiers, TestAppContext};
+use gpui::{point, size, Bounds, Modifiers, Pixels, Point, TestAppContext};
 use serde_json::Value;
 use std::time::{Duration, Instant};
 
@@ -168,26 +168,35 @@ fn dismissing_the_top_dialog_reveals_the_previous_one_and_preserves_its_draft() 
     assert_eq!(read(&f, Dialog::current), None);
 }
 
-#[test]
-fn screenshot_closes_on_the_veil_and_the_finished_animation_matches_reduced_motion() {
-    let mut app = app(Page::Installed);
-    app.ui.screenshot = Some((String::new(), "Package settings".into()));
-    app.platform.set_system_motion(false);
-    let mut f = Fixture::new(app, [410., 620.]);
-    let settled = f.cx.debug_bounds("Close").expect("close");
-    assert!(frame(&mut f).text("Package settings"));
-    let opacity = |f: &mut Fixture| {
-        f.cx.update(|window, _| {
+fn check_overlay_motion(
+    f: &mut Fixture,
+    width: Pixels,
+    offset: Point<Pixels>,
+    content: impl Fn(&mut Fixture) -> Bounds<Pixels>,
+) {
+    let render = |f: &mut Fixture, start, reduced| {
+        f.root
+            .update(&mut f.cx, |view, _, cx| {
+                view.app.settings.reduce_motion = reduced;
+                view.modal_started = start;
+                cx.notify();
+            })
+            .expect("set overlay animation time");
+        f.draw();
+        let child = content(f);
+        f.cx.update(|window, cx| {
             let scale = window.scale_factor();
+            let center = child.center().scale(scale);
             let quads = &window.rendered_scene().quads;
-            // The card spans the viewport except for two 16-pixel margins.
-            let width = (window.viewport_size().width - px(32.)).scale(scale);
-            let card = quads
+            // Measure the panel itself, even when the window clips its right edge.
+            let (panel, alpha) = quads
                 .iter()
-                .filter(|q| q.bounds.size.width == width)
-                .filter_map(|q| q.background.as_solid())
-                .find(|color| !color.is_transparent())
-                .expect("screenshot card");
+                .filter(|q| q.bounds.size.width == width.scale(scale) && q.bounds.contains(&center))
+                .find_map(|q| {
+                    let fill = q.background.as_solid().filter(|c| !c.is_transparent())?;
+                    Some((q.bounds.map(|p| px(p.0 / scale)), fill.a))
+                })
+                .expect("painted overlay panel");
             // GPUI omits a fully transparent veil from the scene.
             let veil = quads
                 .iter()
@@ -195,29 +204,34 @@ fn screenshot_closes_on_the_veil_and_the_finished_animation_matches_reduced_moti
                 .filter_map(|q| q.background.as_solid())
                 .find(|color| color.l == 0.)
                 .map_or(0., |color| color.a);
-            (card.a, veil)
+            (panel, child, alpha, veil, window.simulate_next_frame(cx))
         })
     };
-    assert_eq!(opacity(&mut f), (1., 0.28));
-    f.root
-        .update(&mut f.cx, |view, _, cx| {
-            view.app.settings.reduce_motion = false;
-            view.modal_started = Instant::now() + Duration::from_secs(60);
-            cx.notify();
-        })
-        .expect("start motion");
-    f.draw();
-    assert_eq!(f.control("Close").top(), settled.top() + px(12.));
-    assert_eq!(opacity(&mut f), (0.25, 0.));
-    f.root
-        .update(&mut f.cx, |view, _, cx| {
-            view.modal_started = Instant::now() - Duration::from_secs(1);
-            cx.notify();
-        })
-        .expect("finish motion");
-    f.draw();
-    assert_eq!(f.cx.debug_bounds("Close"), Some(settled));
-    assert_eq!(opacity(&mut f), (1., 0.28));
+    // Instant::elapsed saturates at zero before the start, even on a slow host.
+    let start = Instant::now() + Duration::from_secs(60);
+    let (panel, child, alpha, veil, frames) = render(f, start, true);
+    assert_eq!((alpha, veil, frames), (1., 0.28, 0));
+    let (moving, moving_child, alpha, veil, frames) = render(f, start, false);
+    assert_eq!(moving, panel + offset);
+    assert_eq!(moving_child, child + offset);
+    assert_eq!((alpha, veil), (0.75, 0.));
+    assert!(frames > 0);
+    let finished = Instant::now() - Duration::from_millis(120);
+    assert_eq!(render(f, finished, false), (panel, child, 1., 0.28, 0));
+}
+
+#[test]
+fn screenshot_overlay_slides_and_fades_in_then_closes_on_the_veil() {
+    let mut app = app(Page::Installed);
+    app.ui.screenshot = Some((String::new(), "Package settings".into()));
+    app.platform.set_system_motion(false);
+    app.page_changed -= Duration::from_secs(1);
+    let mut f = Fixture::new(app, [410., 620.]);
+    assert!(frame(&mut f).text("Package settings"));
+    // The card spans the viewport except for two 16-pixel margins.
+    check_overlay_motion(&mut f, px(410. - 32.), point(px(0.), px(6.)), |f| {
+        f.control("Close")
+    });
     f.cx.simulate_click(point(px(8.), px(280.)), Modifiers::default());
     f.draw();
     assert_eq!(read(&f, Dialog::current), None);
@@ -1240,31 +1254,18 @@ fn a_shorter_history_at_layout_time_does_not_reuse_the_removed_row(cx: &mut Test
 }
 
 #[test]
-fn the_drawer_slides_in_from_the_right_and_stops_requesting_frames() {
+fn activity_overlay_slides_in_from_the_right_and_stops_requesting_frames() {
     let mut app = activity(json!([{"id":1,"labels":["Example"]}]));
+    app.platform.set_system_motion(false);
     app.page_changed -= Duration::from_secs(1);
     let mut f = Fixture::new(app, SIZE);
     let list = f
         .root
         .read_with(&f.cx, |view, _| view.activity_list.clone())
         .expect("drawer");
-    let settled = list.viewport_bounds();
-    // A future start pins elapsed time at zero even on a slow test host.
-    let mut render = |start| {
-        f.root
-            .update(&mut f.cx, |view, _, cx| {
-                view.app.settings.reduce_motion = false;
-                view.modal_started = start;
-                cx.notify();
-            })
-            .expect("set animation time");
-        f.draw();
-        f.cx.update(|window, cx| window.simulate_next_frame(cx))
-    };
-    assert!(render(Instant::now() + Duration::from_secs(60)) > 0);
-    assert_eq!(list.viewport_bounds().left(), settled.left() + px(440.));
-    assert_eq!(render(Instant::now() - Duration::from_secs(1)), 0);
-    assert_eq!(list.viewport_bounds(), settled);
+    check_overlay_motion(&mut f, px(480.), point(px(28.), px(0.)), |_| {
+        list.viewport_bounds()
+    });
 }
 
 #[test]

@@ -935,6 +935,42 @@ fn undo_waits_for_the_active_review_even_when_the_press_started_earlier() {
 }
 
 #[test]
+fn update_selected_cannot_switch_packages_during_a_press() {
+    for redraw in [false, true] {
+        let mut f = Fixture::new(updates(), WIDE);
+        f.click("Select alpha");
+        let action = "Update selected (1)";
+        let start = f.control(action).center();
+        let left = gpui::MouseButton::Left;
+        let mods = gpui::Modifiers::default();
+        f.cx.simulate_mouse_move(start, None, mods);
+        f.cx.simulate_mouse_down(start, left, mods);
+        f.root
+            .update(&mut f.cx, |view, _, _| {
+                let app = &mut view.app;
+                app.unchecked.remove(&app.rows[0].identity());
+                app.unchecked.insert(app.rows[1].identity());
+            })
+            .expect("swap selections with the same count");
+        if redraw {
+            f.draw();
+            assert_eq!(f.control(action).center(), start);
+        }
+        f.cx.simulate_mouse_up(start, left, mods);
+        f.draw();
+        assert!(
+            f.read_app(|app| app.active_rows.is_empty()),
+            "redraw {redraw}"
+        );
+        assert!(f.button_enabled(action));
+        f.click(action);
+        f.read_app(|app| {
+            assert_eq!(app.active_rows, HashSet::from([app.rows[0].identity()]));
+        });
+    }
+}
+
+#[test]
 fn batch_buttons_require_the_same_rows_and_check_marks_on_release() {
     check_batch_press(false);
 }
@@ -1175,4 +1211,94 @@ fn quitting_between_press_and_release_does_not_propose_undo() {
         assert!(app.toast.is_some());
     });
     assert!(f.aria("Status", "Closing PkgDeck…").is_some());
+}
+
+#[test]
+fn neither_batch_control_changes_the_check_marks_of_filtered_sources() {
+    for (none, all) in [
+        ("Select none", "Select all"),
+        ("Select all tasks", "Select all tasks"),
+    ] {
+        let mut app = updates();
+        app.rows[1].source = "flatpak".into();
+        app.page_sources
+            .insert(Page::Updates, HashSet::from(["apt".into()]));
+        app.invalidate();
+        let hidden = app.rows[1].identity();
+        let visible = app.rows[0].identity();
+        app.unchecked.insert(hidden.clone());
+        let mut f = Fixture::new(app, WIDE);
+        assert_eq!(f.read_app(|app| app.updates_to_run()), 1);
+        f.click(none);
+        f.read_app(|app| {
+            assert_eq!(app.updates_to_run(), 0);
+            assert_eq!(app.unchecked, HashSet::from([hidden.clone(), visible]));
+        });
+        f.click(all);
+        f.read_app(|app| {
+            assert_eq!(app.updates_to_run(), 1);
+            assert_eq!(app.unchecked, HashSet::from([hidden.clone()]));
+        });
+        f.change_app(|app| {
+            app.page_sources.clear();
+            app.invalidate();
+        });
+        assert!(f.button_enabled("Update selected (1)"));
+    }
+}
+
+#[test]
+fn applying_and_clearing_a_source_filter_preserve_excluded_updates() {
+    let mut app = updates();
+    app.rows[1].source = "flatpak".into();
+    let excluded = app.rows[1].clone();
+    app.set_row_checked(&excluded, false);
+    app.set_page_sources(Page::Updates, HashSet::from(["apt".into()]));
+    assert!(!app.row_checked(&excluded), "applying the filter");
+    crate::ui::dialogs::clear_filter(&mut app);
+    assert!(!app.row_checked(&excluded), "clearing the filter");
+    app.open_page(Page::Installed);
+    assert!(app.unchecked.is_empty(), "leaving Updates resets its batch");
+}
+
+#[test]
+fn updates_waiting_for_a_release_have_no_batch_controls() {
+    let app = app(
+        Page::Updates,
+        json!([
+            {"kind":"package","name":"alpha","source":"apt","installed":"1","candidate":"2","update":"available","waiting_until":u64::MAX},
+            {"kind":"package","name":"beta","source":"apt","installed":"1","candidate":"2","update":"kept_back"}
+        ]),
+    );
+    let mut f = Fixture::new(app, WIDE);
+    f.read_app(|app| {
+        assert_eq!(app.items.len(), 2);
+        assert!(super::BatchSelection::of(app).is_none());
+    });
+    for name in [
+        "Select all tasks",
+        "Select none",
+        "Select all",
+        "Update all",
+    ] {
+        assert!(f.cx.debug_bounds(name).is_none(), "{name}");
+    }
+}
+
+#[test]
+fn updates_wait_for_current_results_even_when_a_write_can_queue_more_changes() {
+    let mut f = Fixture::new(updates(), WIDE);
+    f.change_app(|app| {
+        app.busy = true;
+        app.writing = true;
+        app.retained = Some(app.rows.clone());
+    });
+    assert!(!f.button_enabled("Update all"));
+    f.change_app(|app| {
+        let beta = app.rows[1].identity();
+        app.unchecked.insert(beta);
+    });
+    assert!(!f.button_enabled("Update selected (1)"));
+    f.change_app(|app| app.retained = None);
+    assert!(f.button_enabled("Update selected (1)"));
 }
