@@ -1,7 +1,10 @@
 # Command line (`pkd`)
 
-`pkd` uses the same engine as the PkgDeck v0.16.0 app. Run `pkd` for help,
-`pkd COMMAND --help` for command options, or `pkgdeck` to open the app.
+[Commands](#quick-reference) · [Options and sources](#global-options) ·
+[Updates](#updating) · [Cleanup](#cleaning-up) · [JSON](#json-output) · [Exit codes](#exit-codes)
+
+Run `pkd` for help or `pkd COMMAND --help` for command options.
+The [desktop app](gui.md) uses the same engine.
 In Flatpak, replace `pkd` with `flatpak run --command=pkd io.github.astrovm.PkgDeck`.
 
 ## Quickstart
@@ -31,8 +34,7 @@ pkd list --from apt
 | Check access to package managers | `pkd doctor` |
 | List installed packages for a script | `pkd list --json` |
 
-See [permissions](#confirmation-and-passwords), [cleanup](#cleaning-up),
-[standalone tools](#standalone-cli-tools), [JSON](#json-output) and [exit codes](#exit-codes).
+See [permissions](#confirmation-and-passwords) and [standalone tools](#standalone-cli-tools).
 
 ## Global options
 
@@ -72,7 +74,7 @@ lookup with `--from`. For two Flatpak copies, specify the scope.
 The CLI needs the repository configured in that scope.
 
 ```sh
-pkd --from flatpak --scope system install org.example.App
+pkd --from flatpak --scope system install org.videolan.VLC
 ```
 
 ![pkd info showing ripgrep from APT](screenshots/cli-info.png)

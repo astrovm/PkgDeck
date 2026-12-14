@@ -1,14 +1,17 @@
 # Using the app
 
-Open PkgDeck from your app menu or run `pkgdeck`. The sidebar has
-**Search**, **Installed**, **Updates** (with a badge counting updates),
-**Clean** and **Settings**.
+[Search](#search) · [Installed](#installed) · [Updates](#updates) · [Clean](#clean) ·
+[Sources](#sources) · [Settings](#settings) · [Shortcuts](#keyboard-shortcuts)
+
+Open PkgDeck from your app menu or run `pkgdeck`. For Flatpak, run
+`flatpak run io.github.astrovm.PkgDeck`. The **Updates** badge shows how
+many updates are available.
 
 - **Activity** (header button) lists running and finished work. Its badge
   counts queued changes.
 - A failed change shows a message with **Details**, then waits in
   **Activity** with a dot, **Retry** and **Dismiss**.
-- Drag the sidebar edge to resize it, or thin it to an icon rail.
+- Drag the sidebar edge to resize it. A narrow sidebar shows only icons.
   Double-click to reset. In **macOS 27**, **Windows 11** and **GNOME 51** the
   edge runs through the title bar.
 
@@ -16,9 +19,8 @@ Open PkgDeck from your app menu or run `pkgdeck`. The sidebar has
 
 ## Search
 
-Type a name. Exact matches come first. One app from several package managers
-is grouped, but each row keeps its source, architecture and scope (User or
-System), so you act on one exact package.
+Type a name. Exact matches come first. PkgDeck groups offers for the
+same app. Check the source, architecture and scope before you install.
 
 - The row button installs, removes or updates. Sources that only update what
   is installed (firmware, standalone tools) show **Remove** only if they can
@@ -31,11 +33,12 @@ System), so you act on one exact package.
   it over the list.
 - Very short searches show the best 500 matches and the total.
 
-**Flatpak scope.** A Flatpak in both scopes shows one row, **System** first,
-or the installed copy if only one is. Switch to **User** in the details.
-PkgDeck remembers the choice per app. You can install into the scope that
-lacks the repository, which adds it (the review says so) if it is signed,
-HTTPS and unfiltered. `pkd` only uses repositories already set up.
+**Flatpak scope.** Choose **System** or **User** in the app details.
+If you have one copy, PkgDeck shows that copy. Otherwise it defaults to
+**System**. It remembers your choice for each app. If a scope lacks the
+repository, PkgDeck can offer to add it during review. The repository
+must be signed, use HTTPS and have no filters. `pkd` requires an existing
+repository.
 
 ![Firefox from APT and Flatpak, with the Flatpak details open](screenshots/details.png)
 
@@ -87,14 +90,13 @@ full name with its tag.
 
 ## Updates
 
-Package updates, plus firmware with `fwupdmgr`.
+Use the arrow to update one package. Check several rows for **Update selected**,
+or check every row for **Update all**. Firmware updates use `fwupdmgr`.
 
 ![Updates for an APT package and three npm tools, all checked](screenshots/updates.png)
 
-- A row's arrow updates one item. Check rows for **Update selected**, which
-  reads **Update all** when every row is checked.
-- **Update all** runs one command per package manager: one approval and one
-  password, refreshes included. Rows show done, updating or waiting.
+- **Update all** groups work by package manager. Rows show which packages
+  are waiting, updating or done.
   Homebrew, APT, DNF, Zypper, Pacman, apk, XBPS, MacPorts, Flatpak, Snap,
   pipx, RubyGems and the Mac App Store report each package. PkgDeck updates
   Cargo, uv, pip, Composer, rustup, pixi, Nix and Conda one at a time. Others
@@ -112,9 +114,9 @@ Package updates, plus firmware with `fwupdmgr`.
 | APT or Pacman shared step | One failure skips the rest of that step |
 | Too new (**Wait for new releases**) | Clock instead of checkbox, counted above the list, skipped and not notified until ready. The arrow installs it now (Bun and pipx: newest old-enough version). |
 
-**How checks fetch.** Updates and background checks run `brew update` once
+Manual and background update checks run `brew update` once
 and query each Flatpak remote (bundles and local builds are left out).
-Installed never fetches. Sources appear as they answer.
+**Installed** uses local data. Results appear as each source responds.
 
 **Cargo and Bun** are checked against crates.io and the npm registry, except
 tools from Git, a folder or a link. Bulk updates of Cargo, Bun, pnpm, pip, uv
@@ -123,12 +125,11 @@ build features.
 
 ### Before anything changes
 
-One install or update from an app page or row runs at once if nothing else
-changes. A review comes first for removing, cleaning, **Update all**, extra
-packages the manager adds or removes, taking over an app, or a choice (such
-as a Flatpak reference's scope). App pages show it inline with **Cancel**.
-Elsewhere a confirmation lists package, source, scope and extra changes, with
-**Cancel** selected.
+A single install or update starts immediately if it changes only that
+package. PkgDeck asks you to review removals, cleanup, **Update all**,
+extra packages, transfers to Homebrew and choices such as Flatpak scope.
+The review appears on the app page or in a dialog. The dialog lists the
+package, source, scope and extra changes. It selects **Cancel** by default.
 
 - APT does a dry run and checks it again just before changing anything.
   **Update all** lists installs and removals first. A changed plan stops
@@ -178,16 +179,16 @@ removes. Each asks first and is rechecked just before it runs.
   offered.
 - **Hugging Face** use is the last read time. Disks mounted `noatime` are
   never offered.
-- **Passwords**: System files, old Snap versions and APT tasks size without a
-  password and ask when run. Automatic cleaning skips them. Cleaning the APT
-  cache means reinstalls download again.
+- **Passwords**. PkgDeck can estimate the size of system files, old Snap
+  versions and APT tasks without a password. It asks before cleaning them
+  and skips them during automatic cleaning. Clearing the APT cache means
+  downloading packages again for reinstalls.
 
-**Choosing.** Checkboxes are the one list for **Clean selected**, **Clean
-all** and automatic cleaning. New tasks start checked, except sccache (it
-limits itself) and tasks that may hold your data: unused volumes, stopped
-containers, unused dependencies, extra app copies, removed apps' data and
-Steam leftovers. Check those once to include them. **Select all** skips them
-until then.
+**Clean selected**, **Clean all** and automatic cleaning share one selection.
+**Select all** skips sccache, unused volumes, stopped containers, unused
+dependencies, extra app copies, removed apps' data and Steam leftovers
+until you explicitly select them. If files disappear after review, PkgDeck
+counts them as cleaned and removes only the remaining files.
 
 **Failures.** **Activity** groups tasks by reason. It stores PkgDeck's own
 words, never tool output (which can hold a private address or token).
@@ -297,9 +298,10 @@ and updates. PkgDeck never installs them.
 
 **macOS Updates** lists pending Software Update items (point releases, Safari,
 Command Line Tools). Checks contact Apple. Other pages use the last check.
-Installs ask for your administrator password. Restart-required updates only
-download: finish them in System Settings > General > Software Update. Major
-macOS upgrades are not listed. Automatic updates only download.
+Installs ask for your administrator password. If a restart is required, PkgDeck
+only downloads the update. Finish it in **System Settings** → **General** →
+**Software Update**. Automatic updates only download. Major upgrades are
+excluded.
 
 ### macOS application inventory
 
@@ -428,7 +430,10 @@ results stale.
 
 ## Settings
 
-Tabs: **Appearance**, **Updates**, **Sources**, **Clean** and **About**.
+Use [Appearance](#appearance) to change the interface. Set up
+[update notifications](#update-notifications), choose [sources](#sources)
+or adjust [cleaning](#clean-settings). **About** shows the version,
+repository and main shortcuts.
 
 ### Appearance
 
@@ -446,7 +451,8 @@ Tabs: **Appearance**, **Updates**, **Sources**, **Clean** and **About**.
 | **Text size** | **Small**, **Normal**, **Large**, **Larger** |
 | **Animations** | Off and locked as **Off in system settings** when the system reduces motion |
 
-Changing style never changes the accent or **Tint backgrounds**.
+[Preview all nine styles](../README.md#styles). Switching styles keeps
+your accent and **Tint backgrounds** setting.
 
 | Style | Look |
 | --- | --- |
@@ -461,30 +467,22 @@ Changing style never changes the accent or **Tint backgrounds**.
 | **KDE Plasma 6** | Breeze, accent outlines on hover |
 | **GNOME 51** | Adwaita header bar, close button only |
 
-- Non-Modern styles draw their own title bar, except on their own desktop
-  (**KDE Plasma 6** on Plasma, **macOS 27** on Mac). **GNOME 51** always draws
-  one.
-- **Windows 7** blurs the background on Plasma and macOS, uses blurred
-  wallpaper elsewhere on Plasma and GNOME, and painted glass otherwise.
-  `PKGDECK_NO_BLUR=1` disables blur.
-- KDE 3, KDE 4 and GNOME 2 were removed and map to **KDE Plasma 6** or
-  **GNOME 51**.
+- **Modern** requests the system title bar. **KDE Plasma 6** on Plasma
+  and **macOS 27** on Mac do the same. On Linux the window manager
+  determines which decorations are available.
+- **Windows 7** uses desktop blur where available, then a blurred copy of
+  the wallpaper or painted glass. Set `PKGDECK_NO_BLUR=1` to disable
+  desktop blur.
+- Older KDE 3 and KDE 4 settings map to **KDE Plasma 6**. GNOME 2 maps
+  to **GNOME 51**.
 
-### Updates
+### Update settings
 
-**Checks**, **Automatic updates** (see
-[Update notifications](#update-notifications)), **New releases** and
-**Notifications** (**Test notification**). **Wait for new releases** (off by
-default) holds too-new versions out of **Update all** and automatic updates.
-**Wait** sets the delay and **Wait for** exempts sources. npm, pnpm, pip, uv
-and mise apply it natively. System updates never wait. Same as
-`pkd release-wait`. See [Waiting for new releases](cli.md#waiting-for-new-releases).
-
-### Sources, Clean and About
-
-**Sources**: see [Sources](#sources). **Clean**: see
-[Clean settings](#clean-settings). **About**: version, GitHub link and main
-shortcuts.
+Use **Test notification** to check delivery. **Wait for new releases**
+excludes recent versions from **Update all** and automatic updates.
+It is off by default. Set the delay under **Wait** and choose exceptions under
+**Wait for**. npm, pnpm, pip, uv and mise enforce the delay themselves.
+System updates never wait. See [`pkd release-wait`](cli.md#waiting-for-new-releases).
 
 ## Keyboard shortcuts
 
