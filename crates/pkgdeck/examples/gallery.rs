@@ -528,6 +528,27 @@ fn measure_lists() {
                 "{page:?}{state} {count} rows, median {} us, p95 {} us",
                 samples[49], samples[94]
             );
+            if filtered {
+                // Type and erase the final letter while the same selection
+                // stays hidden. Include rebuilding the list in the frame.
+                samples.clear();
+                for i in 0..100 {
+                    let start = Instant::now();
+                    renderer.cx.update(|cx| {
+                        view.update(cx, |view, _| {
+                            view.app.filter = if i % 2 == 0 { "edito" } else { "editor" }.into();
+                            view.app.invalidate();
+                        });
+                    });
+                    renderer.frame(frame);
+                    samples.push(start.elapsed().as_micros());
+                }
+                samples.sort_unstable();
+                println!(
+                    "{page:?} typing {count} rows, median {} us, p95 {} us",
+                    samples[49], samples[94]
+                );
+            }
         }
     }
 }
