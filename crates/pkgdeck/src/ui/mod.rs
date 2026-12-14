@@ -86,6 +86,7 @@ pub struct State {
     pub reveal_selection: bool,
     pub(crate) last_selection: Option<usize>,
     last_selection_step: Option<std::time::Instant>,
+    navigation_at: Option<std::time::Instant>,
     pub started: bool,
     pub settings_tab: SettingsTab,
     pub cleanup_choices_open: bool,
@@ -314,6 +315,9 @@ impl Window {
         };
         app.ui.keyboard_nav = true;
         app.ui.reveal_selection = true;
+        // Frame intervals can straddle the repeat threshold even while
+        // key presses arrive at a steady rate.
+        app.ui.navigation_at = Some(cx.background_executor().now());
         app.choose(target, false);
         true
     }

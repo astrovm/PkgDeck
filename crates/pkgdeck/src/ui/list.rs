@@ -673,6 +673,7 @@ impl Window {
             .role(Role::List)
             .aria_label("Packages")
             .when(focused, |d| d.border_color(self.skin.palette.accent));
+        let navigation_at = self.app.ui.navigation_at.take();
         if count == 0 {
             self.app.ui.last_selection = None;
             return panel.child(self.empty(cx));
@@ -708,7 +709,7 @@ impl Window {
             let playback = match previous.map(|old| old.abs_diff(index)) {
                 Some(0) => SpringPlayback::Running,
                 Some(1) => {
-                    let now = cx.background_executor().now();
+                    let now = navigation_at.unwrap_or_else(|| cx.background_executor().now());
                     let last = self.app.ui.last_selection_step.replace(now);
                     if last.is_some_and(|at| {
                         now.duration_since(at) < std::time::Duration::from_millis(100)
