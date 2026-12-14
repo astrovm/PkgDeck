@@ -1,19 +1,16 @@
-# Bundled artwork
+# Artwork
 
-`logo.svg` is a copy of the repository's application icon
-(`assets/io.github.astrovm.PkgDeck.svg`), used by the README screenshots.
-`logo-64.png` is the window icon. The app draws its logo itself, in the
-accent colour. `logo-template.svg` is the same cube in black with shaded
-faces, and `logo-template.png` its raster form for the macOS menu bar, which
-tints it to match light and dark menu bars.
+- `logo.svg` mirrors the [app icon](../../../assets/io.github.astrovm.PkgDeck.svg).
+  The window draws the cube in the accent colour. `logo-64.png` is the window icon.
+- `logo-template.svg` and `logo-template.png` give macOS a shaded mask to tint
+  for the menu bar.
 
-# Fonts
+## Fonts
 
-The styles draw with fonts free to share, each with its license beside it:
+All three families use the SIL Open Font License 1.1.
 
-- `Inter-*.ttf`: Inter, for the Modern style (`Inter-LICENSE.txt`, SIL OFL 1.1).
-- `W95FA.otf`: W95FA by Alina Sava, after Windows 98's MS Sans Serif
-  (`W95FA-LICENSE.txt`, SIL OFL 1.1). `W95FA-Bold.ttf` is made from it,
-  each glyph a pixel thicker, as Windows drew its bold.
-- `Selawik-*.ttf`: Selawik by Microsoft, drawn to stand in for Segoe UI
-  (`Selawik-LICENSE.txt`, SIL OFL 1.1).
+| Font | Use | License |
+| --- | --- | --- |
+| Inter | Modern | [Inter](fonts/Inter-LICENSE.txt) |
+| W95FA by Alina Sava | Windows 98. Bold adds one pixel to each glyph. | [W95FA](fonts/W95FA-LICENSE.txt) |
+| Selawik by Microsoft | Segoe UI substitute | [Selawik](fonts/Selawik-LICENSE.txt) |
