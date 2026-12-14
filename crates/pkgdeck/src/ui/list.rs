@@ -652,6 +652,11 @@ impl Window {
         let mut panel = self
             .skin
             .panel()
+            // The Windows 98 bevel is a painted inset, not a layout border.
+            .when(
+                self.skin.scheme.style == crate::settings::Style::Retro,
+                |d| d.p(px(2.)),
+            )
             .relative()
             .flex()
             .flex_col()
@@ -681,11 +686,13 @@ impl Window {
             view.package_row(index, cols, height, position, window, cx)
         });
         let state = self.list.clone();
+        let gutter = unit(self.scrollbar_width());
         let render = move |position| {
             list(state, move |index, window, cx| {
                 paint((index, position), window, cx)
             })
             .size_full()
+            .pr(gutter)
         };
         let rows = if let Some(index) = self
             .app
@@ -945,7 +952,7 @@ impl Window {
         let mut name = column()
             .justify_center()
             .w(unit(cols.name))
-            .flex_shrink_0()
+            .when(!cols.compact(), |d| d.flex_shrink_0())
             .child(
                 label(title.to_owned())
                     .font_weight(FontWeight::SEMIBOLD)
@@ -1032,7 +1039,7 @@ impl Window {
             .justify_end()
             .ml_auto()
             .flex_shrink_0()
-            .min_w(unit(cols.action));
+            .min_w(unit(cols.action - self.scrollbar_width()));
         if let Some(held) = held {
             actions = actions.child(mark(held.icon(), held.tip().into(), warning));
         } else if let Some(until) = waiting.filter(|_| !cols.check) {

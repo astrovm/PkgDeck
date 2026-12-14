@@ -296,6 +296,16 @@ pub(super) fn corners(skin: Skin, state: WindowState) -> Corners<Pixels> {
 }
 
 /// The title and content use the same coordinates as the resize handles.
+pub(super) fn content_bounds(style: Style, window: &Window) -> Rect {
+    let full = Rect::new(point(px(0.), px(0.)), window.viewport_size());
+    let linux = native_linux(window).then(|| window.window_decorations());
+    let Some(frame) = effective(style, desktop(), linux) else {
+        return full;
+    };
+    let state = WindowState::of(window, frame.tiling);
+    layout(frame.metrics, full, state.maximized).1
+}
+
 fn layout(metrics: Metrics, full: Rect, maximized: bool) -> (Rect, Rect) {
     let (side, top) = if maximized {
         (px(0.), px(0.))

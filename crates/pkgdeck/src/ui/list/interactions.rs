@@ -1184,7 +1184,8 @@ fn the_list_focus_border_follows_keyboard_navigation() {
                 .into_iter()
                 .find(|q| {
                     q.bounds.contains(&first.center().scale(scale))
-                        && q.bounds.size.width == (first.size.width + px(2.)).scale(scale)
+                        // Nine pixels for the scroll track and two for the border.
+                        && q.bounds.size.width == (first.size.width + px(11.)).scale(scale)
                         && q.border_widths.left.0 > 0.
                 })
                 .expect("list panel around the rows");

@@ -119,7 +119,11 @@ fn dragging_details_uses_scaled_content_and_saves_on_release_outside_the_window(
 
 #[test]
 fn sidebar_snaps_to_the_rail_below_120_and_expands_to_at_least_168() {
-    for (style, rail) in [(Style::Modern, 68.), (Style::Fluent, 96.)] {
+    for (style, rail, inset) in [
+        (Style::Modern, 68., 0.),
+        (Style::Fluent, 96., 1.),
+        (Style::Glass, 68., 10.),
+    ] {
         let mut app = installed(1);
         app.settings.style = style;
         let mut f = Fixture::new(app, SIZE);
@@ -132,7 +136,7 @@ fn sidebar_snaps_to_the_rail_below_120_and_expands_to_at_least_168() {
             (480., 360., 360.),
         ] {
             f.cx.simulate_mouse_move(
-                point(px(x), at.y),
+                point(px(x + inset), at.y),
                 Some(MouseButton::Left),
                 Modifiers::default(),
             );
@@ -155,12 +159,12 @@ fn the_title_bar_extends_only_an_available_seamless_sidebar_divider() {
     let mut app = installed(1);
     app.settings.style = Style::Fluent;
     app.settings.text_size = TextSize::Larger;
-    let mut f = Fixture::new(app, [1024., 800.]);
+    let mut f = Fixture::new(app, [1026., 800.]);
     assert!(f.cx.debug_bounds(HANDLE).is_none());
-    f.cx.simulate_resize(gpui::size(px(1025.), px(800.)));
+    f.cx.simulate_resize(gpui::size(px(1027.), px(800.)));
     f.draw();
-    // At 125% the sidebar first expands at 1025px. The title bar and
-    // page should both resize from the same point on the divider.
+    // The 1025 px content at 125% has a one-pixel frame on each side.
+    // Title bar and page resize from the same point on the divider.
     let sidebar = f.control("Resize sidebar");
     let title = f.control(HANDLE);
     assert_eq!(title.center().x, sidebar.center().x);

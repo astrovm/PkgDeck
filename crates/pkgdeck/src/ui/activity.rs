@@ -86,7 +86,8 @@ impl Window {
                     view.entry_card(entry, window, cx).into_any_element()
                 }),
             )
-            .size_full();
+            .size_full()
+            .pr(unit(self.scrollbar_width()));
             drawer = drawer.child(
                 self.scrolling_list(self.activity_list.clone(), entries, 66., window, cx)
                     .follow_list_focus(&self.activity_list),

@@ -551,7 +551,8 @@ impl Window {
                             .map_or_else(|| div().into_any_element(), IntoElement::into_any_element)
                     }),
                 )
-                .size_full();
+                .size_full()
+                .pr(unit(self.scrollbar_width()));
                 body = body.child(
                     self.skin
                         .panel()

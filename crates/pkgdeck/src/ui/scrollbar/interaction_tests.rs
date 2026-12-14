@@ -71,6 +71,40 @@ fn the_entire_row_and_remove_target_stop_before_the_scrollbar() {
 }
 
 #[test]
+fn switching_scrollbar_width_preserves_unseen_rows_at_the_same_viewport_width() {
+    let app = packages(Style::Aqua, TextSize::Normal, Appearance::Light);
+    let mut f = Fixture::new(app, [1100., 640.]);
+    let list = f
+        .root
+        .read_with(&f.cx, |view, _| view.list.clone())
+        .expect("list");
+    let width = list.viewport_bounds().size.width;
+    for (style, inset) in [(Style::Fluent, 9.), (Style::Aqua, 16.)] {
+        f.change_app(|app| {
+            app.settings.style = style;
+        });
+        let area = list.viewport_bounds();
+        assert_eq!(area.size.width, width);
+        assert_eq!(
+            list.bounds_for_item(0).expect("first").size.width,
+            width - px(inset)
+        );
+        assert_eq!(
+            list.max_offset_for_scrollbar().y,
+            px(6000.) - area.size.height
+        );
+        list.scroll_to_end();
+        f.draw();
+        assert_eq!(
+            list.bounds_for_item(99).expect("last").bottom(),
+            area.bottom()
+        );
+        list.scroll_to(gpui::ListOffset::default());
+        f.draw();
+    }
+}
+
+#[test]
 fn classic_track_is_opaque_and_scroll_arrows_use_control_ink() {
     for style in [Style::Retro, Style::Luna, Style::Glass, Style::Aqua] {
         for appearance in [Appearance::Dark, Appearance::Light] {
@@ -281,11 +315,12 @@ fn arrow_placement_and_the_26_pixel_grip_boundary_follow_the_theme(cx: &mut Test
             let quads = window.painted_quads();
             let rail = shade::rect(184., 0., 16., height).scale(scale);
             let has_rail = quads.iter().any(|q| q.bounds == rail);
-            assert_eq!(has_rail, style != Style::Modern && height >= 64.);
+            assert_eq!(has_rail, style != Style::Modern);
             let thumb = if style == Style::Modern {
                 shade::rect(193., 0., 5., height / 2.)
             } else if height < 64. {
-                shade::rect(191., 0., 9., height / 2.)
+                // Hide arrows when they cannot fit, but keep the gutter.
+                shade::rect(184., 0., 16., height / 2.)
             } else {
                 // Aqua pairs the arrows at the bottom. The other themes
                 // put one button at each end of the track.

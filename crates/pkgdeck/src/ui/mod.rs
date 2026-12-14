@@ -411,9 +411,15 @@ impl Window {
             .debug_selector(|| id.to_owned())
     }
 
-    fn mouse_move(&mut self, event: &MouseMoveEvent, _: &mut NativeWindow, cx: &mut Context<Self>) {
+    fn mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &mut NativeWindow,
+        cx: &mut Context<Self>,
+    ) {
         let Some(drag) = &self.drag else { return };
-        let x = f32::from(event.position.x) / self.scale;
+        let origin = frame::content_bounds(self.skin.scheme.style, window).left();
+        let x = f32::from(event.position.x - origin) / self.scale;
         match drag {
             Drag::Resize(splitter) => match splitter {
                 Splitter::Sidebar => {
