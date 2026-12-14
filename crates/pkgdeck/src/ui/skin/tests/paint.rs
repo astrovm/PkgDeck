@@ -254,3 +254,46 @@ fn column_headers_follow_the_inside_of_the_panel_and_stand_out_from_rows() {
         }
     }
 }
+
+#[test]
+fn tiger_selection_text_and_symbols_contrast_at_both_ends_of_the_gradient() {
+    use crate::settings::Accent;
+    for (accent, dark, ink, shine) in [
+        (0xff8a00, true, Hsla::black(), true),
+        (0x808080, false, Hsla::black(), true),
+        (0x2f68d8, false, Hsla::white(), false),
+        (0x000000, false, Hsla::white(), true),
+    ] {
+        let scheme = Scheme {
+            style: Style::Aqua,
+            accent: Accent::Custom,
+            custom_accent: Some(rgb(accent)),
+            ..Scheme::default()
+        };
+        let skin = Skin {
+            scheme,
+            palette: Palette::of(scheme, dark),
+        };
+        let face = skin.palette.deep;
+        let (top, bottom) = if shine {
+            (lighter(face, 0.3), face)
+        } else {
+            (face, darker(face, 0.24))
+        };
+        render_control(
+            move || skin.selection().underline().child("Row"),
+            |w| {
+                let actual = w.painted_underlines()[0].color;
+                assert_eq!(skin.selected_ink(), Some(actual));
+                assert_eq!(actual, ink, "accent #{accent:06x}");
+                assert!(w
+                    .painted_quads()
+                    .iter()
+                    .any(|q| q.background == gradient(top, bottom)));
+                for band in [top, bottom] {
+                    assert!(theme::contrast(actual, band) >= 4.5, "accent #{accent:06x}");
+                }
+            },
+        );
+    }
+}
