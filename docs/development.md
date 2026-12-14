@@ -77,6 +77,10 @@ a broken setup shows before the weekly run.
   It needs Xvfb, xauth, xdotool, at-spi2-core, dbus-bin and dbus-daemon.
 - `scripts/tests/macos-gui.sh` runs `pkgdeck --smoke-test` on macOS and
   checks the menu bar menu.
+- Run `cargo run --locked -p pkgdeck --example screenshots` to refresh
+  the GUI guide. Add `-- --themes` for the nine full-size README previews
+  or `-- --refresh` for the update check examples. These commands use
+  sample data and write PNGs to `docs/screenshots/`.
 - `cargo run -p pkgdeck --example gallery` draws every page to
   `target/gallery/*.png` with no display, so you can check the look by eye.
   The screenshot examples use reduced motion to show the final frame.

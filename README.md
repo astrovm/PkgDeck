@@ -4,7 +4,9 @@ One app for every package manager.
 
 Search, install, update, and clean up software, from the app or the `pkd` command line.
 
-![PkgDeck Settings in Modern, Windows 98, Windows XP, Windows 7, Windows 11, Mac OS X Tiger, macOS 27, KDE Plasma 6 and GNOME 51 styles, light and dark](docs/screenshots/themes.png)
+[![Firefox details in the Modern style, dark mode](docs/screenshots/details.png)](docs/screenshots/details.png?raw=true)
+
+[See all nine styles](#styles)
 
 ## ✨ Features
 
@@ -49,6 +51,70 @@ brew install astrovm/pkgdeck/pkgdeck
 - `brew trust` lets `brew upgrade` keep PkgDeck up to date. Without it, Homebrew 6 and later skip PkgDeck when upgrading.
 - On Linux, `brew install astrovm/pkgdeck/pkd` installs only the CLI.
 
+## Styles
+
+The [Modern preview](docs/screenshots/details.png?raw=true) uses dark mode.
+Choose a style in [**Settings** → **Appearance**](docs/gui.md#appearance).
+Each style supports light and dark modes.
+
+Expand a style to preview it. Select the screenshot to open it at full size.
+
+<details>
+<summary>Windows 98 · Light</summary>
+
+[![Firefox details in the Windows 98 style, light mode](docs/screenshots/details-windows-98.png)](docs/screenshots/details-windows-98.png?raw=true)
+
+</details>
+
+<details>
+<summary>Windows XP · Light</summary>
+
+[![Firefox details in the Windows XP style, light mode](docs/screenshots/details-windows-xp.png)](docs/screenshots/details-windows-xp.png?raw=true)
+
+</details>
+
+<details>
+<summary>Windows 7 · Dark</summary>
+
+[![Firefox details in the Windows 7 style, dark mode](docs/screenshots/details-windows-7.png)](docs/screenshots/details-windows-7.png?raw=true)
+
+</details>
+
+<details>
+<summary>Windows 11 · Dark</summary>
+
+[![Firefox details in the Windows 11 style, dark mode](docs/screenshots/details-windows-11.png)](docs/screenshots/details-windows-11.png?raw=true)
+
+</details>
+
+<details>
+<summary>Mac OS X Tiger · Dark</summary>
+
+[![Firefox details in the Mac OS X Tiger style, dark mode](docs/screenshots/details-mac-os-x-tiger.png)](docs/screenshots/details-mac-os-x-tiger.png?raw=true)
+
+</details>
+
+<details>
+<summary>macOS 27 · Light</summary>
+
+[![Firefox details in the macOS 27 style, light mode](docs/screenshots/details-macos-27.png)](docs/screenshots/details-macos-27.png?raw=true)
+
+</details>
+
+<details>
+<summary>KDE Plasma 6 · Dark</summary>
+
+[![Firefox details in the KDE Plasma 6 style, dark mode](docs/screenshots/details-kde-plasma-6.png)](docs/screenshots/details-kde-plasma-6.png?raw=true)
+
+</details>
+
+<details>
+<summary>GNOME 51 · Light</summary>
+
+[![Firefox details in the GNOME 51 style, light mode](docs/screenshots/details-gnome-51.png)](docs/screenshots/details-gnome-51.png?raw=true)
+
+</details>
+
 ## ⌨️ Command line
 
 With Flatpak, run the CLI like this:
@@ -74,7 +140,7 @@ pkd upgrade                      # install the updates found
 pkd update                       # check for updates, then install them
 ```
 
-![pkd search showing ripgrep and related packages from APT and Flatpak](docs/screenshots/cli-search.png)
+![pkd search ripgrep --from apt showing three matching packages](docs/screenshots/cli-search.png)
 
 `pkd` shows what will change and asks before doing it. Pass `--yes` to skip the question.
 
