@@ -732,6 +732,9 @@ impl Window {
                         .to(target)
                         .playback(playback),
                     move |body, position| {
+                        // A new step can start before the spring settles.
+                        // Limit the glide to the two adjacent rows.
+                        let position = position.clamp(target - 1., target + 1.);
                         body.child(render((position != target).then_some(position)))
                     },
                 )
