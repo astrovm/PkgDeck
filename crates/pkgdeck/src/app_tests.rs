@@ -1217,6 +1217,27 @@ fn failures_come_from_the_report_or_failure_rows() {
 }
 
 #[test]
+fn failure_rows_follow_fresh_results_while_the_old_list_is_retained() {
+    let mut app = app();
+    app.page = Page::Updates;
+    let package = row("a", json!({"update":"available"}));
+    let failure =
+        json!({"kind":"failure","source":"apt","failure_kind":"failed","summary":"offline"});
+    rows(&mut app, json!([package, package, package]));
+    assert!(app.read_failures().is_empty());
+    app.retained = Some(app.rows.clone());
+    app.c().set_busy(true);
+    rows(&mut app, json!([package, failure]));
+    assert_eq!(app.items.len(), 3);
+    assert_eq!(app.read_failures()[0].detail.as_deref(), Some("offline"));
+    rows(&mut app, json!([failure, package]));
+    assert_eq!(app.read_failures()[0].source, "apt");
+    app.c().set_busy(false);
+    rows(&mut app, json!([package, package]));
+    assert!(app.read_failures().is_empty());
+}
+
+#[test]
 fn a_source_that_failed_more_than_once_is_one_entry_with_each_reason() {
     let mut app = app();
     app.page = Page::Updates;
@@ -1524,6 +1545,93 @@ fn a_finished_updates_list_keeps_what_is_waiting() {
     assert_eq!(state["manual"], 1);
     assert_eq!(state["failures"][0]["source"], "snap");
     assert!(state["last_check"].as_u64().unwrap() > 100);
+}
+
+#[test]
+fn update_counts_are_reused_until_the_next_release_even_if_the_clock_moves_back() {
+    let mut app = app();
+    app.page = Page::Updates;
+    let waits = |name, until| row(name, json!({"update":"available","waiting_until":until}));
+    rows(
+        &mut app,
+        json!([
+            waits("late", 300),
+            waits("early", 200),
+            waits("also early", 200),
+            row("held", json!({"update":"kept_back","waiting_until":150})),
+            row("ready", json!({"update":"available"})),
+            row("source", json!({"kind":"source"})),
+        ]),
+    );
+    for (now, built, waiting, selectable) in [
+        (100, 100, 3, 1),
+        (100, 100, 3, 1),
+        (199, 100, 3, 1),
+        (200, 200, 1, 3),
+        (299, 200, 1, 3),
+        (300, 300, 0, 4),
+        (301, 300, 0, 4),
+        (199, 199, 3, 1),
+    ] {
+        let summary = app.updates_at(now);
+        assert_eq!(summary.as_of, built, "at {now}");
+        assert_eq!(summary.waiting, waiting);
+        assert_eq!(summary.kept_back, 1);
+        assert_eq!(summary.total, selectable);
+        assert_eq!(summary.selected, selectable);
+    }
+    assert_eq!(app.updates_heading(), "5 updates, 1 kept back");
+    assert_eq!(app.updates_to_run(), 4);
+}
+
+#[test]
+fn update_counts_follow_the_shown_rows_and_checks_even_when_lengths_match() {
+    let mut app = app();
+    app.page = Page::Updates;
+    rows(
+        &mut app,
+        json!([
+            row("a", json!({"update":"available","bytes":u64::MAX})),
+            row("b", json!({"update":"available","bytes":42})),
+            row(
+                "c",
+                json!({"source":"snap","update":"available","waiting_until":u64::MAX})
+            ),
+        ]),
+    );
+    let all = app.updates_at(10);
+    assert_eq!((all.total, all.selected, all.bytes), (2, 2, u64::MAX));
+    assert_eq!(app.updates_at(11).as_of, 10);
+    assert_eq!(app.updates_heading(), "2 updates, 1 waiting");
+    app.unchecked.insert(app.rows[0].identity());
+    let only_b = app.updates_at(12);
+    assert_eq!((only_b.selected, only_b.bytes), (1, 42));
+    assert_eq!(app.updates_at(13).as_of, 12);
+    app.unchecked.remove(&app.rows[0].identity());
+    app.unchecked.insert(app.rows[1].identity());
+    let only_a = app.updates_at(14);
+    assert_eq!((only_a.selected, only_a.bytes), (1, u64::MAX));
+    assert_ne!(only_a.key, only_b.key);
+    app.unchecked.clear();
+    assert_eq!(app.updates_at(15).key, all.key);
+
+    app.retained = Some(app.rows.clone());
+    app.rows[0].update = "kept_back".into();
+    app.invalidate();
+    app.refresh_items();
+    assert_eq!(app.updates_at(16).key, all.key);
+    app.retained = None;
+    app.invalidate();
+    app.refresh_items();
+    assert_eq!(app.updates_heading(), "1 update, 1 waiting, 1 kept back");
+    assert_eq!(app.updates_to_run(), 1);
+    app.page_sources
+        .insert(Page::Updates, HashSet::from(["snap".into()]));
+    app.invalidate();
+    app.refresh_items();
+    assert_eq!(app.updates_heading(), "1 waiting");
+    assert_eq!(app.updates_to_run(), 0);
+    assert_eq!(app.updates_at(u64::MAX).selected, 1);
 }
 
 #[test]

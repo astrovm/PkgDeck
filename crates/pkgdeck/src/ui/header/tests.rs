@@ -935,6 +935,42 @@ fn undo_waits_for_the_active_review_even_when_the_press_started_earlier() {
 }
 
 #[test]
+fn update_selected_cannot_switch_packages_during_a_press() {
+    for redraw in [false, true] {
+        let mut f = Fixture::new(updates(), WIDE);
+        f.click("Select alpha");
+        let action = "Update selected (1)";
+        let start = f.control(action).center();
+        let left = gpui::MouseButton::Left;
+        let mods = gpui::Modifiers::default();
+        f.cx.simulate_mouse_move(start, None, mods);
+        f.cx.simulate_mouse_down(start, left, mods);
+        f.root
+            .update(&mut f.cx, |view, _, _| {
+                let app = &mut view.app;
+                app.unchecked.remove(&app.rows[0].identity());
+                app.unchecked.insert(app.rows[1].identity());
+            })
+            .expect("swap selections with the same count");
+        if redraw {
+            f.draw();
+            assert_eq!(f.control(action).center(), start);
+        }
+        f.cx.simulate_mouse_up(start, left, mods);
+        f.draw();
+        assert!(
+            f.read_app(|app| app.active_rows.is_empty()),
+            "redraw {redraw}"
+        );
+        assert!(f.button_enabled(action));
+        f.click(action);
+        f.read_app(|app| {
+            assert_eq!(app.active_rows, HashSet::from([app.rows[0].identity()]));
+        });
+    }
+}
+
+#[test]
 fn batch_buttons_require_the_same_rows_and_check_marks_on_release() {
     check_batch_press(false);
 }
