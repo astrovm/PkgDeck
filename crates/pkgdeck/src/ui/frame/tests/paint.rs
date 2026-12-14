@@ -240,21 +240,57 @@ fn title_icons_keep_all_three_faces_readable_on_classic_coloured_bars(cx: &mut T
                     for path in &w.rendered_scene().paths {
                         path.append_to(&mut paths, &mut Vec::new(), &mut Vec::new());
                     }
-                    let mut faces = Vec::new();
-                    for path in paths
-                        .iter()
-                        .filter(|p| p.bounds.center().x.0 < 32. * w.scale_factor())
-                    {
-                        let face = path.color.as_solid().expect("solid logo face");
-                        let contrast = theme::contrast(face, bar);
-                        assert!(
-                            contrast >= 3.,
-                            "{style:?} dark={dark}, active={active}, {contrast}"
-                        );
-                        assert!(!faces.contains(&face));
-                        faces.push(face);
+                    paths.retain(|p| p.bounds.center().x.0 < 32. * w.scale_factor());
+                    let [rim, top, left, right, seam, fold] = paths.as_slice() else {
+                        panic!("expected the silhouette, three faces and folded tape on {style:?}");
+                    };
+                    let edge = rim.color.as_solid().expect("package edge");
+                    let lid = top.color.as_solid().expect("package lid");
+                    assert_eq!(edge, rgb(0x051747));
+                    assert_eq!(lid, Hsla::white());
+                    assert_eq!(left.color, shade::gradient(rgb(0x84bafb), rgb(0x4593ef)));
+                    assert_eq!(right.color, shade::gradient(rgb(0xd9faff), rgb(0x92d0ff)));
+                    assert_eq!(seam.color.as_solid(), Some(rgb(0xaacdff)));
+                    assert_eq!(fold.color.as_solid(), Some(rgb(0x5596d6)));
+                    // On dark bars the lit faces carry the shape. On light bars
+                    // the full silhouette does. Each face must also clear its rim.
+                    for face in [
+                        lid,
+                        rgb(0x84bafb),
+                        rgb(0x4593ef),
+                        rgb(0xd9faff),
+                        rgb(0x92d0ff),
+                    ] {
+                        assert!(theme::contrast(face, edge) >= 3.);
                     }
-                    assert_eq!(faces.len(), 3);
+                    assert!(
+                        theme::contrast(lid, bar).max(theme::contrast(edge, bar)) >= 3.,
+                        "{style:?} dark={dark} active={active}"
+                    );
+                    let scale = w.scale_factor();
+                    let origin = rim.bounds.origin;
+                    for (part, shape) in [
+                        (rim, rect(0., 0., 14., 16.)),
+                        (top, rect(1., 1., 12., 6.4)),
+                        (left, rect(1., 4.2, 6., 10.7)),
+                        (right, rect(7., 4.2, 6., 10.7)),
+                        (seam, rect(3., 2., 8., 4.35)),
+                        (fold, rect(9., 5.25, 2., 4.75)),
+                    ] {
+                        let target = shape.scale(scale);
+                        let offset = part.bounds.origin - origin;
+                        for (actual, expected) in [
+                            (offset.x, target.origin.x),
+                            (offset.y, target.origin.y),
+                            (part.bounds.size.width, target.size.width),
+                            (part.bounds.size.height, target.size.height),
+                        ] {
+                            assert!(
+                                (actual.0 - expected.0).abs() < 0.01,
+                                "{actual:?} {expected:?}"
+                            );
+                        }
+                    }
                 });
             }
         }
