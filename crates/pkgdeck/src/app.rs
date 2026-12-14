@@ -14,8 +14,9 @@ use pkgdeck_app::{
 };
 use serde_json::Value;
 use std::{
-    cell::RefCell,
+    cell::{Cell, OnceCell, RefCell},
     collections::{HashMap, HashSet},
+    hash::{DefaultHasher, Hash, Hasher},
     pin::Pin,
     rc::Rc,
     time::{Duration, Instant},
@@ -122,6 +123,57 @@ impl Tray {
     }
 }
 
+/// All the Updates controls use the same rows, check marks and release time.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct UpdateSummary {
+    as_of: u64,
+    next_release: Option<u64>,
+    waiting: usize,
+    kept_back: usize,
+    pub total: usize,
+    pub selected: usize,
+    pub bytes: u64,
+    pub key: u64,
+}
+
+/// Any edit to the check marks invalidates the summary, including replacing
+/// one unchecked package with another without changing the count.
+#[derive(Debug, Default)]
+pub struct UncheckedUpdates {
+    ids: HashSet<String>,
+    summary: Cell<Option<UpdateSummary>>,
+}
+
+impl std::ops::Deref for UncheckedUpdates {
+    type Target = HashSet<String>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.ids
+    }
+}
+
+impl std::ops::DerefMut for UncheckedUpdates {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.summary.set(None);
+        &mut self.ids
+    }
+}
+
+impl FromIterator<String> for UncheckedUpdates {
+    fn from_iter<T: IntoIterator<Item = String>>(iter: T) -> Self {
+        Self {
+            ids: iter.into_iter().collect(),
+            ..Self::default()
+        }
+    }
+}
+
+impl PartialEq<HashSet<String>> for UncheckedUpdates {
+    fn eq(&self, other: &HashSet<String>) -> bool {
+        &self.ids == other
+    }
+}
+
 pub struct App {
     pub ctl: UniquePtr<PackageController>,
     changed: Changed,
@@ -139,6 +191,9 @@ pub struct App {
 
     // What the controller says.
     pub rows: Vec<Row>,
+    /// Fallback when the report does not list failures. These index the
+    /// controller's current rows, even while the window retains older rows.
+    failure_rows: OnceCell<Vec<usize>>,
     pub details: Details,
     pub notice: Notice,
     pub progress: Progress,
@@ -193,7 +248,7 @@ pub struct App {
     /// The selected package's page is open beside the list.
     pub page_open: bool,
     pub cursor_moved: bool,
-    pub unchecked: HashSet<String>,
+    pub unchecked: UncheckedUpdates,
     pub active_rows: HashSet<String>,
     pub flashes: HashMap<String, Instant>,
     /// Updates that failed last time or need the password.
@@ -325,6 +380,7 @@ impl App {
             platform,
             launch,
             rows: vec![],
+            failure_rows: OnceCell::new(),
             details: Details::default(),
             notice: Notice::default(),
             progress: Progress::default(),
@@ -361,7 +417,7 @@ impl App {
             selected_group: None,
             page_open: false,
             cursor_moved: false,
-            unchecked: HashSet::new(),
+            unchecked: UncheckedUpdates::default(),
             active_rows: HashSet::new(),
             done_rows: HashSet::new(),
             batch: model::BatchResult::default(),
@@ -700,7 +756,7 @@ impl App {
                 &self.settings.search_hint,
             );
             self.settings.search_hint = hint;
-            self.items_stale = true;
+            self.invalidate();
         }
         if has("report_state") {
             self.report = model::parse(self.ctl.report_state().as_str());
@@ -759,7 +815,7 @@ impl App {
                     self.flash_changed_rows();
                 }
             }
-            self.items_stale = true;
+            self.invalidate();
             self.restore_selection();
         }
         if has("details") {
@@ -805,7 +861,7 @@ impl App {
                 {
                     self.rows = self.parse_rows();
                 }
-                self.items_stale = true;
+                self.invalidate();
                 self.flash_changed_rows();
                 self.restore_selection();
                 self.done_rows.clear();
@@ -1269,11 +1325,15 @@ impl App {
         } else {
             // What's still waiting isn't updated with the others, so it's
             // never shown as selected.
-            !row.kept_back()
-                && row.waiting_until().is_none()
-                && !self.unchecked.contains(&row.identity())
+            !row.kept_back() && row.waiting_until().is_none() && self.update_checked(row)
         }
     }
+
+    /// The caller already checked the release wait and hold.
+    fn update_checked(&self, row: &Row) -> bool {
+        self.unchecked.is_empty() || !self.unchecked.contains(&row.identity())
+    }
+
     pub fn set_row_checked(&mut self, row: &Row, checked: bool) {
         if row.kind == "cleanup" {
             self.settings.cleanup.set_included(
@@ -1508,7 +1568,7 @@ impl App {
             Page::Search | Page::Settings => {}
             _ => self.reload(false, false),
         }
-        self.items_stale = true;
+        self.invalidate();
     }
 
     pub fn typed_query(&mut self) {
@@ -1549,7 +1609,7 @@ impl App {
             self.retained = None;
             self.result_query.clear();
             self.rows.clear();
-            self.items_stale = true;
+            self.invalidate();
             self.c()
                 .load("Search".into(), "".into(), "".into(), false, false);
             self.react();
@@ -1576,7 +1636,7 @@ impl App {
         if !self.busy {
             self.retained = None;
         }
-        self.items_stale = true;
+        self.invalidate();
     }
 
     /// Takes the controller's rows as `page`'s when the ones held are
@@ -1590,7 +1650,7 @@ impl App {
         }
         self.rows = self.parse_rows();
         self.rows_page = Some(page);
-        self.items_stale = true;
+        self.invalidate();
     }
 
     pub fn retry_source(&mut self, source: &str) {
@@ -1667,6 +1727,7 @@ impl App {
             });
         }
         self.items = items;
+        self.unchecked.summary.set(None);
         // A filter can remove the reviewed item without a navigation event.
         // Cancel that proposal before its controls disappear.
         if self.review_on_page && self.opened.is_none() && self.selected_index().is_none() {
@@ -1676,6 +1737,8 @@ impl App {
 
     pub fn invalidate(&mut self) {
         self.items_stale = true;
+        self.failure_rows.take();
+        self.unchecked.summary.set(None);
     }
 
     // -----------------------------------------------------------------------
@@ -1848,7 +1911,7 @@ impl App {
         if let Some(group) = shown_flatpak_group(&self.rows, &item) {
             self.scope_choices.insert(group, identity.clone());
         }
-        self.items_stale = true;
+        self.invalidate();
         self.refresh_items();
         self.selected = Some(identity);
         self.c().select(raw as i32);
@@ -1969,26 +2032,68 @@ impl App {
         self.react();
     }
 
+    pub(crate) fn update_summary(&self) -> UpdateSummary {
+        self.updates_at(pkgdeck_core::release_wait::now())
+    }
+
+    fn updates_at(&self, now: u64) -> UpdateSummary {
+        if let Some(summary) = self.unchecked.summary.get() {
+            // A release can become ready without any change to the rows.
+            // A clock adjustment can also put it back on hold.
+            if now >= summary.as_of && summary.next_release.is_none_or(|until| now < until) {
+                return summary;
+            }
+        }
+        let mut summary = UpdateSummary {
+            as_of: now,
+            ..UpdateSummary::default()
+        };
+        let mut target = DefaultHasher::new();
+        Page::Updates.hash(&mut target);
+        let rows = self.shown_rows();
+        for row in self.items.iter().filter_map(|item| rows.get(item.raw)) {
+            if let Some(until) = row.waiting_until_at(now) {
+                summary.waiting += 1;
+                summary.next_release = Some(summary.next_release.map_or(until, |at| at.min(until)));
+            } else if row.kept_back() {
+                summary.kept_back += 1;
+            } else if row.is_package() {
+                summary.total += 1;
+                let checked = self.update_checked(row);
+                row.package_identity().hash(&mut target);
+                checked.hash(&mut target);
+                if checked {
+                    summary.selected += 1;
+                    summary.bytes = summary.bytes.saturating_add(row.bytes.unwrap_or(0));
+                }
+            }
+        }
+        summary.key = target.finish();
+        self.unchecked.summary.set(Some(summary));
+        summary
+    }
+
+    pub(crate) fn updates_heading(&self) -> String {
+        let summary = self.update_summary();
+        model::updates_heading(self.items.len(), summary.waiting, summary.kept_back)
+    }
+
     /// How many updates the Updates button would run: the checked ones,
     /// which never include what's still waiting.
     pub fn updates_to_run(&self) -> usize {
-        let rows = self.shown_rows();
-        self.items
-            .iter()
-            .filter_map(|item| rows.get(item.raw))
-            .filter(|row| row.is_package() && self.row_checked(row))
-            .count()
+        self.update_summary().selected
     }
 
     /// Update all, or the checked ones.
     pub fn upgrade_updates(&mut self) {
-        if !self.can_propose() || self.checking_updates || self.updates_to_run() == 0 {
+        if !self.can_propose() || self.checking_updates || self.retained.is_some() {
             return;
         }
-        if self.items.iter().all(|item| {
-            let row = &self.shown_rows()[item.raw];
-            !row.selectable_update() || self.row_checked(row)
-        }) {
+        let summary = self.update_summary();
+        if summary.selected == 0 {
+            return;
+        }
+        if summary.selected == summary.total {
             self.propose("upgrade-all");
             return;
         }
@@ -2242,9 +2347,19 @@ impl App {
     pub fn read_failures(&self) -> Vec<Failure> {
         let sources = self.effective_sources(self.page);
         let mut failures: Vec<Failure> = if self.report.failures.is_empty() {
-            self.rows
+            self.failure_rows
+                .get_or_init(|| {
+                    self.rows
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, row)| {
+                            row.kind == "failure" && row.failure_kind != "unsupported"
+                        })
+                        .map(|(raw, _)| raw)
+                        .collect()
+                })
                 .iter()
-                .filter(|row| row.kind == "failure" && row.failure_kind != "unsupported")
+                .filter_map(|&raw| self.rows.get(raw))
                 .map(|row| Failure {
                     source: row.source.clone(),
                     kind: row.failure_kind.clone(),

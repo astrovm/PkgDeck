@@ -140,7 +140,7 @@ impl Row {
         self.waiting_until_at(pkgdeck_core::release_wait::now())
     }
 
-    fn waiting_until_at(&self, now: u64) -> Option<u64> {
+    pub(crate) fn waiting_until_at(&self, now: u64) -> Option<u64> {
         self.waiting_until
             .filter(|until| self.has_update() && *until > now)
     }
@@ -162,20 +162,22 @@ impl Row {
         if self.batch_cleanable() && !self.cleanup_key.is_empty() {
             return cleanup_row_key(&self.source, &self.cleanup_key);
         }
-        // The same text as `identity_of(&self.identity_value())`, without
-        // building a JSON value first: lists ask for it often.
+        serde_json::to_string(&self.package_identity()).unwrap_or_default()
+    }
+    /// Batch controls hash the same fields as `identity` without building
+    /// a JSON string for every package.
+    pub(crate) fn package_identity(&self) -> impl serde::Serialize + std::hash::Hash + '_ {
         fn text(text: &Option<String>) -> Option<&str> {
             text.as_deref().filter(|text| !text.is_empty())
         }
-        let parts = (
+        (
             &self.source,
             &self.name,
             &self.architecture,
             text(&self.remote),
             &self.scope,
             text(&self.reference),
-        );
-        serde_json::to_string(&parts).unwrap_or_default()
+        )
     }
     pub fn identity_value(&self) -> Value {
         json!([
