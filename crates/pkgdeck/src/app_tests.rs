@@ -2074,6 +2074,33 @@ fn select_all_never_checks_a_task_that_deletes_data() {
 }
 
 #[test]
+fn the_heading_toggle_changes_only_ready_updates_in_the_shown_sources() {
+    let mut app = app();
+    app.page = Page::Updates;
+    app.page_sources
+        .insert(Page::Updates, HashSet::from(["apt".into()]));
+    rows(
+        &mut app,
+        json!([
+            row("a", json!({"update":"available"})),
+            row("b", json!({"update":"kept_back"})),
+            row("c", json!({"update":"available","waiting_until":u64::MAX})),
+            row("d", json!({"update":"available","source":"snap"})),
+        ]),
+    );
+    let shown = app.rows[0].identity();
+    let hidden = app.rows[3].identity();
+    app.unchecked.insert(hidden.clone());
+    assert_eq!(app.updates_to_run(), 1);
+    app.set_all_checked(false);
+    assert_eq!(app.unchecked, HashSet::from([shown, hidden.clone()]));
+    assert_eq!(app.updates_to_run(), 0);
+    app.set_all_checked(true);
+    assert_eq!(app.unchecked, HashSet::from([hidden]));
+    assert_eq!(app.updates_to_run(), 1);
+}
+
+#[test]
 fn select_all_and_none_touch_every_row_off_clean_and_only_tasks_on_it() {
     let mut app = app();
     app.page = Page::Updates;
