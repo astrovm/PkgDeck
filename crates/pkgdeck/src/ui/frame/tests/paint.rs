@@ -203,6 +203,15 @@ fn only_xp_and_light_aqua_offset_a_second_copy_of_the_title(cx: &mut TestAppCont
     }
 }
 
+fn title_faces(w: &Window) -> Vec<gpui::PathPaint> {
+    let mut paths = Vec::new();
+    for path in &w.rendered_scene().paths {
+        path.append_to(&mut paths, &mut Vec::new(), &mut Vec::new());
+    }
+    paths.retain(|p| p.bounds.center().x.0 < 32. * w.scale_factor());
+    paths
+}
+
 #[gpui::test]
 fn title_bars_use_the_original_three_faces_even_when_inactive(cx: &mut TestAppContext) {
     let _session = crate::ui::scene::TestSession::new(cx);
@@ -230,12 +239,8 @@ fn title_bars_use_the_original_three_faces_even_when_inactive(cx: &mut TestAppCo
                 }
                 cx.run_until_parked();
                 cx.update(|w, _| {
-                    let mut paths = Vec::new();
-                    for path in &w.rendered_scene().paths {
-                        path.append_to(&mut paths, &mut Vec::new(), &mut Vec::new());
-                    }
+                    let paths = title_faces(w);
                     let scale = w.scale_factor();
-                    paths.retain(|p| p.bounds.center().x.0 < 32. * scale);
                     assert_eq!(paths.len(), 3, "{style:?} dark={dark} active={active}");
                     for (ink, width, height) in [
                         (0x60a5fa, 12., 7.),
@@ -256,6 +261,36 @@ fn title_bars_use_the_original_three_faces_even_when_inactive(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn a_navy_accent_cannot_hide_a_cube_face_on_a_navy_title_bar(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
+    let (view, cx) = cx.add_window_view(|_, _| Header(sample(Style::Retro, false).0, 0.));
+    for style in [Style::Retro, Style::Luna] {
+        for dark in [false, true] {
+            let scheme = theme::Scheme {
+                style,
+                accent: crate::settings::Accent::Navy,
+                tint_window_bar: true,
+                ..Default::default()
+            };
+            let palette = Palette::of(scheme, dark);
+            view.write(cx, Header(Skin { scheme, palette }, 0.));
+            cx.run_until_parked();
+            cx.update(|w, _| {
+                let paths = title_faces(w);
+                assert_eq!(paths.len(), 3);
+                for face in paths {
+                    let ink = face.color.as_solid().expect("solid logo");
+                    assert!(
+                        theme::contrast(ink, palette.bar) >= 3.,
+                        "{style:?} dark={dark}"
+                    );
+                }
+            });
+        }
+    }
+}
+
+#[gpui::test]
 fn logos_keep_their_insets_and_glass_glows_behind_one_line(cx: &mut TestAppContext) {
     let _session = crate::ui::scene::TestSession::new(cx);
     use crate::settings::Accent::{Blue, Green};
@@ -263,7 +298,7 @@ fn logos_keep_their_insets_and_glass_glows_behind_one_line(cx: &mut TestAppConte
     // The left face starts 2px from the left and 4.5px from the top of the logo.
     for (style, dark, accent, x, y, color) in [
         (Style::Fluent, false, Green, 15., 13.5, 0x1d7a46),
-        (Style::Breeze, true, Green, 9., 11.5, 0x1d7a46),
+        (Style::Breeze, true, Green, 9., 11.5, 0x72d39b),
         (Style::Glass, true, Blue, 10., 11.5, 0x2563eb),
         (Style::Glass, false, Blue, 6., 11.5, 0x2563eb),
     ] {
