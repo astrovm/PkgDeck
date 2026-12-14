@@ -216,25 +216,47 @@ fn title_icons_keep_all_three_faces_readable_on_classic_coloured_bars(cx: &mut T
             };
             let palette = Palette::of(scheme, dark);
             view.write(cx, Header(Skin { scheme, palette }, 0.));
-            cx.run_until_parked();
-            cx.update(|w, _| {
-                let mut paths = Vec::new();
-                for path in &w.rendered_scene().paths {
-                    path.append_to(&mut paths, &mut Vec::new(), &mut Vec::new());
+            for active in [true, false] {
+                if active {
+                    cx.update(|w, _| w.activate_window());
+                } else {
+                    cx.deactivate_window();
                 }
-                let mut faces = Vec::new();
-                for path in paths
-                    .iter()
-                    .filter(|p| p.bounds.center().x.0 < 32. * w.scale_factor())
-                {
-                    let face = path.color.as_solid().expect("solid logo face");
-                    let contrast = theme::contrast(face, palette.bar);
-                    assert!(contrast >= 3., "{style:?} dark={dark}, {contrast}");
-                    assert!(!faces.contains(&face));
-                    faces.push(face);
-                }
-                assert_eq!(faces.len(), 3);
-            });
+                let bar = if active {
+                    palette.bar
+                } else if style == Style::Retro {
+                    retro_title(palette, false).0
+                } else {
+                    // The blue band behind the cube, washed toward the inactive colour.
+                    lerp(
+                        rgb(0x0055e5),
+                        if dark { rgb(0x3c4250) } else { rgb(0xcbc2dc) },
+                        0.6,
+                    )
+                };
+                cx.run_until_parked();
+                cx.update(|w, _| {
+                    let mut paths = Vec::new();
+                    for path in &w.rendered_scene().paths {
+                        path.append_to(&mut paths, &mut Vec::new(), &mut Vec::new());
+                    }
+                    let mut faces = Vec::new();
+                    for path in paths
+                        .iter()
+                        .filter(|p| p.bounds.center().x.0 < 32. * w.scale_factor())
+                    {
+                        let face = path.color.as_solid().expect("solid logo face");
+                        let contrast = theme::contrast(face, bar);
+                        assert!(
+                            contrast >= 3.,
+                            "{style:?} dark={dark}, active={active}, {contrast}"
+                        );
+                        assert!(!faces.contains(&face));
+                        faces.push(face);
+                    }
+                    assert_eq!(faces.len(), 3);
+                });
+            }
         }
     }
 }
