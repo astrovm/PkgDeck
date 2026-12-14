@@ -24,18 +24,7 @@ fn heading_text(app: &App) -> String {
         }
     }
     if app.page == Page::Updates {
-        let rows = app.shown_rows();
-        let waiting = app
-            .items
-            .iter()
-            .filter(|item| rows[item.raw].waiting_until().is_some())
-            .count();
-        let kept_back = app
-            .items
-            .iter()
-            .filter(|item| rows[item.raw].kept_back())
-            .count();
-        return model::updates_heading(count, waiting, kept_back);
+        return app.updates_heading();
     }
     let noun = match app.page {
         Page::Clean => "cleanup task",
