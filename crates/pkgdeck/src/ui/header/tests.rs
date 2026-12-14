@@ -1220,7 +1220,7 @@ fn neither_batch_control_changes_the_check_marks_of_filtered_sources() {
         ("Select all tasks", "Select all tasks"),
     ] {
         let mut app = updates();
-        app.rows[1].source = "snap".into();
+        app.rows[1].source = "flatpak".into();
         app.page_sources
             .insert(Page::Updates, HashSet::from(["apt".into()]));
         app.invalidate();
@@ -1245,4 +1245,18 @@ fn neither_batch_control_changes_the_check_marks_of_filtered_sources() {
         });
         assert!(f.button_enabled("Update selected (1)"));
     }
+}
+
+#[test]
+fn applying_and_clearing_a_source_filter_preserve_excluded_updates() {
+    let mut app = updates();
+    app.rows[1].source = "flatpak".into();
+    let excluded = app.rows[1].clone();
+    app.set_row_checked(&excluded, false);
+    app.set_page_sources(Page::Updates, HashSet::from(["apt".into()]));
+    assert!(!app.row_checked(&excluded), "applying the filter");
+    crate::ui::dialogs::clear_filter(&mut app);
+    assert!(!app.row_checked(&excluded), "clearing the filter");
+    app.open_page(Page::Installed);
+    assert!(app.unchecked.is_empty(), "leaving Updates resets its batch");
 }
