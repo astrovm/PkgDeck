@@ -186,6 +186,42 @@ fn the_title_bar_extends_only_an_available_seamless_sidebar_divider() {
 }
 
 #[test]
+fn navigation_starts_beside_the_page_heading_under_a_named_caption() {
+    for style in Style::ALL {
+        if matches!(style, Style::Modern | Style::Liquid) {
+            continue;
+        }
+        for (size, text) in [
+            (SIZE, TextSize::Normal),
+            ([900., 650.], TextSize::Larger),
+            ([700., 440.], TextSize::Small),
+        ] {
+            let mut app = installed(1);
+            app.settings.style = style;
+            app.settings.text_size = text;
+            let mut f = Fixture::new(app, size);
+            let search = f.control("Search");
+            let refresh = f.control("Refresh");
+            let dy = f32::from(search.center().y - refresh.center().y) / text.zoom();
+            assert!(dy.abs() <= 5., "{style:?} {text:?} off by {dy}");
+            assert!(f.control("Settings").bottom() < px(size[1]));
+            f.cx.update(|window, _| {
+                let scale = window.scale_factor();
+                let mut paints = Vec::new();
+                for path in &window.rendered_scene().paths {
+                    path.append_to(&mut paints, &mut Vec::new(), &mut Vec::new());
+                }
+                let cubes = paints.iter().filter(|p| {
+                    p.color.as_solid() == Some(gpui::rgb(0x60a5fa).into())
+                        && p.bounds.center().y < search.top().scale(scale)
+                });
+                assert!(cubes.count() <= 1, "duplicate PkgDeck cube on {style:?}");
+            });
+        }
+    }
+}
+
+#[test]
 fn the_sidebar_logo_scales_with_text_and_keeps_its_inset() {
     let mut app = installed(1);
     app.settings.text_size = TextSize::Small;
