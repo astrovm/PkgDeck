@@ -1575,6 +1575,7 @@ fn update_counts_are_reused_until_the_next_release_even_if_the_clock_moves_back(
     ] {
         let summary = app.updates_at(now);
         assert_eq!(summary.as_of, built, "at {now}");
+        assert!(summary.valid_at(now), "another draw at {now}");
         assert_eq!(summary.waiting, waiting);
         assert_eq!(summary.kept_back, 1);
         assert_eq!(summary.total, selectable);

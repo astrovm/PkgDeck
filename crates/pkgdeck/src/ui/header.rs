@@ -477,11 +477,12 @@ impl Window {
                 } else if missing {
                     app.unchecked.clear();
                 } else {
+                    let now = pkgdeck_core::release_wait::now();
                     app.unchecked = app
                         .items
                         .iter()
                         .filter_map(|i| app.shown_rows().get(i.raw))
-                        .filter(|row| row.selectable_update())
+                        .filter(|row| row.selectable_update_at(now))
                         .map(model::Row::identity)
                         .collect();
                 }

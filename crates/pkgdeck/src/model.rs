@@ -133,7 +133,10 @@ impl Row {
         self.update == "kept_back"
     }
     pub fn selectable_update(&self) -> bool {
-        self.is_package() && !self.kept_back() && self.waiting_until().is_none()
+        self.selectable_update_at(pkgdeck_core::release_wait::now())
+    }
+    pub(crate) fn selectable_update_at(&self, now: u64) -> bool {
+        self.is_package() && !self.kept_back() && self.waiting_until_at(now).is_none()
     }
     /// When this update stops waiting, if it's still too new.
     pub fn waiting_until(&self) -> Option<u64> {
@@ -155,6 +158,12 @@ impl Row {
     /// Cleanup tasks, which the checked ones clean together.
     pub fn batch_cleanable(&self) -> bool {
         self.kind == "cleanup"
+    }
+    pub(crate) fn cleanup_id(&self) -> pkgdeck_core::package::CleanupId {
+        pkgdeck_core::package::CleanupId {
+            backend: self.source.clone(),
+            key: self.cleanup_key.clone(),
+        }
     }
     /// Cleanup titles can repeat across projects. Use the controller's task
     /// key for selection, progress, review and failed changes alike.

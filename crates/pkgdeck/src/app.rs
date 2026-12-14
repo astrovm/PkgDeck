@@ -136,12 +136,33 @@ pub(crate) struct UpdateSummary {
     pub key: u64,
 }
 
+impl UpdateSummary {
+    // A release can become ready without any change to the rows.
+    // A clock adjustment can also put it back on hold.
+    fn valid_at(&self, now: u64) -> bool {
+        now >= self.as_of && self.next_release.is_none_or(|until| now < until)
+    }
+}
+
 /// Any edit to the check marks invalidates the summary, including replacing
 /// one unchecked package with another without changing the count.
 #[derive(Debug, Default)]
 pub struct UncheckedUpdates {
     ids: HashSet<String>,
     summary: Cell<Option<UpdateSummary>>,
+}
+
+impl UncheckedUpdates {
+    fn set_checked(&mut self, row: &Row, checked: bool, now: u64) {
+        if row.kept_back() || row.waiting_until_at(now).is_some() {
+            return;
+        }
+        if checked {
+            self.remove(&row.identity());
+        } else {
+            self.insert(row.identity());
+        }
+    }
 }
 
 impl std::ops::Deref for UncheckedUpdates {
@@ -1313,15 +1334,10 @@ impl App {
         self.c().set_cleanup_preferences(json.into());
     }
     pub fn row_checked(&self, row: &Row) -> bool {
-        if row.kind == "cleanup" {
-            row.batch_cleanable()
-                && self.settings.cleanup.includes(
-                    &pkgdeck_core::package::CleanupId {
-                        backend: row.source.clone(),
-                        key: row.cleanup_key.clone(),
-                    },
-                    row.cleanup_opt_in,
-                )
+        if row.batch_cleanable() {
+            self.settings
+                .cleanup
+                .includes(&row.cleanup_id(), row.cleanup_opt_in)
         } else {
             // What's still waiting isn't updated with the others, so it's
             // never shown as selected.
@@ -1335,32 +1351,26 @@ impl App {
     }
 
     pub fn set_row_checked(&mut self, row: &Row, checked: bool) {
-        if row.kind == "cleanup" {
-            self.settings.cleanup.set_included(
-                pkgdeck_core::package::CleanupId {
-                    backend: row.source.clone(),
-                    key: row.cleanup_key.clone(),
-                },
-                checked,
-            );
-            self.sync_cleanup_preferences();
-        } else if row.kept_back() || row.waiting_until().is_some() {
-        } else if checked {
-            self.unchecked.remove(&row.identity());
+        if row.batch_cleanable() {
+            self.set_cleanup_checked(row.cleanup_id(), checked);
         } else {
-            self.unchecked.insert(row.identity());
+            self.unchecked
+                .set_checked(row, checked, pkgdeck_core::release_wait::now());
         }
     }
+
+    fn set_cleanup_checked(&mut self, id: pkgdeck_core::package::CleanupId, checked: bool) {
+        self.settings.cleanup.set_included(id, checked);
+        self.sync_cleanup_preferences();
+    }
+
     /// Whether Select all checks `row`. A cleanup that starts unchecked
     /// (one that may delete data, or sccache, see
     /// `CleanupPreferences::starts_unchecked`) is only ever checked on its own.
     pub fn select_all_checks(&self, row: &Row) -> bool {
-        let waits = row.kind == "cleanup"
+        let waits = row.batch_cleanable()
             && pkgdeck_core::package::CleanupPreferences::starts_unchecked(
-                &pkgdeck_core::package::CleanupId {
-                    backend: row.source.clone(),
-                    key: row.cleanup_key.clone(),
-                },
+                &row.cleanup_id(),
                 row.cleanup_opt_in,
             );
         !row.kept_back()
@@ -1369,21 +1379,22 @@ impl App {
             && !(waits && !self.row_checked(row))
     }
     pub fn set_all_checked(&mut self, checked: bool) {
-        let rows: Vec<_> = self
-            .items
-            .iter()
-            .filter_map(|item| self.shown_rows().get(item.raw))
-            .filter(|row| {
-                if checked {
-                    self.select_all_checks(row)
-                } else {
-                    self.page != Page::Clean || row.batch_cleanable()
+        let now = pkgdeck_core::release_wait::now();
+        let rows = self.retained.as_deref().unwrap_or(&self.rows);
+        // Only cleanup eligibility depends on the previous preferences.
+        // Collect those keys before changing them. Updates can be set in place.
+        let mut tasks = Vec::new();
+        for row in self.items.iter().filter_map(|item| rows.get(item.raw)) {
+            if row.batch_cleanable() {
+                if !checked || self.select_all_checks(row) {
+                    tasks.push(row.cleanup_id());
                 }
-            })
-            .cloned()
-            .collect();
-        for row in rows {
-            self.set_row_checked(&row, checked);
+            } else if self.page != Page::Clean {
+                self.unchecked.set_checked(row, checked, now);
+            }
+        }
+        for task in tasks {
+            self.set_cleanup_checked(task, checked);
         }
     }
 
@@ -2037,12 +2048,8 @@ impl App {
     }
 
     fn updates_at(&self, now: u64) -> UpdateSummary {
-        if let Some(summary) = self.unchecked.summary.get() {
-            // A release can become ready without any change to the rows.
-            // A clock adjustment can also put it back on hold.
-            if now >= summary.as_of && summary.next_release.is_none_or(|until| now < until) {
-                return summary;
-            }
+        if let Some(summary) = self.unchecked.summary.get().filter(|s| s.valid_at(now)) {
+            return summary;
         }
         let mut summary = UpdateSummary {
             as_of: now,
@@ -2098,15 +2105,17 @@ impl App {
             return;
         }
         self.review_on = ReviewOn::Dialog;
-        let rows = &self.rows;
-        let checked: Vec<&Row> = self
-            .items
-            .iter()
-            .map(|item| &rows[item.raw])
-            .filter(|row| row.is_package() && self.row_checked(row))
-            .collect();
-        let identities: Vec<Value> = checked.iter().map(|row| row.identity_value()).collect();
-        self.active_rows = checked.iter().map(|row| row.identity()).collect();
+        let mut identities = Vec::with_capacity(summary.selected);
+        self.active_rows.clear();
+        for row in self.items.iter().map(|item| &self.rows[item.raw]) {
+            if row.selectable_update_at(summary.as_of) {
+                let identity = row.identity();
+                if !self.unchecked.contains(&identity) {
+                    self.active_rows.insert(identity);
+                    identities.push(row.identity_value());
+                }
+            }
+        }
         let json = Value::Array(identities).to_string();
         self.c().propose_checked(json.into());
         self.react();
@@ -2127,13 +2136,7 @@ impl App {
         if checked.is_empty() {
             return;
         }
-        let ids: Vec<_> = checked
-            .iter()
-            .map(|row| pkgdeck_core::package::CleanupId {
-                backend: row.source.clone(),
-                key: row.cleanup_key.clone(),
-            })
-            .collect();
+        let ids: Vec<_> = checked.iter().map(|row| row.cleanup_id()).collect();
         let active = checked.iter().map(|row| row.identity()).collect();
         let json = serde_json::to_string(&ids).unwrap_or_default();
         self.review_on = ReviewOn::Dialog;
