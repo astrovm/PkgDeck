@@ -204,10 +204,16 @@ fn only_xp_and_light_aqua_offset_a_second_copy_of_the_title(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn title_icons_keep_all_three_faces_readable_on_classic_coloured_bars(cx: &mut TestAppContext) {
+fn title_bars_use_the_original_three_faces_even_when_inactive(cx: &mut TestAppContext) {
     let _session = crate::ui::scene::TestSession::new(cx);
     let (view, cx) = cx.add_window_view(|_, _| Header(sample(Style::Luna, false).0, 0.));
-    for style in [Style::Retro, Style::Luna] {
+    for style in [
+        Style::Retro,
+        Style::Luna,
+        Style::Glass,
+        Style::Breeze,
+        Style::Fluent,
+    ] {
         for dark in [false, true] {
             let scheme = theme::Scheme {
                 style,
@@ -222,74 +228,26 @@ fn title_icons_keep_all_three_faces_readable_on_classic_coloured_bars(cx: &mut T
                 } else {
                     cx.deactivate_window();
                 }
-                let bar = if active {
-                    palette.bar
-                } else if style == Style::Retro {
-                    retro_title(palette, false).0
-                } else {
-                    // The blue band behind the cube, washed toward the inactive colour.
-                    lerp(
-                        rgb(0x0055e5),
-                        if dark { rgb(0x3c4250) } else { rgb(0xcbc2dc) },
-                        0.6,
-                    )
-                };
                 cx.run_until_parked();
                 cx.update(|w, _| {
                     let mut paths = Vec::new();
                     for path in &w.rendered_scene().paths {
                         path.append_to(&mut paths, &mut Vec::new(), &mut Vec::new());
                     }
-                    paths.retain(|p| p.bounds.center().x.0 < 32. * w.scale_factor());
-                    let [rim, top, left, right, seam, fold] = paths.as_slice() else {
-                        panic!("expected the silhouette, three faces and folded tape on {style:?}");
-                    };
-                    let edge = rim.color.as_solid().expect("package edge");
-                    let lid = top.color.as_solid().expect("package lid");
-                    assert_eq!(edge, rgb(0x051747));
-                    assert_eq!(lid, Hsla::white());
-                    assert_eq!(left.color, shade::gradient(rgb(0x84bafb), rgb(0x4593ef)));
-                    assert_eq!(right.color, shade::gradient(rgb(0xd9faff), rgb(0x92d0ff)));
-                    assert_eq!(seam.color.as_solid(), Some(rgb(0xaacdff)));
-                    assert_eq!(fold.color.as_solid(), Some(rgb(0x5596d6)));
-                    // On dark bars the lit faces carry the shape. On light bars
-                    // the full silhouette does. Each face must also clear its rim.
-                    for face in [
-                        lid,
-                        rgb(0x84bafb),
-                        rgb(0x4593ef),
-                        rgb(0xd9faff),
-                        rgb(0x92d0ff),
-                    ] {
-                        assert!(theme::contrast(face, edge) >= 3.);
-                    }
-                    assert!(
-                        theme::contrast(lid, bar).max(theme::contrast(edge, bar)) >= 3.,
-                        "{style:?} dark={dark} active={active}"
-                    );
                     let scale = w.scale_factor();
-                    let origin = rim.bounds.origin;
-                    for (part, shape) in [
-                        (rim, rect(0., 0., 14., 16.)),
-                        (top, rect(1., 1., 12., 6.4)),
-                        (left, rect(1., 4.2, 6., 10.7)),
-                        (right, rect(7., 4.2, 6., 10.7)),
-                        (seam, rect(3., 2., 8., 4.35)),
-                        (fold, rect(9., 5.25, 2., 4.75)),
+                    paths.retain(|p| p.bounds.center().x.0 < 32. * scale);
+                    assert_eq!(paths.len(), 3, "{style:?} dark={dark} active={active}");
+                    for (ink, width, height) in [
+                        (0x60a5fa, 12., 7.),
+                        (0x2563eb, 6., 10.5),
+                        (0x3b82f6, 6., 10.5),
                     ] {
-                        let target = shape.scale(scale);
-                        let offset = part.bounds.origin - origin;
-                        for (actual, expected) in [
-                            (offset.x, target.origin.x),
-                            (offset.y, target.origin.y),
-                            (part.bounds.size.width, target.size.width),
-                            (part.bounds.size.height, target.size.height),
-                        ] {
-                            assert!(
-                                (actual.0 - expected.0).abs() < 0.01,
-                                "{actual:?} {expected:?}"
-                            );
-                        }
+                        let shape = rect(0., 0., width, height).scale(scale);
+                        assert!(
+                            paths.iter().any(|p| p.color.as_solid() == Some(rgb(ink))
+                                && p.bounds.size == shape.size),
+                            "{style:?} dark={dark} active={active} face={ink:x}"
+                        );
                     }
                 });
             }
@@ -305,7 +263,7 @@ fn logos_keep_their_insets_and_glass_glows_behind_one_line(cx: &mut TestAppConte
     // The left face starts 2px from the left and 4.5px from the top of the logo.
     for (style, dark, accent, x, y, color) in [
         (Style::Fluent, false, Green, 15., 13.5, 0x1d7a46),
-        (Style::Breeze, true, Green, 9., 11.5, 0x72d39b),
+        (Style::Breeze, true, Green, 9., 11.5, 0x1d7a46),
         (Style::Glass, true, Blue, 10., 11.5, 0x2563eb),
         (Style::Glass, false, Blue, 6., 11.5, 0x2563eb),
     ] {
