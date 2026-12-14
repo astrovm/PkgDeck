@@ -971,7 +971,9 @@ impl Window {
         let mut name = column()
             .justify_center()
             .w(unit(cols.name))
-            .when(!cols.compact(), |d| d.flex_shrink_0())
+            // A waiting status plus both image commands can exceed the
+            // normal action slot. Truncate the name before clipping a button.
+            .min_w_0()
             .child(
                 label(title.to_owned())
                     .font_weight(FontWeight::SEMIBOLD)

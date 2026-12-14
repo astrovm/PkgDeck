@@ -171,21 +171,21 @@ impl Window {
         window: &NativeWindow,
         cx: &mut Context<Self>,
     ) -> Div {
-        let gutter = px(self.scrollbar_width() * self.scale);
+        let gutter = unit(self.scrollbar_width()).to_pixels(window.rem_size());
         let hint = px(estimated_height * self.scale);
         self.scrolling(Track::List(state.clone()), content, window, cx)
             .on_children_prepainted(move |_, window, _| {
                 // GPUI clears all height estimates when the inner width changes,
                 // including an inset change at the same window size. Restore
                 // offscreen estimates so End and the thumb can reach every row.
-                let width = state.viewport_bounds().size.width - gutter;
+                let layout = (state.viewport_bounds().size.width, gutter);
                 window.with_global_id("item-width".into(), |id, window| {
                     window.with_element_state(id, |last, window| {
-                        if last != Some(width) {
+                        if last != Some(layout) {
                             state.clone().with_uniform_item_height(hint);
                             window.request_animation_frame();
                         }
-                        ((), width)
+                        ((), layout)
                     })
                 });
             })
