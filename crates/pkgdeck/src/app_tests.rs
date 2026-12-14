@@ -3847,3 +3847,59 @@ fn a_hidden_selection_comes_back_and_never_blocks_a_new_pick() {
     filter(&mut app, "");
     assert_eq!(app.selected_row().expect("new selection").name, "painter");
 }
+
+#[test]
+fn typing_in_installed_keeps_scope_choices_and_uses_the_latest_order() {
+    let mut app = app();
+    app.page = Page::Installed;
+    let rows_in_both_scopes = json!([
+        row("player", json!({"source":"flatpak", "summary":"music"})),
+        row(
+            "reader",
+            json!({"source":"flatpak", "summary":"book", "scope":{"user":{"uid":1}}})
+        ),
+        row(
+            "editor",
+            json!({"source":"flatpak", "summary":"system edit"})
+        ),
+        row(
+            "editor",
+            json!({"source":"flatpak", "summary":"user edit", "scope":{"user":{"uid":1}}})
+        ),
+        row("writer", json!({"source":"apt", "summary":"write"}))
+    ]);
+    rows(&mut app, rows_in_both_scopes);
+    assert_eq!(app.items.len(), 4);
+    app.choose(0, true);
+    app.choose_scope(1);
+    let chosen = app.selected.clone();
+    for (query, expected) in [
+        (" EdIT ", vec![3]),
+        ("system", vec![2]),
+        ("usEr", vec![3]),
+        ("absent", vec![]),
+        ("", vec![3, 0, 1, 4]),
+    ] {
+        app.set_filter(query);
+        app.refresh_items();
+        let raw: Vec<_> = app.items.iter().map(|i| i.raw).collect();
+        assert_eq!(raw, expected, "query {query}");
+        assert_eq!(app.selected, chosen);
+        assert_eq!(app.selected_index(), expected.iter().position(|&i| i == 3));
+    }
+    app.sort = Some((Column::Name, false));
+    app.invalidate();
+    app.set_filter("e");
+    app.refresh_items();
+    assert_eq!(app.selected_index(), Some(3));
+    assert_eq!(app.items[3].variants, [2, 3]);
+    rows(
+        &mut app,
+        json!([row("editor", json!({"source":"flatpak"}))]),
+    );
+    app.set_filter("edit");
+    app.refresh_items();
+    assert_eq!(app.items.len(), 1);
+    assert_eq!(app.items[0].raw, 0);
+    assert!(app.items[0].variants.is_empty());
+}
