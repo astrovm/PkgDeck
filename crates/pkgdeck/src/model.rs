@@ -1583,10 +1583,10 @@ pub fn shown_flatpak_group(rows: &[Row], item: &Item) -> Option<String> {
 /// The group each row of `items` merges into. An installed copy doesn't say
 /// which repository it came from, so with nothing to merge with, it joins the
 /// offer for the other scope, when there's just the one.
-fn flatpak_groups(rows: &[Row], items: &[Item]) -> HashMap<usize, String> {
+fn flatpak_groups(rows: &[Row], items: &[Item], pairs: &[bool]) -> HashMap<usize, String> {
     let mut groups: HashMap<usize, String> = HashMap::new();
     let mut apps: HashMap<(&str, &str, &str), Vec<usize>> = HashMap::new();
-    for item in items {
+    for item in items.iter().filter(|item| pairs[item.raw]) {
         let row = &rows[item.raw];
         if let Some(group) = flatpak_group(row) {
             groups.insert(item.raw, group);
@@ -1647,98 +1647,145 @@ fn sort_rows<K: Ord>(
     *kept = keyed.into_iter().map(|(_, index)| index).collect();
 }
 
+/// Row order and possible scope pairs depend on the results, sources
+/// and sort column. Editing the Installed filter changes none of them.
+pub(crate) struct ListOrder {
+    indices: Vec<usize>,
+    scope_pairs: Vec<bool>,
+}
+
+impl ListOrder {
+    pub(crate) fn new(rows: &[Row], options: &ViewOptions) -> Self {
+        let page = options.page;
+        let mut kept: Vec<usize> = (0..rows.len())
+            .filter(|&index| {
+                let row = &rows[index];
+                if row.kind == "failure" {
+                    return false;
+                }
+                match page {
+                    Some(Page::Search) => !row.fabricated(),
+                    Some(Page::Clean) => row.kind == "cleanup",
+                    _ => true,
+                }
+            })
+            .filter(|&index| {
+                options
+                    .sources
+                    .is_none_or(|sources| sources.contains(&rows[index].source))
+            })
+            .collect();
+        if let Some((column, ascending)) = options.sort {
+            sort_rows(&mut kept, rows, ascending, |row| sort_key(row, column));
+        } else if page == Some(Page::Installed) {
+            // A to Z across sources, so a package is where its name says.
+            sort_rows(&mut kept, rows, true, |_| ());
+        } else if page == Some(Page::Search) && !options.query.trim().is_empty() {
+            sort_rows(&mut kept, rows, true, |row| relevance(row, options.query));
+        }
+        let scope_pairs = if matches!(page, Some(Page::Search | Page::Installed)) {
+            possible_scope_pairs(rows, &kept)
+        } else {
+            Vec::new()
+        };
+        Self {
+            indices: kept,
+            scope_pairs,
+        }
+    }
+
+    pub(crate) fn filter(&self, rows: &[Row], options: &ViewOptions) -> Vec<Item> {
+        let page = options.page;
+        let mut kept = self.indices.clone();
+        if page == Some(Page::Installed) {
+            let filter = options.filter.trim().to_lowercase();
+            let matching: Vec<bool> = kept
+                .iter()
+                .map(|&index| filter_matches(&rows[index], &filter))
+                .collect();
+            let groups_matching: HashSet<&str> = kept
+                .iter()
+                .zip(&matching)
+                .filter(|(_, &matches)| matches)
+                .filter_map(|(&index, _)| rows[index].same_app_group.as_deref())
+                .collect();
+            let mut matching = matching.into_iter();
+            kept.retain(|&index| {
+                let row = &rows[index];
+                (matching.next().unwrap_or(false)
+                    || row
+                        .same_app_group
+                        .as_deref()
+                        .is_some_and(|group| groups_matching.contains(group)))
+                    && (!options.duplicates_only || !row.same_app_from.is_empty())
+            });
+        }
+        let mut items: Vec<Item> = kept
+            .into_iter()
+            .map(|raw| Item {
+                raw,
+                ..Item::default()
+            })
+            .collect();
+        if !self.scope_pairs.is_empty() {
+            items = merge_flatpak_scopes(rows, items, &self.scope_pairs, options.scope_choices);
+        }
+        let group = page == Some(Page::Installed)
+            || (page == Some(Page::Search)
+                && !options.query.trim().is_empty()
+                && options.sort.is_none());
+        if group {
+            items = group_same_apps(rows, items);
+        }
+        items
+    }
+}
+
 /// The rows the list shows, in order.
 pub fn visible(rows: &[Row], options: &ViewOptions) -> Vec<Item> {
-    let page = options.page;
-    let mut kept: Vec<usize> = (0..rows.len())
-        .filter(|&index| {
-            let row = &rows[index];
-            if row.kind == "failure" {
-                return false;
-            }
-            match page {
-                Some(Page::Search) => !row.fabricated(),
-                Some(Page::Clean) => row.kind == "cleanup",
-                _ => true,
-            }
-        })
-        .filter(|&index| {
-            options
-                .sources
-                .is_none_or(|sources| sources.contains(&rows[index].source))
-        })
-        .collect();
-    if page == Some(Page::Installed) {
-        let filter = options.filter.trim().to_lowercase();
-        let matching: Vec<bool> = kept
-            .iter()
-            .map(|&index| filter_matches(&rows[index], &filter))
-            .collect();
-        let groups_matching: HashSet<&str> = kept
-            .iter()
-            .zip(&matching)
-            .filter(|(_, &matches)| matches)
-            .filter_map(|(&index, _)| rows[index].same_app_group.as_deref())
-            .collect();
-        let mut matching = matching.into_iter();
-        kept.retain(|&index| {
-            let row = &rows[index];
-            (matching.next().unwrap_or(false)
-                || row
-                    .same_app_group
-                    .as_deref()
-                    .is_some_and(|group| groups_matching.contains(group)))
-                && (!options.duplicates_only || !row.same_app_from.is_empty())
-        });
+    ListOrder::new(rows, options).filter(rows, options)
+}
+
+/// Only a name found in both scopes can merge. Keep the full repository
+/// and branch decision in flatpak_groups, after filtering the visible offers.
+fn possible_scope_pairs(rows: &[Row], kept: &[usize]) -> Vec<bool> {
+    let flatpaks = || {
+        kept.iter()
+            .copied()
+            .filter(|&i| rows[i].source == "flatpak" && rows[i].is_package())
+    };
+    let mut scopes = flatpaks().map(|i| rows[i].is_flatpak_system());
+    if !scopes
+        .next()
+        .is_some_and(|first| scopes.any(|s| s != first))
+    {
+        return Vec::new();
     }
-    if let Some((column, ascending)) = options.sort {
-        sort_rows(&mut kept, rows, ascending, |row| sort_key(row, column));
-    } else if page == Some(Page::Installed) {
-        // A to Z across sources, so a package is where its name says.
-        sort_rows(&mut kept, rows, true, |_| ());
-    } else if page == Some(Page::Search) && !options.query.trim().is_empty() {
-        sort_rows(&mut kept, rows, true, |row| relevance(row, options.query));
-    }
-    let mut items: Vec<Item> = kept
-        .into_iter()
-        .map(|raw| Item {
-            raw,
-            ..Item::default()
+    let installed: HashSet<_> = flatpaks()
+        .map(|i| {
+            let row = &rows[i];
+            (row.name.as_str(), row.is_flatpak_system())
         })
         .collect();
-    if matches!(page, Some(Page::Search) | Some(Page::Installed)) {
-        items = merge_flatpak_scopes(rows, items, options.scope_choices);
+    let mut pairs = Vec::new();
+    for i in flatpaks() {
+        let row = &rows[i];
+        if installed.contains(&(row.name.as_str(), !row.is_flatpak_system())) {
+            pairs.resize(rows.len(), false);
+            pairs[i] = true;
+        }
     }
-    let group = page == Some(Page::Installed)
-        || (page == Some(Page::Search)
-            && !options.query.trim().is_empty()
-            && options.sort.is_none());
-    if group {
-        items = group_same_apps(rows, items);
-    }
-    items
+    pairs
 }
 
 /// One row for a Flatpak installed both for the system and the user.
 fn merge_flatpak_scopes(
     rows: &[Row],
     items: Vec<Item>,
+    pairs: &[bool],
     choices: Option<&HashMap<String, String>>,
 ) -> Vec<Item> {
-    // Only mixed scopes can merge. For a single installation, avoid
-    // building and encoding a repository key for every row on every edit.
-    let mut scopes = items
-        .iter()
-        .map(|i| &rows[i.raw])
-        .filter(|r| r.source == "flatpak" && r.is_package())
-        .map(Row::is_flatpak_system);
-    if !scopes
-        .next()
-        .is_some_and(|first| scopes.any(|s| s != first))
-    {
-        return items;
-    }
-    let groups = flatpak_groups(rows, &items);
+    let groups = flatpak_groups(rows, &items, pairs);
     let mut members: HashMap<&String, Vec<usize>> = HashMap::new();
     for item in &items {
         if let Some(group) = groups.get(&item.raw) {

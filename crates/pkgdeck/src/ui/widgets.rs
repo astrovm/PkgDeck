@@ -459,10 +459,7 @@ impl Window {
                 app.query = value.to_owned();
                 app.typed_query();
             }
-            Field::Filter => {
-                app.filter = value.to_owned();
-                app.invalidate();
-            }
+            Field::Filter => app.set_filter(value),
             Field::Picker => app.ui.picker_search = value.to_owned(),
             Field::Link => app.ui.open_link = value.to_owned(),
             Field::RepoName | Field::RepoUrl => {

@@ -544,8 +544,8 @@ fn measure_lists() {
                     let start = Instant::now();
                     renderer.cx.update(|cx| {
                         view.update(cx, |view, _| {
-                            view.app.filter = if i % 2 == 0 { "edito" } else { "editor" }.into();
-                            view.app.invalidate();
+                            view.app
+                                .set_filter(if i % 2 == 0 { "edito" } else { "editor" });
                         });
                     });
                     renderer.frame(frame);

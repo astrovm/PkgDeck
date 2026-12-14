@@ -253,6 +253,7 @@ pub struct App {
     pub sort: Option<(Column, bool)>,
     pub items: Vec<Item>,
     items_stale: bool,
+    installed_order: OnceCell<ListOrder>,
     /// Rows parsed lately, by their text. Going back to a page sends the
     /// same text again, and parsing thousands of rows took a frame or more.
     parsed: Vec<(u64, Vec<Row>)>,
@@ -433,6 +434,7 @@ impl App {
             sort,
             items: vec![],
             items_stale: true,
+            installed_order: OnceCell::new(),
             parsed: vec![],
             retained: None,
             rows_page: None,
@@ -1736,7 +1738,13 @@ impl App {
             sort: self.sort,
             scope_choices: Some(&self.scope_choices),
         };
-        let mut items = visible(rows, &options);
+        let mut items = if self.page == Page::Installed {
+            self.installed_order
+                .get_or_init(|| ListOrder::new(rows, &options))
+                .filter(rows, &options)
+        } else {
+            visible(rows, &options)
+        };
         if narrowing {
             let q = self.query.trim().to_lowercase();
             items.retain(|item| {
@@ -1756,8 +1764,16 @@ impl App {
         }
     }
 
+    /// Narrow the current list without repeating its source lookup and sort.
+    pub fn set_filter(&mut self, text: &str) {
+        self.filter.clear();
+        self.filter.push_str(text);
+        self.items_stale = true;
+    }
+
     pub fn invalidate(&mut self) {
         self.items_stale = true;
+        self.installed_order.take();
         self.failure_rows.take();
         self.unchecked.summary.set(None);
     }
