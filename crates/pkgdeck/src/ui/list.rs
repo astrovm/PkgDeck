@@ -358,9 +358,9 @@ impl Window {
                     .h_full()
                     .w(unit(width))
                     .cursor_pointer()
-                    .text_size(unit(11.))
+                    .text_size(unit(12.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(if sorted.is_some() { p.accent } else { p.muted })
+                    .text_color(if sorted.is_some() { p.accent } else { p.ink })
                     .hover(|d| d.bg(p.hover))
                     .focus_visible(|d| d.border_1().border_color(p.accent))
                     .child(label(text).truncate())
@@ -732,7 +732,8 @@ impl Window {
         if uri.is_empty() {
             icon = icon
                 .rounded(self.skin.round(9.))
-                .bg(p.accent.opacity(0.1))
+                // A translucent backing would disappear on a solid selection.
+                .bg(super::skin::lerp(p.surface, p.accent, 0.1))
                 .child(self.icon(
                     fallback,
                     22.,
@@ -869,7 +870,7 @@ impl Window {
             .relative()
             .px(unit(6.))
             .mx(unit(6.))
-            // Keep the border inside the height estimated for unseen rows.
+            // Keep the separator inside the height estimated for unseen rows.
             .h(unit(height - 4. - 1. / self.scale))
             .my(unit(2.))
             .flex_shrink_0()
@@ -1125,8 +1126,6 @@ impl Window {
         column()
             .w_full()
             .flex_shrink_0()
-            .border_b_1()
-            .border_color(p.line.opacity(0.55))
             .when_some(item.group.as_ref(), |d, group| {
                 d.child(
                     row()
@@ -1147,6 +1146,15 @@ impl Window {
                 )
             })
             .child(cell.child(actions))
+            .child(
+                div()
+                    .mx(unit(12.))
+                    .h(px(1.))
+                    .flex_shrink_0()
+                    .when(index + 1 < app.items.len(), |line| {
+                        line.bg(p.line.opacity(0.55))
+                    }),
+            )
             .into_any_element()
     }
 }

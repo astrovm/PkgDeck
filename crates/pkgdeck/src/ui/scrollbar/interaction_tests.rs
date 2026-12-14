@@ -369,19 +369,19 @@ fn a_selected_source_icon_has_its_own_surface_and_separators_stop_inside_each_ro
                 let divider = quads
                     .iter()
                     .find(|q| {
-                        q.bounds.top() >= first.scale(scale).bottom()
-                            && q.bounds.bottom() <= next.scale(scale).top()
+                        q.bounds.bottom() == first.scale(scale).bottom()
+                            && q.bounds.bottom() == next.scale(scale).top()
                             && q.bounds.size.width > first.scale(scale).size.width * 0.9
                             && q.bounds.size.height.0 == scale
                     })
                     .unwrap_or_else(|| panic!("no inset separator in {style:?}"));
                 assert_eq!(
                     divider.bounds.left().0,
-                    f32::from(first.left() + px(6.)) * scale
+                    f32::from(first.left() + px(12.)) * scale
                 );
                 assert_eq!(
                     divider.bounds.right().0,
-                    f32::from(first.right() - px(6.)) * scale
+                    f32::from(first.right() - px(12.)) * scale
                 );
                 let tile = quads
                     .iter()

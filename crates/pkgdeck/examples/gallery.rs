@@ -236,6 +236,7 @@ impl Gallery {
         }
         let mut app = sample_app();
         prepare(&mut app);
+        app.settings.automatic_style = false;
         app.settings.appearance = if dark {
             pkgdeck::settings::Appearance::Dark
         } else {
@@ -615,6 +616,7 @@ fn main() {
                     app.settings.style = style;
                     app.settings.accent = Accent::Blue;
                     offline(app, Page::Updates);
+                    app.background.available = 0;
                     app.rows.clear();
                     app.invalidate();
                 },

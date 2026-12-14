@@ -599,7 +599,14 @@ impl Skin {
 
     pub fn header(&self) -> Div {
         let p = self.palette;
-        let base = div().border_b_1().border_color(p.line);
+        // The list panel clips to a rectangle. Follow its inside edge so
+        // the header fill cannot square off the panel's top corners.
+        let radius = (self.round(12.) - px(1.)).max(px(0.));
+        let base = div()
+            .rounded_tl(radius)
+            .rounded_tr(radius)
+            .border_b_1()
+            .border_color(p.line);
         match self.family() {
             Family::Retro => base
                 .bg(p.canvas)
@@ -627,7 +634,11 @@ impl Skin {
                 bands(
                     w,
                     b,
-                    px(0.),
+                    gpui::Corners {
+                        top_left: radius,
+                        top_right: radius,
+                        ..Default::default()
+                    },
                     &[
                         (0., lighter(face, 0.22)),
                         (0.5, lighter(face, 0.12)),
@@ -636,7 +647,7 @@ impl Skin {
                     ],
                 );
             })),
-            _ => base.bg(p.surface),
+            _ => base.bg(lerp(p.surface, p.ink, if p.dark { 0.055 } else { 0.035 })),
         }
     }
 }

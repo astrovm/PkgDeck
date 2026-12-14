@@ -156,6 +156,22 @@ fn selected_icons_share_the_label_ink_in_every_style() {
     }
 }
 
+// A rounded control paints a border quad over its fill, with transparent
+// pixels across the middle. Inspect those layers separately.
+fn header_fill(w: &Window, y: f32) -> &Quad {
+    let at = point(px(40.), px(y)).scale(w.scale_factor());
+    w.rendered_scene()
+        .quads
+        .iter()
+        .rev()
+        .find(|q| {
+            q.bounds.contains(&at)
+                && q.content_mask.bounds.contains(&at)
+                && q.background.as_solid().is_none_or(|ink| ink.a > 0.)
+        })
+        .expect("header fill")
+}
+
 #[test]
 fn luna_and_glass_headers_end_in_a_one_pixel_separator() {
     for (style, bottom, separator) in [
@@ -167,12 +183,10 @@ fn luna_and_glass_headers_end_in_a_one_pixel_separator() {
             move || skin.header(),
             |w| {
                 let face = gradient(Hsla::white(), rgb(bottom));
-                assert_eq!(middle(w, 22.5).background, face, "{style:?}");
-                assert_eq!(
-                    middle(w, 23.5).background.as_solid(),
-                    Some(rgb(separator)),
-                    "{style:?}"
-                );
+                assert_eq!(header_fill(w, 22.5).background, face, "{style:?}");
+                let edge = middle(w, 23.5);
+                assert_eq!(edge.border_widths.bottom, px(1.).scale(w.scale_factor()));
+                assert_eq!(edge.border_color, rgb(separator), "{style:?}");
             },
         );
     }
@@ -223,7 +237,7 @@ fn column_headers_follow_the_inside_of_the_panel_and_stand_out_from_rows() {
             render_control(
                 move || skin.header(),
                 |w| {
-                    let top = middle(w, 0.5);
+                    let top = header_fill(w, 0.5);
                     if style.family().flat() {
                         let face = top.background.as_solid().expect("header surface");
                         let expected = lerp(p.surface, p.ink, if dark { 0.055 } else { 0.035 });
@@ -232,11 +246,9 @@ fn column_headers_follow_the_inside_of_the_panel_and_stand_out_from_rows() {
                         assert_eq!(top.corner_radii.bottom_right.0, 0.);
                         assert_eq!(top.corner_radii.bottom_left.0, 0.);
                     }
-                    if style != Style::Aqua {
-                        let r = (f32::from(skin.round(12.)) - 1.).max(0.) * w.scale_factor();
-                        assert_eq!(top.corner_radii.top_left.0, r, "{style:?}");
-                        assert_eq!(top.corner_radii.top_right.0, r, "{style:?}");
-                    }
+                    let r = (f32::from(skin.round(12.)) - 1.).max(0.) * w.scale_factor();
+                    assert_eq!(top.corner_radii.top_left.0, r, "{style:?}");
+                    assert_eq!(top.corner_radii.top_right.0, r, "{style:?}");
                 },
             );
         }
