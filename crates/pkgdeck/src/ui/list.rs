@@ -829,11 +829,13 @@ impl Window {
         let operation = action.map_or("", model::Action::key);
         let p = self.skin.palette;
         let offset = moving.map(|position| position - index as f32);
-        let solid = if offset.map_or(selected, |delta| delta.abs() < 0.5) {
-            self.skin.selected_ink()
-        } else {
-            None
-        };
+        // At a tie give the destination the highlight, so there is never
+        // a frame where both rows have lost it.
+        let covers_text = offset.map_or(selected, |delta| {
+            delta.abs() < 0.5 || (selected && delta.abs() == 0.5)
+        });
+        let selection_ink = self.skin.selected_ink();
+        let solid = selection_ink.filter(|_| covers_text);
         let muted = solid.unwrap_or(p.muted);
         let ink = solid.unwrap_or(p.ink);
         let accent = solid.unwrap_or(p.accent);
@@ -849,16 +851,23 @@ impl Window {
                 .rounded(self.skin.round(9.))
                 .when_some(self.skin.row_stripe(index), |d, stripe| d.bg(stripe))
         };
-        // Clip the moving selection to each row. The highlight stays under
-        // its text even as GPUI recycles offscreen rows during a long jump.
+        // A solid selection reverses the ink of the whole row at its
+        // midpoint. Keep its moving edge in the padding so the fill and
+        // ink switch together. Translucent styles can glide under text.
         if let Some(delta) = offset.filter(|d| d.abs() < 1.) {
+            let shift = if selection_ink.is_some() {
+                let edge = if covers_text { 0. } else { delta.signum() };
+                edge + (delta - edge) * 0.14
+            } else {
+                delta
+            };
             surface = surface.child(
                 div().absolute().inset_0().overflow_hidden().child(
                     self.skin
                         .selection()
                         .absolute()
                         .size_full()
-                        .top(gpui::relative(delta)),
+                        .top(gpui::relative(shift)),
                 ),
             );
         }
