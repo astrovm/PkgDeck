@@ -1311,14 +1311,7 @@ mod tests {
                 .any(|dir| std::path::Path::new(dir).join("tahoma.ttf").is_file());
         for (style, name) in [
             (Style::Retro, "W95FA"),
-            (
-                Style::Luna,
-                if tahoma {
-                    "Tahoma"
-                } else {
-                    "DejaVu Sans Condensed"
-                },
-            ),
+            (Style::Luna, if tahoma { "Tahoma" } else { "Inter" }),
             (
                 Style::Aqua,
                 if cfg!(target_os = "macos") {

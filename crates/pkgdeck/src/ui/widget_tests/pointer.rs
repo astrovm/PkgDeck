@@ -477,6 +477,23 @@ fn updates_badge_stays_inside_the_button_and_clear_of_the_arrow() {
 }
 
 #[test]
+fn the_updates_rail_keeps_the_exact_count_in_its_hint() {
+    let mut f = Fixture::new(installed(1), [480., 620.]);
+    for (count, text) in [(999, "999"), (1000, "999+"), (98765, "999+")] {
+        f.change_app(|app| app.background.available = count);
+        let button = f.aria("Button", "Updates").expect("updates");
+        assert_eq!(button["description"], format!("Updates ({count})"));
+        assert!(
+            f.cx.debug_bounds(&format!("Badge {text}")).is_some(),
+            "{button}"
+        );
+    }
+    f.cx.simulate_resize(gpui::size(px(1100.), px(620.)));
+    f.draw();
+    assert!(f.cx.debug_bounds("Badge 98765").is_some());
+}
+
+#[test]
 fn compact_filter_hints_keep_the_full_accessible_label() {
     let mut app = installed(1);
     app.settings.text_size = TextSize::Larger;

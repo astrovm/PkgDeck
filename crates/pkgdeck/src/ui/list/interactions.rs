@@ -607,6 +607,24 @@ fn compact_rows_keep_update_and_cleanup_information_without_repeating_cache() {
 }
 
 #[test]
+fn narrow_rows_give_the_version_and_description_one_shared_line() {
+    // This is the spare space in a 360 pt window with large text. Keep the
+    // version readable, with a single truncation point and the full tooltip.
+    let mut app = packages(Page::Installed);
+    app.rows[0].summary = "A document viewer".into();
+    app.rows[1].summary = "Supports PDF and ePub".into();
+    let mut f = Fixture::new(app, [360., 480.]);
+    for text in ["2 · A document viewer", "1 · Supports PDF and ePub"] {
+        let line = f.aria("Label", text).expect("one line of package details");
+        assert_eq!(line["description"], text);
+    }
+    f.cx.simulate_resize(gpui::size(px(530.), px(480.)));
+    f.draw();
+    assert!(f.aria("Label", "A document viewer").is_some());
+    assert!(f.aria("Label", "2").is_some());
+}
+
+#[test]
 fn a_long_version_leaves_room_for_the_summary_and_wide_rows_show_two_lines() {
     use gpui::{div, ParentElement};
     for width in [400., 800.] {

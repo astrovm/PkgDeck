@@ -107,6 +107,7 @@ impl Window {
             .text_size(unit(11.))
             .line_height(unit(15.))
             .font_weight(FontWeight::BOLD)
+            .debug_selector(|| format!("Badge {text}"))
             .child(text)
     }
 

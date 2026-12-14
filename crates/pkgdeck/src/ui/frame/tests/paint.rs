@@ -204,6 +204,42 @@ fn only_xp_and_light_aqua_offset_a_second_copy_of_the_title(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn title_icons_keep_all_three_faces_readable_on_classic_coloured_bars(cx: &mut TestAppContext) {
+    let _session = crate::ui::scene::TestSession::new(cx);
+    let (view, cx) = cx.add_window_view(|_, _| Header(sample(Style::Luna, false).0, 0.));
+    for style in [Style::Retro, Style::Luna] {
+        for dark in [false, true] {
+            let scheme = theme::Scheme {
+                style,
+                tint_window_bar: true,
+                ..Default::default()
+            };
+            let palette = Palette::of(scheme, dark);
+            view.write(cx, Header(Skin { scheme, palette }, 0.));
+            cx.run_until_parked();
+            cx.update(|w, _| {
+                let mut paths = Vec::new();
+                for path in &w.rendered_scene().paths {
+                    path.append_to(&mut paths, &mut Vec::new(), &mut Vec::new());
+                }
+                let mut faces = Vec::new();
+                for path in paths
+                    .iter()
+                    .filter(|p| p.bounds.center().x.0 < 32. * w.scale_factor())
+                {
+                    let face = path.color.as_solid().expect("solid logo face");
+                    let contrast = theme::contrast(face, palette.bar);
+                    assert!(contrast >= 3., "{style:?} dark={dark}, {contrast}");
+                    assert!(!faces.contains(&face));
+                    faces.push(face);
+                }
+                assert_eq!(faces.len(), 3);
+            });
+        }
+    }
+}
+
+#[gpui::test]
 fn logos_keep_their_insets_and_glass_glows_behind_one_line(cx: &mut TestAppContext) {
     let _session = crate::ui::scene::TestSession::new(cx);
     use crate::settings::Accent::{Blue, Green};
