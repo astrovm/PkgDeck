@@ -451,57 +451,28 @@ impl Skin {
                 .child(art(move |b, w| retro_edge(w, b, p.canvas, true))),
             Family::Luna => {
                 let hue = super::luna::base(p.deep);
-                let (top, bottom, ink) = if p.dark {
-                    (p.surface, p.canvas, p.bright)
+                // One continuous Explorer task pane. A separate fixed-height
+                // heading behind the navigation cuts across scaled controls.
+                let (top, bottom, inside, line) = if p.dark {
+                    (
+                        p.surface,
+                        p.canvas,
+                        darker(p.surface, 0.12),
+                        Hsla::white().opacity(0.08),
+                    )
                 } else {
                     (
                         super::luna::recolor(0x7ba2e7, hue),
                         super::luna::recolor(0x6375d6, hue),
-                        super::luna::recolor(0x215dc6, hue),
+                        super::luna::recolor(0xd6dff7, hue),
+                        Hsla::white(),
                     )
                 };
-                // The task box sits inside the coloured Explorer pane.
-                div()
-                    .bg(gradient(top, bottom))
-                    .text_color(ink)
-                    .child(art(move |b, w| {
-                        let margin = (b.size.width * 0.06).clamp(px(4.), px(12.));
-                        let area = b.inset(margin);
-                        let inside = if p.dark {
-                            darker(p.surface, 0.12)
-                        } else {
-                            super::luna::recolor(0xd6dff7, hue)
-                        };
-                        w.paint_quad(fill(area, inside).corner_radii(px(4.)));
-                        let mut strip = area;
-                        strip.size.height = px(48.).min(area.size.height);
-                        let end = if p.dark {
-                            p.surface
-                        } else {
-                            super::luna::recolor(0xc6d3f7, hue)
-                        };
-                        w.paint_quad(
-                            fill(
-                                strip,
-                                super::shade::across(
-                                    if p.dark {
-                                        lighter(p.surface, 0.14)
-                                    } else {
-                                        Hsla::white()
-                                    },
-                                    end,
-                                ),
-                            )
-                            .corner_radii(px(4.)),
-                        );
-                        frame(
-                            w,
-                            area,
-                            px(4.),
-                            1.,
-                            Hsla::white().opacity(if p.dark { 0.08 } else { 1. }),
-                        );
-                    }))
+                div().bg(gradient(top, bottom)).child(art(move |b, w| {
+                    let area = b.inset((b.size.width * 0.06).clamp(px(4.), px(8.)));
+                    w.paint_quad(fill(area, inside).corner_radii(px(4.)));
+                    frame(w, area, px(4.), 1., line);
+                }))
             }
             Family::Glass if p.dark => {
                 pane(Hsla::black().opacity(0.235), Hsla::white().opacity(0.094))

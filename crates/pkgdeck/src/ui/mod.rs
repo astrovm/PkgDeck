@@ -472,10 +472,17 @@ impl Window {
         }
     }
 
-    fn sidebar(&self, rail: bool, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+    fn page_inset(&self) -> f32 {
+        if self.height < 540. {
+            10.
+        } else {
+            20.
+        }
+    }
+
+    fn sidebar(&self, rail: bool, brand: bool, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let skin = self.skin;
         let p = skin.palette;
-        let hue = theme::logo_tint(skin.scheme.accent, skin.scheme.custom_accent);
         let mut bar = skin
             .sidebar()
             .flex()
@@ -486,14 +493,16 @@ impl Window {
             .flex_shrink_0()
             .px(unit(if rail { 12. } else { 16. }))
             .gap(unit(4.))
-            .pt(unit(if self.height < 470. { 8. } else { 18. }))
+            .pt(unit(self.page_inset()))
             .id("sidebar")
             .role(Role::Navigation)
-            .aria_label("Pages")
-            .child(
+            .aria_label("Pages");
+        if brand {
+            let hue = theme::logo_tint(skin.scheme.accent, skin.scheme.custom_accent);
+            bar = bar.child(
                 row()
-                    .h(unit(42.))
-                    .mb(unit(if self.height < 470. { 6. } else { 20. }))
+                    .h(unit(40.))
+                    .mb(unit(if self.height < 540. { 4. } else { 12. }))
                     .gap(unit(10.))
                     .when(rail, |d| d.justify_center())
                     .when(!rail, |d| d.pl(unit(4.)))
@@ -502,6 +511,7 @@ impl Window {
                         d.child(title("PkgDeck").text_size(unit(19.)).line_height(unit(26.)))
                     }),
             );
+        }
         for (index, page) in Page::ALL.into_iter().enumerate() {
             let active = self.app.page == page;
             let item = if active {
@@ -513,9 +523,13 @@ impl Window {
             };
             let selected_ink = active.then(|| skin.selected_ink()).flatten();
             let ink = selected_ink.unwrap_or(p.ink);
+            let count = self.app.background.available;
+            let badge = page == Page::Updates && count > 0;
+            let stacked = rail && badge;
+            let size = if stacked { 16. } else { 20. };
             let icon = match selected_ink {
-                Some(ink) => self.symbol(page.icon(), 20., ink),
-                None => self.icon(page.icon(), 20., if active { p.accent } else { p.muted }),
+                Some(ink) => self.symbol(page.icon(), size, ink),
+                None => self.icon(page.icon(), size, if active { p.accent } else { p.muted }),
             };
             let mut item = item
                 .id(("nav", index))
@@ -543,6 +557,7 @@ impl Window {
                     }
                 })
                 .when(rail, |d| d.justify_center())
+                .when(stacked, |d| d.flex_col().gap(unit(2.)))
                 .when(!rail, |d| d.px(unit(12.)))
                 .child(icon)
                 .when(!rail, |d| {
@@ -558,13 +573,20 @@ impl Window {
                     navigate(&mut view.app, page);
                     view.changed(cx);
                 }));
-            if rail {
+            if stacked {
+                item = widgets::hint(item, skin, format!("Updates ({count})"));
+            } else if rail {
                 item = widgets::hint(item, skin, page.name());
             }
-            if page == Page::Updates && self.app.background.available > 0 {
+            if badge {
+                let text = if stacked && count > 999 {
+                    "999+".to_owned()
+                } else {
+                    count.to_string()
+                };
                 item = item.child(
-                    self.badge(self.app.background.available.to_string())
-                        .when(rail, |d| d.absolute().right(unit(-4.)).top(unit(-2.))),
+                    self.badge(text)
+                        .when(rail, |d| d.h(unit(16.)).px(unit(4.)).line_height(unit(14.))),
                 );
             }
             bar = bar.child(item);
@@ -599,7 +621,7 @@ impl Window {
             .flex_1()
             .h_full()
             .px(unit(margin))
-            .py(unit(if self.height < 540. { 10. } else { 20. }))
+            .py(unit(self.page_inset()))
             .gap(unit(gap))
             .child(self.header(cx));
         if self.app.opened.is_some() {
@@ -608,16 +630,18 @@ impl Window {
         match self.app.page {
             Page::Settings => return content.child(self.settings(window, cx)),
             Page::Search | Page::Installed => {
-                let (field, name, value) = if self.app.page == Page::Search {
+                let (field, name, hint, value) = if self.app.page == Page::Search {
                     (
                         Field::Search,
                         "Search apps and packages",
+                        "Search packages",
                         self.app.query.clone(),
                     )
                 } else {
                     (
                         Field::Filter,
                         "Filter installed packages",
+                        "Filter packages",
                         self.app.filter.clone(),
                     )
                 };
@@ -625,7 +649,7 @@ impl Window {
                     row()
                         .h(unit(38.))
                         .flex_shrink_0()
-                        .child(self.field(field, name, name, value, window, cx)),
+                        .child(self.field(field, name, hint, value, window, cx)),
                 );
             }
             _ => {}
@@ -786,7 +810,7 @@ fn closing_guard(view: gpui::Entity<Window>) -> impl IntoElement {
 
 impl Render for Window {
     fn render(&mut self, window: &mut NativeWindow, cx: &mut Context<Self>) -> impl IntoElement {
-        self.prepare(window);
+        let viewport = self.prepare(window);
         let p = self.skin.palette;
         let native_linux = frame::native_linux(window);
         let root = div()
@@ -889,7 +913,11 @@ impl Render for Window {
                 window.request_animation_frame();
             }
         }
-        body = body.child(self.sidebar(rail, cx)).child(content);
+        // Give the window a single title. Only the frameless layout and
+        // macOS's untitled traffic-light strip need one in the sidebar.
+        let brand = self.skin.scheme.style == crate::settings::Style::Liquid
+            || viewport.top() == gpui::px(0.);
+        body = body.child(self.sidebar(rail, brand, cx)).child(content);
         if let Some(toasts) = self.toasts(cx) {
             body = body.child(toasts);
         }

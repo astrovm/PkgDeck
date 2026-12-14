@@ -285,7 +285,7 @@ impl Window {
         self.changed(cx);
     }
 
-    pub(super) fn prepare(&mut self, window: &mut NativeWindow) {
+    pub(super) fn prepare(&mut self, window: &mut NativeWindow) -> Bounds<gpui::Pixels> {
         let dark = match self.app.settings.appearance {
             Appearance::Dark => true,
             Appearance::Light => false,
@@ -303,11 +303,11 @@ impl Window {
         window.set_rem_size(px(16. * self.scale));
         // Size columns and overlays to the usable space. A client frame can
         // consume 20 px horizontally and a full title bar vertically.
-        let viewport = frame::content_bounds(scheme.style, window).size;
-        self.width = f32::from(viewport.width) / self.scale;
-        self.height = f32::from(viewport.height) / self.scale;
+        let viewport = frame::content_bounds(scheme.style, window);
+        self.width = f32::from(viewport.size.width) / self.scale;
+        self.height = f32::from(viewport.size.height) / self.scale;
         if !self.app.window_visible {
-            return;
+            return viewport;
         }
         // A maximized window no longer reports the last normal bounds.
         self.remember_window(window);
@@ -352,6 +352,7 @@ impl Window {
                 self.wallpaper = Some(Arc::new(gpui::RenderImage::new([image::Frame::new(image)])));
             }
         }
+        viewport
     }
 
     #[cfg(any(target_os = "macos", test))]
