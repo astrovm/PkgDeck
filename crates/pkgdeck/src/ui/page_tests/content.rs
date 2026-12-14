@@ -600,38 +600,59 @@ fn opened_animation_advances_from_the_right_and_stops_at_the_static_position() {
         ..Default::default()
     });
     app.settings.reduce_motion = false;
+    app.platform.set_system_motion(false);
     app.details_loaded -= Duration::from_secs(1);
     let mut pane = Pane::new(app);
+    // DetailHost gives the whole viewport to the card. Its background is
+    // independent of the separate fade applied to newly loaded sections.
+    let viewport = pane.cx.update(|window, _| window.viewport_size());
+    let panel = |pane: &mut Pane| {
+        pane.fills(viewport.height.into())
+            .into_iter()
+            .find(|(bounds, _)| bounds.size == viewport)
+            .expect("painted details panel")
+    };
+    let clock = pane.cx.executor();
+    let offset = gpui::point(px(12.), px(0.));
+    let settled = Bounds::new(gpui::point(px(0.), px(0.)), viewport);
+    assert_eq!(panel(&mut pane), (settled + offset, 0.75));
+    let start = pane.scroll().bounds();
+    assert_eq!(pane.fills(52.).len(), 1, "the icon starts visible");
+    let icon = pane.square(52.);
+    assert!(pane.run_frame_callbacks() > 0);
+
+    // Halfway through the cubic fade, one eighth of the travel remains.
+    clock.advance_clock(Duration::from_millis(60));
+    pane.draw();
+    let (moving, alpha) = panel(&mut pane);
+    assert_eq!(alpha, 0.96875);
+    assert!((px(1.)..=px(2.)).contains(&moving.left()));
+    let end = start - offset;
+    assert_eq!(pane.scroll().bounds().left(), end.left() + moving.left());
+    assert!(pane.run_frame_callbacks() > 0);
+    clock.advance_clock(Duration::from_millis(59));
+    pane.draw();
+    assert!(pane.run_frame_callbacks() > 0);
+    clock.advance_clock(Duration::from_millis(1));
+    pane.draw();
+    assert_eq!(panel(&mut pane), (settled, 1.));
+    assert_eq!(pane.scroll().bounds(), end);
+    assert_eq!(pane.square(52.), icon - offset);
+    assert_eq!(pane.run_frame_callbacks(), 0);
+
+    // Replay the opening and turn motion off while the panel is moving.
     let entered = pane
         .host
         .read_with(&pane.cx, |host, _| host.entered.clone())
         .expect("pane")
         .expect("entry clock");
-    // Instant::elapsed saturates at zero for a future start. This samples
-    // both ends without sleeping or assuming a particular frame duration.
-    entered.update(&mut pane.cx, |start, _| {
-        *start = Instant::now() - Duration::from_millis(120)
-    });
+    entered.update(&mut pane.cx, |start, _| *start = clock.now());
     pane.draw();
-    let end = pane.scroll().bounds().left();
-    let slot = pane.square(52.);
-    assert_eq!(pane.run_frame_callbacks(), 0);
-    // Halfway through the slide, at most two pixels of travel remain.
-    entered.update(&mut pane.cx, |start, _| {
-        *start = Instant::now() - Duration::from_millis(60)
-    });
-    pane.draw();
-    assert!((end..=end + px(2.)).contains(&pane.scroll().bounds().left()));
-    entered.update(&mut pane.cx, |start, _| {
-        *start = Instant::now() + Duration::from_secs(60)
-    });
-    pane.draw();
-    assert_eq!(pane.scroll().bounds().left(), end + px(12.));
-    assert_eq!(pane.fills(52.).len(), 1, "the icon starts visible");
-    assert!(pane.run_frame_callbacks() > 0);
+    assert_eq!(panel(&mut pane), (settled + offset, 0.75));
     pane.change(|app| app.settings.reduce_motion = true);
-    assert_eq!(pane.scroll().bounds().left(), end);
-    assert_eq!(pane.square(52.), slot);
+    assert_eq!(panel(&mut pane), (settled, 1.));
+    assert_eq!(pane.scroll().bounds(), end);
+    assert_eq!(pane.square(52.), icon - offset);
     assert_eq!(pane.run_frame_callbacks(), 0);
 }
 
