@@ -113,7 +113,9 @@ These controls work on every package page:
 - The sources filter, **All sources** until you pick some, filters the
   current page. Each source shows its icon.
   It also lists sources you can't use, with the reason.
-- Each tick in the sources filter applies right away.
+- Each tick in the sources filter applies right away. On **Updates**,
+  **Select all** and **Select none** change only the available updates you
+  can see. Packages you unchecked stay unchecked when you clear the filter.
 - While a filter is on, the **×** at the end of its button clears it.
 - **Refresh** in the page header gets fresh package data. **Ctrl+R** does the same.
 

@@ -1632,7 +1632,12 @@ impl App {
             self.selected = None;
             self.page_open = false;
         }
-        self.unchecked.clear();
+        // Changing a source filter reloads this page. Keep the user's
+        // exclusions, even for hidden rows. Navigation clears them in
+        // open_page and a forced post-write reload starts a new batch.
+        if force {
+            self.unchecked.clear();
+        }
         let sources = self.sources_csv(page);
         let sudo = self.launch.sudo;
         self.c().load(

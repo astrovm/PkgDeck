@@ -471,22 +471,7 @@ impl Window {
         let toggle = toggle.show(
             self,
             cx,
-            selection.guard(move |app| {
-                if clean {
-                    app.set_all_checked(missing);
-                } else if missing {
-                    app.unchecked.clear();
-                } else {
-                    let now = pkgdeck_core::release_wait::now();
-                    app.unchecked = app
-                        .items
-                        .iter()
-                        .filter_map(|i| app.shown_rows().get(i.raw))
-                        .filter(|row| row.selectable_update_at(now))
-                        .map(model::Row::identity)
-                        .collect();
-                }
-            }),
+            selection.guard(move |app| app.set_all_checked(missing)),
         );
         buttons = buttons.child(toggle.track_focus(&self.batch_footer_focus));
         if clean && selected > 0 {
