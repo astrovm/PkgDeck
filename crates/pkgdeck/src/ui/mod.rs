@@ -85,6 +85,7 @@ pub struct State {
     pub keyboard_nav: bool,
     pub reveal_selection: bool,
     pub(crate) last_selection: Option<usize>,
+    last_selection_step: Option<std::time::Instant>,
     pub started: bool,
     pub settings_tab: SettingsTab,
     pub cleanup_choices_open: bool,

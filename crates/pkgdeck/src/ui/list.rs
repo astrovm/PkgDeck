@@ -703,12 +703,25 @@ impl Window {
             .filter(|_| !self.app.reduce_motion());
         let previous = std::mem::replace(&mut self.app.ui.last_selection, selection);
         let rows = if let Some(index) = selection {
-            // An arrow step glides. A jump must never highlight the packages
-            // it skips, even when the list is scrolled to the destination.
-            let playback = if previous.is_none_or(|old| old.abs_diff(index) > 1) {
-                SpringPlayback::Completed
-            } else {
-                SpringPlayback::Running
+            // Glide one step. When input outruns the spring, follow the
+            // current row immediately instead of trailing the keyboard.
+            let playback = match previous.map(|old| old.abs_diff(index)) {
+                Some(0) => SpringPlayback::Running,
+                Some(1) => {
+                    let now = cx.background_executor().now();
+                    let last = self.app.ui.last_selection_step.replace(now);
+                    if last.is_some_and(|at| {
+                        now.duration_since(at) < std::time::Duration::from_millis(100)
+                    }) {
+                        SpringPlayback::Completed
+                    } else {
+                        SpringPlayback::Running
+                    }
+                }
+                _ => {
+                    self.app.ui.last_selection_step = None;
+                    SpringPlayback::Completed
+                }
             };
             let target = index as f32;
             div()
