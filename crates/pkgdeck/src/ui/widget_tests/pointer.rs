@@ -186,39 +186,86 @@ fn the_title_bar_extends_only_an_available_seamless_sidebar_divider() {
 }
 
 #[test]
-fn navigation_starts_beside_the_page_heading_under_a_named_caption() {
+fn every_style_keeps_the_large_sidebar_cube_clear_of_the_frame_and_navigation() {
     for style in Style::ALL {
-        if matches!(style, Style::Modern | Style::Liquid) {
-            continue;
-        }
         for (size, text) in [
             (SIZE, TextSize::Normal),
             ([900., 650.], TextSize::Larger),
             ([700., 440.], TextSize::Small),
+            ([360., 400.], TextSize::Larger),
         ] {
             let mut app = installed(1);
             app.settings.style = style;
             app.settings.text_size = text;
             let mut f = Fixture::new(app, size);
             let search = f.control("Search");
-            let refresh = f.control("Refresh");
-            let dy = f32::from(search.center().y - refresh.center().y) / text.zoom();
-            assert!(dy.abs() <= 5., "{style:?} {text:?} off by {dy}");
-            assert!(f.control("Settings").bottom() < px(size[1]));
+            let logo = f.control("Sidebar icon");
+            let zoom = text.zoom();
+            assert!(
+                (f32::from(logo.size.width) - 32. * zoom).abs() <= 1.,
+                "{style:?} {text:?}"
+            );
+            assert_eq!(logo.size.height, logo.size.width);
+            assert!(
+                logo.bottom() + px(6. * zoom) <= search.top(),
+                "{style:?} {text:?}"
+            );
+            if size[0] < 1000. {
+                assert!((logo.center().x - search.center().x).abs() <= px(1.));
+            } else {
+                let name = f.control("Sidebar name");
+                assert!(name.left() > logo.right());
+                assert!((name.center().y - logo.center().y).abs() <= px(1.));
+            }
+            if size[0] > 360. {
+                let refresh = f.control("Refresh");
+                let dy = f32::from(logo.center().y - refresh.center().y) / zoom;
+                assert!(dy.abs() <= 5., "{style:?} {text:?} off by {dy}");
+            }
+            assert!(
+                f.control("Settings").bottom() < px(size[1]),
+                "{style:?} {text:?}"
+            );
             f.cx.update(|window, _| {
                 let scale = window.scale_factor();
                 let mut paints = Vec::new();
                 for path in &window.rendered_scene().paths {
                     path.append_to(&mut paints, &mut Vec::new(), &mut Vec::new());
                 }
-                let cubes = paints.iter().filter(|p| {
-                    p.color.as_solid() == Some(gpui::rgb(0x60a5fa).into())
-                        && p.bounds.center().y < search.top().scale(scale)
-                });
-                assert!(cubes.count() <= 1, "duplicate PkgDeck cube on {style:?}");
+                let bounds = logo.scale(scale);
+                let faces = paints
+                    .iter()
+                    .filter(|p| bounds.contains(&p.bounds.center()));
+                assert_eq!(faces.count(), 3, "missing sidebar cube on {style:?}");
+                // No decorative edge may cross the cube, even with larger text.
+                for q in window.painted_quads() {
+                    if q.bounds.left() <= bounds.left() && q.bounds.right() >= bounds.right() {
+                        for y in [q.bounds.top(), q.bounds.bottom()] {
+                            assert!(
+                                y <= bounds.top() || y >= bounds.bottom(),
+                                "{style:?} {text:?} frame at {y:?}"
+                            );
+                        }
+                    }
+                }
             });
         }
     }
+}
+
+#[test]
+fn narrow_failures_remain_separate_from_the_version_and_keep_their_warning() {
+    let mut app = installed(2);
+    for (row, reason) in app.rows.iter().zip(["Permission denied", "Disk full"]) {
+        app.failed_rows.insert(row.identity(), reason.into());
+    }
+    app.rows[0].summary.clear();
+    app.rows[1].summary = "A file viewer".into();
+    let mut f = Fixture::new(app, [360., 520.]);
+    for reason in ["Permission denied", "Disk full"] {
+        assert!(f.aria("Label", reason).is_some(), "{reason}");
+    }
+    assert!(f.aria("Label", "A file viewer").is_none());
 }
 
 #[test]
@@ -237,11 +284,11 @@ fn the_sidebar_logo_scales_with_text_and_keeps_its_inset() {
             .find(|p| p.color.as_solid() == Some(gpui::Hsla::from(gpui::rgb(0x60a5fa))))
             .expect("top of the sidebar cube")
             .bounds;
-        // The top face spans 3/4 of a 30px square inset 4px from the buttons.
+        // The top face spans 3/4 of a 32px square inset 6px from the buttons.
         let scale = window.scale_factor();
-        let center = f32::from(nav.left()) + (4. + 15.) * 0.9;
+        let center = f32::from(nav.left()) + (6. + 16.) * 0.9;
         assert!((top.center().x.0 / scale - center).abs() <= 1.);
-        assert!((top.size.width.0 / scale - 30. * 0.9 * 0.75).abs() < 0.01);
+        assert!((top.size.width.0 / scale - 32. * 0.9 * 0.75).abs() < 0.01);
     });
 }
 

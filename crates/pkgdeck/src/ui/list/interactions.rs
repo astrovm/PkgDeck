@@ -624,7 +624,7 @@ fn narrow_rows_give_the_version_and_description_one_shared_line() {
         f.draw();
         for text in ["2 · A document viewer", "1 · Supports PDF and ePub"] {
             let line = f.aria("Label", text).expect("one line of package details");
-            assert_eq!(line["description"], text);
+            assert!(line.get("description").is_none(), "read each line once");
         }
     }
     // 68 sidebar, 28 padding, 89 row controls and the full 200 for text.
