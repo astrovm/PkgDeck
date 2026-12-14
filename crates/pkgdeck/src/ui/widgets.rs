@@ -6,7 +6,7 @@ use super::{
     theme::{self, Palette},
     window::Window,
 };
-use crate::{model::Tone, App};
+use crate::{model::Tone, settings::Family, App};
 use gpui::{
     div, img, prelude::*, relative, rems, Animation, AnimationExt, Div, ElementId, Focusable,
     FontWeight, Hsla, MouseButton, ObjectFit, Rems, Role, SharedString, Stateful, Toggled,
@@ -215,6 +215,20 @@ impl Button {
         } else {
             skin.button(self.primary)
         };
+        // Classic gradients paint over the background. Put their hover
+        // highlight above the artwork, still behind the label and symbol.
+        let family = skin.scheme.style.family();
+        let painted = !self.plain && matches!(family, Family::Luna | Family::Glass | Family::Gel);
+        if painted && self.enabled && !self.primary && !self.selected {
+            base = base.group("button-face").child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(skin.round(9.))
+                    .when(family == Family::Gel, |d| d.rounded_full())
+                    .group_hover("button-face", |d| d.bg(p.accent.opacity(0.14))),
+            );
+        }
         // Inherit the ink chosen for the face, including for an icon.
         let ink = if self.danger && !self.primary {
             p.danger
@@ -256,6 +270,8 @@ impl Button {
                     .hover(|d| {
                         if self.primary || self.selected {
                             d.opacity(0.94)
+                        } else if painted {
+                            d
                         } else {
                             d.bg(p.hover)
                         }
