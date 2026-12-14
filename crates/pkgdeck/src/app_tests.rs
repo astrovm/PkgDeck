@@ -3758,3 +3758,60 @@ fn package_commands_refuse_a_selected_cleanup_task() {
         assert!(app.confirmation.is_none() && !app.busy, "{action}");
     }
 }
+
+#[test]
+fn update_counts_match_each_checked_subset_with_held_and_delayed_rows() {
+    let mut app = app();
+    app.page = Page::Updates;
+    rows(
+        &mut app,
+        json!([
+            row("alpha", json!({"update":"available","bytes":16})),
+            row("beta", json!({"update":"available","bytes":256})),
+            row("gamma", json!({"update":"available"})),
+            row("held", json!({"update":"kept_back","bytes":4096})),
+            row(
+                "wait",
+                json!({"update":"available","waiting_until":u64::MAX,"bytes":65536})
+            )
+        ]),
+    );
+    let mut keys = HashSet::new();
+    // Visit every subset in Gray-code order. Only one check mark changes
+    // between draws, including when the edited row is unavailable.
+    for step in 0..32u32 {
+        let mask = step ^ (step >> 1);
+        for (i, row) in app.rows.iter().enumerate() {
+            if mask & (1 << i) == 0 {
+                app.unchecked.remove(&row.identity());
+            } else {
+                app.unchecked.insert(row.identity());
+            }
+        }
+        let expected = (!mask) & 7;
+        let summary = app.update_summary();
+        assert_eq!(
+            (summary.waiting, summary.kept_back, summary.total),
+            (1, 1, 3)
+        );
+        assert_eq!(summary.selected, expected.count_ones() as usize);
+        assert_eq!(
+            summary.bytes,
+            u64::from(expected & 1) * 16 + u64::from(expected & 2) * 128
+        );
+        for (i, row) in app.rows.iter().enumerate() {
+            assert_eq!(
+                app.row_checked(row),
+                expected & (1 << i) != 0,
+                "{mask} {}",
+                row.name
+            );
+        }
+        keys.insert(summary.key);
+    }
+    assert_eq!(
+        keys.len(),
+        8,
+        "only ready packages affect the selection guard"
+    );
+}

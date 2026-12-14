@@ -1212,3 +1212,37 @@ fn quitting_between_press_and_release_does_not_propose_undo() {
     });
     assert!(f.aria("Status", "Closing PkgDeck…").is_some());
 }
+
+#[test]
+fn neither_batch_control_changes_the_check_marks_of_filtered_sources() {
+    for (none, all) in [
+        ("Select none", "Select all"),
+        ("Select all tasks", "Select all tasks"),
+    ] {
+        let mut app = updates();
+        app.rows[1].source = "snap".into();
+        app.page_sources
+            .insert(Page::Updates, HashSet::from(["apt".into()]));
+        app.invalidate();
+        let hidden = app.rows[1].identity();
+        let visible = app.rows[0].identity();
+        app.unchecked.insert(hidden.clone());
+        let mut f = Fixture::new(app, WIDE);
+        assert_eq!(f.read_app(|app| app.updates_to_run()), 1);
+        f.click(none);
+        f.read_app(|app| {
+            assert_eq!(app.updates_to_run(), 0);
+            assert_eq!(app.unchecked, HashSet::from([hidden.clone(), visible]));
+        });
+        f.click(all);
+        f.read_app(|app| {
+            assert_eq!(app.updates_to_run(), 1);
+            assert_eq!(app.unchecked, HashSet::from([hidden.clone()]));
+        });
+        f.change_app(|app| {
+            app.page_sources.clear();
+            app.invalidate();
+        });
+        assert!(f.button_enabled("Update selected (1)"));
+    }
+}

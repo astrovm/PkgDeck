@@ -487,10 +487,22 @@ fn long_list(app: &mut App, page: Page, count: usize) {
 fn measure_lists() {
     use std::time::{Duration, Instant};
     let mut renderer = Renderer::new();
-    for page in [Page::Installed, Page::Updates] {
+    for (page, filtered) in [
+        (Page::Installed, false),
+        (Page::Updates, false),
+        (Page::Installed, true),
+    ] {
         for count in [100, 10_000] {
             let mut app = sample_app();
             long_list(&mut app, page, count);
+            if filtered {
+                // Type a filter that hides only the selected package.
+                let last = app.rows.last_mut().expect("selected package");
+                last.name = "org.example.Player".into();
+                last.display_name = "Player".into();
+                app.selected = Some(last.identity());
+                app.filter = "editor".into();
+            }
             app.settings.automatic_style = false;
             app.settings.style = pkgdeck::settings::Style::Modern;
             let view = renderer.show_app([1180., 780.], app);
@@ -498,9 +510,12 @@ fn measure_lists() {
             for _ in 0..10 {
                 renderer.frame(frame);
             }
-            renderer
-                .cx
-                .update(|cx| assert_eq!(view.read(cx).app.items.len(), count));
+            renderer.cx.update(|cx| {
+                let app = &view.read(cx).app;
+                assert_eq!(app.items.len(), count - usize::from(filtered));
+                assert_eq!(app.selected.is_some(), filtered);
+                assert!(app.selected_index().is_none());
+            });
             let mut samples = Vec::with_capacity(100);
             for _ in 0..100 {
                 let start = Instant::now();
@@ -508,8 +523,9 @@ fn measure_lists() {
                 samples.push(start.elapsed().as_micros());
             }
             samples.sort_unstable();
+            let state = if filtered { " filtered" } else { "" };
             println!(
-                "{page:?} {count} rows, median {} us, p95 {} us",
+                "{page:?}{state} {count} rows, median {} us, p95 {} us",
                 samples[49], samples[94]
             );
         }
