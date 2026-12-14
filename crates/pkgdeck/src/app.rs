@@ -1792,7 +1792,16 @@ impl App {
         if self.hidden_selection.get() == Some(identity) {
             return None;
         }
-        let Some(index) = (0..self.items.len()).find(|&index| is_selected(index)) else {
+        // A filter can move the selection or hide it entirely. Decode the
+        // package name once to narrow the search, then check the full key.
+        // Cleanup keys are not package tuples, so compare them as before.
+        let package = serde_json::from_str::<[Value; 6]>(identity).ok();
+        let name = package.as_ref().and_then(|id| id[1].as_str());
+        let Some(index) = self.items.iter().position(|item| {
+            rows.get(item.raw).is_some_and(|row| {
+                name.is_none_or(|n| row.name == n) && row.identity() == *identity
+            })
+        }) else {
             self.hidden_selection.get_or_init(|| identity.clone());
             return None;
         };

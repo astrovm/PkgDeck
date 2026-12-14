@@ -203,7 +203,7 @@ impl Row {
         self.is_package() && self.installed.is_none() && self.candidate.is_none()
     }
     pub fn is_flatpak_system(&self) -> bool {
-        self.scope == Value::String("system".into())
+        self.scope == "system"
     }
 }
 
@@ -1725,6 +1725,19 @@ fn merge_flatpak_scopes(
     items: Vec<Item>,
     choices: Option<&HashMap<String, String>>,
 ) -> Vec<Item> {
+    // Only mixed scopes can merge. For a single installation, avoid
+    // building and encoding a repository key for every row on every edit.
+    let mut scopes = items
+        .iter()
+        .map(|i| &rows[i.raw])
+        .filter(|r| r.source == "flatpak" && r.is_package())
+        .map(Row::is_flatpak_system);
+    if !scopes
+        .next()
+        .is_some_and(|first| scopes.any(|s| s != first))
+    {
+        return items;
+    }
     let groups = flatpak_groups(rows, &items);
     let mut members: HashMap<&String, Vec<usize>> = HashMap::new();
     for item in &items {
@@ -1786,6 +1799,9 @@ fn group_same_apps(rows: &[Row], items: Vec<Item>) -> Vec<Item> {
         if let Some(group) = rows[item.raw].same_app_group.as_deref() {
             members.entry(group).or_default().push(position);
         }
+    }
+    if members.is_empty() {
+        return items;
     }
     let mut placed = vec![false; items.len()];
     let mut grouped = Vec::with_capacity(items.len());
