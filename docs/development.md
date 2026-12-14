@@ -82,6 +82,13 @@ a broken setup shows before the weekly run.
   The screenshot examples use reduced motion to show the final frame.
   Append `-- --check-overlays` to check that Activity and Repositories open
   fully before capture. This check writes no images.
+- Append `-- --styles` to compare all nine styles in light and dark modes.
+  The `rows` images show the scrollbar beside package actions at the largest
+  text size. Use `-- --measure-lists --styles` to time redraws and filter
+  changes with 100 and 10,000 rows. Omit `--styles` to time Modern alone.
+  Compare the median and 95th percentile on the same machine with the same
+  build profile. These timings cover GPUI frame preparation. They exclude
+  display latency and package manager calls.
 
 Coverage skips the drawing code (`crates/pkgdeck/src/ui/`, `platform.rs`,
 `main.rs`) and `pkgdeck-tools`. Everything the window decides is measured.
