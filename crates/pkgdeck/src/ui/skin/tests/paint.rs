@@ -26,6 +26,37 @@ fn middle(w: &Window, y: f32) -> &Quad {
 }
 
 #[test]
+fn xp_keeps_one_inset_panel_across_the_sidebar_widths() {
+    for (width, inset) in [(60., 4.), (100., 6.), (180., 8.)] {
+        render_control(
+            move || {
+                div().child(
+                    light(Style::Luna)
+                        .sidebar()
+                        .absolute()
+                        .w(px(width))
+                        .h_full(),
+                )
+            },
+            |w| {
+                let area = rect(inset, inset, width - 2. * inset, 24. - 2. * inset);
+                // GPUI can split one rounded panel into several clipped quads.
+                let mut panels = w
+                    .rendered_scene()
+                    .quads
+                    .iter()
+                    .filter(|q| q.background.as_solid() == Some(rgb(0xd6dff7)))
+                    .peekable();
+                assert!(panels.peek().is_some());
+                for panel in panels {
+                    assert_eq!(panel.bounds, area.scale(w.scale_factor()));
+                }
+            },
+        );
+    }
+}
+
+#[test]
 fn light_panels_and_idle_fields_keep_their_desktop_edges() {
     let adwaita = rgb(0x323237);
     for (style, panel, field) in [

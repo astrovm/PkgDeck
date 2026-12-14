@@ -543,6 +543,29 @@ fn the_updates_rail_keeps_the_exact_count_in_its_hint() {
 }
 
 #[test]
+fn clearing_the_update_count_removes_the_badge_and_its_hint() {
+    let mut f = Fixture::new(installed(1), [480., 620.]);
+    f.change_app(|app| app.background.available = 3);
+    assert!(f.cx.debug_bounds("Badge 3").is_some());
+    assert_eq!(
+        f.aria("Button", "Updates").expect("updates")["description"],
+        "Updates (3)"
+    );
+    assert_eq!(
+        f.aria("Button", "Installed").expect("installed")["description"],
+        "Installed"
+    );
+
+    f.change_app(|app| app.background.available = 0);
+    assert!(f.cx.debug_bounds("Badge 3").is_none());
+    assert!(f.cx.debug_bounds("Badge 0").is_none());
+    assert_eq!(
+        f.aria("Button", "Updates").expect("updates")["description"],
+        "Updates"
+    );
+}
+
+#[test]
 fn compact_filter_hints_keep_the_full_accessible_label() {
     let mut app = installed(1);
     app.settings.text_size = TextSize::Larger;

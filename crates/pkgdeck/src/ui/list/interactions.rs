@@ -635,6 +635,39 @@ fn narrow_rows_give_the_version_and_description_one_shared_line() {
 }
 
 #[test]
+fn a_narrow_row_highlights_only_the_update_version() {
+    use gpui::{div, ParentElement};
+    let app = app(
+        Page::Updates,
+        json!([{
+            "kind":"package", "source":"apt", "name":"editor",
+            "installed":"1", "candidate":"2", "update":"available", "summary":"Edit text"
+        }]),
+    );
+    paint_list(
+        app,
+        [300., 100.],
+        |view, window, cx| {
+            let cols = Columns::new(&view.app, 300.);
+            div()
+                .size_full()
+                .child(view.package_row(0, cols, 78., None, window, cx))
+        },
+        |view, window| {
+            let p = view.skin.palette;
+            let lines = window.painted_underlines();
+            let version = lines
+                .iter()
+                .find(|l| l.color == p.accent)
+                .expect("2 from 1 in the accent colour");
+            assert!(lines.iter().any(|l| l.color == p.muted
+                && l.bounds.left() >= version.bounds.right()
+                && l.bounds.top() == version.bounds.top()));
+        },
+    );
+}
+
+#[test]
 fn a_long_version_leaves_room_for_the_summary_and_wide_rows_show_two_lines() {
     use gpui::{div, ParentElement};
     for width in [400., 800.] {
