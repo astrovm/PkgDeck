@@ -353,3 +353,50 @@ fn arrow_placement_and_the_26_pixel_grip_boundary_follow_the_theme(cx: &mut Test
         });
     }
 }
+
+#[test]
+fn a_selected_source_icon_has_its_own_surface_and_separators_stop_inside_each_row() {
+    for style in Style::ALL {
+        for mode in [Appearance::Light, Appearance::Dark] {
+            let mut app = packages(style, TextSize::Normal, mode);
+            app.selected = Some(app.rows[1].identity());
+            let mut f = Fixture::new(app, [1180., 720.]);
+            let first = f.row("tool-000");
+            let next = f.row("tool-001");
+            f.cx.update(|window, _| {
+                let scale = window.scale_factor();
+                let quads = window.painted_quads();
+                let divider = quads
+                    .iter()
+                    .find(|q| {
+                        q.bounds.top() >= first.scale(scale).bottom()
+                            && q.bounds.bottom() <= next.scale(scale).top()
+                            && q.bounds.size.width > first.scale(scale).size.width * 0.9
+                            && q.bounds.size.height.0 == scale
+                    })
+                    .unwrap_or_else(|| panic!("no inset separator in {style:?}"));
+                assert_eq!(
+                    divider.bounds.left().0,
+                    f32::from(first.left() + px(6.)) * scale
+                );
+                assert_eq!(
+                    divider.bounds.right().0,
+                    f32::from(first.right() - px(6.)) * scale
+                );
+                let tile = quads
+                    .iter()
+                    .find(|q| {
+                        q.bounds.size.width.0 == 36. * scale
+                            && q.bounds.size.height.0 == 36. * scale
+                            && next.scale(scale).contains(&q.bounds.center())
+                    })
+                    .expect("source tile");
+                assert_eq!(
+                    tile.background.as_solid().expect("tile surface").a,
+                    1.,
+                    "{style:?}"
+                );
+            });
+        }
+    }
+}

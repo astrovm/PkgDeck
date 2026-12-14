@@ -128,3 +128,23 @@ fn disabling_checks_dims_the_login_switch_and_locks_the_interval_units() {
         assert_eq!(f.read_app(|app| app.settings.check_interval), minutes);
     }
 }
+
+#[test]
+fn all_ten_choices_fill_two_balanced_rows_on_a_wide_settings_page() {
+    for text in [TextSize::Small, TextSize::Normal, TextSize::Larger] {
+        let mut app = settings(Tab::Appearance);
+        app.settings.text_size = text;
+        let mut f = Fixture::new(app, [1600., 1500.]);
+        let a = f.control("style-Automatic");
+        let b = f.control("style-Modern");
+        let e = f.control("style-Windows 7");
+        let second = f.control("style-Windows 11");
+        let last = f.control("style-GNOME 51");
+        assert!(b.left() - a.right() >= px(9. * text.zoom()));
+        assert_eq!(a.top(), e.top());
+        assert!(second.top() > a.bottom());
+        assert_eq!(a.left(), second.left());
+        assert_eq!(e.right(), last.right());
+        assert_eq!(second.top(), last.top());
+    }
+}

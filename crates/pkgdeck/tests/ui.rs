@@ -1123,8 +1123,7 @@ fn arrow_keys_on_an_empty_list_do_nothing() {
     harness.read(|app| assert!(app.items.is_empty()));
 }
 
-#[test]
-fn keys_bring_the_chosen_row_back_into_view() {
+fn installed_tools() -> App {
     let mut app = app();
     let rows: Vec<_> = (0..80)
         .map(|n| {
@@ -1141,7 +1140,46 @@ fn keys_bring_the_chosen_row_back_into_view() {
     app.react();
     app.page = Page::Installed;
     app.invalidate();
-    let mut harness = harness(app);
+    app
+}
+
+#[test]
+fn the_classic_scroll_track_scrolls_without_targeting_the_neighbouring_remove_button() {
+    let mut app = installed_tools();
+    app.settings.automatic_style = false;
+    app.settings.style = pkgdeck::settings::Style::Retro;
+    app.settings.appearance = Appearance::Dark;
+    app.settings.text_size = TextSize::Larger;
+    let mut harness = harness_at(app, viewport(900., 570.));
+    harness.shortcut("l");
+    let first = harness.bounds("Tool 00");
+    let package = harness.read(|app| app.rows[0].clone());
+    let label = format!(
+        "Remove Tool 00 from {}",
+        pkgdeck::model::source_line(&package, false)
+    );
+    assert!(harness.has_role(Role::Button, &label));
+    // The Windows 98 track is 20 px wide at this zoom, with a 7.5 px
+    // margin between it and the row. Aim for the middle of the thumb.
+    let track = gpui::point(first.right() + px(17.5), first.center().y);
+    assert!(track.x < px(900.));
+    harness.scroll(track, px(-800.));
+    assert!(!harness.contains("Tool 00"));
+    harness.read(|app| {
+        assert!(app.selected_row().is_none());
+        assert!(app.confirmation.is_none());
+    });
+    harness.key("end");
+    assert!(harness.contains("Tool 79"));
+    harness.key("home");
+    assert!(harness.contains("Tool 00"));
+    assert_eq!(harness.bounds("Tool 00"), first);
+    assert!(harness.has_role(Role::Button, &label));
+}
+
+#[test]
+fn keys_bring_the_chosen_row_back_into_view() {
+    let mut harness = harness(installed_tools());
     harness.shortcut("l");
     let shown = |harness: &Harness, label: &str| harness.contains(label);
     // A real wheel gesture scrolls the virtualized list independently of selection.

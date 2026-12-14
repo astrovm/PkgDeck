@@ -212,3 +212,33 @@ fn aqua_header_shine_breaks_at_the_midpoint() {
         },
     );
 }
+
+#[test]
+fn column_headers_follow_the_inside_of_the_panel_and_stand_out_from_rows() {
+    for style in Style::ALL {
+        for dark in [false, true] {
+            let mut skin = light(style);
+            skin.palette = Palette::of(skin.scheme, dark);
+            let p = skin.palette;
+            render_control(
+                move || skin.header(),
+                |w| {
+                    let top = middle(w, 0.5);
+                    if style.family().flat() {
+                        let face = top.background.as_solid().expect("header surface");
+                        let expected = lerp(p.surface, p.ink, if dark { 0.055 } else { 0.035 });
+                        assert_eq!(face, expected, "{style:?} {dark}");
+                        assert_ne!(face, p.surface);
+                        assert_eq!(top.corner_radii.bottom_right.0, 0.);
+                        assert_eq!(top.corner_radii.bottom_left.0, 0.);
+                    }
+                    if style != Style::Aqua {
+                        let r = (f32::from(skin.round(12.)) - 1.).max(0.) * w.scale_factor();
+                        assert_eq!(top.corner_radii.top_left.0, r, "{style:?}");
+                        assert_eq!(top.corner_radii.top_right.0, r, "{style:?}");
+                    }
+                },
+            );
+        }
+    }
+}
