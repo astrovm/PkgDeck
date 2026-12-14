@@ -410,9 +410,9 @@ fn settings_switches_change_settings() {
     // Only the colours of the mode on screen are offered.
     assert!(!harness.has("Black"));
     for (choice, selector) in [
-        ("Paper", "Colours-Paper"),
+        ("Paper", "Palette-Paper"),
         ("Dark", "Theme-Dark"),
-        ("Black", "Colours-Black"),
+        ("Black", "Palette-Black"),
         ("Teal", "Teal"),
         ("Large", "Text size-Large"),
     ] {

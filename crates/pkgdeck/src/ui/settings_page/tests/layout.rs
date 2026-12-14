@@ -66,7 +66,7 @@ fn density_scales_section_padding_and_row_spacing_together() {
         f.change_app(|app| app.settings.density = density);
         let last_card = f.control("style-GNOME 51");
         let theme = f.control("Theme-Light");
-        let colours = f.control("Colours-Classic");
+        let colours = f.control("Palette-Classic");
         // Between sections are two one-point borders, a 14-point gap
         // and the next section's 20-point heading.
         let between = theme.top() - last_card.bottom() - px(36.);
@@ -146,5 +146,45 @@ fn all_ten_choices_fill_two_balanced_rows_on_a_wide_settings_page() {
         assert_eq!(a.left(), second.left());
         assert_eq!(e.right(), last.right());
         assert_eq!(second.top(), last.top());
+    }
+}
+
+#[test]
+fn accent_choices_wrap_evenly_without_shrinking_the_hit_targets() {
+    for (style, width, text, counts) in [
+        (Style::Modern, 900., TextSize::Normal, vec![11]),
+        (Style::Modern, 460., TextSize::Normal, vec![6, 5]),
+        (Style::Retro, 360., TextSize::Normal, vec![6, 5]),
+        (Style::Adwaita, 360., TextSize::Larger, vec![3, 3, 3, 2]),
+        (Style::Retro, 450., TextSize::Larger, vec![6, 5]),
+        (Style::Modern, 518., TextSize::Normal, vec![11]),
+        (Style::Modern, 517., TextSize::Normal, vec![6, 5]),
+        (Style::Modern, 340., TextSize::Normal, vec![6, 5]),
+        (Style::Modern, 339., TextSize::Normal, vec![4, 4, 3]),
+    ] {
+        let mut app = settings(Tab::Appearance);
+        app.settings.style = style;
+        app.settings.text_size = text;
+        let mut f = Fixture::new(app, [width, 2600.]);
+        let mut rows = Vec::new();
+        let mut last_y = None;
+        for name in Accent::ALL
+            .map(Accent::name)
+            .into_iter()
+            .chain(["Custom accent"])
+        {
+            let bounds = f.control(name);
+            assert!(
+                (bounds.size.width - px(26. * text.zoom())).abs() < px(1.),
+                "{name}"
+            );
+            assert!(bounds.right() < px(width), "{style:?} {width} {name}");
+            if last_y != Some(bounds.top()) {
+                rows.push(0);
+                last_y = Some(bounds.top());
+            }
+            *rows.last_mut().expect("accent row") += 1;
+        }
+        assert_eq!(rows, counts, "{style:?} width {width}, {text:?}");
     }
 }

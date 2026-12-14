@@ -639,6 +639,13 @@ fn a_long_version_leaves_room_for_the_summary_and_wide_rows_show_two_lines() {
                     assert!(summary[0].bounds.size.width.0 / scale > 115.);
                 } else {
                     assert_eq!(summary.len(), 2);
+                    // The actions column keeps the text clear of a pair of
+                    // buttons even if this row needs only one.
+                    for run in &summary {
+                        let right =
+                            run.bounds.right().0.min(run.content_mask.bounds.right().0) / scale;
+                        assert!(right <= width - 72., "summary reaches {right} of {width}");
+                    }
                     let gap = summary[1].bounds.top().0 - summary[0].bounds.top().0;
                     assert!((gap.abs() / scale - 18.).abs() < 1.);
                 }
@@ -1723,6 +1730,21 @@ fn a_pending_update_leaves_room_for_the_clock_and_remove_at_medium_width() {
         shifted.is_empty(),
         "misaligned package actions: {shifted:?}"
     );
+}
+
+#[test]
+fn status_and_both_image_actions_cannot_extend_into_the_scrollbar() {
+    let mut app = images();
+    app.settings.style = Style::Retro;
+    app.settings.text_size = crate::settings::TextSize::Larger;
+    app.rows[0].update = "available".into();
+    app.rows[0].waiting_until = Some(u64::MAX);
+    let mut f = Fixture::new(app, [900., 650.]);
+    let a = f.control(PULL);
+    let b = f.control("Pull beta from Podman images, User");
+    assert_eq!(a.right(), b.right(), "same action column for all rows");
+    let remove = f.control("Remove alpha from Docker images, User");
+    assert!(remove.right() + px(14.) <= f.row("alpha").right());
 }
 
 #[test]

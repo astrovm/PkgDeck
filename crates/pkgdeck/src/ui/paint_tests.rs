@@ -106,7 +106,7 @@ fn hover_reaches_the_visible_face_of_the_refresh_button_in_each_theme() {
             let face = |view: &mut Fixture| {
                 view.cx.update(|window, _| {
                     let center = bounds.center().scale(window.scale_factor());
-                    window
+                    let face = window
                         .rendered_scene()
                         .quads
                         .iter()
@@ -116,8 +116,17 @@ fn hover_reaches_the_visible_face_of_the_refresh_button_in_each_theme() {
                                 && q.content_mask.bounds.contains(&center)
                                 && q.background.as_solid().is_none_or(|color| color.a > 0.)
                         })
-                        .expect("visible refresh button")
-                        .background
+                        .expect("visible refresh button");
+                    // GPUI may split the centre from the masked corner strips.
+                    let radius = window
+                        .rendered_scene()
+                        .quads
+                        .iter()
+                        .filter(|q| q.bounds == face.bounds && q.background == face.background)
+                        .map(|q| q.corner_radii.top_left.0)
+                        .fold(0., f32::max)
+                        / window.scale_factor();
+                    (face.background, radius)
                 })
             };
             let resting = face(&mut f);
@@ -128,8 +137,18 @@ fn hover_reaches_the_visible_face_of_the_refresh_button_in_each_theme() {
                 f.control("Refresh"),
                 "hover must not move the control"
             );
-            if resting == face(&mut f) {
+            let hovered = face(&mut f);
+            if resting.0 == hovered.0 {
                 unchanged.push((style, appearance));
+            }
+            // The gloss on Tiger must stay inside its capsule. Other
+            // gradients follow the smaller radius of the button itself.
+            match style {
+                Style::Aqua => assert!(hovered.1 >= 14., "{style:?} radius {}", hovered.1),
+                Style::Luna | Style::Glass => {
+                    assert!(hovered.1 < 14., "{style:?} radius {}", hovered.1)
+                }
+                _ => {}
             }
             f.cx.simulate_mouse_move(gpui::Point::default(), None, Modifiers::none());
             f.draw();

@@ -286,14 +286,14 @@ fn layout_choices_keep_their_selection_after_rescaling() {
         .expect("scaled tab label");
     click(&mut f, "style-Windows 98");
     assert!(!has(&mut f, "Slider", "Roundness, slider"));
-    assert!(!has(&mut f, "RadioGroup", "Colours"));
+    assert!(!has(&mut f, "RadioGroup", "Palette"));
     assert_eq!(
         aria(&mut f.cx, "RadioButton", "Windows 98")["toggled"],
         "True"
     );
     click(&mut f, "style-Modern");
     assert!(has(&mut f, "Slider", "Roundness, slider"));
-    assert!(has(&mut f, "RadioGroup", "Colours"));
+    assert!(has(&mut f, "RadioGroup", "Palette"));
     assert_eq!(
         aria(&mut f.cx, "RadioButton", "Windows 98")["toggled"],
         "False"
