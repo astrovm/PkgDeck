@@ -67,3 +67,28 @@ fn remove_is_readable_at_rest_and_uses_the_danger_ink_on_hover_in_every_style() 
         }
     }
 }
+
+#[test]
+fn every_checked_item_uses_the_control_ink_even_in_a_colour_toolbar_theme() {
+    for style in Style::ALL {
+        for appearance in [Appearance::Light, Appearance::Dark] {
+            let app = app_with(
+                Page::Updates,
+                style,
+                appearance,
+                json!([{"kind":"package","source":"apt","name":"tool","installed":"1","update":"available"}]),
+            );
+            let mut view = Fixture::new(app, [1180., 780.]);
+            let p = view
+                .root
+                .read_with(&view.cx, |view, _| view.skin.palette)
+                .expect("palette");
+            for label in ["Select tool", "Select all tasks"] {
+                let bounds = view.control(label);
+                let ink = button_ink(&mut view, bounds);
+                assert_eq!(ink, p.accent_ink, "{style:?} {appearance:?} {label}");
+                assert!(contrast(ink, p.accent) >= 3.);
+            }
+        }
+    }
+}

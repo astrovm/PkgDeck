@@ -333,17 +333,17 @@ fn page_content_slides_and_fades_then_stops_requesting_frames() {
     assert_eq!(opacity, 1.);
     f.change_app(|app| app.settings.reduce_motion = false);
     let (start, opacity, pending) = frame(&mut f);
-    assert_eq!(start, top + px(10.));
-    assert!((opacity - 0.35).abs() < 0.001);
+    assert_eq!(start, top + px(6.));
+    assert!((opacity - 0.75).abs() < 0.001);
     assert!(pending > idle);
 
-    // After a quarter of the duration at most 42.2% of the slide remains.
+    // After one third of the duration less than 30% of the slide remains.
     f.change_app(|app| app.page_changed = Instant::now() - Duration::from_millis(40));
     let (moving, opacity, _) = frame(&mut f);
-    assert!((top..=top + px(5.)).contains(&moving));
-    assert!((0.725..=1.).contains(&opacity));
+    assert!((top..=top + px(2.)).contains(&moving));
+    assert!((0.925..=1.).contains(&opacity));
 
-    f.change_app(|app| app.page_changed = Instant::now() - Duration::from_millis(160));
+    f.change_app(|app| app.page_changed = Instant::now() - Duration::from_millis(120));
     assert_eq!(frame(&mut f), (top, 1., idle));
 }
 

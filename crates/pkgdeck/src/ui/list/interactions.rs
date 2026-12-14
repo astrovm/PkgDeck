@@ -1541,3 +1541,55 @@ fn selection_glides_between_rows_and_snaps_when_motion_is_reduced() {
     assert!(row_fill(&mut f, "alpha", ink) > 0.8);
     assert_eq!(row_fill(&mut f, "beta", ink), 0.);
 }
+
+#[test]
+fn home_and_end_do_not_sweep_selection_across_unrelated_packages() {
+    let mut app = app(
+        Page::Installed,
+        json!([
+            {"kind":"package","source":"apt","name":"alpha","installed":"1"},
+            {"kind":"package","source":"apt","name":"beta","installed":"1"},
+            {"kind":"package","source":"apt","name":"gamma","installed":"1"}
+        ]),
+    );
+    app.settings.style = Style::Retro;
+    app.platform.set_system_motion(false);
+    app.settings.reduce_motion = false;
+    app.page_changed -= Duration::from_secs(1);
+    let mut f = Fixture::new(app, WIDE);
+    let ink = f
+        .root
+        .read_with(&f.cx, |v, _| v.skin.palette.deep)
+        .expect("highlight");
+    f.keys("ctrl-l home");
+    f.draw();
+    for (key, destination) in [("end", "gamma"), ("home", "alpha")] {
+        f.keys(key);
+        for ms in [0, 35, 120] {
+            f.cx.cx.executor().advance_clock(Duration::from_millis(ms));
+            f.draw();
+            assert!(row_fill(&mut f, destination, ink) > 0.8, "{key} +{ms}");
+            assert_eq!(row_fill(&mut f, "beta", ink), 0.);
+        }
+    }
+}
+
+#[test]
+fn row_commands_hold_position_when_selection_and_focus_change() {
+    for style in Style::ALL {
+        let mut app = packages(Page::Installed);
+        app.settings.style = style;
+        let mut f = Fixture::new(app, WIDE);
+        let before = f.control("Remove alpha from APT");
+        f.keys("ctrl-l home");
+        f.draw();
+        let focused = f.control("Remove alpha from APT");
+        assert_eq!(
+            before, focused,
+            "keyboard selection moved a {style:?} action"
+        );
+        f.keys("down");
+        f.draw();
+        assert_eq!(before, f.control("Remove alpha from APT"));
+    }
+}

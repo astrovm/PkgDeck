@@ -582,12 +582,12 @@ fn loaded_screenshots_fade_in_unless_motion_is_reduced() {
     let full = alpha(&mut pane);
     assert!(full > 0.);
     pane.change(|app| app.settings.reduce_motion = false);
-    assert!((alpha(&mut pane) / full - 0.55).abs() < 0.001);
+    assert!((alpha(&mut pane) / full - 0.75).abs() < 0.001);
     assert!(pane.run_frame_callbacks() > 0);
     // The page uses Instant. A late frame can already be fully visible.
-    pane.change(|app| app.details_loaded = Instant::now() - Duration::from_millis(70));
-    assert!((0.774..=1.).contains(&(alpha(&mut pane) / full)));
-    pane.change(|app| app.details_loaded = Instant::now() - Duration::from_millis(140));
+    pane.change(|app| app.details_loaded = Instant::now() - Duration::from_millis(60));
+    assert!((0.968..=1.).contains(&(alpha(&mut pane) / full)));
+    pane.change(|app| app.details_loaded = Instant::now() - Duration::from_millis(120));
     assert_eq!(alpha(&mut pane), full);
     assert_eq!(pane.run_frame_callbacks(), 0);
 }
@@ -610,24 +610,24 @@ fn opened_animation_advances_from_the_right_and_stops_at_the_static_position() {
     // Instant::elapsed saturates at zero for a future start. This samples
     // both ends without sleeping or assuming a particular frame duration.
     entered.update(&mut pane.cx, |start, _| {
-        *start = Instant::now() - Duration::from_millis(180)
+        *start = Instant::now() - Duration::from_millis(120)
     });
     pane.draw();
     let end = pane.scroll().bounds().left();
     let slot = pane.square(52.);
     assert_eq!(pane.run_frame_callbacks(), 0);
-    // Halfway through the slide, at most four pixels of travel remain.
+    // Halfway through the slide, at most two pixels of travel remain.
     entered.update(&mut pane.cx, |start, _| {
-        *start = Instant::now() - Duration::from_millis(90)
+        *start = Instant::now() - Duration::from_millis(60)
     });
     pane.draw();
-    assert!((end..=end + px(4.)).contains(&pane.scroll().bounds().left()));
+    assert!((end..=end + px(2.)).contains(&pane.scroll().bounds().left()));
     entered.update(&mut pane.cx, |start, _| {
         *start = Instant::now() + Duration::from_secs(60)
     });
     pane.draw();
-    assert_eq!(pane.scroll().bounds().left(), end + px(32.));
-    assert!(pane.fills(52.).is_empty(), "the icon starts transparent");
+    assert_eq!(pane.scroll().bounds().left(), end + px(12.));
+    assert_eq!(pane.fills(52.).len(), 1, "the icon starts visible");
     assert!(pane.run_frame_callbacks() > 0);
     pane.change(|app| app.settings.reduce_motion = true);
     assert_eq!(pane.scroll().bounds().left(), end);

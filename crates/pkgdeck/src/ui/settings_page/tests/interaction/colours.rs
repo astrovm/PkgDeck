@@ -448,3 +448,75 @@ fn a_single_move_and_release_updates_roundness_inside_and_outside_the_slider() {
         });
     }
 }
+
+#[test]
+fn the_thumb_matches_the_track_without_waiting_for_a_spring_during_a_drag() {
+    let mut app = settings(Tab::Appearance);
+    app.platform.set_system_motion(false);
+    app.settings.reduce_motion = false;
+    app.page_changed -= std::time::Duration::from_secs(1);
+    let mut f = fixture(app);
+    let slider = bounds(&mut f, "Roundness-slider");
+    let end = point(slider.right() - px(10.), slider.center().y);
+    f.cx.simulate_mouse_down(end, MouseButton::Left, Modifiers::none());
+    f.draw();
+    assert_eq!(read(&f, |app| app.settings.roundness), 2.);
+    f.cx.update(|window, _| {
+        let scale = window.scale_factor();
+        let area = slider.scale(scale);
+        let thumb = window
+            .painted_quads()
+            .into_iter()
+            .find(|q| {
+                q.bounds.size.width.0 == 18. * scale
+                    && q.background.as_solid() == Some(gpui::white())
+                    && area.contains(&q.bounds.center())
+            })
+            .expect("slider thumb");
+        assert!((thumb.bounds.center().x.0 / scale - f32::from(end.x)).abs() <= 1.);
+    });
+    f.cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+}
+
+#[test]
+fn the_selected_accent_has_a_contrasting_check_mark_even_on_a_custom_colour() {
+    for (accent, custom) in [
+        (Accent::Blue, ""),
+        (Accent::Custom, "#ebffac"),
+        (Accent::Custom, "#14486c"),
+    ] {
+        let mut app = settings(Tab::Appearance);
+        app.settings.accent = accent;
+        app.settings.custom_accent = custom.to_owned();
+        let mut f = fixture(app);
+        let swatch = bounds(
+            &mut f,
+            if accent == Accent::Custom {
+                "Custom accent"
+            } else {
+                "Blue"
+            },
+        );
+        let color = crate::ui::theme::parse_hex(custom).unwrap_or_else(|| {
+            read(&f, |app| {
+                Palette::of(crate::ui::theme::Scheme::of(&app.settings), false).accent
+            })
+        });
+        f.cx.update(|window, _| {
+            let center = swatch.center().scale(window.scale_factor());
+            let (mut inks, mut curves, mut tiles) = (Vec::new(), Vec::new(), Vec::new());
+            for path in &window.rendered_scene().paths {
+                path.append_to(&mut inks, &mut curves, &mut tiles);
+            }
+            let mark = inks
+                .iter()
+                .find(|paint| paint.bounds.contains(&center))
+                .expect("accent tick");
+            let ink = mark.color.as_solid().expect("tick ink");
+            assert!(
+                crate::ui::theme::contrast(color, ink) >= 4.5,
+                "{accent:?}, {custom}"
+            );
+        });
+    }
+}

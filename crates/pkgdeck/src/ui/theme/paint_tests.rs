@@ -264,3 +264,28 @@ fn disabled_initials_and_their_frame_keep_the_same_ink() {
         );
     }
 }
+
+#[test]
+fn period_toolbar_details_contrast_with_dark_surfaces_and_keep_their_hues() {
+    for style in [Style::Retro, Style::Luna, Style::Glass, Style::Aqua] {
+        let scheme = Scheme {
+            style,
+            ..Scheme::default()
+        };
+        let p = Palette::of(scheme, true);
+        for ink in [p.ink, p.muted, p.accent] {
+            let [lens] = paths(move || icon("search", 18., ink, style));
+            let [tick] = paths(move || icon("installed", 18., ink, style));
+            let [_, edge] = paths(move || icon("package", 18., ink, style));
+            for shape in [lens, tick, edge] {
+                let outline = shape.paint.color.as_solid().expect("solid icon detail");
+                assert!(
+                    contrast(outline, p.canvas) >= 3. && contrast(outline, p.surface) >= 3.,
+                    "{style:?} outline {}",
+                    hex(outline),
+                );
+                assert!(outline.s > 0.1, "keep the toolbar colours");
+            }
+        }
+    }
+}

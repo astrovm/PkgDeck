@@ -207,8 +207,8 @@ fn screenshot_closes_on_the_veil_and_the_finished_animation_matches_reduced_moti
         })
         .expect("start motion");
     f.draw();
-    assert_eq!(f.control("Close").top(), settled.top() + px(12.));
-    assert_eq!(opacity(&mut f), (0.25, 0.));
+    assert_eq!(f.control("Close").top(), settled.top() + px(6.));
+    assert_eq!(opacity(&mut f), (0.75, 0.));
     f.root
         .update(&mut f.cx, |view, _, cx| {
             view.modal_started = Instant::now() - Duration::from_secs(1);
@@ -1262,8 +1262,8 @@ fn the_drawer_slides_in_from_the_right_and_stops_requesting_frames() {
         f.cx.update(|window, cx| window.simulate_next_frame(cx))
     };
     assert!(render(Instant::now() + Duration::from_secs(60)) > 0);
-    assert_eq!(list.viewport_bounds().left(), settled.left() + px(440.));
-    assert_eq!(render(Instant::now() - Duration::from_secs(1)), 0);
+    assert_eq!(list.viewport_bounds().left(), settled.left() + px(28.));
+    assert_eq!(render(Instant::now() - Duration::from_millis(120)), 0);
     assert_eq!(list.viewport_bounds(), settled);
 }
 
