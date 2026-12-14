@@ -256,8 +256,11 @@ impl Window {
             Origin::Selected { .. } => format!("detail-{identity}-{}", row.cleanup_key),
         };
         if origin.opened() && !self.app.reduce_motion() {
-            let entered = window.use_keyed_state(format!("enter-{key}"), cx, |_, _| Instant::now());
-            if let Some(remaining) = enter_remaining(entered.read(cx).elapsed()) {
+            let now: Instant = cx.background_executor().now();
+            let entered = window.use_keyed_state(format!("enter-{key}"), cx, |_, _| now);
+            if let Some(remaining) =
+                enter_remaining(now.saturating_duration_since(*entered.read(cx)))
+            {
                 card = card
                     .relative()
                     .left(unit(12. * remaining))
