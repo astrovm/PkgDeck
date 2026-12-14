@@ -426,16 +426,16 @@ fn hovering_package_actions_and_the_selected_filter_keeps_icons_in_the_label_ink
 }
 
 #[test]
-fn updates_badge_overhangs_only_the_rail_and_moves_with_the_button() {
+fn updates_badge_stays_inside_the_button_and_clear_of_the_arrow() {
     let mut app = installed(1);
-    app.background.available = 7;
-    let mut f = Fixture::new(app, [819., 469.]);
+    app.background.available = 143;
+    let mut f = Fixture::new(app, [819., 539.]);
     let accent = f
         .root
         .read_with(&f.cx, |view, _| view.skin.palette.accent)
         .expect("palette");
     let compact = f.control("Updates").top();
-    for (width, height, shift) in [(819., 469., 0.), (819., 470., 24.), (820., 470., 24.)] {
+    for (width, height, shift) in [(819., 539., 0.), (819., 540., 18.), (820., 540., 18.)] {
         f.cx.simulate_resize(gpui::size(px(width), px(height)));
         f.draw();
         let button = f.control("Updates");
@@ -447,20 +447,50 @@ fn updates_badge_overhangs_only_the_rail_and_moves_with_the_button() {
                 .painted_quads()
                 .into_iter()
                 .find(|q| {
-                    q.background.as_solid() == Some(accent)
-                        && q.bounds.size.height.0 == 19. * scale
-                        && button.contains(&q.bounds.center())
+                    q.background.as_solid() == Some(accent) && button.contains(&q.bounds.center())
                 })
                 .expect("update count on the Updates button")
                 .bounds;
+            let mut paths = Vec::new();
+            for path in &window.rendered_scene().paths {
+                path.append_to(&mut paths, &mut Vec::new(), &mut Vec::new());
+            }
+            let arrow = paths
+                .iter()
+                .find(|p| button.contains(&p.bounds.center()))
+                .expect("update arrow")
+                .bounds;
+            assert!(badge.left() >= button.left() && badge.right() <= button.right());
+            assert!(badge.top() >= button.top() && badge.bottom() <= button.bottom());
             if width < 820. {
-                assert_eq!(badge.right().0, button.right().0 + 4. * scale);
-                assert_eq!(badge.top().0, button.top().0 - 2. * scale);
+                assert_eq!(badge.size.height.0, 16. * scale);
+                assert!((badge.center().x.0 - arrow.center().x.0).abs() <= scale);
+                assert!(badge.top().0 >= arrow.bottom().0 + scale);
             } else {
+                assert_eq!(badge.size.height.0, 19. * scale);
                 assert_eq!(badge.right().0, button.right().0 - 12. * scale);
                 assert!((badge.center().y.0 - button.center().y.0).abs() <= scale);
+                assert!(badge.left() > arrow.right());
             }
         });
+    }
+}
+
+#[test]
+fn compact_filter_hints_keep_the_full_accessible_label() {
+    let mut app = installed(1);
+    app.settings.text_size = TextSize::Larger;
+    app.settings.style = Style::Adwaita;
+    let mut f = Fixture::new(app, [360., 400.]);
+    for (page, label, hint) in [
+        ("Installed", "Filter installed packages", "Filter packages"),
+        ("Search", "Search apps and packages", "Search packages"),
+    ] {
+        f.click(page);
+        let node = f
+            .aria("TextInput", label)
+            .expect("unchanged accessible label");
+        assert_eq!(node["placeholder"], hint, "{node}");
     }
 }
 
