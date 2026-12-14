@@ -487,14 +487,21 @@ fn long_list(app: &mut App, page: Page, count: usize) {
 fn measure_lists() {
     use std::time::{Duration, Instant};
     let mut renderer = Renderer::new();
-    for (page, filtered) in [
-        (Page::Installed, false),
-        (Page::Updates, false),
-        (Page::Installed, true),
+    for (page, filtered, mixed) in [
+        (Page::Installed, false, false),
+        (Page::Updates, false, false),
+        (Page::Installed, true, false),
+        (Page::Installed, true, true),
     ] {
         for count in [100, 10_000] {
             let mut app = sample_app();
             long_list(&mut app, page, count);
+            if mixed {
+                // Also cover a large system installation with user packages.
+                for row in app.rows.iter_mut().step_by(10) {
+                    row.scope = json!({"user":{"uid":1000}});
+                }
+            }
             if filtered {
                 // Type a filter that hides only the selected package.
                 let last = app.rows.last_mut().expect("selected package");
@@ -523,9 +530,10 @@ fn measure_lists() {
                 samples.push(start.elapsed().as_micros());
             }
             samples.sort_unstable();
+            let scope = if mixed { " mixed" } else { "" };
             let state = if filtered { " filtered" } else { "" };
             println!(
-                "{page:?}{state} {count} rows, median {} us, p95 {} us",
+                "{page:?}{scope}{state} {count} rows, median {} us, p95 {} us",
                 samples[49], samples[94]
             );
             if filtered {
@@ -545,7 +553,7 @@ fn measure_lists() {
                 }
                 samples.sort_unstable();
                 println!(
-                    "{page:?} typing {count} rows, median {} us, p95 {} us",
+                    "{page:?}{scope} typing {count} rows, median {} us, p95 {} us",
                     samples[49], samples[94]
                 );
             }
