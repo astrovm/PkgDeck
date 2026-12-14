@@ -68,18 +68,8 @@ xdotool windowfocus --sync "$window"
 xdotool key --clearmodifiers ctrl+j
 expect_signal RemoveAccessible string
 
-# Retry Quit because Activity intercepts shortcuts until the frame after Escape.
-# Let GPUI cancel and reap package managers before HOME is removed.
-xdotool key --clearmodifiers Escape
-for ((i=0; i<100; i++)); do
-    xdotool key --clearmodifiers ctrl+q
-    sleep 0.1
-    if ! kill -0 "$pid" 2>/dev/null; then
-        trap - EXIT
-        cleanup "$monitor"
-        wait "$pid"
-        exit 0
-    fi
-done
-echo "PkgDeck did not exit after Ctrl+Q" >&2
-exit 1
+# Let GPUI shut down its package workers before HOME is removed.
+xdotool key --clearmodifiers Escape ctrl+q
+wait "$pid"
+trap - EXIT
+cleanup "$monitor"
