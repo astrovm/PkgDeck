@@ -763,7 +763,14 @@ fn title_bar(
             Family::Glass if !state.maximized => -2.,
             _ => 4.,
         };
-        let hue = theme::logo_tint(skin.scheme.accent, skin.scheme.custom_accent);
+        // Keep the stock blue cube. For a chosen accent, use its dark-mode
+        // shade on coloured captions so a face cannot match the bar itself.
+        let dark_bar = p.dark || matches!(family, Family::Retro | Family::Luna);
+        let hue = if dark_bar && p.tint != rgb(0x2f68d8) {
+            p.bright
+        } else {
+            p.tint
+        };
         let logo = theme::logo(hue, 16.);
         title = if centered {
             title.child(
