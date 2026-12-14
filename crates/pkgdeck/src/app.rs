@@ -262,7 +262,10 @@ pub struct App {
     pub rows_page: Option<Page>,
     pub selected: Option<String>,
     /// Where the selection was last found in `items`.
-    selected_hint: std::cell::Cell<usize>,
+    selected_hint: Cell<usize>,
+    /// A filtered selection is still valid when its row comes back. Avoid
+    /// serializing every visible package's identity again on each redraw.
+    hidden_selection: OnceCell<String>,
     /// The Flatpak group of the selected row, to find its other copy if
     /// this one goes away.
     selected_group: Option<String>,
@@ -435,6 +438,7 @@ impl App {
             rows_page: None,
             selected: None,
             selected_hint: Default::default(),
+            hidden_selection: OnceCell::new(),
             selected_group: None,
             page_open: false,
             cursor_moved: false,
@@ -1743,6 +1747,7 @@ impl App {
             });
         }
         self.items = items;
+        self.hidden_selection.take();
         self.unchecked.summary.set(None);
         // A filter can remove the reviewed item without a navigation event.
         // Cancel that proposal before its controls disappear.
@@ -1784,7 +1789,13 @@ impl App {
         if is_selected(last) {
             return Some(last);
         }
-        let index = (0..self.items.len()).find(|&index| is_selected(index))?;
+        if self.hidden_selection.get() == Some(identity) {
+            return None;
+        }
+        let Some(index) = (0..self.items.len()).find(|&index| is_selected(index)) else {
+            self.hidden_selection.get_or_init(|| identity.clone());
+            return None;
+        };
         self.selected_hint.set(index);
         Some(index)
     }
@@ -1810,6 +1821,7 @@ impl App {
             return;
         };
         let raw = item.raw;
+        self.selected_hint.set(index);
         let identity = self.rows[raw].identity();
         let group = shown_flatpak_group(&self.rows, item);
         if let Some(group) = group.clone().filter(|_| !item.variants.is_empty()) {
