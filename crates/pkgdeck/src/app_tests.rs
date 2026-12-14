@@ -1579,6 +1579,13 @@ fn update_counts_are_reused_until_the_next_release_even_if_the_clock_moves_back(
         assert_eq!(summary.kept_back, 1);
         assert_eq!(summary.total, selectable);
         assert_eq!(summary.selected, selectable);
+        assert_eq!(
+            app.rows
+                .iter()
+                .filter(|row| row.selectable_update_at(now))
+                .count(),
+            selectable
+        );
     }
     assert_eq!(app.updates_heading(), "5 updates, 1 kept back");
     assert_eq!(app.updates_to_run(), 4);
@@ -1698,6 +1705,7 @@ fn what_is_still_waiting_stays_out_of_the_count_and_update_all() {
     let c_row = app.rows[2].clone();
     assert_eq!(app.updates_to_run(), 1);
     assert!(!app.row_checked(&a));
+    app.active_rows.insert(a.identity());
     app.upgrade_updates();
     assert_eq!(app.active_rows, HashSet::from([c_row.identity()]));
     app.active_rows.clear();
