@@ -971,9 +971,7 @@ impl Window {
         let mut name = column()
             .justify_center()
             .w(unit(cols.name))
-            // A waiting status plus both image commands can exceed the
-            // normal action slot. Truncate the name before clipping a button.
-            .min_w_0()
+            .when(!cols.compact(), |d| d.flex_shrink_0())
             .child(
                 label(title.to_owned())
                     .font_weight(FontWeight::SEMIBOLD)
@@ -1040,7 +1038,10 @@ impl Window {
                 column()
                     .ml(unit(12.))
                     .w(unit(cols.version))
-                    .flex_shrink_0()
+                    // A status and two commands can exceed the action slot.
+                    // Only the final text column can give up space without
+                    // moving values out from under their headings.
+                    .when(cols.summary, |d| d.flex_shrink_0())
                     .child(
                         label(value)
                             .truncate()
