@@ -2,12 +2,12 @@
 use super::*;
 use gpui::{
     accesskit::ActionData, AccessibleAction, AnimationExt, Bounds, KeyDownEvent, MouseButton,
-    Orientation, Pixels, SpringAnimation, SpringConfig, SpringPlayback,
+    Orientation, Pixels, SpringAnimation, SpringPlayback,
 };
 use std::{cell::Cell, rc::Rc};
 
 fn spring(view: &Window, target: f32) -> SpringAnimation<f32> {
-    SpringAnimation::new(SpringConfig::new(1600., 80., 1.))
+    SpringAnimation::new(crate::ui::widgets::CONTROL_SPRING)
         .to(target)
         .playback(if view.app.reduce_motion() {
             SpringPlayback::Completed
@@ -430,7 +430,16 @@ impl Slider {
             .border_color(p.accent)
             .bg(gpui::white())
             .shadow_sm()
-            .with_spring("thumb", spring(view, at), |d, x| d.left(relative(x)));
+            // Keep the thumb and the track on the same step while dragging.
+            .with_spring(
+                "thumb",
+                if view.app.dragging {
+                    spring(view, at).playback(SpringPlayback::Completed)
+                } else {
+                    spring(view, at)
+                },
+                |d, x| d.left(relative(x)),
+            );
         let base = row()
             .w_full()
             .h(unit(28.))

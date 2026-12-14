@@ -613,7 +613,15 @@ pub(super) fn icon_at(name: &str, size: f32, color: Hsla, style: Option<Style>, 
                     ink = outline.opacity(color.a);
                     width = 1.3;
                 }
-                (top.opacity(color.a), bottom.opacity(color.a))
+                // The original outlines are nearly black. For a light foreground,
+                // reverse the shading so the handles, spokes and edges still read
+                // against dark controls. Keep the hue and disabled opacity.
+                if color.l > 0.55 {
+                    ink = lerp(hue, Hsla::white(), 0.42).opacity(color.a);
+                    (hue.opacity(color.a), outline.opacity(color.a))
+                } else {
+                    (top.opacity(color.a), bottom.opacity(color.a))
+                }
             } else {
                 let fill = if luminance(color) < 0.5 {
                     lerp(color, Hsla::white(), 0.62).alpha(color.a)

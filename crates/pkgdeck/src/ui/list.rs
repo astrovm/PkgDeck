@@ -8,7 +8,7 @@ use crate::{
 };
 use gpui::{
     div, list, prelude::*, px, AnimationExt, AnyElement, ClickEvent, Div, FontWeight, Role,
-    SpringAnimation, SpringConfig, Toggled, Window as NativeWindow,
+    SpringAnimation, SpringPlayback, Toggled, Window as NativeWindow,
 };
 use std::collections::HashSet;
 
@@ -661,6 +661,7 @@ impl Window {
             .aria_label("Packages")
             .when(focused, |d| d.border_color(self.skin.palette.accent));
         if count == 0 {
+            self.last_selection = None;
             return panel.child(self.empty(cx));
         }
         if !cols.compact() {
@@ -683,17 +684,27 @@ impl Window {
             .size_full()
             .pr(gutter)
         };
-        let rows = if let Some(index) = self
+        let selection = self
             .app
             .selected_index()
-            .filter(|_| !self.app.reduce_motion())
-        {
+            .filter(|_| !self.app.reduce_motion());
+        let previous = std::mem::replace(&mut self.last_selection, selection);
+        let rows = if let Some(index) = selection {
+            // An arrow step glides. A jump must never highlight the packages
+            // it skips, even when the list is scrolled to the destination.
+            let playback = if changed_page || previous.is_none_or(|old| old.abs_diff(index) > 1) {
+                SpringPlayback::Completed
+            } else {
+                SpringPlayback::Running
+            };
             let target = index as f32;
             div()
                 .size_full()
                 .with_spring(
                     "list-selection",
-                    SpringAnimation::new(SpringConfig::new(1600., 80., 1.)).to(target),
+                    SpringAnimation::new(CONTROL_SPRING)
+                        .to(target)
+                        .playback(playback),
                     move |body, position| {
                         body.child(render((position != target).then_some(position)))
                     },
@@ -817,7 +828,8 @@ impl Window {
         let version = model::version_text(package);
         let accessible = accessible_name(package, &line, held, waiting, failed);
         let mut surface = if selected && moving.is_none() {
-            self.skin.selection()
+            // Keep the checkbox, label and action in place when a bevel appears.
+            div().child(self.skin.selection().absolute().inset_0())
         } else {
             div()
                 .rounded(self.skin.round(9.))
@@ -874,7 +886,11 @@ impl Window {
             .when(!selected, |d| d.hover(|d| d.bg(p.hover)))
             .when(
                 selected && app.ui.keyboard_nav && self.list_focus.is_focused(window),
-                |d| d.border_2().border_color(p.accent),
+                |d| {
+                    d.px(px(6. * self.scale - 2.))
+                        .border_2()
+                        .border_color(solid.unwrap_or(p.accent))
+                },
             )
             .when(!retaining, |d| {
                 let id = identity.clone();

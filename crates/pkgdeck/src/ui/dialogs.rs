@@ -292,9 +292,8 @@ impl Window {
         let p = self.skin.palette;
         let mut remaining = 0.;
         if !self.app.reduce_motion() {
-            let amount = (self.modal_started.elapsed().as_secs_f32() / 0.18).min(1.);
-            remaining = (1. - amount).powi(3);
-            if amount < 1. {
+            if let Some(progress) = enter_remaining(self.modal_started.elapsed()) {
+                remaining = progress;
                 window.request_animation_frame();
             }
         }
@@ -345,7 +344,8 @@ impl Window {
                         self.activity_drawer(window, cx)
                             .rounded_br(radius)
                             .relative()
-                            .left(unit(remaining * 440.))
+                            .left(unit(remaining * 28.))
+                            .opacity(1. - remaining * 0.25)
                             .occlude(),
                     )
                     .child(end);
@@ -395,8 +395,8 @@ impl Window {
             .a11y_synthetic_children(|tree| tree.parent_node().set_modal())
             .aria_label(name.clone())
             .relative()
-            .top(unit(remaining * 12.))
-            .opacity(1. - remaining * 0.75)
+            .top(unit(remaining * 6.))
+            .opacity(1. - remaining * 0.25)
             .flex()
             .flex_col()
             .bg(p.surface)

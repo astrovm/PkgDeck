@@ -13,6 +13,16 @@ use gpui::{
     Window as NativeWindow,
 };
 
+/// Critically damped. A switch or selection covers 96% of its travel in 100 ms.
+pub(super) const CONTROL_SPRING: gpui::SpringConfig = gpui::SpringConfig::new(2500., 100., 1.);
+
+/// Short, front-loaded motion for navigation, dialogs and new content.
+/// Return None at the deadline so an idle view requests no further frames.
+pub(super) fn enter_remaining(elapsed: std::time::Duration) -> Option<f32> {
+    const DURATION: std::time::Duration = std::time::Duration::from_millis(120);
+    (elapsed < DURATION).then(|| (1. - elapsed.div_duration_f32(DURATION)).powi(3))
+}
+
 pub(super) fn repeating(milliseconds: u64) -> Animation {
     Animation::new(std::time::Duration::from_millis(milliseconds))
         .repeat_synced()
@@ -244,13 +254,13 @@ impl Button {
                 d.keyboard_control()
                     .cursor_pointer()
                     .hover(|d| {
-                        if self.primary {
-                            d.opacity(0.89)
+                        if self.primary || self.selected {
+                            d.opacity(0.94)
                         } else {
                             d.bg(p.hover)
                         }
                     })
-                    .active(|d| d.opacity(0.72))
+                    .active(|d| d.opacity(0.82))
                     .focus_visible(|d| d.border_2().border_color(p.accent))
                     .on_click(cx.listener(move |view, _, window, cx| {
                         cx.stop_propagation();
@@ -265,7 +275,12 @@ impl Button {
                     .tooltip(move |_, cx| cx.new(|_| Tooltip(skin, tip.clone())).into())
             })
             .when_some(self.icon, |d, name| {
-                d.child(view.icon(&name, if self.compact { 15. } else { 17. }, ink))
+                let size = if self.compact { 15. } else { 17. };
+                d.child(if self.selected || self.primary || self.danger {
+                    view.symbol(&name, size, ink)
+                } else {
+                    view.icon(&name, size, ink)
+                })
             })
             .when(!self.icon_only, |d| {
                 d.child(div().min_w_0().child(self.text).truncate())
@@ -408,7 +423,7 @@ impl Window {
                     .bg(p.surface)
                     .border_color(p.strong_line)
                     .when(checked, |d| {
-                        d.bg(p.accent).border_color(p.accent).child(self.icon(
+                        d.bg(p.accent).border_color(p.accent).child(self.symbol(
                             "installed",
                             14.,
                             p.accent_ink,

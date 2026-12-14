@@ -287,7 +287,18 @@ impl Window {
                     .child(if custom && !current {
                         colour_wheel()
                     } else {
-                        div().size(unit(18.)).rounded_full().bg(color)
+                        row()
+                            .size(unit(18.))
+                            .rounded_full()
+                            .bg(color)
+                            .justify_center()
+                            .when(current, |d| {
+                                d.child(self.symbol(
+                                    "installed",
+                                    13.,
+                                    crate::ui::skin::ink_on(color),
+                                ))
+                            })
                     })
                     .on_click(cx.listener(move |view, _, _, cx| {
                         let state = &mut view.app.ui.settings;

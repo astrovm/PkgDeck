@@ -670,14 +670,10 @@ fn partial_text_and_empty_file_info_do_not_create_blank_sections() {
 
 #[test]
 fn page_transitions_stop_requesting_frames_at_the_deadline() {
-    for millis in [140, 180] {
-        let duration = Duration::from_millis(millis);
-        assert_eq!(transition_progress(Duration::ZERO, duration), Some(0.));
-        assert_eq!(transition_progress(duration / 2, duration), Some(0.5));
-        assert_eq!(transition_progress(duration, duration), None);
-        assert_eq!(
-            transition_progress(duration + Duration::from_nanos(1), duration),
-            None
-        );
-    }
+    let duration = Duration::from_millis(120);
+    assert_eq!(enter_remaining(Duration::ZERO), Some(1.));
+    assert_eq!(enter_remaining(duration / 2), Some(0.125));
+    assert!(enter_remaining(duration - Duration::from_nanos(1)).is_some());
+    assert_eq!(enter_remaining(duration), None);
+    assert_eq!(enter_remaining(duration + Duration::from_nanos(1)), None);
 }

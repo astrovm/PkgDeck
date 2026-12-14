@@ -499,7 +499,9 @@ impl Window {
         for (index, page) in Page::ALL.into_iter().enumerate() {
             let active = self.app.page == page;
             let item = if active {
-                skin.selection()
+                div()
+                    .rounded(skin.round(9.))
+                    .child(skin.selection().absolute().inset_0())
             } else {
                 div().rounded(skin.round(9.))
             };
@@ -526,7 +528,14 @@ impl Window {
                 .aria_selected(active)
                 .aria_keyshortcuts(settings_page::keys(&format!("Ctrl+{}", index + 1)))
                 .when(!active, |d| d.hover(|d| d.bg(p.hover)))
-                .focus_visible(|d| d.border_2().border_color(p.accent))
+                .focus_visible(|d| {
+                    let d = d.border_2().border_color(selected_ink.unwrap_or(p.accent));
+                    if rail {
+                        d
+                    } else {
+                        d.px(gpui::px(12. * self.scale - 2.))
+                    }
+                })
                 .when(rail, |d| d.justify_center())
                 .when(!rail, |d| d.px(unit(12.)))
                 .child(icon)
@@ -866,13 +875,11 @@ impl Render for Window {
         };
         let mut content = self.content(window, cx);
         if !self.app.reduce_motion() {
-            let t = (self.app.page_changed.elapsed().as_secs_f32() / 0.16).clamp(0., 1.);
-            if t < 1. {
-                let remaining = (1. - t).powi(3);
+            if let Some(remaining) = enter_remaining(self.app.page_changed.elapsed()) {
                 content = content
                     .relative()
-                    .top(unit(10. * remaining))
-                    .opacity(1. - 0.65 * remaining);
+                    .top(unit(6. * remaining))
+                    .opacity(1. - 0.25 * remaining);
                 window.request_animation_frame();
             }
         }
