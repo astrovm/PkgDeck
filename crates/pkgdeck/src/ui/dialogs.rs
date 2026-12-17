@@ -49,7 +49,7 @@ fn reason(app: &App, failure: &model::Failure) -> String {
 }
 
 pub fn open_picker(app: &mut App) {
-    app.c().check_sources();
+    app.ctl.check_sources();
     app.react();
     app.ui.picker_search.clear();
     app.ui.picker_duplicates = app.duplicates_only;
@@ -738,7 +738,7 @@ impl Window {
                 .icon("refresh")
                 .enabled(!app.busy)
                 .show(self, cx, |app| {
-                    app.c().load_repositories();
+                    app.ctl.load_repositories();
                     app.react();
                 }),
         );

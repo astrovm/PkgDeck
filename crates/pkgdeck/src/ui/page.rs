@@ -705,8 +705,8 @@ impl Window {
                 };
                 button.for_package(self, cx, move |app| {
                     app.launch_error = match raw {
-                        Some(raw) => app.c().launch_app(raw as i32).to_string(),
-                        None => app.c().launch_opened().to_string(),
+                        Some(raw) => app.ctl.launch_app(raw as i32).to_string(),
+                        None => app.ctl.launch_opened().to_string(),
                     };
                 })
             }

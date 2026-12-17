@@ -8,7 +8,7 @@ use pkgdeck::{
     platform::{Event, Platform},
     settings::{Settings, Store},
 };
-use pkgdeck_app::controller::ffi::create_synthetic_controller;
+use pkgdeck_app::controller::Controller;
 use pkgdeck_core::{
     engine::{Backend, Engine, EngineError},
     host::Authorization,
@@ -160,7 +160,7 @@ fn start(packages: Vec<Package>) -> (MutexGuard<'static, ()>, App) {
     platform.record_notifications();
     platform.record_links();
     let app = App::with_controller(
-        create_synthetic_controller(engine),
+        Controller::synthetic(engine),
         Settings {
             source_list: "apt".into(),
             ..settings
@@ -187,7 +187,7 @@ fn until(app: &mut App, what: &str, done: impl Fn(&App) -> bool) {
 }
 
 fn idle(app: &mut App) {
-    until(app, "idle", |app| !app.busy && !*app.ctl.needs_poll());
+    until(app, "idle", |app| !app.busy && !app.ctl.needs_poll());
 }
 
 fn titles(app: &App) -> Vec<String> {
@@ -366,7 +366,7 @@ fn refresh_still_allows_checked_updates_after_checking() {
     // plans with apt itself, which this synthetic manager can't, so that
     // ends in a notice instead.)
     until(&mut app, "reloaded", |app| app.items.len() == 1);
-    app.c().set_notice("{}".into());
+    app.ctl.set_notice("{}");
     app.react();
     assert!(app.notice.is_empty());
     app.upgrade_updates();
@@ -508,13 +508,12 @@ fn rows_read_again_keep_the_details_already_shown() {
             .is_some_and(|d| !d.more && d.description.starts_with("All"))
     });
     idle(&mut app);
-    app.c().set_status("details shown".into());
+    app.ctl.set_status("details shown");
     // The same rows arrive again, one with a new summary.
     let mut rows: Vec<serde_json::Value> =
         serde_json::from_str(&app.ctl.rows().to_string()).unwrap();
     rows[1]["summary"] = json!("htop, read again");
-    app.c()
-        .set_rows(serde_json::Value::Array(rows).to_string().into());
+    app.ctl.set_rows(serde_json::Value::Array(rows).to_string());
     app.react();
     assert_eq!(
         app.selected_row().map(|row| row.title().to_owned()),
@@ -549,7 +548,7 @@ fn an_unchecked_cleanup_task_stays_out_of_the_review() {
         .cloned()
         .unwrap();
     let task = json!([{"backend": "apt", "key": "cache"}]).to_string();
-    app.c().propose_clean_checked(task.clone().into());
+    app.ctl.propose_clean_checked(&task);
     app.tick(Instant::now());
     assert!(app.confirmation.is_some(), "a checked task is reviewed");
     app.confirm(false);
@@ -557,7 +556,7 @@ fn an_unchecked_cleanup_task_stays_out_of_the_review() {
     // The controller hears about the unchecked task, so even a request for
     // it reviews nothing.
     app.set_row_checked(&row, false);
-    app.c().propose_clean_checked(task.into());
+    app.ctl.propose_clean_checked(&task);
     app.tick(Instant::now());
     assert!(app.confirmation.is_none());
 }
@@ -573,20 +572,20 @@ fn details_are_asked_again_only_once_the_job_ends() {
     app.choose(0, true);
     idle(&mut app);
     // The details went away while a job runs, and the rows arrive again.
-    app.c().set_details("{}".into());
-    app.c().set_busy(true);
+    app.ctl.set_details("{}");
+    app.ctl.set_busy(true);
     app.react();
     let rows = app.ctl.rows().to_string();
-    app.c().set_rows("[]".into());
+    app.ctl.set_rows("[]");
     app.react();
-    app.c().set_rows(rows.as_str().into());
+    app.ctl.set_rows(rows);
     app.react();
     assert_eq!(
         app.ctl.details().to_string(),
         "{}",
         "nothing asked while busy"
     );
-    app.c().set_busy(false);
+    app.ctl.set_busy(false);
     app.react();
     assert_ne!(app.ctl.details().to_string(), "{}", "asked once it ends");
     idle(&mut app);

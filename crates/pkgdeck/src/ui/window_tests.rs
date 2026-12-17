@@ -142,7 +142,7 @@ fn showing_a_hidden_window_without_a_display_exits_with_a_diagnostic(cx: &mut Te
         background: true,
         ..Default::default()
     });
-    app.c().set_window_open(false);
+    app.ctl.set_window_open(false);
     crate::platform::send(Event::Open);
     super::run(app, None, true, || panic!("unexpected relaunch"));
     panic!("the display connection should fail");
@@ -467,7 +467,7 @@ async fn closing_to_the_tray_releases_the_window_and_reopens_the_same_search(
     app.settings.reduce_motion = true;
     app.settings.text_size = TextSize::Larger;
     app.settings.appearance = Appearance::Dark;
-    app.c().set_window_open(false);
+    app.ctl.set_window_open(false);
     received
         .recv_timeout(Duration::from_secs(10))
         .expect("source check");
@@ -475,7 +475,7 @@ async fn closing_to_the_tray_releases_the_window_and_reopens_the_same_search(
         poll_once(wait(&context, Duration::from_secs(1))).await,
         Some(())
     );
-    assert!(*app.ctl.needs_poll());
+    assert!(app.ctl.needs_poll());
     assert_eq!(tray_step(&mut app), Ok(Duration::from_millis(500)));
     assert!(app.idle(), "the hidden controller completed discovery");
     let view = cx.new(|cx| Window::new(app, cx));
@@ -492,10 +492,7 @@ async fn closing_to_the_tray_releases_the_window_and_reopens_the_same_search(
     assert_eq!(first.window_title().as_deref(), Some("PkgDeck"));
     view.update_in(&mut first, |view, window, cx| {
         assert!(view.app.window_visible && view.app.ui.started);
-        assert!(
-            *view.app.ctl.needs_poll(),
-            "opening queues section preloads"
-        );
+        assert!(view.app.ctl.needs_poll(), "opening queues section preloads");
         assert!(view.media.is_some() && view.skin.palette.dark);
         assert!(!view.app.settings.setup_asked);
         assert!(view.inputs[&Field::Search]
@@ -550,7 +547,7 @@ async fn closing_to_the_tray_releases_the_window_and_reopens_the_same_search(
     assert!(cx.windows().is_empty());
     view.update(cx, |view, _| {
         assert!(!view.app.window_visible && !view.app.dragging);
-        assert!(!*view.app.ctl.needs_poll(), "closing drops queued preloads");
+        assert!(!view.app.ctl.needs_poll(), "closing drops queued preloads");
         assert!(view.drag.is_none() && view.appearance.is_none());
         assert!(view.inputs.is_empty() && view.media.is_none());
         assert_eq!(window_size(&view.app.settings), [900., 650.]);
@@ -568,7 +565,7 @@ async fn closing_to_the_tray_releases_the_window_and_reopens_the_same_search(
         assert_eq!(input.read(cx).text(), "git");
         assert!(input.focus_handle(cx).is_focused(window));
         view.app.settings.background_mode = false;
-        view.app.c().set_busy(true);
+        view.app.ctl.set_busy(true);
         view.app.react();
     });
     // The custom title bar uses the same close policy. Without background
@@ -577,7 +574,7 @@ async fn closing_to_the_tray_releases_the_window_and_reopens_the_same_search(
     view.update(cx, |view, _| {
         assert_eq!(view.app.window_request, WindowRequest::None);
         assert!(view.app.window_visible);
-        view.app.c().set_busy(false);
+        view.app.ctl.set_busy(false);
         view.app.tick(std::time::Instant::now());
         assert_eq!(view.app.window_request, WindowRequest::Quit);
         assert!(!view.app.stays_in_tray());
@@ -600,20 +597,18 @@ fn a_hidden_launch_can_quit_from_the_tray_before_connecting_to_a_display(cx: &mu
         background: true,
         ..Launch::default()
     });
-    app.c().set_window_open(false);
-    assert!(*app.ctl.needs_poll());
+    app.ctl.set_window_open(false);
+    assert!(app.ctl.needs_poll());
     let finished = Rc::new(Cell::new(false));
     let observed = finished.clone();
     // Post Quit during the poll, after tick drained the previous events.
     // The blocking tray loop has to pick it up through Platform::wait.
-    app.c()
-        .on_needs_poll_changed(move |controller| {
-            if !*controller.needs_poll() {
-                observed.set(true);
-                crate::platform::send(Event::Quit);
-            }
-        })
-        .release();
+    app.ctl.on_change(move |controller, property| {
+        if property == "needs_poll" && !controller.needs_poll() {
+            observed.set(true);
+            crate::platform::send(Event::Quit);
+        }
+    });
     super::run(app, None, true, || panic!("no relaunch at login"));
     assert!(finished.get());
 }
@@ -639,7 +634,7 @@ fn a_second_launch_shows_the_window_but_only_a_file_starts_opening(cx: &mut Test
     let dir = SocketDir(dir);
     let path = dir.0.join("open");
     let mut app = test_app(Launch::default());
-    app.c().set_window_open(false);
+    app.ctl.set_window_open(false);
     let (sent, received) = mpsc::channel();
     app.listener = opening::claim(&path, "", false, move || {
         super::wake();
@@ -740,7 +735,7 @@ async fn a_background_notification_shows_updates_and_quit_leaves_the_tray(cx: &m
     });
     app.platform = crate::platform::Platform::start(super::wake);
     app.platform.record_notifications();
-    app.c().set_window_open(false);
+    app.ctl.set_window_open(false);
     let delay = tray_step(&mut app).expect("keep waiting in the tray");
     assert_eq!(delay, Duration::from_millis(500));
     assert!(!app.window_visible && !app.ui.started);
@@ -869,7 +864,7 @@ fn start_controller(cx: &mut TestAppContext, hidden: bool) -> (Entity<Window>, g
     app.settings.reduce_motion = true;
     app.settings.setup_asked = true;
     app.platform.record_notifications();
-    app.c().set_window_open(!hidden);
+    app.ctl.set_window_open(!hidden);
     let view = cx.new(|cx| Window::new(app, cx));
     let root = view.clone();
     let task = cx.spawn(move |mut cx| async move {
@@ -988,8 +983,8 @@ async fn tray_quit_keeps_the_visible_window_until_the_last_write_update(cx: &mut
     let (view, mut task) = start_controller(cx, false);
     let window = cx.windows()[0];
     view.update(cx, |view, _| {
-        view.app.c().set_busy(true);
-        view.app.c().set_writing(true);
+        view.app.ctl.set_busy(true);
+        view.app.ctl.set_writing(true);
         view.app.react();
     });
     crate::platform::send(Event::Toggle);
@@ -1001,9 +996,9 @@ async fn tray_quit_keeps_the_visible_window_until_the_last_write_update(cx: &mut
         assert!(!view.inputs.is_empty());
     });
     view.update(cx, |view, _| {
-        view.app.c().set_notification_history("last write".into());
-        view.app.c().set_writing(false);
-        view.app.c().set_busy(false);
+        view.app.ctl.set_notification_history("last write");
+        view.app.ctl.set_writing(false);
+        view.app.ctl.set_busy(false);
     });
     deliver(cx, Event::Open);
     assert_eq!(futures_lite::future::poll_once(&mut task).await, Some(()));
@@ -1032,7 +1027,7 @@ async fn tray_quit_discards_second_launches_before_and_during_shutdown(cx: &mut 
             })
             .expect("private listener");
             assert!(view.app.listener.is_some());
-            view.app.c().set_busy(true);
+            view.app.ctl.set_busy(true);
             view.app.react();
         });
         let forward = |input| {
@@ -1064,7 +1059,7 @@ async fn tray_quit_discards_second_launches_before_and_during_shutdown(cx: &mut 
         view.update(cx, |view, _| {
             assert!(view.app.force_quit && !view.app.opening);
             assert_eq!(view.app.next_input(), None);
-            assert_eq!(view.app.ctl.status().as_str(), status);
+            assert_eq!(view.app.ctl.status(), status);
         });
         forward("");
         forward("/nonexistent/pkgdeck/later.deb");
@@ -1074,7 +1069,7 @@ async fn tray_quit_discards_second_launches_before_and_during_shutdown(cx: &mut 
         view.update(cx, |view, _| {
             assert!(!view.app.opening);
             assert_eq!(view.app.next_input(), None);
-            view.app.c().set_busy(false);
+            view.app.ctl.set_busy(false);
         });
         deliver(cx, Event::NotificationClicked);
         assert_eq!(futures_lite::future::poll_once(&mut task).await, Some(()));

@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 
 fn settle(app: &mut App) {
     let deadline = Instant::now() + Duration::from_secs(10);
-    while *app.ctl.needs_poll() {
+    while app.ctl.needs_poll() {
         assert!(Instant::now() < deadline, "synthetic worker did not finish");
-        app.c().poll();
+        app.ctl.poll();
         app.react();
         std::thread::yield_now();
     }
@@ -24,7 +24,7 @@ fn catalog_with(app: &mut App, source: &str) {
         {"source":source,"available":true,"capabilities":["upgrade"]},
         {"source":"snap","available":false,"check_failed":true,"summary":"Snap failed","capabilities":[]}
     ]);
-    app.c().set_source_catalog(data.to_string().into());
+    app.ctl.set_source_catalog(data.to_string());
     app.react();
 }
 
@@ -72,7 +72,7 @@ fn checks_gate_notifications_and_wait_reasons_and_announce_the_exact_count() {
     let mut app = settings(Tab::Updates);
     let dir = Scratch::new("login");
     let startup = dir.0.join("pkgdeck.desktop");
-    app.c().use_autostart_path(startup.clone());
+    app.ctl.use_autostart_path(startup.clone());
     app.background.last_check = Some(100);
     app.background.available = 2;
     app.background.waiting = Some("battery".into());
@@ -189,7 +189,7 @@ fn retry_replaces_failed_sources_and_writes_disable_all_manager_switches() {
     click(&mut f, "source-flatpak");
     assert!(read(&f, |app| app.settings.source_list.is_empty()));
     click(&mut f, "Retry");
-    assert!(read(&f, |app| *app.ctl.needs_poll()));
+    assert!(read(&f, |app| app.ctl.needs_poll()));
     update(&mut f, settle);
     assert!(read(&f, |app| app.catalog.is_empty()));
     assert!(!has(&mut f, "Alert", "Snap failed"));
@@ -199,7 +199,7 @@ fn retry_replaces_failed_sources_and_writes_disable_all_manager_switches() {
 fn reopen(dir: &Path) -> App {
     let (store, settings) = Store::open(Some(dir.to_owned()), None);
     let mut app = App::with_controller(
-        pkgdeck_app::controller::ffi::create_synthetic_controller(|_, _, _, _| {
+        pkgdeck_app::controller::Controller::synthetic(|_, _, _, _| {
             Ok(pkgdeck_core::engine::Engine::default())
         }),
         settings,
@@ -403,7 +403,7 @@ fn missing_desktop_services_explain_why_notifications_are_unavailable() {
         if !tray {
             let login = Scratch::new("no-tray");
             update(&mut f, |app| {
-                app.c().use_autostart_path(login.0.join("denied.desktop"));
+                app.ctl.use_autostart_path(login.0.join("denied.desktop"));
                 policies::set_login(app, true);
             });
             assert!(!read(&f, |app| app.settings.autostart));

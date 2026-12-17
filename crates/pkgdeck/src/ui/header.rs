@@ -174,7 +174,7 @@ impl Window {
                     .tooltip("Install from a file or link")
                     .enabled(!app.writing)
                     .show(self, cx, |app| {
-                        app.c().check_sources();
+                        app.ctl.check_sources();
                         app.react();
                         app.ui.open_link.clear();
                         app.ui.open_dialog = true;
@@ -395,7 +395,7 @@ impl Window {
                             self,
                             cx,
                             notice_action(Some(id), |app| {
-                                app.c().retry_change();
+                                app.ctl.retry_change();
                                 app.react();
                             }),
                         ))
@@ -410,7 +410,7 @@ impl Window {
                                 self,
                                 cx,
                                 notice_action(Some(id), |app| {
-                                    app.c().dismiss_notice();
+                                    app.ctl.dismiss_notice();
                                     app.react();
                                 }),
                             ),

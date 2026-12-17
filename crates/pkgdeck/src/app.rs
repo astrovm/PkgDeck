@@ -8,22 +8,14 @@ use crate::{
     platform::{Event, Platform},
     settings::{Settings, Store},
 };
-use pkgdeck_app::{
-    controller::ffi::PackageController,
-    qt::{QString, QUrl, UniquePtr},
-};
+use pkgdeck_app::controller::Controller;
 use serde_json::Value;
 use std::{
-    cell::{Cell, OnceCell, RefCell},
+    cell::{Cell, OnceCell},
     collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
-    pin::Pin,
-    rc::Rc,
     time::{Duration, Instant},
 };
-
-/// Which properties changed since the last look.
-type Changed = Rc<RefCell<HashSet<&'static str>>>;
 
 /// Where a change's review shows: on the open app page, or in a dialog.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -196,8 +188,7 @@ impl PartialEq<HashSet<String>> for UncheckedUpdates {
 }
 
 pub struct App {
-    pub ctl: UniquePtr<PackageController>,
-    changed: Changed,
+    pub ctl: Controller,
     pub settings: Settings,
     store: Store,
     /// Wait for new releases, shared with `pkd`.
@@ -341,46 +332,12 @@ impl App {
     /// An app around a controller: the real one, or a synthetic one in
     /// tests.
     pub fn with_controller(
-        mut ctl: UniquePtr<PackageController>,
+        ctl: Controller,
         settings: Settings,
         store: Store,
         platform: Platform,
         launch: Launch,
     ) -> Self {
-        let changed: Changed = Rc::default();
-        macro_rules! watch {
-            ($($on:ident: $name:literal),* $(,)?) => {$(
-                let flag = changed.clone();
-                ctl.pin_mut().$on(move |_| { flag.borrow_mut().insert($name); }).release();
-            )*};
-        }
-        watch!(
-            on_rows_changed: "rows",
-            on_details_changed: "details",
-            on_notice_changed: "notice",
-            on_failure_changed: "failure",
-            on_failed_rows_changed: "failed_rows",
-            on_progress_changed: "progress",
-            on_batch_finished_changed: "batch_finished",
-            on_repositories_changed: "repositories",
-            on_source_catalog_changed: "source_catalog",
-            on_report_state_changed: "report_state",
-            on_pending_sources_changed: "pending_sources",
-            on_activity_changed: "activity",
-            on_background_state_changed: "background_state",
-            on_notification_history_changed: "notification_history",
-            on_system_approval_changed: "system_approval",
-            on_auto_update_result_changed: "auto_update_result",
-            on_held_updates_changed: "held_updates",
-            on_self_update_changed: "self_update",
-            on_confirmation_changed: "confirmation",
-            on_confirmation_data_changed: "confirmation_data",
-            on_opened_changed: "opened",
-            on_busy_changed: "busy",
-            on_writing_changed: "writing",
-            on_reading_changed: "reading",
-            on_refreshing_changed: "refreshing",
-        );
         let enabled = if launch.from.is_empty() {
             csv(&settings.source_list)
         } else {
@@ -396,7 +353,6 @@ impl App {
             .unwrap_or_default();
         let mut app = Self {
             ctl,
-            changed,
             settings,
             release_wait,
             release_wait_error: None,
@@ -491,21 +447,15 @@ impl App {
         let saved = app.settings.last_background_state.clone();
         app.background = model::parse(&saved);
         app.ctl
-            .pin_mut()
-            .restore_system_approval(app.settings.system_approval.as_str().into());
+            .restore_system_approval(&app.settings.system_approval);
         app.ctl
-            .pin_mut()
-            .restore_notification_history(app.settings.notification_history.as_str().into());
-        app.ctl.pin_mut().check_sources();
+            .restore_notification_history(&app.settings.notification_history);
+        app.ctl.check_sources();
         if !app.launch.input.is_empty() {
             let input = app.launch.input.clone();
             app.open_input(&input);
         }
         app
-    }
-
-    pub fn c(&mut self) -> Pin<&mut PackageController> {
-        self.ctl.pin_mut()
     }
 
     /// Hands the settings that drive background work to the controller.
@@ -516,25 +466,25 @@ impl App {
             self.settings.allow_removals,
         );
         let (clean, cleaned_at) = (self.settings.auto_clean, self.settings.auto_cleaned_at);
-        self.c().set_check_interval(interval);
-        self.c().set_auto_update(auto);
+        self.ctl.set_check_interval(interval);
+        self.ctl.set_auto_update(auto);
         let manual = self.settings.manual_sources.clone();
-        self.c().set_manual_sources(manual);
+        self.ctl.set_manual_sources(manual);
         self.apply_waits();
-        self.c().set_allow_removals(removals);
-        self.c().set_auto_clean(clean, cleaned_at);
+        self.ctl.set_allow_removals(removals);
+        self.ctl.set_auto_clean(clean, cleaned_at);
         let worktrees = self.settings.auto_clean_worktrees;
-        self.c().set_auto_clean_worktrees(worktrees);
+        self.ctl.set_auto_clean_worktrees(worktrees);
         let system = self.settings.opened_flatpaks_for_system;
-        self.c().set_opened_flatpaks_for_system(system);
+        self.ctl.set_opened_flatpaks_for_system(system);
         self.sync_cleanup_preferences();
     }
 
     /// Install an opened Flatpak file or link for the whole system or this
     /// user, and start the next one there too.
     pub fn choose_opened_flatpak_scope(&mut self, system: bool) {
-        self.c().set_open_flatpak_scope(system);
-        self.c().set_opened_flatpaks_for_system(system);
+        self.ctl.set_open_flatpak_scope(system);
+        self.ctl.set_opened_flatpaks_for_system(system);
         self.settings.opened_flatpaks_for_system = system;
         self.save_settings();
         self.react();
@@ -546,7 +496,7 @@ impl App {
             self.settings.wait_for_charger,
             self.settings.wait_for_unmetered,
         );
-        self.c().set_waits(battery, metered);
+        self.ctl.set_waits(battery, metered);
     }
 
     /// A new choice for Wait for new releases. The next tick that isn't in
@@ -597,7 +547,7 @@ impl App {
         for event in self.platform.events() {
             self.platform_event(event);
         }
-        let polling = self.busy || *self.ctl.needs_poll();
+        let polling = self.busy || self.ctl.needs_poll();
         let since_poll = now.duration_since(self.last_poll);
         // While a change runs, its output comes line by line, so a poll
         // that comes too soon after the last waits its turn. Otherwise a
@@ -605,7 +555,7 @@ impl App {
         let deferred = self.busy && since_poll < POLL_BUSY;
         if polling && !deferred && self.window_request != WindowRequest::Quit {
             self.last_poll = now;
-            self.c().poll();
+            self.ctl.poll();
         }
         self.react();
         // Keep collecting the worker's final replies, without starting
@@ -621,7 +571,7 @@ impl App {
                 self.hover_warm = None;
                 if self.warmed != Some(raw) && raw < self.rows.len() {
                     self.warmed = Some(raw);
-                    self.c().warm_details(raw as i32);
+                    self.ctl.warm_details(raw as i32);
                 }
             }
         }
@@ -631,7 +581,7 @@ impl App {
         }
         // Cleanup tasks that waited for a build run once it's over. The
         // controller tries at most once a minute.
-        self.c().retry_waiting_cleans();
+        self.ctl.retry_waiting_cleans();
         if let Some(at) = self.restart_at {
             if now >= at {
                 if self.writing {
@@ -644,7 +594,7 @@ impl App {
         }
         if let Some(text) = self.auto_confirm.take() {
             if self.confirmation_text() == text {
-                self.c().confirm(true);
+                self.ctl.confirm(true);
                 self.react();
             }
         }
@@ -653,7 +603,7 @@ impl App {
         if !self.dragging {
             if self.release_wait_changed {
                 self.save_release_wait();
-                self.c().forget_update_list();
+                self.ctl.forget_update_list();
                 self.check_updates(true);
                 self.refresh_page();
             }
@@ -663,7 +613,7 @@ impl App {
         // back for a poll it put off and for its own timers.
         let mut wait = if deferred {
             POLL_BUSY - since_poll
-        } else if self.busy || *self.ctl.needs_poll() {
+        } else if self.busy || self.ctl.needs_poll() {
             // In case a worker stops without a reply.
             Duration::from_secs(1)
         } else {
@@ -746,7 +696,7 @@ impl App {
     /// Reads what changed and does what each change calls for.
     pub fn react(&mut self) {
         loop {
-            let changed: HashSet<&'static str> = std::mem::take(&mut *self.changed.borrow_mut());
+            let changed = self.ctl.take_changed();
             if changed.is_empty() {
                 break;
             }
@@ -770,13 +720,13 @@ impl App {
         let has = |name: &str| changed.contains(name);
         let was_busy = self.busy;
         let was_writing = self.writing;
-        self.busy = *self.ctl.busy();
-        self.writing = *self.ctl.writing();
+        self.busy = self.ctl.busy();
+        self.writing = self.ctl.writing();
         self.checking_updates |= self.ctl.checking_updates();
-        self.reading = *self.ctl.reading();
-        self.refreshing = *self.ctl.refreshing();
+        self.reading = self.ctl.reading();
+        self.refreshing = self.ctl.refreshing();
         if has("source_catalog") {
-            self.catalog = model::parse(self.ctl.source_catalog().as_str());
+            self.catalog = model::parse(self.ctl.source_catalog());
             let hint = search_hint(
                 &self.catalog,
                 &self.enabled_sources(),
@@ -786,16 +736,16 @@ impl App {
             self.invalidate();
         }
         if has("report_state") {
-            self.report = model::parse(self.ctl.report_state().as_str());
+            self.report = model::parse(self.ctl.report_state());
         }
         if has("pending_sources") {
-            self.pending = model::parse(self.ctl.pending_sources().as_str());
+            self.pending = model::parse(self.ctl.pending_sources());
         }
         // A worker may finish and a second one start in the same poll.
         // Keep the transition even when the final flags look unchanged.
         let previous_activity = self.progress.activity_id;
         if has("progress") {
-            self.progress = model::parse(self.ctl.progress().as_str());
+            self.progress = model::parse(self.ctl.progress());
         }
         if has("busy")
             || has("reading")
@@ -805,10 +755,10 @@ impl App {
             self.ui.job_id = self.ui.job_id.wrapping_add(1);
         }
         if has("batch_finished") {
-            self.batch = model::parse(self.ctl.batch_finished().as_str());
+            self.batch = model::parse(self.ctl.batch_finished());
         }
         if has("activity") {
-            let activity: Vec<model::Activity> = model::parse(self.ctl.activity().as_str());
+            let activity: Vec<model::Activity> = model::parse(self.ctl.activity());
             // Cancel also clears the queue. Protect work that arrived after the press.
             let queued = |entry: &&model::Activity| entry.state == "queued";
             if self
@@ -823,7 +773,7 @@ impl App {
             self.activity = activity;
         }
         if has("repositories") {
-            self.repositories = model::parse(self.ctl.repositories().as_str());
+            self.repositories = model::parse(self.ctl.repositories());
         }
         if has("rows") {
             let rows = self.parse_rows();
@@ -846,7 +796,7 @@ impl App {
             self.restore_selection();
         }
         if has("details") {
-            self.details = model::parse(self.ctl.details().as_str());
+            self.details = model::parse(self.ctl.details());
             self.details_loaded = Instant::now();
         }
         if has("opened") {
@@ -858,17 +808,17 @@ impl App {
             }
         }
         if has("notice") {
-            self.notice = model::parse(self.ctl.notice().as_str());
+            self.notice = model::parse(self.ctl.notice());
             self.notice_page = self.page;
             self.show_notice();
         }
         if has("failure") {
-            let failure: model::Notice = model::parse(self.ctl.failure().as_str());
+            let failure: model::Notice = model::parse(self.ctl.failure());
             self.failure_unseen = !failure.is_empty() && !self.drawer_open;
             self.failure = failure;
         }
         if has("failed_rows") {
-            let rows: Vec<model::FailedRow> = model::parse(self.ctl.failed_rows().as_str());
+            let rows: Vec<model::FailedRow> = model::parse(self.ctl.failed_rows());
             self.failed_rows = rows
                 .into_iter()
                 .map(|row| (row.key(), row.reason))
@@ -928,9 +878,9 @@ impl App {
                     let refresh = self.page == Page::Updates && !self.batch.sources.is_empty();
                     if refresh {
                         let sources = self.batch.sources.join(",");
-                        self.c().refresh_sources(sources.into());
+                        self.ctl.refresh_sources(&sources);
                     }
-                    if !refresh || !*self.ctl.busy() {
+                    if !refresh || !self.ctl.busy() {
                         self.post_write_reload = true;
                     }
                 }
@@ -952,16 +902,16 @@ impl App {
             self.background_changed();
         }
         if has("held_updates") {
-            self.held = model::parse(self.ctl.held_updates().as_str());
+            self.held = model::parse(self.ctl.held_updates());
         }
         if has("auto_update_result") {
-            let result: AutoUpdateResult = model::parse(self.ctl.auto_update_result().as_str());
+            let result: AutoUpdateResult = model::parse(self.ctl.auto_update_result());
             if result.total > 0 && self.can_notify() {
                 self.platform.notify("PkgDeck updates", &result.message());
             }
         }
         if has("self_update") {
-            match self.ctl.self_update().as_str() {
+            match self.ctl.self_update() {
                 "automatic" => self.restart_at = Some(Instant::now() + Duration::from_secs(5)),
                 "manual" => {
                     // Asking to restart already says it updated.
@@ -971,7 +921,7 @@ impl App {
                         .is_some_and(|toast| toast.from_notice && toast.tone == Tone::Success)
                     {
                         self.toast = None;
-                        self.c().dismiss_notice();
+                        self.ctl.dismiss_notice();
                     }
                     self.restart_toast = Some(Toast {
                         text: "Restart PkgDeck to use the new version.".into(),
@@ -1033,7 +983,7 @@ impl App {
         }
         // What's waiting and why still holds: only the count and the time are new.
         let mut state: Value =
-            serde_json::from_str(self.ctl.background_state().as_str()).unwrap_or_default();
+            serde_json::from_str(self.ctl.background_state()).unwrap_or_default();
         // A new run hasn't checked yet, so what it last saw is in the app.
         state["failures"] = self
             .background
@@ -1044,7 +994,7 @@ impl App {
         state["available"] = count.into();
         state["last_check"] = checked_at.into();
         state["notify"] = false.into();
-        self.c().set_background_state(state.to_string().into());
+        self.ctl.set_background_state(state.to_string());
     }
 
     fn background_changed(&mut self) {
@@ -1092,7 +1042,7 @@ impl App {
             if self.settings.notify_updates {
                 self.platform.notify("PkgDeck updates", &body);
             }
-            self.c().acknowledge_notification();
+            self.ctl.acknowledge_notification();
         }
     }
 
@@ -1106,7 +1056,7 @@ impl App {
             return;
         }
         self.opening = false;
-        let data: Confirmation = model::parse(self.ctl.confirmation_data().as_str());
+        let data: Confirmation = model::parse(self.ctl.confirmation_data());
         let quick = std::mem::take(&mut self.quick_change);
         self.confirmation = Some(data.clone());
         if !text_changed && (self.review_on_page || self.confirm_open) {
@@ -1134,7 +1084,7 @@ impl App {
         }
         self.review_on_page = false;
         self.confirm_open = false;
-        self.c().confirm(approved);
+        self.ctl.confirm(approved);
         self.react();
     }
 
@@ -1190,7 +1140,7 @@ impl App {
         self.drawer_open = !self.drawer_open;
         if self.drawer_open {
             self.failure_unseen = false;
-            self.c().refresh_activity();
+            self.ctl.refresh_activity();
             self.react();
         }
     }
@@ -1206,7 +1156,7 @@ impl App {
     pub fn hide_toast(&mut self) {
         if let Some(toast) = self.toast.take() {
             if toast.from_notice && !self.notice.is_empty() {
-                self.c().dismiss_notice();
+                self.ctl.dismiss_notice();
                 self.react();
             }
         }
@@ -1226,8 +1176,7 @@ impl App {
                 let identity = model::identity_of_row_value(target);
                 if let Some(raw) = self.rows.iter().position(|row| row.identity() == identity) {
                     self.active_rows.insert(identity);
-                    self.c()
-                        .propose(notice.undo_action.as_str().into(), raw as i32);
+                    self.ctl.propose(&notice.undo_action, raw as i32);
                     self.react();
                 }
             }
@@ -1248,7 +1197,7 @@ impl App {
     /// need, and reads Activity so the drawer opens with it already there.
     pub fn window_shown(&mut self) {
         self.ask_about_setup();
-        self.c().refresh_activity();
+        self.ctl.refresh_activity();
     }
 
     /// Opens the first-run dialog once: start at login, install updates
@@ -1278,7 +1227,7 @@ impl App {
 
     pub fn restart(&mut self) {
         let hidden = !self.window_visible;
-        let restarted = self.c().restart_app(hidden);
+        let restarted = self.ctl.restart_app(hidden);
         self.restarted(restarted);
     }
 
@@ -1337,7 +1286,7 @@ impl App {
     }
     pub fn sync_cleanup_preferences(&mut self) {
         let json = serde_json::to_string(&self.settings.cleanup).unwrap_or_default();
-        self.c().set_cleanup_preferences(json.into());
+        self.ctl.set_cleanup_preferences(&json);
     }
     pub fn row_checked(&self, row: &Row) -> bool {
         if row.batch_cleanable() {
@@ -1547,7 +1496,7 @@ impl App {
             self.retained = Some(self.rows.clone());
         }
         self.checking_updates = true;
-        self.c().check_for_updates(sources.join(",").into());
+        self.ctl.check_for_updates(&sources.join(","));
         self.react();
     }
 
@@ -1574,8 +1523,8 @@ impl App {
                 .join(",")
         };
         let enabled = self.settings.background_mode;
-        self.c()
-            .check_updates(sources.into(), enabled, false, false, force);
+        self.ctl
+            .check_updates(&sources, enabled, false, false, force);
         self.react();
     }
 
@@ -1654,8 +1603,7 @@ impl App {
             self.result_query.clear();
             self.rows.clear();
             self.invalidate();
-            self.c()
-                .load("Search".into(), "".into(), "".into(), false, false);
+            self.ctl.load("Search", "", "", false, false);
             self.react();
             self.adopt_controller_rows(page);
             return;
@@ -1673,13 +1621,7 @@ impl App {
         }
         let sources = self.sources_csv(page);
         let sudo = self.launch.sudo;
-        self.c().load(
-            page.name().into(),
-            query.into(),
-            sources.into(),
-            sudo,
-            force,
-        );
+        self.ctl.load(page.name(), &query, &sources, sudo, force);
         self.react();
         self.adopt_controller_rows(page);
         if !self.busy {
@@ -1709,8 +1651,7 @@ impl App {
             String::new()
         };
         let page = self.page.name();
-        self.c()
-            .retry_source(page.into(), query.into(), source.into());
+        self.ctl.retry_source(page, &query, source);
         self.react();
     }
 
@@ -1722,7 +1663,6 @@ impl App {
     fn parse_rows(&mut self) -> Vec<Row> {
         const KEPT: usize = 4;
         let text = self.ctl.rows();
-        let text = text.as_str();
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         std::hash::Hash::hash(text, &mut hasher);
         let key = std::hash::Hasher::finish(&hasher);
@@ -1892,7 +1832,7 @@ impl App {
             }
             self.selected = Some(identity);
             self.launch_error.clear();
-            self.c().select(raw as i32);
+            self.ctl.select(raw as i32);
             self.react();
         }
     }
@@ -1907,7 +1847,7 @@ impl App {
 
     pub fn close_page(&mut self) {
         if self.opened.is_some() {
-            self.c().close_opened();
+            self.ctl.close_opened();
             self.react();
             self.opened = None;
         } else if self.selected_row().is_some_and(|row| !row.is_package()) {
@@ -1943,8 +1883,8 @@ impl App {
             .find(|item| rows[item.raw].identity() == identity);
         if let Some(item) = found {
             let raw = item.raw;
-            if self.retained.is_none() && *self.ctl.details() == QString::from("{}") && !self.busy {
-                self.c().select(raw as i32);
+            if self.retained.is_none() && self.ctl.details() == "{}" && !self.busy {
+                self.ctl.select(raw as i32);
             }
             return;
         }
@@ -1996,7 +1936,7 @@ impl App {
         self.invalidate();
         self.refresh_items();
         self.selected = Some(identity);
-        self.c().select(raw as i32);
+        self.ctl.select(raw as i32);
         self.react();
         self.save_settings();
     }
@@ -2045,7 +1985,7 @@ impl App {
         self.review_here(&identity);
         self.active_rows.insert(identity);
         self.quick_change = true;
-        self.c().propose(action.key().into(), item.raw as i32);
+        self.ctl.propose(action.key(), item.raw as i32);
         self.react();
     }
 
@@ -2065,7 +2005,7 @@ impl App {
             if self.can_act() {
                 self.review_on = ReviewOn::Page("opened".into());
                 self.quick_change = true;
-                self.c().install_opened();
+                self.ctl.install_opened();
                 self.react();
             }
             return;
@@ -2113,7 +2053,7 @@ impl App {
                 raw as i32
             }
         };
-        self.c().propose(action.into(), index);
+        self.ctl.propose(action, index);
         self.react();
     }
 
@@ -2191,7 +2131,7 @@ impl App {
             }
         }
         let json = Value::Array(identities).to_string();
-        self.c().propose_checked(json.into());
+        self.ctl.propose_checked(&json);
         self.react();
     }
 
@@ -2215,19 +2155,19 @@ impl App {
         let json = serde_json::to_string(&ids).unwrap_or_default();
         self.review_on = ReviewOn::Dialog;
         self.active_rows = active;
-        self.c().propose_clean_checked(json.into());
+        self.ctl.propose_clean_checked(&json);
         self.react();
     }
 
     pub fn cancel(&mut self) {
-        self.c().cancel();
+        self.ctl.cancel();
         self.react();
         self.opening = false;
     }
 
     pub fn open_input(&mut self, input: &str) {
         self.opening = true;
-        self.c().open_input(input.into());
+        self.ctl.open_input(input);
         self.react();
         if !self.busy && self.confirmation.is_none() {
             self.opening = false;
@@ -2235,15 +2175,14 @@ impl App {
     }
 
     pub fn open_file(&mut self, path: &std::path::Path) {
-        let url = QUrl::from_local_file(&path.to_string_lossy().as_ref().into());
-        if let Some(path) = url.to_local_file() {
-            let input = path.to_string();
+        if path.is_absolute() {
+            let input = path.to_string_lossy().into_owned();
             self.open_input(&input);
         }
     }
 
     pub fn change_repository(&mut self, change: Value) {
-        self.c().change_repository(change.to_string().into());
+        self.ctl.change_repository(&change.to_string());
         self.react();
     }
 
@@ -2255,9 +2194,9 @@ impl App {
         }
         self.app_info_for = Some(identity.to_owned());
         let index = raw as i32;
-        self.app_file = model::parse(self.c().app_file(index).as_str());
-        self.launch_settings = model::parse(self.c().app_launch_settings(index).as_str());
-        self.update_source = model::parse(self.c().app_update_source(index).as_str());
+        self.app_file = model::parse(self.ctl.app_file(index).as_str());
+        self.launch_settings = model::parse(self.ctl.app_launch_settings(index).as_str());
+        self.update_source = model::parse(self.ctl.app_update_source(index).as_str());
     }
 
     pub fn reread_app_info(&mut self) {
@@ -2362,7 +2301,7 @@ impl App {
         self.close_pending = true;
         self.post_write_reload = false;
         // Freeze the queue before the next poll can start another job.
-        self.c().shutdown();
+        self.ctl.shutdown();
         self.react();
         self.opening = false;
         self.save_on_exit();
@@ -2371,7 +2310,7 @@ impl App {
     /// Nothing running, queued, or waiting for an answer.
     pub fn idle(&self) -> bool {
         !self.busy
-            && !*self.ctl.needs_poll()
+            && !self.ctl.needs_poll()
             && self.confirmation.is_none()
             && self.ctl.confirmation().is_empty()
             && self.restart_at.is_none()
@@ -2522,7 +2461,7 @@ pub fn test_app(launch: Launch) -> App {
     let (store, mut settings) = Store::open(None, None);
     settings.tray_icon = crate::settings::TrayIcon::Never;
     App::with_controller(
-        pkgdeck_app::controller::ffi::create_synthetic_controller(|_, _, _, _| {
+        pkgdeck_app::controller::Controller::synthetic(|_, _, _, _| {
             Ok(pkgdeck_core::engine::Engine::default())
         }),
         settings,

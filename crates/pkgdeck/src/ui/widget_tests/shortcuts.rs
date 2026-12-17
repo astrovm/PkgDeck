@@ -221,13 +221,13 @@ fn reading_blocks_package_shortcuts_but_writing_allows_queueing() {
         let mut f = Fixture::new(app, SIZE);
         f.keys("ctrl-l home");
         f.change_app(|app| {
-            app.c().set_busy(true);
+            app.ctl.set_busy(true);
             app.react();
         });
         press(&mut f, key, false);
         assert!(f.read_app(|app| app.active_rows.is_empty()));
         f.change_app(|app| {
-            app.c().set_writing(true);
+            app.ctl.set_writing(true);
             app.react();
         });
         press(&mut f, key, true);
@@ -356,7 +356,7 @@ fn output_scrolling_scales_the_line_page_and_visible_height_together() {
         let mut app = installed(1);
         app.settings.text_size = size;
         let notice = json!({"kind":"error","title":"Failed","urgent":true,"output":LOG});
-        app.c().set_notice(notice.to_string().into());
+        app.ctl.set_notice(notice.to_string());
         app.react();
         let mut f = Fixture::new(app, SIZE);
         f.click("Show details");
@@ -501,13 +501,12 @@ fn leaving_a_file_preview_restores_list_focus_even_without_a_selected_package() 
     let mut f = Fixture::new(installed(2), SIZE);
     for key in ["alt-left", "escape"] {
         f.change_app(|app| {
-            app.c().set_opened(
+            app.ctl.set_opened(
                 json!({
                     "package":{"kind":"package","source":"apt","name":"preview","candidate":"1"},
                     "action":"Install","description":"Package preview"
                 })
-                .to_string()
-                .into(),
+                .to_string(),
             );
             app.react();
             app.ui.focus_list = true;
@@ -607,9 +606,9 @@ fn pending_update() -> Fixture {
     let mut f = Fixture::new(updates(), SIZE);
     f.keys("ctrl-l home space ctrl-u");
     f.change_app(|app| {
-        app.c()
-            .set_confirmation_data(json!({"action":"Update demo?"}).to_string().into());
-        app.c().set_confirmation("Update demo?".into());
+        app.ctl
+            .set_confirmation_data(json!({"action":"Update demo?"}).to_string());
+        app.ctl.set_confirmation("Update demo?");
         app.react();
         assert!(app.review_on_page && app.page_open);
     });
@@ -662,9 +661,9 @@ fn a_press_belongs_only_to_the_review_that_received_it() {
             f.root
                 .update(&mut f.cx, |view, _, _| {
                     let app = &mut view.app;
-                    app.c()
-                        .set_confirmation_data(json!({"action":"Remove demo?"}).to_string().into());
-                    app.c().set_confirmation("Remove demo?".into());
+                    app.ctl
+                        .set_confirmation_data(json!({"action":"Remove demo?"}).to_string());
+                    app.ctl.set_confirmation("Remove demo?");
                     app.react();
                 })
                 .expect("replace the review before releasing Update");
@@ -702,13 +701,12 @@ fn file_previews_do_not_act_on_the_hidden_selection_or_update_batch() {
     let mut f = Fixture::new(updates(), SIZE);
     f.keys("ctrl-l home");
     f.change_app(|app| {
-        app.c().set_opened(
+        app.ctl.set_opened(
             json!({
                 "package":{"kind":"package","source":"apt","name":"preview","candidate":"1"},
                 "action":"Install","description":"File preview"
             })
-            .to_string()
-            .into(),
+            .to_string(),
         );
         app.react();
         assert!(app.selected.is_some() && app.opened.is_some());
@@ -849,13 +847,12 @@ fn same_title_cleanup_selection_and_action_stay_on_the_second_project() {
 fn a_cleanup_selection_cannot_invoke_package_shortcuts_after_a_file_preview() {
     let mut f = Fixture::new(similar_projects(), SIZE);
     f.change_app(|app| {
-        app.c().set_opened(
+        app.ctl.set_opened(
             json!({
                 "package":{"kind":"package","source":"appimage","name":"Tool.AppImage"},
                 "action":"Install"
             })
-            .to_string()
-            .into(),
+            .to_string(),
         );
         app.react();
     });
@@ -880,9 +877,9 @@ fn filtering_out_the_reviewed_row_cancels_its_proposal_and_restores_navigation()
         let mut f = Fixture::new(installed(3), SIZE);
         f.keys("ctrl-l home space ctrl-d");
         f.change_app(|app| {
-            app.c()
-                .set_confirmation_data(json!({"action":"Remove tool-0000?"}).to_string().into());
-            app.c().set_confirmation("Remove tool-0000?".into());
+            app.ctl
+                .set_confirmation_data(json!({"action":"Remove tool-0000?"}).to_string());
+            app.ctl.set_confirmation("Remove tool-0000?");
             app.react();
             assert!(app.review_on_page);
         });
@@ -957,22 +954,18 @@ fn screen_reader_focus_tracks_the_selected_package_without_moving_keyboard_focus
 fn refreshing_the_list_preserves_the_open_file_review_without_a_list_selection() {
     let mut f = Fixture::new(installed(3), SIZE);
     f.change_app(|app| {
-        app.c().set_opened(
+        app.ctl.set_opened(
             json!({
                 "package":{"kind":"package","name":"archive","source":"apt","candidate":"1"},
                 "action":"Install","description":"Local file"
             })
-            .to_string()
-            .into(),
+            .to_string(),
         );
         app.react();
         app.run_page_action();
-        app.c().set_confirmation_data(
-            json!({"action":"Install archive?","review":true})
-                .to_string()
-                .into(),
-        );
-        app.c().set_confirmation("Install archive?".into());
+        app.ctl
+            .set_confirmation_data(json!({"action":"Install archive?","review":true}).to_string());
+        app.ctl.set_confirmation("Install archive?");
         app.react();
         assert!(app.review_on_page && app.selected.is_none());
         app.filter = "no such package".into();

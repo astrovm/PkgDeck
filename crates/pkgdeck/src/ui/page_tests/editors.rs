@@ -411,7 +411,7 @@ fn stale_clicks_cannot_remove_past_the_end_or_save_discarded_drafts() {
 #[test]
 fn successful_saves_reload_the_menu_entry_and_update_source() {
     use crate::{app::Launch, platform::Platform, settings::Store};
-    use pkgdeck_app::controller::ffi::create_synthetic_controller;
+    use pkgdeck_app::controller::Controller;
     use pkgdeck_core::{engine::Engine, fake::Fake, host::Host, package::Capability};
     use std::{env, fs, path::PathBuf, process::Command};
 
@@ -462,7 +462,7 @@ fn successful_saves_reload_the_menu_entry_and_update_source() {
         ),
     )
     .expect("fixture menu entry");
-    let controller = create_synthetic_controller(|_, _, _, _| {
+    let controller = Controller::synthetic(|_, _, _, _| {
         let mut engine = Engine::default();
         let package = serde_json::from_value(json!({
             "id":{"backend":"appimage", "name":format!("pkgdeck-{}.AppImage", "ab".repeat(32)),
@@ -479,20 +479,14 @@ fn successful_saves_reload_the_menu_entry_and_update_source() {
     let mut app = App::with_controller(controller, settings, store, platform, Launch::default());
     app.settings.reduce_motion = true;
     app.page = Page::Installed;
-    app.c().set_source_catalog(
-        r#"[{"source":"appimage","available":true,"capabilities":["installed"]}]"#.into(),
+    app.ctl.set_source_catalog(
+        r#"[{"source":"appimage","available":true,"capabilities":["installed"]}]"#,
     );
-    app.c().load(
-        "Installed".into(),
-        "".into(),
-        "appimage".into(),
-        false,
-        true,
-    );
+    app.ctl.load("Installed", "", "appimage", false, true);
     let deadline = Instant::now() + Duration::from_secs(5);
-    while *app.ctl.busy() {
+    while app.ctl.busy() {
         assert!(Instant::now() < deadline, "fake inventory did not load");
-        app.c().poll();
+        app.ctl.poll();
         app.react();
         std::thread::yield_now();
     }

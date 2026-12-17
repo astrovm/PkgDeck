@@ -1188,7 +1188,7 @@ impl Window {
                         app.review_on = crate::app::ReviewOn::Dialog;
                         app.active_rows.insert(id.clone());
                         let raw = app.items[index].raw;
-                        app.c().propose("upgrade".into(), raw as i32);
+                        app.ctl.propose("upgrade", raw as i32);
                         app.react();
                     }),
             );

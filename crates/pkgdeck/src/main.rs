@@ -208,16 +208,16 @@ fn main() {
     platform.follow_system_motion();
     pkgdeck_app::wake::set_waker(pkgdeck::wake);
     let start_hidden = launch.background && settings.background_mode && platform.tray_available();
-    let controller = pkgdeck_app::controller::ffi::create_controller();
+    let controller = pkgdeck_app::controller::Controller::new();
     let mut app = App::with_controller(controller, settings, store, platform, launch);
     app.listener = listener;
     if fresh {
         if let Some(last) = app.background.last_check {
-            app.c().resume_checks(last.max(0) as u64);
+            app.ctl.resume_checks(last.max(0) as u64);
         }
     }
     if start_hidden {
-        app.c().set_window_open(false);
+        app.ctl.set_window_open(false);
         #[cfg(target_os = "linux")]
         app.sync_tray();
         pkgdeck::memory::release();

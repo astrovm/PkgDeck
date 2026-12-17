@@ -43,7 +43,7 @@ impl Window {
                                 .for_job(app, "cancel-queued")
                                 .compact(true)
                                 .show(self, cx, |app| {
-                                    app.c().cancel_queued();
+                                    app.ctl.cancel_queued();
                                     app.react();
                                 }),
                         )
@@ -109,7 +109,7 @@ impl Window {
                     .icon("refresh")
                     .enabled(!app.busy)
                     .show(self, cx, |app| {
-                        app.c().retry_change();
+                        app.ctl.retry_change();
                         app.react();
                     }),
             );
@@ -132,7 +132,7 @@ impl Window {
             self,
             cx,
             |app| {
-                app.c().dismiss_failure();
+                app.ctl.dismiss_failure();
                 app.react();
                 app.ui.notice_output = false;
             },

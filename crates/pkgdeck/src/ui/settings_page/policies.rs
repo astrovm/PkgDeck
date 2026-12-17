@@ -26,7 +26,7 @@ pub(super) fn automatic_sources(
 /// Turns background checks on or off. Off also stops starting at login;
 /// false when that couldn't be undone.
 pub(super) fn set_background(app: &mut App, on: bool) -> bool {
-    if !on && app.settings.autostart && !app.c().set_autostart(false) {
+    if !on && app.settings.autostart && !app.ctl.set_autostart(false) {
         return false;
     }
     if !on {
@@ -77,7 +77,7 @@ pub(super) fn shown_sources(catalog: &[model::Source]) -> Vec<model::Source> {
 }
 
 pub(super) fn set_login(app: &mut App, on: bool) {
-    if app.settings.background_mode && app.platform.tray_available() && app.c().set_autostart(on) {
+    if app.settings.background_mode && app.platform.tray_available() && app.ctl.set_autostart(on) {
         app.settings.autostart = on;
     }
 }
@@ -102,7 +102,7 @@ pub(super) fn install_state(app: &App, source: &str) -> (bool, bool) {
 pub(super) fn set_install(app: &mut App, source: &str, on: bool) {
     app.settings.set_installs_automatically(source, on);
     let manual = app.settings.manual_sources.clone();
-    app.c().set_manual_sources(manual);
+    app.ctl.set_manual_sources(manual);
 }
 
 pub(super) fn set_wait(app: &mut App, source: &str, on: bool) {
@@ -137,7 +137,7 @@ impl Window {
             cx,
             |app, on| {
                 app.settings.auto_update = on;
-                app.c().set_auto_update(on);
+                app.ctl.set_auto_update(on);
             },
         )
     }
@@ -156,7 +156,7 @@ impl Window {
             |app, on| {
                 app.settings.auto_clean = on;
                 let at = app.settings.auto_cleaned_at;
-                app.c().set_auto_clean(on, at);
+                app.ctl.set_auto_clean(on, at);
             },
         )
     }
@@ -169,7 +169,7 @@ impl Window {
             enabled,
             cx,
             |app, on| {
-                app.c().allow_system_updates(on);
+                app.ctl.allow_system_updates(on);
                 app.react();
             },
         );
@@ -333,7 +333,7 @@ impl Window {
         .render(self, window, cx, |app, i| {
             app.settings.set_found_updates(FoundUpdates::ALL[i]);
             let auto = app.settings.auto_update;
-            app.c().set_auto_update(auto);
+            app.ctl.set_auto_update(auto);
         });
         let mut section = self
             .settings_section("Automatic updates")
@@ -375,7 +375,7 @@ impl Window {
                     cx,
                     |app, on| {
                         app.settings.allow_removals = on;
-                        app.c().set_allow_removals(on);
+                        app.ctl.set_allow_removals(on);
                     },
                 ))
                 .child(self.charger_row("Cleaning waits too", cx));
@@ -548,7 +548,7 @@ impl Window {
                                 .compact(true)
                                 .plain(true)
                                 .show(self, cx, |app| {
-                                    app.c().recheck_sources();
+                                    app.ctl.recheck_sources();
                                     app.react();
                                 }),
                         ),
@@ -564,7 +564,7 @@ impl Window {
                         .enabled(!self.app.busy)
                         .show(self, cx, |app| {
                             app.ui.repos_open = true;
-                            app.c().load_repositories();
+                            app.ctl.load_repositories();
                             app.react();
                         }),
                 ),

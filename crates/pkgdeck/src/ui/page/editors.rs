@@ -43,9 +43,8 @@ fn save_launch(app: &mut App, raw: usize) {
     let arguments = draft.arguments.clone();
     let variables = draft.variables_json();
     let error = app
-        .c()
-        .save_app_launch_settings(raw as i32, arguments.into(), variables.into())
-        .to_string();
+        .ctl
+        .save_app_launch_settings(raw as i32, &arguments, &variables);
     if error.is_empty() {
         app.reread_app_info();
         app.ui.launch_draft = None;
@@ -61,10 +60,7 @@ fn save_source(app: &mut App, raw: usize) {
         return;
     }
     let github = text.clone();
-    let error = app
-        .c()
-        .save_app_update_source(raw as i32, github.into())
-        .to_string();
+    let error = app.ctl.save_app_update_source(raw as i32, &github);
     if error.is_empty() {
         app.reread_app_info();
         app.ui.source_draft = None;

@@ -13,7 +13,7 @@ use pkgdeck::{
     settings::{Accent, Appearance, DarkTheme, LightTheme, Store, TextSize},
     ui::SettingsTab,
 };
-use pkgdeck_app::controller::ffi::create_synthetic_controller;
+use pkgdeck_app::controller::Controller;
 use serde_json::json;
 use std::collections::HashSet;
 
@@ -23,7 +23,7 @@ fn app() -> App {
     platform.record_notifications();
     platform.record_links();
     let mut app = App::with_controller(
-        create_synthetic_controller(|_, _, _, _| Ok(pkgdeck_core::engine::Engine::default())),
+        Controller::synthetic(|_, _, _, _| Ok(pkgdeck_core::engine::Engine::default())),
         settings,
         store,
         platform,
@@ -45,7 +45,7 @@ fn app() -> App {
         row("htop", "htop", Some("3.3"), Some("3.4")),
         row("krita", "Krita", None, Some("5.2")),
     ]);
-    app.c().set_rows(rows.to_string().into());
+    app.ctl.set_rows(rows.to_string());
     app.react();
     app
 }
@@ -223,7 +223,7 @@ fn what_is_still_waiting_gets_no_update_button() {
     };
     let open = |rows: serde_json::Value| {
         let mut app = app();
-        app.c().set_rows(rows.to_string().into());
+        app.ctl.set_rows(rows.to_string());
         app.react();
         app.page = Page::Updates;
         app.invalidate();
@@ -250,15 +250,14 @@ fn what_is_still_waiting_gets_no_update_button() {
 #[test]
 fn apt_kept_back_rows_show_a_reason_without_an_update_control() {
     let mut app = app();
-    app.c().set_rows(
+    app.ctl.set_rows(
         json!([{
             "kind": "package", "name": "powerdevil", "source": "apt",
             "architecture": "amd64", "scope": "system", "scope_label": "System",
             "installed": "4:6.6.6-0ubuntu0.1", "candidate": "4:6.6.7-0ubuntu0.1",
             "update": "kept_back",
         }])
-        .to_string()
-        .into(),
+        .to_string(),
     );
     app.react();
     app.page = Page::Updates;
@@ -275,10 +274,10 @@ fn apt_kept_back_rows_show_a_reason_without_an_update_control() {
 #[test]
 fn kept_back_rows_stay_out_of_select_none_and_update_all() {
     let mut app = app();
-    app.c().set_rows(json!([
+    app.ctl.set_rows(json!([
         {"kind": "package", "name": "powerdevil", "source": "apt", "installed": "1", "candidate": "2", "update": "kept_back"},
         {"kind": "package", "name": "htop", "source": "apt", "installed": "1", "candidate": "2", "update": "available"}
-    ]).to_string().into());
+    ]).to_string());
     app.react();
     app.page = Page::Updates;
     app.invalidate();
@@ -296,14 +295,13 @@ fn kept_back_rows_stay_out_of_select_none_and_update_all() {
 fn updates_that_failed_or_need_the_password_are_marked() {
     let mut app = app();
     app.page = Page::Updates;
-    app.c().set_held_updates(
+    app.ctl.set_held_updates(
         json!([
             {"reason": "failed", "source": "apt", "name": "htop",
                 "identity": ["apt", "htop", "x86_64", null, "system", null]},
             {"reason": "password", "source": "homebrew-cask", "name": "htop"},
         ])
-        .to_string()
-        .into(),
+        .to_string(),
     );
     app.react();
     app.invalidate();
@@ -328,7 +326,7 @@ fn updates_that_failed_or_need_the_password_are_marked() {
 
     assert!(harness.contains("last time"));
     harness.update(|app| {
-        app.c().set_held_updates("[]".into());
+        app.ctl.set_held_updates("[]");
         app.react();
     });
 
@@ -351,13 +349,13 @@ fn a_confirmation_row_shows_the_version_change_or_the_new_build() {
     let mut app = app();
     app.page = Page::Updates;
     app.invalidate();
-    app.c().set_confirmation_data(
+    app.ctl.set_confirmation_data(
         json!({"action": "Update 2 packages", "summary": "Update 2 packages", "items": [
             {"group": "Flatpak", "icon_name": "flatpak", "title": "Pinball", "from": "2.1.0", "to": "2.1.0"},
             {"group": "APT", "icon_name": "apt", "title": "htop", "from": "3.3", "to": "3.4"}
-        ]}).to_string().into(),
+        ]}).to_string(),
     );
-    app.c().set_confirmation("Update 2 packages?".into());
+    app.ctl.set_confirmation("Update 2 packages?");
     app.react();
     let harness = harness(app);
 
@@ -375,8 +373,8 @@ fn a_confirmation_asks_and_cancel_turns_it_down() {
     let mut app = app();
     app.page = Page::Installed;
     app.invalidate();
-    app.c().set_confirmation_data(json!({"action": "Remove GIMP", "summary": "Remove GIMP\nFrom APT", "details": "gimp gimp-data"}).to_string().into());
-    app.c().set_confirmation("Remove GIMP?".into());
+    app.ctl.set_confirmation_data(json!({"action": "Remove GIMP", "summary": "Remove GIMP\nFrom APT", "details": "gimp gimp-data"}).to_string());
+    app.ctl.set_confirmation("Remove GIMP?");
     app.react();
     assert!(app.confirm_open);
     let mut harness = harness(app);
@@ -725,7 +723,7 @@ fn the_older_styles_title_bar_buttons_answer_clicks() {
 /// A catalog with two package managers, one whose check failed and one
 /// that isn't on this computer.
 fn with_sources(mut app: App) -> App {
-    app.c().set_source_catalog(
+    app.ctl.set_source_catalog(
         json!([
             {"source": "apt", "name": "APT", "summary": "Available", "available": true,
              "availability_kind": "available", "capabilities": ["installed", "upgrade", "refresh"]},
@@ -737,8 +735,7 @@ fn with_sources(mut app: App) -> App {
             {"source": "snap", "name": "Snap", "summary": "Unavailable: not installed",
              "available": false, "availability_kind": "unavailable", "capabilities": ["installed"]},
         ])
-        .to_string()
-        .into(),
+        .to_string(),
     );
     app.react();
     app
@@ -802,7 +799,7 @@ fn refresh_one_header_refresh_stays_visible_and_uses_the_same_shortcut() {
                     app.query = "fixture".into();
                 }
                 if empty {
-                    app.c().set_rows("[]".into());
+                    app.ctl.set_rows("[]");
                     app.react();
                 }
                 app.invalidate();
@@ -920,8 +917,8 @@ fn settings_say_what_automatic_updates_wait_for() {
         let mut app = app();
         app.settings.background_mode = true;
         app.settings.auto_update = true;
-        app.c().set_background_state(
-            json!({"last_check": 100, "available": 1, "notify": false, "waiting": waiting, "waiting_for": waiting_for}).to_string().into(),
+        app.ctl.set_background_state(
+            json!({"last_check": 100, "available": 1, "notify": false, "waiting": waiting, "waiting_for": waiting_for}).to_string(),
         );
         app.react();
         app.page = Page::Settings;
@@ -960,7 +957,7 @@ fn a_new_page_opens_no_row() {
     let mut app = app();
     let task = json!({"kind": "cleanup", "name": "cache", "display_name": "APT download cache",
                       "source": "apt", "cleanup_kind": "package_cache", "summary": "12 cached downloads"});
-    app.c().set_rows(json!([task]).to_string().into());
+    app.ctl.set_rows(json!([task]).to_string());
     app.react();
     app.page = Page::Clean;
     app.invalidate();
@@ -1136,7 +1133,7 @@ fn installed_tools() -> App {
             })
         })
         .collect();
-    app.c().set_rows(json!(rows).to_string().into());
+    app.ctl.set_rows(json!(rows).to_string());
     app.react();
     app.page = Page::Installed;
     app.invalidate();
@@ -1339,11 +1336,8 @@ fn clean_all_works_while_lists_load_but_waits_for_a_change() {
         json!({"kind": "cleanup", "name": name, "display_name": name, "source": "apt",
                "cleanup_kind": "package_cache", "summary": "12 cached downloads"})
     };
-    app.c().set_rows(
-        json!([task("APT download cache"), task("Unused dependencies")])
-            .to_string()
-            .into(),
-    );
+    app.ctl
+        .set_rows(json!([task("APT download cache"), task("Unused dependencies")]).to_string());
     app.react();
     app.page = Page::Clean;
     app.invalidate();
@@ -1411,7 +1405,7 @@ fn a_long_error_wraps_beside_its_buttons_not_under_them() {
     app.invalidate();
     let detail = "Refresh Firmware package lists: Firmware couldn't run: Error executing command as another user: Not authorized.";
     // Only an urgent failure is a banner.
-    app.c().set_notice(json!({"kind": "error", "title": "2 of 6 changes failed", "detail": detail, "output": "x", "retry": true, "urgent": true}).to_string().into());
+    app.ctl.set_notice(json!({"kind": "error", "title": "2 of 6 changes failed", "detail": detail, "output": "x", "retry": true, "urgent": true}).to_string());
     app.react();
     let mut harness = harness_at(app, viewport(1000.0, 600.0));
     assert!(harness.contains("Refresh Firmware package lists"));
@@ -1429,13 +1423,13 @@ fn a_failed_clean_is_a_toast_a_marked_row_and_a_card_in_activity() {
     let rows = json!([
         {"kind":"cleanup", "name":"app worktrees", "display_name":"app worktrees", "source":"projects", "cleanup_key":"worktrees:/code/app", "cleanup_kind":"worktree", "summary":"2 finished worktrees", "bytes":1_000_000}
     ]);
-    app.c().set_rows(rows.to_string().into());
+    app.ctl.set_rows(rows.to_string());
     let failure = json!({"kind": "error", "title": "Clean app worktrees failed", "detail": "app worktrees: Couldn't remove ~/.trees/b: b is busy", "retry": true});
-    app.c().set_failed_rows(
-        json!([{"target": {"source": "projects", "cleanup_key": "worktrees:/code/app"}, "reason": "Couldn't remove ~/.trees/b: b is busy"}]).to_string().into(),
+    app.ctl.set_failed_rows(
+        json!([{"target": {"source": "projects", "cleanup_key": "worktrees:/code/app"}, "reason": "Couldn't remove ~/.trees/b: b is busy"}]).to_string(),
     );
-    app.c().set_failure(failure.to_string().into());
-    app.c().set_notice(failure.to_string().into());
+    app.ctl.set_failure(failure.to_string());
+    app.ctl.set_notice(failure.to_string());
     app.react();
     app.invalidate();
     let mut harness = harness_at(app, viewport(1200.0, 700.0));
@@ -1480,8 +1474,8 @@ fn a_failed_cleanup_keeps_its_retry_after_loading_another_source() {
     }
     fn settle(app: &mut App) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-        while *app.ctl.busy() && std::time::Instant::now() < deadline {
-            app.c().poll();
+        while app.ctl.busy() && std::time::Instant::now() < deadline {
+            app.ctl.poll();
             app.react();
             std::thread::yield_now();
         }
@@ -1492,7 +1486,7 @@ fn a_failed_cleanup_keeps_its_retry_after_loading_another_source() {
     let mut platform = Platform::start(|| {});
     platform.record_notifications();
     platform.record_links();
-    let controller = create_synthetic_controller(|sources, _, _, _| {
+    let controller = Controller::synthetic(|sources, _, _, _| {
         let mut engine = Engine::default();
         for source in ["projects", "dev-caches"] {
             if sources.is_empty() || sources.iter().any(|id| id == source) {
@@ -1511,8 +1505,7 @@ fn a_failed_cleanup_keeps_its_retry_after_loading_another_source() {
     let mut app = App::with_controller(controller, settings, store, platform, Launch::default());
     app.settings.reduce_motion = true;
     app.page = Page::Clean;
-    app.c()
-        .load("Clean".into(), "".into(), "projects".into(), false, true);
+    app.ctl.load("Clean", "", "projects", false, true);
     settle(&mut app);
     let mut h = harness(app);
 
@@ -1523,10 +1516,7 @@ fn a_failed_cleanup_keeps_its_retry_after_loading_another_source() {
     h.update(settle);
 
     h.read(|app| assert!(!app.failure.is_empty()));
-    h.update(|app| {
-        app.c()
-            .load("Clean".into(), "".into(), "dev-caches".into(), false, true)
-    });
+    h.update(|app| app.ctl.load("Clean", "", "dev-caches", false, true));
     h.update(settle);
 
     h.read(|app| assert!(app.rows.is_empty()));
@@ -1545,7 +1535,7 @@ fn clean_checkboxes_select_only_the_requested_tasks_and_sizes() {
         {"kind":"cleanup", "name":"two", "display_name":"Second cache", "source":"dev-caches", "cleanup_key":"two", "cleanup_kind":"build_files", "bytes":2_000_000},
         {"kind":"cleanup", "name":"volume", "display_name":"Volume", "source":"docker", "cleanup_key":"vol", "cleanup_kind":"data", "cleanup_opt_in":true, "bytes":9_000_000}
     ]);
-    app.c().set_rows(rows.to_string().into());
+    app.ctl.set_rows(rows.to_string());
     app.react();
     let mut harness = harness(app);
 
@@ -1587,7 +1577,7 @@ fn automatic_worktree_cleanup_can_be_enabled_independently_of_caches() {
     harness.read(|app| assert!(!app.settings.auto_clean_worktrees));
     harness.click(Role::CheckBox, "Clean finished worktrees");
     harness.read(|app| assert!(app.settings.auto_clean_worktrees));
-    assert!(harness.update(|app| app.c().auto_clean_worktrees()));
+    assert!(harness.update(|app| app.ctl.auto_clean_worktrees()));
     harness.read(|app| assert!(!app.settings.auto_clean));
     harness.click(Role::CheckBox, "Clean finished worktrees");
     harness.read(|app| assert!(!app.settings.auto_clean_worktrees));
@@ -1680,7 +1670,7 @@ fn switch_disabled(harness: &Harness, label: &str) -> bool {
 fn a_source_that_failed_twice_shows_once_with_both_reasons() {
     let mut app = with_sources(app());
     app.page = Page::Updates;
-    app.c().set_rows("[]".into());
+    app.ctl.set_rows("[]");
     app.react();
     app.report.phase = "partial".into();
     app.report.failures = serde_json::from_value(json!([
@@ -1713,7 +1703,7 @@ fn a_source_that_failed_twice_shows_once_with_both_reasons() {
 fn refresh_a_failed_list_uses_the_header_check_and_offers_details() {
     let mut app = with_sources(app());
     app.page = Page::Updates;
-    app.c().set_rows("[]".into());
+    app.ctl.set_rows("[]");
     app.react();
     app.report.phase = "finished".into();
     app.report.failures = serde_json::from_value(json!([
@@ -1739,7 +1729,7 @@ fn refresh_a_failed_list_uses_the_header_check_and_offers_details() {
 
     harness.button("Refresh");
     assert!(harness
-        .update(|app| app.c().report_state().to_string())
+        .update(|app| app.ctl.report_state().to_string())
         .contains(r#""phase":"loading""#));
 }
 
@@ -1754,7 +1744,7 @@ fn nothing_to_select_offers_no_select_button() {
         } else {
             json!([])
         };
-        app.c().set_rows(rows.to_string().into());
+        app.ctl.set_rows(rows.to_string());
         app.react();
         app.invalidate();
         let harness = harness(app);
@@ -1908,7 +1898,7 @@ fn refresh_checks_block_update_shortcuts_and_normal_updates_can_still_be_reviewe
     let mut platform = Platform::start(|| {});
     platform.record_notifications();
     platform.record_links();
-    let controller = create_synthetic_controller(|_, _, _, _| {
+    let controller = Controller::synthetic(|_, _, _, _| {
         let mut engine = Engine::default();
         let flatpak = Fake::new("flatpak", &[Capability::Installed, Capability::Upgrade]);
         engine
@@ -1919,16 +1909,14 @@ fn refresh_checks_block_update_shortcuts_and_normal_updates_can_still_be_reviewe
     let mut app = App::with_controller(controller, settings, store, platform, Launch::default());
     app.settings.reduce_motion = true;
     app.page = Page::Updates;
-    app.c().set_source_catalog(
+    app.ctl.set_source_catalog(
         json!([{"source":"flatpak", "available":true, "capabilities":["installed", "upgrade"]}])
-            .to_string()
-            .into(),
+            .to_string(),
     );
-    app.c()
-        .load("Updates".into(), "".into(), "flatpak".into(), false, true);
+    app.ctl.load("Updates", "", "flatpak", false, true);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-    while *app.ctl.busy() && std::time::Instant::now() < deadline {
-        app.c().poll();
+    while app.ctl.busy() && std::time::Instant::now() < deadline {
+        app.ctl.poll();
         app.react();
         std::thread::yield_now();
     }
@@ -1967,13 +1955,11 @@ fn refresh_checks_block_update_shortcuts_and_normal_updates_can_still_be_reviewe
 fn an_empty_list_still_reloading_never_says_up_to_date() {
     let mut app = with_sources(app());
     app.page = Page::Updates;
-    app.c().set_background_state(
-        json!({"last_check": 100, "available": 3, "failures": [], "notify": false})
-            .to_string()
-            .into(),
+    app.ctl.set_background_state(
+        json!({"last_check": 100, "available": 3, "failures": [], "notify": false}).to_string(),
     );
-    app.c().set_rows("[]".into());
-    app.c().set_refreshing(true);
+    app.ctl.set_rows("[]");
+    app.ctl.set_refreshing(true);
     app.react();
     app.report.checked_at = Some(pkgdeck::model::now() - 13 * 60 * 60);
     app.invalidate();
@@ -1986,12 +1972,9 @@ fn an_empty_list_still_reloading_never_says_up_to_date() {
     // The reload landed, and there really is nothing.
     h.update(|app| {
         let checked_at = app.report.checked_at;
-        app.c().set_report_state(
-            json!({"phase":"complete","checked_at":checked_at})
-                .to_string()
-                .into(),
-        );
-        app.c().set_refreshing(false);
+        app.ctl
+            .set_report_state(json!({"phase":"complete","checked_at":checked_at}).to_string());
+        app.ctl.set_refreshing(false);
         app.react();
     });
 
@@ -2005,8 +1988,8 @@ fn an_empty_list_is_only_loading_while_a_read_is_running() {
     let count = |writing: bool| {
         let mut app = with_sources(app());
         app.page = Page::Updates;
-        app.c().set_rows("[]".into());
-        app.c().set_busy(true);
+        app.ctl.set_rows("[]");
+        app.ctl.set_busy(true);
         app.react();
         app.writing = writing;
         app.invalidate();
@@ -2022,7 +2005,7 @@ fn refresh_empty_updates_show_the_timestamp_only_in_the_header() {
     for page in [Page::Updates, Page::Clean] {
         let mut app = with_sources(app());
         app.page = page;
-        app.c().set_rows("[]".into());
+        app.ctl.set_rows("[]");
         app.react();
         app.report.checked_at = Some(pkgdeck::model::now());
         app.invalidate();
@@ -2096,14 +2079,13 @@ fn settings_pick_the_tray_icon_and_what_checks_do_with_updates() {
                "availability_kind": "available", "capabilities": ["installed", "upgrade"]})
     };
     // Firmware never updates on its own, so it gets no switch.
-    app.c().set_source_catalog(
+    app.ctl.set_source_catalog(
         json!([
             source("apt", "APT"),
             source("homebrew", "Homebrew"),
             source("fwupd", "Firmware")
         ])
-        .to_string()
-        .into(),
+        .to_string(),
     );
     app.react();
     app.page = Page::Settings;
@@ -2196,11 +2178,10 @@ fn settings_pick_the_tray_icon_and_what_checks_do_with_updates() {
 #[test]
 fn the_failure_card_shows_its_detail_and_output_on_request() {
     let mut app = app();
-    app.c().set_failure(
+    app.ctl.set_failure(
         json!({"kind": "error", "title": "Install Vim failed", "detail": "Vim: the mirror is down",
                "output": "E: 404 Not Found", "retry": true})
-        .to_string()
-        .into(),
+        .to_string(),
     );
     app.react();
     app.drawer_open = true;
@@ -2216,10 +2197,9 @@ fn the_failure_card_shows_its_detail_and_output_on_request() {
     assert!(!harness.has("E: 404 Not Found"));
     // Without output there is nothing to show.
     harness.update(|app| {
-        app.c().set_failure(
+        app.ctl.set_failure(
             json!({"kind": "error", "title": "Install Vim failed", "detail": "", "retry": true})
-                .to_string()
-                .into(),
+                .to_string(),
         );
         app.react();
     });

@@ -171,8 +171,8 @@ fn opened_files_use_a_catalog_description_only_when_it_has_text() {
 #[test]
 fn confirmed_work_keeps_recent_names_until_the_cache_is_full() {
     for (count, old_name_stays) in [(256, true), (257, false)] {
-        let mut owned = synthetic_controller();
-        let mut controller = owned.pin_mut();
+        let owned = synthetic_controller();
+        let mut controller = owned;
         let item = cleanup_item("fixture-cleanup");
         let new = synthetic_package("reviewed", "Reviewed app");
         let mut names = Names::new();
@@ -181,7 +181,7 @@ fn confirmed_work_keeps_recent_names_until_the_cache_is_full() {
             names.insert(row.id, row.display_name);
         }
         names.cleanup.insert(item.id.clone(), item.title);
-        let state = controller.as_mut().rust_mut();
+        let state = &mut controller;
         state.names = names;
         state.packages = vec![new.clone()];
         state.worker = Some(fake_worker(
@@ -194,19 +194,12 @@ fn confirmed_work_keeps_recent_names_until_the_cache_is_full() {
             ),
             vec![],
         ));
-        controller.as_mut().accept_confirmed(Job::Write(
-            Operation::Install(new.id.clone()),
-            None,
-            None,
-        ));
+        controller.accept_confirmed(Job::Write(Operation::Install(new.id.clone()), None, None));
         assert_eq!(
-            controller.rust().names.cleanup.contains_key(&item.id),
+            controller.names.cleanup.contains_key(&item.id),
             old_name_stays
         );
-        assert_eq!(
-            controller.rust().names.get(&new.id),
-            Some(&new.display_name)
-        );
+        assert_eq!(controller.names.get(&new.id), Some(&new.display_name));
     }
 }
 #[test]
@@ -406,39 +399,31 @@ fn opening_repository_file_previews_before_any_write() {
     std::fs::create_dir_all(&base).unwrap();
     let source = base.join("synthetic.sources");
     std::fs::write(&source, "Types: deb\nURIs: https://example.invalid/repo\nSuites: stable\nComponents: main\nSigned-By: /etc/apt/keyrings/synthetic.gpg\n").unwrap();
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller
-        .as_mut()
-        .open_input(source.to_str().unwrap().into());
+    let mut controller = Controller::new();
+    controller.open_input(source.to_str().unwrap().into());
     let deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < deadline && controller.confirmation().is_empty() {
-        controller.as_mut().poll();
+        controller.poll();
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(controller.confirmation().to_string().contains("APT source"));
     assert!(parsed(controller.confirmation_data())["summary"]
         .as_str()
         .is_some_and(|summary| summary.contains("APT, System")));
-    assert!(matches!(
-        controller.rust().pending,
-        Some(Job::ImportRepository(_))
-    ));
-    controller.as_mut().confirm(false);
+    assert!(matches!(controller.pending, Some(Job::ImportRepository(_))));
+    controller.confirm(false);
     assert!(source.exists());
-    controller
-        .as_mut()
-        .open_input(source.to_str().unwrap().into());
+    controller.open_input(source.to_str().unwrap().into());
     let deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < deadline && controller.confirmation().is_empty() {
-        controller.as_mut().poll();
+        controller.poll();
         std::thread::sleep(Duration::from_millis(10));
     }
     std::fs::write(&source, "Types: deb\nURIs: https://example.invalid/changed\nSuites: stable\nComponents: main\nSigned-By: /etc/apt/keyrings/synthetic.gpg\n").unwrap();
-    controller.as_mut().confirm(true);
+    controller.confirm(true);
     let deadline = Instant::now() + Duration::from_secs(15);
-    while Instant::now() < deadline && *controller.busy() {
-        controller.as_mut().poll();
+    while Instant::now() < deadline && controller.busy() {
+        controller.poll();
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(controller
@@ -447,19 +432,17 @@ fn opening_repository_file_previews_before_any_write() {
         .contains("changed since preview"));
     let one_click = base.join("synthetic.ymp");
     std::fs::write(&one_click, "<metapackage><group/></metapackage>\n").unwrap();
-    controller
-        .as_mut()
-        .open_input(one_click.to_str().unwrap().into());
+    controller.open_input(one_click.to_str().unwrap().into());
     let deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < deadline && controller.confirmation().is_empty() {
-        controller.as_mut().poll();
+        controller.poll();
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(controller
         .confirmation()
         .to_string()
         .contains("Open native installer"));
-    controller.as_mut().confirm(false);
+    controller.confirm(false);
     std::fs::remove_dir_all(base).unwrap();
 }
 #[test]
@@ -503,14 +486,11 @@ fn confirmed_flatpak_repository_reaches_the_native_manager() {
         "[Flatpak Repo]\nName=synthetic\nUrl=https://example.invalid/repo\nGPGKey=c3ludGhldGlj\n",
     )
     .unwrap();
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller
-        .as_mut()
-        .open_input(source.to_str().unwrap().into());
+    let mut controller = Controller::new();
+    controller.open_input(source.to_str().unwrap().into());
     let deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < deadline && controller.confirmation().is_empty() {
-        controller.as_mut().poll();
+        controller.poll();
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(controller
@@ -520,10 +500,10 @@ fn confirmed_flatpak_repository_reaches_the_native_manager() {
     assert!(parsed(controller.confirmation_data())["summary"]
         .as_str()
         .is_some_and(|summary| summary.contains("Flatpak, User")));
-    controller.as_mut().confirm(true);
+    controller.confirm(true);
     let deadline = Instant::now() + Duration::from_secs(20);
     while Instant::now() < deadline && !base.join("record").exists() {
-        controller.as_mut().poll();
+        controller.poll();
         std::thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(
@@ -586,14 +566,11 @@ fn opening_appimage_previews_without_importing_until_confirmation() {
     let source = base.join("Sample ñ.AppImage");
     let elf = type2_header();
     std::fs::write(&source, elf).unwrap();
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller
-        .as_mut()
-        .open_input(source.to_str().unwrap().into());
+    let mut controller = Controller::new();
+    controller.open_input(source.to_str().unwrap().into());
     let deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < deadline && controller.opened().is_empty() {
-        controller.as_mut().poll();
+        controller.poll();
         std::thread::sleep(Duration::from_millis(10));
     }
     // It opens as a page first; nothing is asked until Install.
@@ -601,7 +578,7 @@ fn opening_appimage_previews_without_importing_until_confirmation() {
     assert_eq!(page["action"], "Install", "{page}");
     assert_eq!(page["location"], source.to_str().unwrap());
     assert!(controller.confirmation().is_empty());
-    controller.as_mut().install_opened();
+    controller.install_opened();
     let preview = controller.confirmation().to_string();
     let status = controller.status();
     assert!(
@@ -615,10 +592,10 @@ fn opening_appimage_previews_without_importing_until_confirmation() {
         "{data}"
     );
     assert!(matches!(
-        controller.rust().pending,
+        controller.pending,
         Some(Job::Write(Operation::Install(_), _, Some(_)))
     ));
-    controller.as_mut().confirm(false);
+    controller.confirm(false);
     assert!(source.exists());
     assert!(controller.confirmation().is_empty());
     std::fs::remove_dir_all(base).unwrap();
@@ -647,24 +624,19 @@ fn opening_flatpak_reference_uses_confirmation_and_rejects_unsupported_input() {
     let installed = expect!(installed, Ok(Payload::OpenPackage(details)) => details.package);
     assert_eq!(installed.installed_version.as_deref(), Some("2.0"));
     assert_eq!(installed.id.scope, Scope::User { uid: 1000 });
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller
-        .as_mut()
-        .open_input(base.join("queued-unsupported.txt").to_str().unwrap().into());
-    controller
-        .as_mut()
-        .open_input(format!("file://{}", source.display()).into());
+    let mut controller = Controller::new();
+    controller.open_input(base.join("queued-unsupported.txt").to_str().unwrap());
+    controller.open_input(&format!("file://{}", source.display()));
     assert!(controller
         .status()
         .to_string()
         .contains("The file will open when the current operation finishes"));
     let deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < deadline && controller.opened().is_empty() {
-        controller.as_mut().poll();
+        controller.poll();
         std::thread::sleep(Duration::from_millis(10));
     }
-    controller.as_mut().install_opened();
+    controller.install_opened();
     let preview = controller.confirmation().to_string();
     assert!(preview.contains("org.example.Synthetic"), "{preview}");
     assert!(
@@ -672,32 +644,30 @@ fn opening_flatpak_reference_uses_confirmation_and_rejects_unsupported_input() {
         "{preview}"
     );
     assert!(matches!(
-        controller.rust().pending,
+        controller.pending,
         Some(Job::Write(Operation::Install(_), _, Some(_)))
     ));
     let data: Value = serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
     assert_eq!(data["flatpak_scope"], "user");
-    controller.as_mut().set_open_flatpak_scope(true);
+    controller.set_open_flatpak_scope(true);
     assert!(controller.confirmation().to_string().contains("System"));
     assert!(matches!(
-        &controller.rust().pending,
+        &controller.pending,
         Some(Job::Write(Operation::Install(id), _, Some(_))) if id.scope == Scope::System
     ));
     let data: Value = serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
     assert_eq!(data["flatpak_scope"], "system");
-    controller.as_mut().set_open_flatpak_scope(false);
+    controller.set_open_flatpak_scope(false);
     assert!(controller.confirmation().to_string().contains("User"));
-    controller.as_mut().confirm(false);
+    controller.confirm(false);
     assert!(source.exists());
 
-    controller
-        .as_mut()
-        .open_input(base.join("unsupported.txt").to_str().unwrap().into());
+    controller.open_input(base.join("unsupported.txt").to_str().unwrap().into());
     // The deadline and the answer share one exit, so a slow runner
     // doesn't leave a line unrun.
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
-        controller.as_mut().poll();
+        controller.poll();
         if !controller.busy() || Instant::now() >= deadline {
             break;
         }
@@ -709,12 +679,10 @@ fn opening_flatpak_reference_uses_confirmation_and_rejects_unsupported_input() {
         .to_lowercase()
         .contains("unsupported package format"));
     assert!(controller.confirmation().is_empty());
-    controller
-        .as_mut()
-        .open_input("flatpak+http://example.invalid/app.flatpakref".into());
+    controller.open_input("flatpak+http://example.invalid/app.flatpakref");
     let deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < deadline {
-        controller.as_mut().poll();
+        controller.poll();
         if !controller.busy() {
             break;
         }
@@ -722,7 +690,7 @@ fn opening_flatpak_reference_uses_confirmation_and_rejects_unsupported_input() {
     }
     assert!(controller.status().to_string().contains(".flatpakref"));
     assert!(controller.confirmation().is_empty());
-    controller.as_mut().open_input(" ".into());
+    controller.open_input(" ");
     assert_eq!(
         controller.status().to_string(),
         "Choose an installation file."
@@ -731,44 +699,38 @@ fn opening_flatpak_reference_uses_confirmation_and_rejects_unsupported_input() {
 }
 #[test]
 fn appimage_launch_settings_need_an_installed_appimage() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     let mut apt = synthetic_package("tool", "Tool");
     apt.installed_version = Some("1".into());
     let mut gone = synthetic_package("/nonexistent/pkgdeck-test/demo.appimage", "Demo");
     gone.id.backend = "appimage".into();
     gone.id.scope = Scope::User { uid: 1000 };
     gone.installed_version = Some("1".into());
-    controller.as_mut().rust_mut().packages = vec![apt, gone];
+    controller.packages = vec![apt, gone];
     // Anything else, or no row at all, has nothing to show or do.
     for index in [-1, 0, 5] {
+        assert_eq!(controller.app_launch_settings(index).to_string(), "{}");
         assert_eq!(
-            controller.as_mut().app_launch_settings(index).to_string(),
-            "{}"
-        );
-        assert_eq!(
-            controller.as_mut().launch_app(index).to_string(),
+            controller.launch_app(index).to_string(),
             "Nothing to start."
         );
         assert_eq!(
             controller
-                .as_mut()
-                .save_app_launch_settings(index, "%U".into(), "[]".into())
+                .save_app_launch_settings(index, "%U", "[]")
                 .to_string(),
             "Nothing to change."
         );
     }
     // An AppImage that's gone says so instead.
     let settings: Value =
-        serde_json::from_str(&controller.as_mut().app_launch_settings(1).to_string()).unwrap();
+        serde_json::from_str(&controller.app_launch_settings(1).to_string()).unwrap();
     assert!(settings["error"].is_string(), "{settings}");
-    assert!(!controller.as_mut().launch_app(1).is_empty());
+    assert!(!controller.launch_app(1).is_empty());
     assert!(!controller
-        .as_mut()
         .save_app_launch_settings(
             1,
-            "%U".into(),
-            r#"[{"name":" A ","value":"1"},{"name":"","value":"x"}]"#.into()
+            "%U",
+            r#"[{"name":" A ","value":"1"},{"name":"","value":"x"}]"#
         )
         .is_empty());
 }
@@ -802,18 +764,17 @@ fn appimage_pages_read_change_and_launch_through_the_menu_entry() {
         ),
     )
     .unwrap();
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().appimage_data = Some(data.clone());
+    let mut controller = Controller::new();
+    controller.appimage_data = Some(data.clone());
     let mut row = synthetic_package(&name, "Demo");
     row.id.backend = "appimage".into();
     row.id.scope = Scope::User {
         uid: rustix::process::getuid().as_raw(),
     };
     row.installed_version = Some("2.0".into());
-    controller.as_mut().rust_mut().packages = vec![row];
+    controller.packages = vec![row];
     let settings: Value =
-        serde_json::from_str(&controller.as_mut().app_launch_settings(0).to_string()).unwrap();
+        serde_json::from_str(&controller.app_launch_settings(0).to_string()).unwrap();
     assert_eq!(
         settings,
         json!({"arguments": "--flag %U", "environment": [], "editable": true})
@@ -821,23 +782,22 @@ fn appimage_pages_read_change_and_launch_through_the_menu_entry() {
     // Blank variable names are dropped; the rest are saved trimmed.
     assert_eq!(
         controller
-            .as_mut()
             .save_app_launch_settings(
                 0,
-                "--other %U".into(),
-                r#"[{"name":" GREETING ","value":"hi"},{"name":"","value":"x"}]"#.into()
+                "--other %U",
+                r#"[{"name":" GREETING ","value":"hi"},{"name":"","value":"x"}]"#
             )
             .to_string(),
         ""
     );
     let settings: Value =
-        serde_json::from_str(&controller.as_mut().app_launch_settings(0).to_string()).unwrap();
+        serde_json::from_str(&controller.app_launch_settings(0).to_string()).unwrap();
     assert_eq!(settings["arguments"], "--other %U");
     assert_eq!(
         settings["environment"],
         json!([{"name": "GREETING", "value": "hi"}])
     );
-    assert_eq!(controller.as_mut().launch_app(0).to_string(), "");
+    assert_eq!(controller.launch_app(0).to_string(), "");
     let text = (0..200)
         .find_map(|_| {
             std::thread::sleep(Duration::from_millis(10));
@@ -848,24 +808,21 @@ fn appimage_pages_read_change_and_launch_through_the_menu_entry() {
         .expect("the AppImage never started");
     assert_eq!(text, "hi|--other\n");
     // Its page shows the file it starts from.
-    let shown: Value = serde_json::from_str(&controller.as_mut().app_file(0).to_string()).unwrap();
+    let shown: Value = serde_json::from_str(&controller.app_file(0).to_string()).unwrap();
     assert_eq!(shown["path"], file.display().to_string());
     assert_eq!(shown["folder"], root.display().to_string());
     assert_eq!(shown["bytes"], std::fs::metadata(&file).unwrap().len());
     assert_eq!(shown["managed"], true);
     assert_eq!(shown["without_fuse"], false);
-    assert_eq!(controller.as_mut().app_file(5).to_string(), "{}");
+    assert_eq!(controller.app_file(5).to_string(), "{}");
     // The page of a file PkgDeck just installed starts that install.
-    assert_eq!(
-        controller.as_mut().launch_opened().to_string(),
-        "Nothing to start."
-    );
-    let mut opened = controller.rust().packages[0].clone();
+    assert_eq!(controller.launch_opened().to_string(), "Nothing to start.");
+    let mut opened = controller.packages[0].clone();
     opened.id.name = data.join("Demo.AppImage").display().to_string();
     opened.id.reference = Some(digest.clone());
-    controller.as_mut().rust_mut().opened_package = Some(opened);
+    controller.opened_package = Some(opened);
     std::fs::remove_file(&record).unwrap();
-    assert_eq!(controller.as_mut().launch_opened().to_string(), "");
+    assert_eq!(controller.launch_opened().to_string(), "");
     let text = (0..200)
         .find_map(|_| {
             std::thread::sleep(Duration::from_millis(10));
@@ -875,58 +832,47 @@ fn appimage_pages_read_change_and_launch_through_the_menu_entry() {
         })
         .expect("the AppImage never started");
     assert_eq!(text, "hi|--other\n");
-    controller.as_mut().rust_mut().opened_package = None;
+    controller.opened_package = None;
     // Where it updates from, saved for the next check.
-    let source: Value =
-        serde_json::from_str(&controller.as_mut().app_update_source(0).to_string()).unwrap();
+    let source: Value = serde_json::from_str(&controller.app_update_source(0).to_string()).unwrap();
     assert_eq!(
         source,
         json!({"github": null, "builtin": false, "editable": true})
     );
     assert!(!controller
-        .as_mut()
-        .save_app_update_source(0, "not a project".into())
+        .save_app_update_source(0, "not a project")
         .is_empty());
     assert_eq!(
         controller
-            .as_mut()
-            .save_app_update_source(0, "example/demo".into())
+            .save_app_update_source(0, "example/demo")
             .to_string(),
         ""
     );
-    let source: Value =
-        serde_json::from_str(&controller.as_mut().app_update_source(0).to_string()).unwrap();
+    let source: Value = serde_json::from_str(&controller.app_update_source(0).to_string()).unwrap();
     assert_eq!(source["github"], "example/demo");
-    assert_eq!(controller.as_mut().app_update_source(5).to_string(), "{}");
+    assert_eq!(controller.app_update_source(5).to_string(), "{}");
     assert_eq!(
-        controller
-            .as_mut()
-            .save_app_update_source(5, "x/y".into())
-            .to_string(),
+        controller.save_app_update_source(5, "x/y").to_string(),
         "Nothing to change."
     );
     // An AppImage that's gone says why.
-    let mut gone = controller.rust().packages[0].clone();
+    let mut gone = controller.packages[0].clone();
     gone.id.name = "/nonexistent/pkgdeck-test/other.appimage".into();
-    controller.as_mut().rust_mut().packages.push(gone);
-    let gone: Value =
-        serde_json::from_str(&controller.as_mut().app_update_source(1).to_string()).unwrap();
+    controller.packages.push(gone);
+    let gone: Value = serde_json::from_str(&controller.app_update_source(1).to_string()).unwrap();
     assert!(gone["error"].is_string(), "{gone}");
-    assert_eq!(controller.as_mut().app_file(1).to_string(), "{}");
+    assert_eq!(controller.app_file(1).to_string(), "{}");
     // Opened from a file that isn't an AppImage: nothing to start.
-    let mut opened = controller.rust().packages[0].clone();
+    let mut opened = controller.packages[0].clone();
     opened.id.backend = "apt".into();
     opened.id.reference = Some(digest);
-    controller.as_mut().rust_mut().opened_package = Some(opened);
-    assert_eq!(
-        controller.as_mut().launch_opened().to_string(),
-        "Nothing to start."
-    );
+    controller.opened_package = Some(opened);
+    assert_eq!(controller.launch_opened().to_string(), "Nothing to start.");
     // One the install didn't keep can't start.
-    let mut opened = controller.rust().packages[0].clone();
+    let mut opened = controller.packages[0].clone();
     opened.id.reference = Some("cd".repeat(32));
-    controller.as_mut().rust_mut().opened_package = Some(opened);
-    assert!(!controller.as_mut().launch_opened().is_empty());
+    controller.opened_package = Some(opened);
+    assert!(!controller.launch_opened().is_empty());
     std::fs::remove_dir_all(data).unwrap();
 }
 #[test]
@@ -1068,45 +1014,41 @@ fn previews_say_when_a_change_needs_a_second_look() {
 #[test]
 fn dismissing_an_appimage_on_clean_leaves_only_the_cleanup_selectable() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().natives.engine = building_caches;
-    controller
-        .as_mut()
-        .load("Clean".into(), "".into(), "".into(), false, false);
+    controller.natives.engine = building_caches;
+    controller.load("Clean", "", "", false, false);
     settle(&mut controller);
-    let rows = controller.rows().clone();
-    let item = controller.rust().cleanup[0].clone();
+    let rows = controller.rows().to_owned();
+    let item = controller.cleanup[0].clone();
     let mut file = synthetic_package("/tmp/Demo.AppImage", "Demo");
     file.id.backend = "appimage".into();
     file.id.reference = Some("ab".repeat(32));
     file.installed_version = None;
-    controller.as_mut().apply(Ok(opened_payload(file)));
+    controller.apply(Ok(opened_payload(file)));
     let page: Value = serde_json::from_str(&controller.opened().to_string()).expect("file page");
     assert_eq!(page["action"], "Install");
-    controller.as_mut().close_opened();
-    controller.as_mut().select(0);
+    controller.close_opened();
+    controller.select(0);
     // Ctrl+I on the first cleanup row must never target the dismissed file.
-    controller.as_mut().propose("install".into(), 0);
-    assert!(controller.rust().pending.is_none());
+    controller.propose("install", 0);
+    assert!(controller.pending.is_none());
     assert!(controller.confirmation().is_empty());
-    assert!(controller.rust().packages.is_empty());
-    assert!(controller.rust().details_worker.is_none());
+    assert!(controller.packages.is_empty());
+    assert!(controller.details_worker.is_none());
     let details: Value =
         serde_json::from_str(&controller.details().to_string()).expect("cleanup details");
     assert_eq!(details["cleanup"], json!(item));
-    assert_eq!(controller.rows(), &rows);
-    controller.as_mut().propose("clean".into(), 0);
+    assert_eq!(controller.rows(), rows);
+    controller.propose("clean", 0);
     assert_eq!(
-        controller.rust().pending.as_ref().map(Job::operations),
+        controller.pending.as_ref().map(Job::operations),
         Some(vec![Operation::Clean(item.id)])
     );
-    controller.as_mut().confirm(false);
+    controller.confirm(false);
 }
 
 #[test]
 fn an_open_file_and_a_row_with_the_same_id_keep_their_own_reviews() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
     let mut row = fixture_row();
     row.installed_version = None;
     row.display_name = "Listed".into();
@@ -1114,38 +1056,35 @@ fn an_open_file_and_a_row_with_the_same_id_keep_their_own_reviews() {
     other.id.backend = "fixture".into();
     other.installed_version = None;
     let listed = vec![row.clone(), other.clone()];
-    controller
-        .as_mut()
-        .apply(Ok(Payload::Packages(PackageReport {
-            packages: listed.clone(),
-            failures: vec![],
-            successful_sources: vec!["fixture".into()],
-        })));
-    let rows = controller.rows().clone();
+    controller.apply(Ok(Payload::Packages(PackageReport {
+        packages: listed.clone(),
+        failures: vec![],
+        successful_sources: vec!["fixture".into()],
+    })));
+    let rows = controller.rows().to_owned();
     let mut file = fixture_row();
     file.display_name = "Local file".into();
-    controller.as_mut().apply(Ok(opened_payload(file.clone())));
-    let action = |controller: &Pin<&mut ffi::PackageController>| {
+    controller.apply(Ok(opened_payload(file.clone())));
+    let action = |controller: &Controller| {
         let data: Value =
             serde_json::from_str(&controller.confirmation_data().to_string()).expect("review");
         data["action"].clone()
     };
-    assert_eq!(controller.rust().packages, listed);
-    assert_eq!(controller.rows(), &rows);
-    controller.as_mut().propose("install".into(), 0);
+    assert_eq!(controller.packages, listed);
+    assert_eq!(controller.rows(), rows);
+    controller.propose("install", 0);
     assert_eq!(action(&controller), "Install Listed");
-    controller.as_mut().confirm(false);
-    controller.as_mut().install_opened();
+    controller.confirm(false);
+    controller.install_opened();
     assert_eq!(action(&controller), "Update Local file");
     assert!(controller
         .confirmation()
         .to_string()
         .contains("Installed: 1"));
-    controller.as_mut().close_opened();
-    controller.as_mut().confirm(true);
+    controller.close_opened();
+    controller.confirm(true);
     assert_eq!(
         controller
-            .rust()
             .worker
             .as_ref()
             .map(|worker| worker.job.operations()),
@@ -1159,19 +1098,19 @@ fn an_open_file_and_a_row_with_the_same_id_keep_their_own_reviews() {
     assert_eq!(notice["title"], "Update Local file (fixture) finished");
     assert_eq!(notice["undo"], false);
     assert!(controller.opened().is_empty());
-    assert_eq!(controller.rust().packages, listed);
-    assert_eq!(controller.rows(), &rows);
+    assert_eq!(controller.packages, listed);
+    assert_eq!(controller.rows(), rows);
     for (index, package) in [(0, row), (1, other)] {
-        controller.as_mut().propose("install".into(), index);
+        controller.propose("install", index);
         assert_eq!(
             action(&controller),
             format!("Install {}", package.display_name)
         );
         assert_eq!(
-            controller.rust().pending.as_ref().map(Job::operations),
+            controller.pending.as_ref().map(Job::operations),
             Some(vec![Operation::Install(package.id)])
         );
-        controller.as_mut().confirm(true);
+        controller.confirm(true);
         settle(&mut controller);
         let notice: Value = serde_json::from_str(&controller.notice().to_string()).expect("result");
         assert_eq!(
@@ -1185,7 +1124,6 @@ fn an_open_file_and_a_row_with_the_same_id_keep_their_own_reviews() {
 #[test]
 fn a_flatpak_review_keeps_its_scope_and_name_when_the_list_refreshes() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
     let mut file = synthetic_package("org.example.Demo", "Bundle");
     file.id.backend = "flatpak".into();
     file.id.reference = Some(format!(
@@ -1195,36 +1133,34 @@ fn a_flatpak_review_keeps_its_scope_and_name_when_the_list_refreshes() {
     file.installed_version = None;
     let mut listed = file.clone();
     listed.display_name = "Listed".into();
-    controller.as_mut().apply(Ok(opened_payload(file.clone())));
-    controller
-        .as_mut()
-        .apply(Ok(Payload::Packages(PackageReport {
-            packages: vec![listed.clone()],
-            failures: vec![],
-            successful_sources: vec!["flatpak".into()],
-        })));
-    let rows = controller.rows().clone();
-    controller.as_mut().set_open_flatpak_scope(true);
-    assert_eq!(controller.rust().opened_package.as_ref(), Some(&file));
-    controller.as_mut().set_open_flatpak_scope(false);
-    controller.as_mut().install_opened();
-    let review = |controller: &Pin<&mut ffi::PackageController>| -> Value {
+    controller.apply(Ok(opened_payload(file.clone())));
+    controller.apply(Ok(Payload::Packages(PackageReport {
+        packages: vec![listed.clone()],
+        failures: vec![],
+        successful_sources: vec!["flatpak".into()],
+    })));
+    let rows = controller.rows().to_owned();
+    controller.set_open_flatpak_scope(true);
+    assert_eq!(controller.opened_package.as_ref(), Some(&file));
+    controller.set_open_flatpak_scope(false);
+    controller.install_opened();
+    let review = |controller: &Controller| -> Value {
         serde_json::from_str(&controller.confirmation_data().to_string()).expect("review")
     };
     assert_eq!(review(&controller)["action"], "Install Bundle");
     assert_eq!(review(&controller)["flatpak_scope"], "user");
-    controller.as_mut().close_opened();
-    controller.as_mut().set_open_flatpak_scope(true);
+    controller.close_opened();
+    controller.set_open_flatpak_scope(true);
     assert_eq!(review(&controller)["action"], "Install Bundle");
     assert_eq!(review(&controller)["flatpak_scope"], "system");
     assert_eq!(
-        controller.rust().pending.as_ref().map(Job::operations),
+        controller.pending.as_ref().map(Job::operations),
         Some(vec![Operation::Install(file.id)])
     );
     assert!(controller.opened().is_empty());
-    assert_eq!(controller.rust().packages, [listed]);
-    assert_eq!(controller.rows(), &rows);
-    controller.as_mut().confirm(false);
+    assert_eq!(controller.packages, [listed]);
+    assert_eq!(controller.rows(), rows);
+    controller.confirm(false);
 }
 
 #[test]
@@ -1260,12 +1196,11 @@ fn a_file_plan_uses_the_opened_name_even_after_the_page_closes() {
         (unnamed, "Manage Resolved file with PkgDeck"),
     ] {
         let mut controller = synthetic_controller();
-        let mut controller = controller.pin_mut();
-        controller.as_mut().rust_mut().natives.engine = engine;
+        controller.natives.engine = engine;
         file.candidate_version = Some("2".into());
-        controller.as_mut().apply(Ok(opened_payload(file.clone())));
-        controller.as_mut().install_opened();
-        controller.as_mut().close_opened();
+        controller.apply(Ok(opened_payload(file.clone())));
+        controller.install_opened();
+        controller.close_opened();
         settle(&mut controller);
         let review: Value =
             serde_json::from_str(&controller.confirmation_data().to_string()).expect("review");
@@ -1277,23 +1212,22 @@ fn a_file_plan_uses_the_opened_name_even_after_the_page_closes() {
             "{review}"
         );
         assert_eq!(
-            controller.rust().pending.as_ref().map(Job::operations),
+            controller.pending.as_ref().map(Job::operations),
             Some(vec![Operation::Install(file.id)])
         );
-        assert!(controller.rust().packages.is_empty());
-        controller.as_mut().confirm(false);
+        assert!(controller.packages.is_empty());
+        controller.confirm(false);
     }
 }
 
 #[test]
 fn a_queued_file_install_marks_only_its_page_and_preserves_the_rows() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
     let mut file = fixture_row();
     file.display_name = "Preview".into();
     file.installed_version = None;
     // An earlier multi-file review started with the same install.
-    controller.as_mut().rust_mut().pending_more = (
+    controller.pending_more = (
         vec![Operation::Install(file.id.clone())],
         vec![Job::Write(
             Operation::Install(synthetic_package("other", "Other").id),
@@ -1301,14 +1235,13 @@ fn a_queued_file_install_marks_only_its_page_and_preserves_the_rows() {
             None,
         )],
     );
-    controller.as_mut().apply(Ok(opened_payload(file.clone())));
-    controller.as_mut().install_opened();
-    controller.as_mut().rust_mut().worker =
-        Some(fake_worker(Job::Load("Sources".into(), "".into()), vec![]));
-    controller.as_mut().confirm(true);
-    assert_eq!(controller.rust().confirmed_queue.len(), 1);
+    controller.apply(Ok(opened_payload(file.clone())));
+    controller.install_opened();
+    controller.worker = Some(fake_worker(Job::Load("Sources".into(), "".into()), vec![]));
+    controller.confirm(true);
+    assert_eq!(controller.confirmed_queue.len(), 1);
     assert_eq!(
-        controller.rust().confirmed_queue[0].job.operations(),
+        controller.confirmed_queue[0].job.operations(),
         [Operation::Install(file.id)]
     );
     settle(&mut controller);
@@ -1317,16 +1250,15 @@ fn a_queued_file_install_marks_only_its_page_and_preserves_the_rows() {
     assert_eq!(page["package"]["installed"], "2");
     let notice: Value = serde_json::from_str(&controller.notice().to_string()).expect("result");
     assert_eq!(notice["title"], "Install Preview (fixture) finished");
-    assert!(controller.rust().packages.is_empty());
+    assert!(controller.packages.is_empty());
 }
 
 #[test]
 fn a_matching_adoption_marks_the_opened_appimage_installed() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
     let file = external_appimage();
-    controller.as_mut().apply(Ok(opened_payload(file.clone())));
-    let before = controller.opened().clone();
+    controller.apply(Ok(opened_payload(file.clone())));
+    let before = controller.opened().to_owned();
     let mut other = file.id.clone();
     other.name = "/tmp/Other.AppImage".into();
     for (id, adopts, installed) in [
@@ -1344,7 +1276,7 @@ fn a_matching_adoption_marks_the_opened_appimage_installed() {
             restart_required: None,
             adopts,
         };
-        controller.as_mut().mark_opened_installed(
+        controller.mark_opened_installed(
             &Job::Write(operation, Some(Box::new(plan)), None),
             &Ok(Payload::Written(OperationOutcome::default())),
         );
@@ -1353,7 +1285,7 @@ fn a_matching_adoption_marks_the_opened_appimage_installed() {
                 serde_json::from_str(&controller.opened().to_string()).expect("file page");
             assert_eq!(page["action"], "");
         } else {
-            assert_eq!(controller.opened(), &before);
+            assert_eq!(controller.opened(), before);
         }
     }
 }
@@ -1361,29 +1293,27 @@ fn a_matching_adoption_marks_the_opened_appimage_installed() {
 #[test]
 fn a_file_cannot_reuse_consent_for_a_listed_package_with_the_same_id() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
     let file = fixture_row();
     let operation = Operation::Install(file.id.clone());
-    controller.as_mut().rust_mut().revalidating = Some(Confirmed {
+    controller.revalidating = Some(Confirmed {
         job: Job::Write(operation.clone(), None, None),
         activity_id: None,
         cleanup_preview: vec![],
     });
-    controller.as_mut().apply(Ok(opened_payload(file)));
-    controller.as_mut().install_opened();
-    assert!(controller.rust().validated_confirmed.is_none());
+    controller.apply(Ok(opened_payload(file)));
+    controller.install_opened();
+    assert!(controller.validated_confirmed.is_none());
     assert!(controller.confirmation().to_string().contains("Update"));
     assert_eq!(
-        controller.rust().pending.as_ref().map(Job::operations),
+        controller.pending.as_ref().map(Job::operations),
         Some(vec![operation])
     );
-    controller.as_mut().confirm(false);
+    controller.confirm(false);
 }
 
 #[test]
 fn a_changed_file_plan_keeps_the_reviewed_package_and_requires_fresh_consent() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
     let package = fixture_row();
     let operation = Operation::Install(package.id.clone());
     let plan = TransactionPlan {
@@ -1406,33 +1336,29 @@ fn a_changed_file_plan_keeps_the_reviewed_package_and_requires_fresh_consent() {
     });
     let review = repreview_changed_plan(&write, &drift, &[]).expect("repeat the plan");
     assert_eq!(review.opened(), Some(&package));
-    assert_eq!(
-        controller.rust().job_names(&review)[&package.id],
-        "Synthetic"
-    );
-    controller.as_mut().rust_mut().revalidating = Some(Confirmed {
+    assert_eq!(controller.job_names(&review)[&package.id], "Synthetic");
+    controller.revalidating = Some(Confirmed {
         job: write,
         activity_id: None,
         cleanup_preview: vec![],
     });
-    controller.as_mut().start(review);
+    controller.start(review);
     settle(&mut controller);
-    assert!(controller.rust().validated_confirmed.is_none());
+    assert!(controller.validated_confirmed.is_none());
     assert_eq!(
         parsed(controller.confirmation_data())["action"],
         "Update Synthetic"
     );
     assert_eq!(
-        controller.rust().pending.as_ref().map(Job::operations),
+        controller.pending.as_ref().map(Job::operations),
         Some(vec![operation])
     );
-    controller.as_mut().confirm(false);
+    controller.confirm(false);
 }
 
 #[test]
 fn an_opened_file_already_installed_offers_update_or_reinstall() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     for (backend, installed, candidate, action) in [
         ("flatpak", None, "0.4.1", "Install"),
         ("flatpak", Some("0.4.1"), "0.4.1", "Reinstall"),
@@ -1444,7 +1370,7 @@ fn an_opened_file_already_installed_offers_update_or_reinstall() {
         package.id.backend = backend.into();
         package.installed_version = installed.map(str::to_owned);
         package.candidate_version = Some(candidate.into());
-        controller.as_mut().apply(Ok(opened_payload(package)));
+        controller.apply(Ok(opened_payload(package)));
         let page: Value = serde_json::from_str(&controller.opened().to_string()).unwrap();
         assert_eq!(page["action"], action, "{backend} {installed:?}");
         assert_eq!(page["package"]["installed"], json!(installed), "{backend}");
@@ -1452,8 +1378,7 @@ fn an_opened_file_already_installed_offers_update_or_reinstall() {
 }
 #[test]
 fn flatpak_links_start_where_the_last_one_was_installed() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     let user = Scope::User {
         uid: rustix::process::getuid().as_raw(),
     };
@@ -1465,27 +1390,25 @@ fn flatpak_links_start_where_the_last_one_was_installed() {
         "ab".repeat(32)
     ));
     link.installed_version = None;
-    let scope_of = |controller: &mut Pin<&mut ffi::PackageController>, package: &Package| {
-        controller
-            .as_mut()
-            .apply(Ok(opened_payload(package.clone())));
+    let scope_of = |controller: &mut Controller, package: &Package| {
+        controller.apply(Ok(opened_payload(package.clone())));
         let page: Value = serde_json::from_str(&controller.opened().to_string()).unwrap();
         assert_eq!(
-            controller.rust().opened_package.as_ref().unwrap().id.scope,
+            controller.opened_package.as_ref().unwrap().id.scope,
             serde_json::from_value(page["package"]["scope"].clone()).unwrap()
         );
         page["package"]["scope_label"].as_str().unwrap().to_owned()
     };
     assert!(!controller.opened_flatpaks_for_system());
     assert!(scope_of(&mut controller, &link).starts_with("User"));
-    controller.as_mut().set_opened_flatpaks_for_system(true);
+    controller.set_opened_flatpaks_for_system(true);
     assert!(controller.opened_flatpaks_for_system());
     assert_eq!(scope_of(&mut controller, &link), "System");
     // The review starts there too.
-    controller.as_mut().install_opened();
+    controller.install_opened();
     let data: Value = serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
     assert_eq!(data["flatpak_scope"], "system");
-    controller.as_mut().confirm(false);
+    controller.confirm(false);
     // An app that's already installed stays where it is.
     let mut installed = link.clone();
     installed.installed_version = Some("1.0".into());
@@ -1505,7 +1428,7 @@ fn flatpak_links_start_where_the_last_one_was_installed() {
     other.id.backend = "snap".into();
     other.id.reference = Some(format!("artifact:snap:{}::/tmp/Demo.snap", "ab".repeat(32)));
     assert!(scope_of(&mut controller, &other).starts_with("User"));
-    controller.as_mut().set_opened_flatpaks_for_system(false);
+    controller.set_opened_flatpaks_for_system(false);
     assert!(scope_of(&mut controller, &link).starts_with("User"));
 }
 #[test]
@@ -1520,54 +1443,48 @@ fn every_opened_flatpak_chooses_where_it_installs_on_its_page_and_in_review() {
         ),
         format!("artifact:flatpak:{}::/tmp/Demo.flatpak", "ab".repeat(32)),
     ] {
-        let mut controller = ffi::create_controller();
-        let mut controller = controller.pin_mut();
+        let mut controller = Controller::new();
         let mut package = synthetic_package("org.example.Demo", "Demo");
         package.id.backend = "flatpak".into();
         package.id.scope = user.clone();
         package.id.reference = Some(reference.clone());
         package.installed_version = None;
-        let page = |controller: &Pin<&mut ffi::PackageController>| -> Value {
+        let page = |controller: &Controller| -> Value {
             serde_json::from_str(&controller.opened().to_string()).unwrap()
         };
-        let review = |controller: &Pin<&mut ffi::PackageController>| -> Value {
+        let review = |controller: &Controller| -> Value {
             serde_json::from_str(&controller.confirmation_data().to_string()).unwrap()
         };
-        controller
-            .as_mut()
-            .apply(Ok(opened_payload(package.clone())));
+        controller.apply(Ok(opened_payload(package.clone())));
         assert_eq!(page(&controller)["flatpak_scope"], "user", "{reference}");
         // On the page, before any review.
-        controller.as_mut().set_open_flatpak_scope(true);
-        assert!(controller.rust().pending.is_none());
+        controller.set_open_flatpak_scope(true);
+        assert!(controller.pending.is_none());
         let shown = page(&controller);
         assert_eq!(shown["flatpak_scope"], "system");
         assert_eq!(shown["package"]["scope_label"], "System");
         assert_eq!(
-            controller.rust().opened_package.as_ref().unwrap().id.scope,
+            controller.opened_package.as_ref().unwrap().id.scope,
             Scope::System
         );
         // The review starts there, and can still change it.
-        controller.as_mut().install_opened();
+        controller.install_opened();
         assert_eq!(review(&controller)["flatpak_scope"], "system");
-        controller.as_mut().set_open_flatpak_scope(false);
+        controller.set_open_flatpak_scope(false);
         assert_eq!(review(&controller)["flatpak_scope"], "user");
         assert_eq!(page(&controller)["flatpak_scope"], "user");
-        let job = controller.rust().pending.clone().expect("reviewed install");
+        let job = controller.pending.clone().expect("reviewed install");
         assert!(
             matches!(&job, Job::Write(Operation::Install(id), None, Some(_)) if id.scope == user)
         );
         // Once it's installed the choice is gone.
-        controller
-            .as_mut()
-            .mark_opened_installed(&job, &Ok(Payload::Written(OperationOutcome::default())));
+        controller.mark_opened_installed(&job, &Ok(Payload::Written(OperationOutcome::default())));
         assert_eq!(page(&controller)["flatpak_scope"], "");
-        controller.as_mut().confirm(false);
-        controller.as_mut().set_open_flatpak_scope(true);
+        controller.confirm(false);
+        controller.set_open_flatpak_scope(true);
         assert_eq!(page(&controller)["flatpak_scope"], "");
         assert_eq!(
             controller
-                .rust()
                 .opened_package
                 .as_ref()
                 .expect("installed")
@@ -1578,23 +1495,18 @@ fn every_opened_flatpak_chooses_where_it_installs_on_its_page_and_in_review() {
         // An installed copy stays where it is, on the page and in review.
         let mut installed = package.clone();
         installed.installed_version = Some("1.0".into());
-        controller
-            .as_mut()
-            .apply(Ok(opened_payload(installed.clone())));
+        controller.apply(Ok(opened_payload(installed.clone())));
         assert_eq!(page(&controller)["flatpak_scope"], "");
-        controller.as_mut().set_open_flatpak_scope(true);
-        assert_eq!(
-            controller.rust().opened_package.as_ref().unwrap().id.scope,
-            user
-        );
-        controller.as_mut().install_opened();
+        controller.set_open_flatpak_scope(true);
+        assert_eq!(controller.opened_package.as_ref().unwrap().id.scope, user);
+        controller.install_opened();
         assert_eq!(review(&controller)["flatpak_scope"], "");
-        controller.as_mut().set_open_flatpak_scope(true);
+        controller.set_open_flatpak_scope(true);
         assert!(matches!(
-            &controller.rust().pending,
+            &controller.pending,
             Some(Job::Write(Operation::Install(id), None, Some(_))) if id.scope == user
         ));
-        controller.as_mut().confirm(false);
+        controller.confirm(false);
     }
 }
 #[test]
@@ -1608,8 +1520,7 @@ fn activity_names_are_kept_only_for_changes_that_name_something() {
 }
 #[test]
 fn a_review_changes_where_an_opened_flatpak_installs_after_its_page_closes() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     let mut package = synthetic_package("org.example.Demo", "Demo");
     package.id.backend = "flatpak".into();
     package.id.scope = Scope::User {
@@ -1620,16 +1531,16 @@ fn a_review_changes_where_an_opened_flatpak_installs_after_its_page_closes() {
         "ab".repeat(32)
     ));
     package.installed_version = None;
-    controller.as_mut().apply(Ok(opened_payload(package)));
-    controller.as_mut().install_opened();
-    controller.as_mut().close_opened();
-    controller.as_mut().set_open_flatpak_scope(true);
-    assert!(controller.rust().opened_package.is_none());
+    controller.apply(Ok(opened_payload(package)));
+    controller.install_opened();
+    controller.close_opened();
+    controller.set_open_flatpak_scope(true);
+    assert!(controller.opened_package.is_none());
     assert!(matches!(
-        &controller.rust().pending,
+        &controller.pending,
         Some(Job::Write(Operation::Install(id), None, Some(_))) if id.scope == Scope::System
     ));
-    controller.as_mut().confirm(false);
+    controller.confirm(false);
 }
 #[test]
 fn replacing_an_installed_copy_says_so_and_offers_no_undo() {
@@ -1705,28 +1616,21 @@ fn replacing_an_installed_copy_says_so_and_offers_no_undo() {
 }
 #[test]
 fn an_opened_file_that_isnt_a_flatpak_has_no_place_to_choose() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     let mut package = synthetic_package("demo", "Demo");
     package.id.backend = "snap".into();
     package.id.scope = Scope::System;
     package.id.reference = Some(format!("artifact:snap:{}::/tmp/Demo.snap", "ab".repeat(32)));
     package.installed_version = None;
-    controller
-        .as_mut()
-        .apply(Ok(opened_payload(package.clone())));
+    controller.apply(Ok(opened_payload(package.clone())));
     let page: Value = serde_json::from_str(&controller.opened().to_string()).unwrap();
     assert_eq!(page["flatpak_scope"], "");
-    controller.as_mut().set_open_flatpak_scope(false);
-    assert_eq!(
-        controller.rust().opened_package.as_ref().unwrap().id,
-        package.id
-    );
+    controller.set_open_flatpak_scope(false);
+    assert_eq!(controller.opened_package.as_ref().unwrap().id, package.id);
 }
 #[test]
 fn an_opened_flatpak_installed_for_the_system_shows_installed_and_launch() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     let source = "https://example.invalid/Demo.flatpakref";
     let reference = |kind: &str| {
         let mut package = synthetic_package("org.example.Demo", "Demo");
@@ -1742,30 +1646,23 @@ fn an_opened_flatpak_installed_for_the_system_shows_installed_and_launch() {
         package
     };
     let package = reference("Application");
-    controller
-        .as_mut()
-        .apply(Ok(opened_payload(package.clone())));
+    controller.apply(Ok(opened_payload(package.clone())));
     let page: Value = serde_json::from_str(&controller.opened().to_string()).unwrap();
     assert_eq!(page["launchable"], false);
-    assert_eq!(
-        controller.as_mut().launch_opened().to_string(),
-        "Nothing to start."
-    );
+    assert_eq!(controller.launch_opened().to_string(), "Nothing to start.");
     // The review installs it for the whole system instead.
-    controller.as_mut().install_opened();
-    controller.as_mut().set_open_flatpak_scope(true);
+    controller.install_opened();
+    controller.set_open_flatpak_scope(true);
     let page: Value = serde_json::from_str(&controller.opened().to_string()).unwrap();
     assert_eq!(page["package"]["scope_label"], "System");
     assert_eq!(page["action"], "Install");
-    let job = controller.rust().pending.clone().expect("reviewed install");
+    let job = controller.pending.clone().expect("reviewed install");
     let installed = expect!(
         &job,
         Job::Write(Operation::Install(installed), _, Some(_)) => installed.clone()
     );
     assert_eq!(installed.scope, Scope::System);
-    controller
-        .as_mut()
-        .mark_opened_installed(&job, &Ok(Payload::Written(OperationOutcome::default())));
+    controller.mark_opened_installed(&job, &Ok(Payload::Written(OperationOutcome::default())));
     let page: Value = serde_json::from_str(&controller.opened().to_string()).unwrap();
     assert_eq!(page["action"], "", "{page}");
     assert_eq!(page["package"]["installed"], "");
@@ -1776,24 +1673,15 @@ fn an_opened_flatpak_installed_for_the_system_shows_installed_and_launch() {
     elsewhere.scope = Scope::Environment {
         path: "/opt/environment".into(),
     };
-    controller
-        .as_mut()
-        .rust_mut()
-        .opened_package
-        .as_mut()
-        .unwrap()
-        .id = elsewhere;
+    controller.opened_package.as_mut().unwrap().id = elsewhere;
     assert!(controller
-        .as_mut()
         .launch_opened()
         .to_string()
         .contains("only system and user apps can start"));
     // A runtime is installed too, but nothing starts it.
     let runtime = reference("Runtime");
-    controller
-        .as_mut()
-        .apply(Ok(opened_payload(runtime.clone())));
-    controller.as_mut().mark_opened_installed(
+    controller.apply(Ok(opened_payload(runtime.clone())));
+    controller.mark_opened_installed(
         &Job::Write(
             Operation::Install(runtime.id.clone()),
             None,
@@ -1808,7 +1696,7 @@ fn an_opened_flatpak_installed_for_the_system_shows_installed_and_launch() {
     // An app opened when it's already installed can start right away.
     let mut installed = package;
     installed.installed_version = Some("1.0".into());
-    controller.as_mut().apply(Ok(opened_payload(installed)));
+    controller.apply(Ok(opened_payload(installed)));
     let page: Value = serde_json::from_str(&controller.opened().to_string()).unwrap();
     assert_eq!(page["action"], "Reinstall");
     assert_eq!(page["launchable"], true);
@@ -1828,15 +1716,12 @@ fn opened_appimages_start_from_their_file_until_installed() {
     let file = dir.join("Demo.AppImage");
     std::fs::write(&file, &header).unwrap();
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().appimage_data = Some(dir.join("data"));
+    controller.appimage_data = Some(dir.join("data"));
     let mut package = synthetic_package(&file.to_string_lossy(), "Demo");
     package.id.backend = "appimage".into();
     package.id.reference = Some("ab".repeat(32));
     package.installed_version = None;
-    controller
-        .as_mut()
-        .apply(Ok(opened_payload(package.clone())));
+    controller.apply(Ok(opened_payload(package.clone())));
     let page: Value = serde_json::from_str(&controller.opened().to_string()).unwrap();
     assert_eq!(page["runnable"], true);
     assert_eq!(page["launchable"], false);
@@ -1845,20 +1730,18 @@ fn opened_appimages_start_from_their_file_until_installed() {
     // file validation there by replacing the file after it was opened.
     #[cfg(not(target_os = "linux"))]
     std::fs::write(&file, [0_u8; 64]).expect("replace the opened AppImage with an invalid file");
-    let error = controller.as_mut().launch_opened().to_string();
+    let error = controller.launch_opened().to_string();
     #[cfg(target_os = "linux")]
     assert!(error.contains("couldn't start it"), "{error}");
     #[cfg(not(target_os = "linux"))]
     assert!(error.contains("Type 2 AppImage"), "{error}");
     // Once installed, the installed copy starts instead.
-    controller.as_mut().install_opened();
-    let install = controller.rust().pending.clone().expect("install review");
-    controller
-        .as_mut()
-        .mark_opened_installed(&install, &Ok(Payload::Written(OperationOutcome::default())));
+    controller.install_opened();
+    let install = controller.pending.clone().expect("install review");
+    controller.mark_opened_installed(&install, &Ok(Payload::Written(OperationOutcome::default())));
     let page: Value = serde_json::from_str(&controller.opened().to_string()).unwrap();
     assert_eq!(page["runnable"], false);
-    let error = controller.as_mut().launch_opened().to_string();
+    let error = controller.launch_opened().to_string();
     assert!(!error.contains("couldn't start it"), "{error}");
     // Neither an installed copy nor a name that isn't a path runs as a file.
     let mut installed = package.clone();
@@ -1866,7 +1749,7 @@ fn opened_appimages_start_from_their_file_until_installed() {
     let mut named = package;
     named.id.name = "Demo.AppImage".into();
     for other in [installed, named] {
-        controller.as_mut().apply(Ok(opened_payload(other)));
+        controller.apply(Ok(opened_payload(other)));
         let page: Value = serde_json::from_str(&controller.opened().to_string()).unwrap();
         assert_eq!(page["runnable"], false);
     }
@@ -1874,10 +1757,9 @@ fn opened_appimages_start_from_their_file_until_installed() {
 }
 #[test]
 fn opened_files_show_a_page_until_back_and_installed_after_their_install() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     // Nothing open: Install does nothing.
-    controller.as_mut().install_opened();
+    controller.install_opened();
     assert!(controller.confirmation().is_empty());
     let mut package = synthetic_package("demo", "Demo");
     package.id.backend = "fixture".into();
@@ -1895,9 +1777,7 @@ fn opened_files_show_a_page_until_back_and_installed_after_their_install() {
         package: package.clone(),
         data: None,
     };
-    controller
-        .as_mut()
-        .apply(Ok(Payload::OpenPackage(Box::new(details))));
+    controller.apply(Ok(Payload::OpenPackage(Box::new(details))));
     let page: Value = serde_json::from_str(&controller.opened().to_string()).unwrap();
     assert_eq!(page["action"], "Install");
     assert_eq!(page["location"], "/home/user/Downloads/demo.deb");
@@ -1907,11 +1787,11 @@ fn opened_files_show_a_page_until_back_and_installed_after_their_install() {
     assert_eq!(page["dependencies"], json!(["libc6"]));
     // Nothing is asked until Install.
     assert!(controller.confirmation().is_empty());
-    controller.as_mut().install_opened();
+    controller.install_opened();
     let data: Value = serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
     assert_eq!(data["review"], false);
-    let install = controller.rust().pending.clone().expect("install review");
-    controller.as_mut().confirm(false);
+    let install = controller.pending.clone().expect("install review");
+    controller.confirm(false);
     // Neither a row with this ID nor another file can complete this page.
     let mut changed = package.clone();
     changed.candidate_version = Some("3".into());
@@ -1929,31 +1809,24 @@ fn opened_files_show_a_page_until_back_and_installed_after_their_install() {
         ),
     ] {
         controller
-            .as_mut()
             .mark_opened_installed(&other, &Ok(Payload::Written(OperationOutcome::default())));
         let page: Value =
             serde_json::from_str(&controller.opened().to_string()).expect("unchanged page");
         assert_eq!(page["action"], "Install");
     }
-    controller
-        .as_mut()
-        .mark_opened_installed(&install, &Err(EngineError::NotFound));
+    controller.mark_opened_installed(&install, &Err(EngineError::NotFound));
     let page: Value = serde_json::from_str(&controller.opened().to_string()).unwrap();
     assert_eq!(page["action"], "Install");
-    controller
-        .as_mut()
-        .mark_opened_installed(&install, &Ok(Payload::Written(OperationOutcome::default())));
+    controller.mark_opened_installed(&install, &Ok(Payload::Written(OperationOutcome::default())));
     let page: Value = serde_json::from_str(&controller.opened().to_string()).unwrap();
     assert_eq!(page["action"], "");
     assert_eq!(page["package"]["installed"], "2.1.7");
     // Back closes it.
-    controller.as_mut().close_opened();
+    controller.close_opened();
     assert!(controller.opened().is_empty());
-    controller.as_mut().install_opened();
+    controller.install_opened();
     assert!(controller.confirmation().is_empty());
-    controller
-        .as_mut()
-        .mark_opened_installed(&install, &Ok(Payload::Written(OperationOutcome::default())));
+    controller.mark_opened_installed(&install, &Ok(Payload::Written(OperationOutcome::default())));
     assert!(controller.opened().is_empty());
     // References show the link they came from, not the app's ID, and
     // their comment, if any, as the summary.
@@ -2305,16 +2178,11 @@ fn retry_merges_only_target_and_preserves_other_check_times() {
                 "display_name":"Anonymous", "summary":"Synthetic", "installed_version":"1", "candidate_version":"1", "update":"current"
             })).unwrap()
     };
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().packages = vec![package("apt")];
-    controller
-        .as_mut()
-        .rust_mut()
-        .last_success
-        .insert("apt".into(), 123);
-    controller.as_mut().set_report_state(encoded(json!({"phase":"partial", "successful_sources":["apt"], "failures":[{"source":"npm", "kind":"failed"}], "last_success":{"apt":123}})));
-    controller.as_mut().apply(Ok(Payload::RetryPackages(
+    let mut controller = Controller::new();
+    controller.packages = vec![package("apt")];
+    controller.last_success.insert("apt".into(), 123);
+    controller.set_report_state(encoded(json!({"phase":"partial", "successful_sources":["apt"], "failures":[{"source":"npm", "kind":"failed"}], "last_success":{"apt":123}})));
+    controller.apply(Ok(Payload::RetryPackages(
         "npm".into(),
         PackageReport {
             packages: vec![package("npm")],
@@ -2322,9 +2190,9 @@ fn retry_merges_only_target_and_preserves_other_check_times() {
             successful_sources: vec!["npm".into()],
         },
     )));
-    assert_eq!(controller.rust().packages.len(), 2);
-    assert_eq!(controller.rust().last_success["apt"], 123);
-    assert!(controller.rust().last_success["npm"] > 123);
+    assert_eq!(controller.packages.len(), 2);
+    assert_eq!(controller.last_success["apt"], 123);
+    assert!(controller.last_success["npm"] > 123);
     assert_eq!(
         serde_json::from_str::<Value>(&controller.report_state().to_string()).unwrap()["phase"],
         "complete"
@@ -2343,23 +2211,20 @@ fn partial_inventory_from_one_source_keeps_rows_and_reports_partial_state() {
             reason: "skipped folder /Applications/Restricted: permission denied".into(),
         },
     };
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller
-        .as_mut()
-        .apply(Ok(Payload::Packages(PackageReport {
-            packages: vec![package.clone()],
-            failures: vec![failure],
-            successful_sources: vec![],
-        })));
-    assert_eq!(controller.rust().packages, vec![package]);
+    let mut controller = Controller::new();
+    controller.apply(Ok(Payload::Packages(PackageReport {
+        packages: vec![package.clone()],
+        failures: vec![failure],
+        successful_sources: vec![],
+    })));
+    assert_eq!(controller.packages, vec![package]);
     let state: Value = serde_json::from_str(&controller.report_state().to_string()).unwrap();
     assert_eq!(state["phase"], "partial");
     assert!(state["failures"][0]["detail"]
         .as_str()
         .unwrap()
         .contains("/Applications/Restricted"));
-    assert!(!controller.rust().last_success.contains_key("macos-apps"));
+    assert!(!controller.last_success.contains_key("macos-apps"));
 }
 #[test]
 fn failed_update_check_keeps_known_updates_and_retry_merges_new_ones() {
@@ -2377,20 +2242,17 @@ fn failed_update_check_keeps_known_updates_and_retry_merges_new_ones() {
             reason: "synthetic timeout".into(),
         },
     };
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().updates_view = true;
-    controller
-        .as_mut()
-        .apply(Ok(Payload::Packages(PackageReport {
-            packages: vec![package("apt")],
-            failures: vec![failure.clone()],
-            successful_sources: vec!["apt".into()],
-        })));
-    assert_eq!(upgrade_plan(&controller.rust().packages).len(), 1);
-    let apt_checked = controller.rust().last_success["apt"];
+    let mut controller = Controller::new();
+    controller.updates_view = true;
+    controller.apply(Ok(Payload::Packages(PackageReport {
+        packages: vec![package("apt")],
+        failures: vec![failure.clone()],
+        successful_sources: vec!["apt".into()],
+    })));
+    assert_eq!(upgrade_plan(&controller.packages).len(), 1);
+    let apt_checked = controller.last_success["apt"];
 
-    controller.as_mut().apply(Ok(Payload::RetryFailedUpdates(
+    controller.apply(Ok(Payload::RetryFailedUpdates(
         vec!["codex".into()],
         PackageReport {
             packages: vec![],
@@ -2398,9 +2260,9 @@ fn failed_update_check_keeps_known_updates_and_retry_merges_new_ones() {
             successful_sources: vec![],
         },
     )));
-    assert_eq!(controller.rust().packages, vec![package("apt")]);
-    assert_eq!(controller.rust().last_success["apt"], apt_checked);
-    controller.as_mut().apply(Ok(Payload::UpgradePreview(
+    assert_eq!(controller.packages, vec![package("apt")]);
+    assert_eq!(controller.last_success["apt"], apt_checked);
+    controller.apply(Ok(Payload::UpgradePreview(
         vec![Operation::UpgradeAll {
             backend: "apt".into(),
         }],
@@ -2412,9 +2274,9 @@ fn failed_update_check_keeps_known_updates_and_retry_merges_new_ones() {
         .confirmation()
         .to_string()
         .contains("Updates from it are not included"));
-    controller.as_mut().confirm(false);
+    controller.confirm(false);
 
-    controller.as_mut().apply(Ok(Payload::RetryFailedUpdates(
+    controller.apply(Ok(Payload::RetryFailedUpdates(
         vec!["codex".into()],
         PackageReport {
             packages: vec![package("codex")],
@@ -2422,11 +2284,11 @@ fn failed_update_check_keeps_known_updates_and_retry_merges_new_ones() {
             successful_sources: vec!["codex".into()],
         },
     )));
-    assert_eq!(controller.rust().packages.len(), 2);
-    assert_eq!(upgrade_plan(&controller.rust().packages).len(), 2);
-    assert!(controller.rust().failures.is_empty());
-    assert_eq!(controller.rust().last_success["apt"], apt_checked);
-    assert!(controller.rust().last_success.contains_key("codex"));
+    assert_eq!(controller.packages.len(), 2);
+    assert_eq!(upgrade_plan(&controller.packages).len(), 2);
+    assert!(controller.failures.is_empty());
+    assert_eq!(controller.last_success["apt"], apt_checked);
+    assert!(controller.last_success.contains_key("codex"));
 }
 #[test]
 fn retry_jobs_return_only_the_requested_view_and_preview() {
@@ -2536,20 +2398,17 @@ fn retry_cleanup_and_sources_replace_only_failed_source() {
             })
         },
     };
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller
-        .as_mut()
-        .apply(Ok(Payload::Cleanup(CleanupReport {
-            items: vec![item("apt", "keep"), item("npm", "old")],
-            failures: ["apt", "npm"]
-                .map(|backend| BackendFailure {
-                    backend: backend.into(),
-                    error: EngineError::Execution(ExecutionError::TimedOut),
-                })
-                .to_vec(),
-        })));
-    controller.as_mut().apply(Ok(Payload::RetryCleanup(
+    let mut controller = Controller::new();
+    controller.apply(Ok(Payload::Cleanup(CleanupReport {
+        items: vec![item("apt", "keep"), item("npm", "old")],
+        failures: ["apt", "npm"]
+            .map(|backend| BackendFailure {
+                backend: backend.into(),
+                error: EngineError::Execution(ExecutionError::TimedOut),
+            })
+            .to_vec(),
+    })));
+    controller.apply(Ok(Payload::RetryCleanup(
         "npm".into(),
         CleanupReport {
             items: vec![item("npm", "new")],
@@ -2558,7 +2417,6 @@ fn retry_cleanup_and_sources_replace_only_failed_source() {
     )));
     assert_eq!(
         controller
-            .rust()
             .cleanup
             .iter()
             .map(|item| item.title.as_str())
@@ -2567,24 +2425,22 @@ fn retry_cleanup_and_sources_replace_only_failed_source() {
     );
     assert_eq!(
         controller
-            .rust()
             .failures
             .iter()
             .map(|failure| failure.backend.as_str())
             .collect::<Vec<_>>(),
         ["apt"]
     );
-    controller.as_mut().apply(Ok(Payload::Sources(vec![
+    controller.apply(Ok(Payload::Sources(vec![
         source("apt", true),
         source("npm", false),
     ])));
-    controller.as_mut().apply(Ok(Payload::RetrySources(
+    controller.apply(Ok(Payload::RetrySources(
         "npm".into(),
         vec![source("npm", true)],
     )));
-    assert_eq!(controller.rust().sources.len(), 2);
+    assert_eq!(controller.sources.len(), 2);
     assert!(controller
-        .rust()
         .sources
         .iter()
         .all(|source| source.availability.is_ok()));
@@ -2682,20 +2538,13 @@ fn a_single_change_whose_plan_changed_opens_for_review_again() {
 }
 #[test]
 fn retry_rejects_unknown_or_disabled_sources_without_starting_work() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller
-        .as_mut()
-        .retry_source("Unknown".into(), "".into(), "apt".into());
-    controller
-        .as_mut()
-        .retry_source("Updates".into(), "".into(), "unknown".into());
-    controller.as_mut().rust_mut().source_filter = vec!["apt".into()];
-    controller
-        .as_mut()
-        .retry_source("Updates".into(), "".into(), "npm".into());
-    assert!(controller.rust().worker.is_none());
-    assert!(controller.rust().queued.is_none());
+    let mut controller = Controller::new();
+    controller.retry_source("Unknown", "", "apt");
+    controller.retry_source("Updates", "", "unknown");
+    controller.source_filter = vec!["apt".into()];
+    controller.retry_source("Updates", "", "npm");
+    assert!(controller.worker.is_none());
+    assert!(controller.queued.is_none());
 }
 #[test]
 fn refresh_sources_reloads_only_the_listed_sources() {
@@ -2707,59 +2556,53 @@ fn refresh_sources_reloads_only_the_listed_sources() {
             .unwrap()
     };
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().active_view = "Updates".into();
-    controller.as_mut().rust_mut().packages = vec![package("npm")];
+    controller.active_view = "Updates".into();
+    controller.packages = vec![package("npm")];
 
     // Unknown, empty, and filtered-out sources start nothing.
-    controller.as_mut().refresh_sources("unknown,,".into());
-    controller.as_mut().rust_mut().source_filter = vec!["apt".into()];
-    controller.as_mut().refresh_sources("npm".into());
-    assert!(controller.rust().worker.is_none());
-    assert!(controller.rust().queued.is_none());
-    controller.as_mut().rust_mut().source_filter.clear();
+    controller.refresh_sources("unknown,,");
+    controller.source_filter = vec!["apt".into()];
+    controller.refresh_sources("npm");
+    assert!(controller.worker.is_none());
+    assert!(controller.queued.is_none());
+    controller.source_filter.clear();
 
     // A foreground read keeps its place and nothing queues behind it.
-    controller.as_mut().rust_mut().worker = Some(fake_worker(
+    controller.worker = Some(fake_worker(
         Job::Load("Updates".into(), String::new()),
         vec![],
     ));
-    controller.as_mut().refresh_sources("apt".into());
+    controller.refresh_sources("apt");
     assert!(matches!(
-        &controller.rust().worker,
+        &controller.worker,
         Some(worker) if matches!(worker.job, Job::Load(..))
     ));
-    assert!(controller.rust().queued.is_none());
-    controller.as_mut().rust_mut().worker = None;
+    assert!(controller.queued.is_none());
+    controller.worker = None;
 
     // The refresh reads only apt and leaves npm's rows alone. It does
     // not plan upgrades, so nothing else starts after it lands.
-    controller.as_mut().refresh_sources("apt".into());
+    controller.refresh_sources("apt");
     assert!(matches!(
-        &controller.rust().worker,
+        &controller.worker,
         Some(worker) if matches!(&worker.job, Job::RefreshSources(sources)
             if sources == &["apt"])
     ));
     settle(&mut controller);
-    assert!(controller
-        .rust()
-        .packages
-        .iter()
-        .any(|p| p.id.backend == "npm"));
-    assert!(controller.rust().queued.is_none());
-    assert!(controller.rust().worker.is_none());
+    assert!(controller.packages.iter().any(|p| p.id.backend == "npm"));
+    assert!(controller.queued.is_none());
+    assert!(controller.worker.is_none());
 }
 #[test]
 fn apt_removals_appear_first_in_update_confirmation() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     let plan = AptUpgradePlan {
         preview: "synthetic plan".into(),
         upgrades: vec!["synthetic".into()],
         installs: vec!["dependency".into()],
         removals: vec!["retired".into()],
     };
-    controller.as_mut().apply(Ok(Payload::UpgradePreview(
+    controller.apply(Ok(Payload::UpgradePreview(
         vec![Operation::UpgradeAll {
             backend: "apt".into(),
         }],
@@ -2781,19 +2624,16 @@ fn apt_removals_appear_first_in_update_confirmation() {
     assert!(
         confirmation.find("Remove (1): retired") < confirmation.find("Update all APT packages")
     );
-    assert!(
-        matches!(&controller.rust().pending, Some(Job::UpgradeAll(_, Some(saved))) if *saved == plan)
-    );
+    assert!(matches!(&controller.pending, Some(Job::UpgradeAll(_, Some(saved))) if *saved == plan));
 }
 #[test]
 fn background_inventory_populates_both_sections_without_foreground_changes() {
     // An Updates read refreshes indexes first, so it can fill Installed
     // too. A plain Installed read cannot stand in for Updates.
     for (read, updates_cached) in [("Updates", true), ("Installed", false)] {
-        let mut controller = ffi::create_controller();
-        let mut controller = controller.pin_mut();
-        controller.as_mut().rust_mut().prefetch.clear();
-        controller.as_mut().set_rows("original".into());
+        let mut controller = Controller::new();
+        controller.prefetch.clear();
+        controller.set_rows("original");
         let package: Package = serde_json::from_value(json!({
             "id": {"backend":"snap", "name":"synthetic", "architecture":"all", "scope":"system"},
             "display_name":"Synthetic", "summary":"Fixture", "installed_version":"1",
@@ -2819,34 +2659,28 @@ fn background_inventory_populates_both_sections_without_foreground_changes() {
             )
         });
         handle.join().unwrap();
-        controller.as_mut().rust_mut().background = true;
-        controller.as_mut().rust_mut().worker = Some(Worker {
+        controller.background = true;
+        controller.worker = Some(Worker {
             handle: thread::spawn(|| {}),
             receiver,
             cancel: Cancellation::default(),
             job: Job::Load(read.into(), "".into()),
         });
-        controller.as_mut().poll();
+        controller.poll();
         assert_eq!(controller.rows().to_string(), "original");
         assert!(!controller.busy());
         assert_eq!(
             controller
-                .rust()
                 .prefetched
                 .contains_key(&cache_key("Updates", "", &[], false)),
             updates_cached,
             "{read}"
         );
         // Installed opens from the cache and keeps native updates.
-        controller
-            .as_mut()
-            .load("Installed".into(), "".into(), "".into(), false, false);
-        assert!(controller.rust().worker.is_none(), "{read}");
-        assert_eq!(controller.rust().packages.len(), 1);
-        assert_eq!(
-            controller.rust().packages[0].update,
-            UpdateAvailability::Available
-        );
+        controller.load("Installed", "", "", false, false);
+        assert!(controller.worker.is_none(), "{read}");
+        assert_eq!(controller.packages.len(), 1);
+        assert_eq!(controller.packages[0].update, UpdateAvailability::Available);
     }
 }
 
@@ -2860,60 +2694,46 @@ fn a_failed_update_refresh_does_not_warm_installed() {
         error: EngineError::Cancelled,
     });
     for (refreshed, installed_cached) in [(true, false), (false, true)] {
-        let mut controller = ffi::create_controller();
-        let mut controller = controller.pin_mut();
-        controller
-            .as_mut()
-            .warm_inventory(report.clone(), refreshed);
-        let cached = &controller.rust().prefetched;
+        let mut controller = Controller::new();
+        controller.warm_inventory(report.clone(), refreshed);
+        let cached = &controller.prefetched;
         assert_eq!(cached.contains_key(&installed), installed_cached);
         assert_eq!(cached.contains_key(&updates), refreshed);
     }
     // Without a window, nothing is kept for later.
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().set_window_open(false);
-    controller
-        .as_mut()
-        .warm_inventory(PackageReport::default(), true);
-    assert!(controller.rust().prefetched.is_empty());
+    let mut controller = Controller::new();
+    controller.set_window_open(false);
+    controller.warm_inventory(PackageReport::default(), true);
+    assert!(controller.prefetched.is_empty());
 }
 
 #[test]
 fn expired_snapshot_stays_visible_and_preempts_background_refresh() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     let key = cache_key("Clean", "", &[], false);
     let mut cached = cached_view("cached cleanup");
     cached.loaded = Instant::now() - VIEW_TTL;
-    controller
-        .as_mut()
-        .rust_mut()
-        .view_cache
-        .insert(key, cached);
+    controller.view_cache.insert(key, cached);
     let (_sender, receiver) = mpsc::channel();
     let cancel = Cancellation::default();
-    controller.as_mut().rust_mut().background = true;
-    controller.as_mut().rust_mut().worker = Some(Worker {
+    controller.background = true;
+    controller.worker = Some(Worker {
         handle: thread::spawn(|| {}),
         receiver,
         cancel: cancel.clone(),
         job: Job::Load("Sources".into(), "".into()),
     });
-    controller
-        .as_mut()
-        .load("Clean".into(), "".into(), "".into(), false, false);
+    controller.load("Clean", "", "", false, false);
     assert!(controller.rows().to_string().contains("cached cleanup"));
     assert!(cancel.requested());
-    assert!(matches!(&controller.rust().queued, Some(Job::Load(view, _)) if view == "Clean"));
+    assert!(matches!(&controller.queued, Some(Job::Load(view, _)) if view == "Clean"));
 }
 
 #[test]
 fn a_section_still_loading_never_lands_on_an_empty_search() {
     for queued in [false, true] {
-        let mut controller = ffi::create_controller();
-        let mut controller = controller.pin_mut();
-        controller.as_mut().rust_mut().prefetch.clear();
+        let mut controller = Controller::new();
+        controller.prefetch.clear();
         let (release, gate) = mpsc::channel::<()>();
         let (sender, receiver) = mpsc::channel();
         let handle = thread::spawn(move || {
@@ -2927,8 +2747,8 @@ fn a_section_still_loading_never_lands_on_an_empty_search() {
             let _ = sender.send(Reply::Done(Ok(Payload::Packages(report))));
         });
         let cancel = Cancellation::default();
-        controller.as_mut().rust_mut().active_view = "Installed".into();
-        controller.as_mut().rust_mut().worker = Some(Worker {
+        controller.active_view = "Installed".into();
+        controller.worker = Some(Worker {
             handle,
             receiver,
             cancel: cancel.clone(),
@@ -2936,54 +2756,46 @@ fn a_section_still_loading_never_lands_on_an_empty_search() {
         });
         if queued {
             // Switched on to Updates first, which waits its turn.
-            controller.as_mut().rust_mut().queued = Some(Job::Load("Updates".into(), "".into()));
+            controller.queued = Some(Job::Load("Updates".into(), "".into()));
         }
-        controller.as_mut().set_busy(true);
-        controller
-            .as_mut()
-            .load("Search".into(), "".into(), "".into(), false, false);
+        controller.set_busy(true);
+        controller.load("Search", "", "", false, false);
         assert!(cancel.requested());
-        assert!(controller.rust().queued.is_none());
-        assert!(!*controller.busy());
+        assert!(controller.queued.is_none());
+        assert!(!controller.busy());
         release.send(()).unwrap();
-        wait_until(&mut controller, |c| c.rust().worker.is_none());
+        wait_until(&mut controller, |c| c.worker.is_none());
         assert_eq!(controller.rows().to_string(), "[]", "queued: {queued}");
-        assert!(!*controller.busy());
+        assert!(!controller.busy());
     }
 }
 
 #[test]
 fn an_empty_search_stops_waiting_on_a_preload() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().prefetch.clear();
+    let mut controller = Controller::new();
+    controller.prefetch.clear();
     // Installed waits on its preload: busy, with nothing running.
-    controller.as_mut().rust_mut().active_view = "Installed".into();
-    controller.as_mut().rust_mut().awaiting_prefetch = true;
-    controller.as_mut().set_busy(true);
-    controller
-        .as_mut()
-        .load("Search".into(), "".into(), "".into(), false, false);
-    assert!(!*controller.busy());
-    assert!(!controller.rust().awaiting_prefetch);
+    controller.active_view = "Installed".into();
+    controller.awaiting_prefetch = true;
+    controller.set_busy(true);
+    controller.load("Search", "", "", false, false);
+    assert!(!controller.busy());
+    assert!(!controller.awaiting_prefetch);
     assert_eq!(controller.rows().to_string(), "[]");
 }
 
 #[test]
 fn an_empty_search_drops_section_retries() {
     // A retry waiting its turn never starts.
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().prefetch.clear();
-    controller.as_mut().rust_mut().queued = Some(Job::RetrySource(
+    let mut controller = Controller::new();
+    controller.prefetch.clear();
+    controller.queued = Some(Job::RetrySource(
         "Installed".into(),
         "".into(),
         "apt".into(),
     ));
-    controller
-        .as_mut()
-        .load("Search".into(), "".into(), "".into(), false, false);
-    assert!(controller.rust().queued.is_none());
+    controller.load("Search", "", "", false, false);
+    assert!(controller.queued.is_none());
     // Update all's retry stops, and its rows stay off Search.
     let (sender, receiver) = mpsc::channel();
     let (release, gate) = mpsc::channel::<()>();
@@ -3000,89 +2812,77 @@ fn an_empty_search_drops_section_retries() {
         ))));
     });
     let cancel = Cancellation::default();
-    controller.as_mut().rust_mut().active_view = "Updates".into();
-    controller.as_mut().rust_mut().worker = Some(Worker {
+    controller.active_view = "Updates".into();
+    controller.worker = Some(Worker {
         handle,
         receiver,
         cancel: cancel.clone(),
         job: Job::RetryFailedUpdates(vec!["apt".into()]),
     });
-    controller.as_mut().set_busy(true);
-    controller
-        .as_mut()
-        .load("Search".into(), "".into(), "".into(), false, false);
+    controller.set_busy(true);
+    controller.load("Search", "", "", false, false);
     assert!(cancel.requested());
-    assert!(!*controller.busy());
+    assert!(!controller.busy());
     release.send(()).unwrap();
-    wait_until(&mut controller, |c| c.rust().worker.is_none());
+    wait_until(&mut controller, |c| c.worker.is_none());
     assert_eq!(controller.rows().to_string(), "[]");
 }
 
 #[test]
 fn an_empty_search_is_idle_beside_background_checks() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().prefetch.clear();
+    let mut controller = Controller::new();
+    controller.prefetch.clear();
     let (_sender, receiver) = mpsc::channel::<Reply>();
     let cancel = Cancellation::default();
     // Installed cancelled the background check to wait on its preload.
     cancel.cancel();
-    controller.as_mut().rust_mut().worker = Some(Worker {
+    controller.worker = Some(Worker {
         handle: thread::spawn(|| {}),
         receiver,
         cancel,
         job: Job::BackgroundUpdates(vec!["apt".into()]),
     });
-    controller.as_mut().rust_mut().background = true;
-    controller.as_mut().rust_mut().active_view = "Installed".into();
-    controller.as_mut().rust_mut().awaiting_prefetch = true;
-    controller.as_mut().set_busy(true);
-    controller
-        .as_mut()
-        .load("Search".into(), "".into(), "".into(), false, false);
-    assert!(!*controller.busy());
-    assert!(controller.rust().worker.is_some());
+    controller.background = true;
+    controller.active_view = "Installed".into();
+    controller.awaiting_prefetch = true;
+    controller.set_busy(true);
+    controller.load("Search", "", "", false, false);
+    assert!(!controller.busy());
+    assert!(controller.worker.is_some());
 }
 
 #[test]
 fn stale_snapshot_stays_whole_while_its_refresh_streams() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     let key = cache_key("Installed", "", &[], false);
     let mut cached = cached_view("cached package");
     cached.expired = true;
-    controller
-        .as_mut()
-        .rust_mut()
-        .view_cache
-        .insert(key, cached);
+    controller.view_cache.insert(key, cached);
     let (_sender, receiver) = mpsc::channel();
-    controller.as_mut().rust_mut().background = true;
-    controller.as_mut().rust_mut().worker = Some(Worker {
+    controller.background = true;
+    controller.worker = Some(Worker {
         handle: thread::spawn(|| {}),
         receiver,
         cancel: Cancellation::default(),
         job: Job::Load("Sources".into(), "".into()),
     });
-    controller
-        .as_mut()
-        .load("Installed".into(), "".into(), "".into(), false, false);
+    controller.load("Installed", "", "", false, false);
     assert!(controller.rows().to_string().contains("cached package"));
-    assert!(controller.rust().hold_partials);
+    assert!(controller.hold_partials);
     // The refresh streams one backend's rows before the rest.
     let (sender, receiver) = mpsc::channel();
     sender
         .send(Reply::Partial(PackageReport::default()))
         .unwrap();
-    controller.as_mut().rust_mut().background = false;
-    controller.as_mut().rust_mut().queued = None;
-    controller.as_mut().rust_mut().worker = Some(Worker {
+    controller.background = false;
+    controller.queued = None;
+    controller.worker = Some(Worker {
         handle: thread::spawn(|| thread::sleep(Duration::from_millis(200))),
         receiver,
         cancel: Cancellation::default(),
         job: Job::Load("Installed".into(), "".into()),
     });
-    controller.as_mut().poll();
+    controller.poll();
     assert!(controller.rows().to_string().contains("cached package"));
     // So is the last one, sent as the refresh ends.
     let (sender, receiver) = mpsc::channel();
@@ -3092,19 +2892,17 @@ fn stale_snapshot_stays_whole_while_its_refresh_streams() {
     sender
         .send(Reply::Done(Err(EngineError::Cancelled)))
         .unwrap();
-    controller.as_mut().rust_mut().worker = Some(Worker {
+    controller.worker = Some(Worker {
         handle: thread::spawn(|| {}),
         receiver,
         cancel: Cancellation::default(),
         job: Job::Load("Installed".into(), "".into()),
     });
-    controller.as_mut().poll();
+    controller.poll();
     assert!(controller.rows().to_string().contains("cached package"));
     // A fresh visit streams partials as usual.
-    controller
-        .as_mut()
-        .load("Search".into(), "query".into(), "".into(), false, false);
-    assert!(!controller.rust().hold_partials);
+    controller.load("Search", "query", "", false, false);
+    assert!(!controller.hold_partials);
 }
 
 /// A fresh directory for one test, removed when it ends.
@@ -3134,16 +2932,14 @@ fn wait_for_file(path: &std::path::Path, contains: &str) {
     }
 }
 
-fn installed(controller: &mut Pin<&mut ffi::PackageController>, name: &str) -> String {
+fn installed(controller: &mut Controller, name: &str) -> String {
     let package: Package = serde_json::from_value(json!({
         "id": {"backend":"apt", "name":name, "architecture":"all", "scope":"system"},
         "display_name":name, "summary":"Kept package", "installed_version":"1", "update":"current"
     }))
     .unwrap();
-    controller.as_mut().rust_mut().packages = vec![package];
-    controller
-        .as_mut()
-        .set_rows(json!([{"kind":"package","name":name}]).to_string().into());
+    controller.packages = vec![package];
+    controller.set_rows(json!([{"kind":"package","name":name}]).to_string());
     cache_key("Installed", "", &[], false)
 }
 
@@ -3151,25 +2947,19 @@ fn installed(controller: &mut Pin<&mut ffi::PackageController>, name: &str) -> S
 fn kept_sections_show_at_once_on_the_next_launch() {
     let dir = Scratch::new("kept-views");
     let path = dir.path().join("pkgdeck/views.json");
-    let mut first = ffi::create_controller();
-    let mut first = first.pin_mut();
-    first
-        .as_mut()
-        .rust_mut()
-        .open_view_store(Some(path.clone()));
+    let mut first = Controller::new();
+    first.open_view_store(Some(path.clone()));
     let key = installed(&mut first, "kept-tool");
-    first.as_mut().stash_current(key.clone());
+    first.stash_current(key.clone());
     wait_for_file(&path, "kept-tool");
     assert!(!path.with_extension("json.tmp").exists());
 
-    let mut next = ffi::create_controller();
-    let mut next = next.pin_mut();
-    next.as_mut().rust_mut().open_view_store(Some(path));
-    let cached = next.rust().view_cache.get(&key).unwrap();
+    let mut next = Controller::new();
+    next.open_view_store(Some(path));
+    let cached = next.view_cache.get(&key).unwrap();
     assert!(cached.stale());
     assert_eq!(cached.packages[0].id.name, "kept-tool");
-    next.as_mut()
-        .load("Installed".into(), "".into(), "".into(), false, false);
+    next.load("Installed", "", "", false, false);
     assert!(next.rows().to_string().contains("kept-tool"));
     assert!(next
         .report_state()
@@ -3240,26 +3030,18 @@ fn the_default_views_file_uses_the_private_user_cache() {
 fn searches_and_sources_are_not_kept() {
     let dir = Scratch::new("unkept-views");
     let path = dir.path().join("views.json");
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller
-        .as_mut()
-        .rust_mut()
-        .open_view_store(Some(path.clone()));
+    let mut controller = Controller::new();
+    controller.open_view_store(Some(path.clone()));
     installed(&mut controller, "searched-tool");
-    controller
-        .as_mut()
-        .stash_current(cache_key("Search", "searched", &[], false));
-    controller
-        .as_mut()
-        .stash_current(cache_key("Sources", "", &[], false));
+    controller.stash_current(cache_key("Search", "searched", &[], false));
+    controller.stash_current(cache_key("Sources", "", &[], false));
     // A section with a failed source keeps its rows, not the failure.
     let key = installed(&mut controller, "partly-checked-tool");
-    controller.as_mut().rust_mut().failures = vec![BackendFailure {
+    controller.failures = vec![BackendFailure {
         backend: "snap".into(),
         error: EngineError::Execution(ExecutionError::Cancelled),
     }];
-    controller.as_mut().stash_current(key);
+    controller.stash_current(key);
     wait_for_file(&path, "partly-checked-tool");
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(!text.contains("searched-tool"));
@@ -3341,53 +3123,46 @@ fn a_closed_window_keeps_no_sections_in_memory_and_gets_them_back() {
     };
     let written = std::sync::Mutex::new(std::collections::HashMap::new());
     assert!(write_view(&path, view, 1, &written));
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller
-        .as_mut()
-        .rust_mut()
-        .open_view_store(Some(path.clone()));
-    assert!(controller.rust().view_cache.get(&key).is_some());
-    assert!(!controller.rust().prefetch.is_empty());
+    let mut controller = Controller::new();
+    controller.open_view_store(Some(path.clone()));
+    assert!(controller.view_cache.get(&key).is_some());
+    assert!(!controller.prefetch.is_empty());
 
-    controller.as_mut().set_window_open(false);
-    let rust = controller.rust();
+    controller.set_window_open(false);
+    let rust = &mut controller;
     assert!(rust.view_cache.entries.is_empty());
     assert!(rust.prefetch.is_empty());
     assert!(rust.engine.is_none());
     // Nothing left to load, so the tray can sleep.
     assert!(!rust.outstanding());
-    assert!(!*controller.needs_poll());
+    assert!(!controller.needs_poll());
     // Closing twice changes nothing.
-    controller.as_mut().set_window_open(false);
-    assert!(controller.rust().prefetch.is_empty());
+    controller.set_window_open(false);
+    assert!(controller.prefetch.is_empty());
 
-    controller.as_mut().set_window_open(true);
-    assert!(controller.rust().view_cache.get(&key).is_some());
-    assert_eq!(controller.rust().prefetch, prefetch_views());
+    controller.set_window_open(true);
+    assert!(controller.view_cache.get(&key).is_some());
+    assert_eq!(controller.prefetch, prefetch_views());
     // Opening twice changes nothing.
-    controller.as_mut().set_window_open(true);
-    assert!(controller.rust().view_cache.get(&key).is_some());
+    controller.set_window_open(true);
+    assert!(controller.view_cache.get(&key).is_some());
     // Sections already in memory aren't read again.
-    controller.as_mut().set_window_open(false);
+    controller.set_window_open(false);
     let fresh = cache_key("Updates", "", &[], false);
     controller
-        .as_mut()
-        .rust_mut()
         .view_cache
         .insert(fresh.clone(), cached_view("loaded while closed"));
-    controller.as_mut().set_window_open(true);
-    let cache = &controller.rust().view_cache;
+    controller.set_window_open(true);
+    let cache = &controller.view_cache;
     assert!(cache.get(&fresh).is_some());
     assert!(cache.get(&key).is_none());
 }
 
 #[test]
 fn a_new_copy_waits_out_the_last_ones_check() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().resume_checks(100);
-    let schedule = &mut controller.as_mut().rust_mut().background_schedule;
+    let mut controller = Controller::new();
+    controller.resume_checks(100);
+    let schedule = &mut controller.background_schedule;
     assert!(!schedule.ready(150, true, false, false, false, false));
 }
 
@@ -3401,28 +3176,23 @@ fn a_damaged_or_older_store_is_ignored() {
         ] {
             let path = dir.path().join("views.json");
             std::fs::write(&path, text).unwrap();
-            let mut controller = ffi::create_controller();
-            let mut controller = controller.pin_mut();
-            controller.as_mut().rust_mut().open_view_store(Some(path));
-            assert!(controller.rust().view_cache.get(&key).is_none());
+            let mut controller = Controller::new();
+            controller.open_view_store(Some(path));
+            assert!(controller.view_cache.get(&key).is_none());
         }
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().open_view_store(None);
-    assert!(controller.rust().view_store.is_none());
+    let mut controller = Controller::new();
+    controller.open_view_store(None);
+    assert!(controller.view_store.is_none());
 }
 
 #[test]
 fn update_all_retry_replaces_the_saved_updates_section() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     let key = cache_key("Updates", "", &[], false);
     controller
-        .as_mut()
-        .rust_mut()
         .view_cache
         .insert(key.clone(), cached_view("before retry"));
-    controller.as_mut().rust_mut().view_cache.expire();
+    controller.view_cache.expire();
     let package: Package = serde_json::from_value(json!({
             "id": {"backend":"apt", "name":"retried-tool", "architecture":"all", "scope":"system"},
             "display_name":"retried-tool", "summary":"Retried package", "installed_version":"1", "candidate_version":"2", "update":"available"
@@ -3443,14 +3213,14 @@ fn update_all_retry_replaces_the_saved_updates_section() {
     while !handle.is_finished() {
         thread::yield_now();
     }
-    controller.as_mut().rust_mut().worker = Some(Worker {
+    controller.worker = Some(Worker {
         handle,
         receiver,
         cancel: Cancellation::default(),
         job: Job::RetryFailedUpdates(vec!["apt".into()]),
     });
-    controller.as_mut().poll();
-    let saved = controller.rust().view_cache.get(&key).unwrap();
+    controller.poll();
+    let saved = controller.view_cache.get(&key).unwrap();
     assert!(!saved.stale());
     assert!(saved.rows.to_string().contains("retried-tool"));
     assert!(!saved.rows.to_string().contains("before retry"));
@@ -3458,68 +3228,59 @@ fn update_all_retry_replaces_the_saved_updates_section() {
 
 #[test]
 fn forced_reload_of_the_open_section_keeps_its_rows_until_complete() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().active_view = "Updates".into();
-    controller.as_mut().set_rows(r#"[{"name":"shown"}]"#.into());
+    let mut controller = Controller::new();
+    controller.active_view = "Updates".into();
+    controller.set_rows(r#"[{"name":"shown"}]"#);
     let (_sender, receiver) = mpsc::channel();
-    controller.as_mut().rust_mut().worker = Some(Worker {
+    controller.worker = Some(Worker {
         handle: thread::spawn(|| {}),
         receiver,
         cancel: Cancellation::default(),
         job: Job::Load("Updates".into(), "".into()),
     });
-    controller
-        .as_mut()
-        .load("Updates".into(), "".into(), "".into(), false, true);
-    assert!(controller.rust().hold_partials);
+    controller.load("Updates", "", "", false, true);
+    assert!(controller.hold_partials);
     // Reloading again before the refresh finishes still keeps them.
     assert_eq!(controller.rows().to_string(), "[]");
-    controller
-        .as_mut()
-        .load("Updates".into(), "".into(), "".into(), false, true);
-    assert!(controller.rust().hold_partials);
-    controller.as_mut().rust_mut().active_view = "Installed".into();
-    controller
-        .as_mut()
-        .load("Updates".into(), "".into(), "".into(), false, true);
-    assert!(!controller.rust().hold_partials);
+    controller.load("Updates", "", "", false, true);
+    assert!(controller.hold_partials);
+    controller.active_view = "Installed".into();
+    controller.load("Updates", "", "", false, true);
+    assert!(!controller.hold_partials);
 }
 
 #[test]
 fn confirmed_write_queued_over_background_worker_reports_busy() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     let (_sender, receiver) = mpsc::channel();
-    controller.as_mut().rust_mut().background = true;
-    controller.as_mut().rust_mut().worker = Some(Worker {
+    controller.background = true;
+    controller.worker = Some(Worker {
         handle: thread::spawn(|| {}),
         receiver,
         cancel: Cancellation::default(),
         job: Job::Load("Sources".into(), "".into()),
     });
-    controller.as_mut().rust_mut().pending = Some(Job::Write(
+    controller.pending = Some(Job::Write(
         Operation::Refresh {
             backend: "fixture".into(),
         },
         None,
         None,
     ));
-    controller.as_mut().confirm(true);
+    controller.confirm(true);
     // The write waits for the background worker to wind down, but the
     // UI must already report busy so confirmed work is never read as
     // idle before it starts.
     assert!(matches!(
-        controller.rust().confirmed_queue.front().map(|entry| &entry.job),
+        controller.confirmed_queue.front().map(|entry| &entry.job),
         Some(Job::Write(Operation::Refresh { backend }, _, None)) if backend == "fixture"
     ));
-    assert!(*controller.busy());
+    assert!(controller.busy());
 }
 
 #[test]
 fn confirmed_queue_keeps_order_and_rejects_duplicate_or_conflicting_targets() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     let (_sender, receiver) = mpsc::channel();
     let first = PackageId {
         backend: "fixture".into(),
@@ -3537,36 +3298,26 @@ fn confirmed_queue_keeps_order_and_rejects_duplicate_or_conflicting_targets() {
         name: "third".into(),
         ..first.clone()
     };
-    controller.as_mut().rust_mut().worker = Some(Worker {
+    controller.worker = Some(Worker {
         handle: thread::spawn(|| {}),
         receiver,
         cancel: Cancellation::default(),
         job: Job::Write(Operation::Install(first.clone()), None, None),
     });
-    controller
-        .as_mut()
-        .accept_confirmed(Job::Write(Operation::Install(first.clone()), None, None));
-    controller
-        .as_mut()
-        .accept_confirmed(Job::Write(Operation::Remove(first), None, None));
-    assert!(controller.rust().confirmed_queue.is_empty());
-    controller.as_mut().accept_confirmed(Job::Write(
-        Operation::Install(second.clone()),
-        None,
-        None,
-    ));
-    controller
-        .as_mut()
-        .accept_confirmed(Job::Write(Operation::Install(third.clone()), None, None));
-    assert_eq!(controller.rust().confirmed_queue.len(), 2);
+    controller.accept_confirmed(Job::Write(Operation::Install(first.clone()), None, None));
+    controller.accept_confirmed(Job::Write(Operation::Remove(first), None, None));
+    assert!(controller.confirmed_queue.is_empty());
+    controller.accept_confirmed(Job::Write(Operation::Install(second.clone()), None, None));
+    controller.accept_confirmed(Job::Write(Operation::Install(third.clone()), None, None));
+    assert_eq!(controller.confirmed_queue.len(), 2);
     assert!(
-        matches!(&controller.rust().confirmed_queue[0].job, Job::Write(Operation::Install(id), _, None) if id == &second)
+        matches!(&controller.confirmed_queue[0].job, Job::Write(Operation::Install(id), _, None) if id == &second)
     );
     assert!(
-        matches!(&controller.rust().confirmed_queue[1].job, Job::Write(Operation::Install(id), _, None) if id == &third)
+        matches!(&controller.confirmed_queue[1].job, Job::Write(Operation::Install(id), _, None) if id == &third)
     );
-    controller.as_mut().cancel_queued();
-    assert!(controller.rust().confirmed_queue.is_empty());
+    controller.cancel_queued();
+    assert!(controller.confirmed_queue.is_empty());
     let validating = Confirmed {
         job: Job::Write(Operation::Install(second.clone()), None, None),
         activity_id: None,
@@ -3617,8 +3368,7 @@ fn confirmed_queue_keeps_order_and_rejects_duplicate_or_conflicting_targets() {
 
 #[test]
 fn cancelling_queued_revalidation_discards_a_late_preview() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     let operation = Operation::Refresh {
         backend: "fixture".into(),
     };
@@ -3630,44 +3380,35 @@ fn cancelling_queued_revalidation_discards_a_late_preview() {
             None,
         ))))
         .unwrap();
-    controller.as_mut().rust_mut().revalidating = Some(Confirmed {
+    controller.revalidating = Some(Confirmed {
         job: Job::Write(operation.clone(), None, None),
         activity_id: None,
         cleanup_preview: vec![],
     });
     let cancel = Cancellation::default();
-    controller.as_mut().rust_mut().worker = Some(Worker {
+    controller.worker = Some(Worker {
         handle: thread::spawn(|| {}),
         receiver,
         cancel: cancel.clone(),
         job: Job::PlanOperation(operation, None),
     });
-    controller.as_mut().cancel_queued();
+    controller.cancel_queued();
     assert!(cancel.requested());
-    controller.as_mut().poll();
-    assert!(controller.rust().pending.is_none());
+    controller.poll();
+    assert!(controller.pending.is_none());
     assert!(controller.confirmation().is_empty());
 }
 
 #[test]
 fn background_check_policy_and_results_leave_the_current_view_intact() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().set_rows("current view".into());
-    controller
-        .as_mut()
-        .check_updates("apt".into(), false, false, false, false);
-    controller
-        .as_mut()
-        .check_updates("apt".into(), true, true, false, false);
-    controller
-        .as_mut()
-        .check_updates("apt".into(), true, false, true, false);
-    assert!(controller.rust().worker.is_none());
-    controller
-        .as_mut()
-        .check_updates("unknown".into(), true, false, false, false);
-    assert!(controller.rust().worker.is_none());
+    let mut controller = Controller::new();
+    controller.set_rows("current view");
+    controller.check_updates("apt", false, false, false, false);
+    controller.check_updates("apt", true, true, false, false);
+    controller.check_updates("apt", true, false, true, false);
+    assert!(controller.worker.is_none());
+    controller.check_updates("unknown", true, false, false, false);
+    assert!(controller.worker.is_none());
 
     let package: Package = serde_json::from_value(json!({
         "id": {"backend":"apt", "name":"synthetic", "architecture":"amd64", "scope":"system"},
@@ -3680,34 +3421,31 @@ fn background_check_policy_and_results_leave_the_current_view_intact() {
         failures: vec![],
         successful_sources: vec!["apt".into()],
     };
-    controller.as_mut().finish_background_check(report.clone());
+    controller.finish_background_check(report.clone());
     let state: Value = serde_json::from_str(&controller.background_state().to_string()).unwrap();
     assert_eq!(state["available"], 1);
     assert_eq!(state["notify"], true);
     assert_eq!(controller.rows().to_string(), "current view");
-    controller.as_mut().acknowledge_notification();
+    controller.acknowledge_notification();
     let acknowledged = controller.notification_history().to_string();
     // A restart restores what was already announced.
-    let mut restarted = ffi::create_controller();
-    let mut restarted = restarted.pin_mut();
-    restarted
-        .as_mut()
-        .restore_notification_history(acknowledged.as_str().into());
+    let mut restarted = Controller::new();
+    restarted.restore_notification_history(&acknowledged);
     assert_eq!(restarted.notification_history().to_string(), acknowledged);
-    restarted.as_mut().finish_background_check(report.clone());
+    restarted.finish_background_check(report.clone());
     let state: Value = serde_json::from_str(&restarted.background_state().to_string()).unwrap();
     assert_eq!(state["notify"], false);
-    controller.as_mut().finish_background_check(report.clone());
+    controller.finish_background_check(report.clone());
     let state: Value = serde_json::from_str(&controller.background_state().to_string()).unwrap();
     assert_eq!(state["notify"], false);
 
     let mut changed = report;
     changed.packages[0].candidate_version = Some("3".into());
-    controller.as_mut().finish_background_check(changed);
+    controller.finish_background_check(changed);
     let state: Value = serde_json::from_str(&controller.background_state().to_string()).unwrap();
     assert_eq!(state["notify"], true);
 
-    controller.as_mut().finish_background_check(PackageReport {
+    controller.finish_background_check(PackageReport {
         packages: vec![],
         failures: vec![BackendFailure {
             backend: "fixture".into(),
@@ -3722,15 +3460,14 @@ fn background_check_policy_and_results_leave_the_current_view_intact() {
 
 #[test]
 fn writes_serve_cached_navigation_and_defer_new_reads_without_cancelling() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().view_cache.insert(
+    let mut controller = Controller::new();
+    controller.view_cache.insert(
         cache_key("Installed", "", &[], false),
         cached_view("retained package"),
     );
     let (_sender, receiver) = mpsc::channel();
     let cancel = Cancellation::default();
-    controller.as_mut().rust_mut().worker = Some(Worker {
+    controller.worker = Some(Worker {
         handle: thread::spawn(|| {}),
         receiver,
         cancel: cancel.clone(),
@@ -3742,28 +3479,21 @@ fn writes_serve_cached_navigation_and_defer_new_reads_without_cancelling() {
             None,
         ),
     });
-    controller
-        .as_mut()
-        .load("Installed".into(), "".into(), "".into(), false, false);
+    controller.load("Installed", "", "", false, false);
     assert!(controller.rows().to_string().contains("retained package"));
     assert!(!cancel.requested());
-    assert!(
-        matches!(&controller.rust().deferred_load, Some(Job::Load(view, _)) if view == "Installed")
-    );
-    controller
-        .as_mut()
-        .load("Search".into(), "new query".into(), "".into(), false, false);
+    assert!(matches!(&controller.deferred_load, Some(Job::Load(view, _)) if view == "Installed"));
+    controller.load("Search", "new query", "", false, false);
     assert_eq!(controller.rows().to_string(), "[]");
     assert!(
-        matches!(&controller.rust().deferred_load, Some(Job::Load(view, query)) if view == "Search" && query == "new query")
+        matches!(&controller.deferred_load, Some(Job::Load(view, query)) if view == "Search" && query == "new query")
     );
     assert!(!cancel.requested());
 }
 
 #[test]
 fn queued_previews_only_reuse_an_unchanged_confirmation() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     let operation = Operation::Refresh {
         backend: "fixture".into(),
     };
@@ -3772,22 +3502,20 @@ fn queued_previews_only_reuse_an_unchanged_confirmation() {
         activity_id: None,
         cleanup_preview: vec![],
     };
-    controller.as_mut().rust_mut().revalidating = Some(queued());
-    controller
-        .as_mut()
-        .apply(Ok(Payload::OperationPreview(operation.clone(), None, None)));
-    assert!(controller.rust().validated_confirmed.is_some());
+    controller.revalidating = Some(queued());
+    controller.apply(Ok(Payload::OperationPreview(operation.clone(), None, None)));
+    assert!(controller.validated_confirmed.is_some());
     assert!(controller.confirmation().is_empty());
-    controller.as_mut().rust_mut().validated_confirmed = None;
-    controller.as_mut().rust_mut().revalidating = Some(queued());
-    controller.as_mut().apply(Ok(Payload::OperationPreview(
+    controller.validated_confirmed = None;
+    controller.revalidating = Some(queued());
+    controller.apply(Ok(Payload::OperationPreview(
         Operation::Refresh {
             backend: "changed".into(),
         },
         None,
         None,
     )));
-    assert!(controller.rust().validated_confirmed.is_none());
+    assert!(controller.validated_confirmed.is_none());
     assert!(controller.confirmation().to_string().contains("changed"));
 }
 
@@ -3811,37 +3539,32 @@ fn queued_cleanup_requires_new_consent_when_its_native_preview_changes() {
         activity_id: None,
         cleanup_preview: vec![item.clone()],
     };
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().revalidating = Some(queued());
-    controller.as_mut().apply(Ok(Payload::CleanPreview(
+    let mut controller = Controller::new();
+    controller.revalidating = Some(queued());
+    controller.apply(Ok(Payload::CleanPreview(
         operations.clone(),
         vec![item.clone()],
     )));
-    assert!(controller.rust().validated_confirmed.is_some());
+    assert!(controller.validated_confirmed.is_some());
     assert!(controller.confirmation().is_empty());
 
-    controller.as_mut().rust_mut().validated_confirmed = None;
-    controller.as_mut().rust_mut().revalidating = Some(queued());
+    controller.validated_confirmed = None;
+    controller.revalidating = Some(queued());
     let mut changed = item.clone();
     changed.preview = "Remove two cached files".into();
-    controller
-        .as_mut()
-        .apply(Ok(Payload::CleanPreview(operations.clone(), vec![changed])));
-    assert!(controller.rust().validated_confirmed.is_none());
+    controller.apply(Ok(Payload::CleanPreview(operations.clone(), vec![changed])));
+    assert!(controller.validated_confirmed.is_none());
     assert!(controller
         .confirmation()
         .to_string()
         .contains("Remove two cached files"));
-    assert!(matches!(controller.rust().pending, Some(Job::CleanAll(_))));
+    assert!(matches!(controller.pending, Some(Job::CleanAll(_))));
 
-    controller.as_mut().rust_mut().pending = None;
-    controller.as_mut().set_confirmation(QString::default());
-    controller.as_mut().rust_mut().revalidating = Some(queued());
-    controller
-        .as_mut()
-        .apply(Ok(Payload::CleanPreview(operations, vec![])));
-    assert!(controller.rust().pending.is_none());
+    controller.pending = None;
+    controller.set_confirmation(String::new());
+    controller.revalidating = Some(queued());
+    controller.apply(Ok(Payload::CleanPreview(operations, vec![])));
+    assert!(controller.pending.is_none());
     assert!(controller
         .status()
         .to_string()
@@ -3871,26 +3594,25 @@ fn queued_writes_wait_for_a_read_worker_then_revalidate_each_job_kind() {
         Job::CleanAll(vec![clean]),
     ];
     for (index, job) in jobs.into_iter().enumerate() {
-        let mut controller = ffi::create_controller();
-        let mut controller = controller.pin_mut();
+        let mut controller = Controller::new();
         let (_sender, receiver) = mpsc::channel();
         let cancel = Cancellation::default();
-        controller.as_mut().rust_mut().background = true;
-        controller.as_mut().rust_mut().worker = Some(Worker {
+        controller.background = true;
+        controller.worker = Some(Worker {
             handle: thread::spawn(|| {}),
             receiver,
             cancel: cancel.clone(),
             job: Job::Load("Sources".into(), "".into()),
         });
-        controller.as_mut().validate_confirmed(Confirmed {
+        controller.validate_confirmed(Confirmed {
             job,
             activity_id: None,
             cleanup_preview: vec![],
         });
-        assert!(controller.rust().revalidating.is_some());
+        assert!(controller.revalidating.is_some());
         assert!(cancel.requested());
         assert!(matches!(
-            (index, &controller.rust().queued),
+            (index, &controller.queued),
             (0, Some(Job::PlanOperation(_, None)))
                 | (1, Some(Job::PlanUpgrade(..)))
                 | (2, Some(Job::PlanCleanAll(_)))
@@ -3929,9 +3651,8 @@ fn background_update_job_reads_only_available_updates() {
 
 #[test]
 fn background_worker_error_updates_failure_state_without_losing_known_count() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().set_background_state(encoded(json!({
+    let mut controller = Controller::new();
+    controller.set_background_state(encoded(json!({
         "last_check": 1, "available": 3, "failures": [], "notify": true
     })));
     let (sender, receiver) = mpsc::channel();
@@ -3942,14 +3663,14 @@ fn background_worker_error_updates_failure_state_without_losing_known_count() {
         })))
         .unwrap();
     drop(sender);
-    controller.as_mut().rust_mut().background = true;
-    controller.as_mut().rust_mut().worker = Some(Worker {
+    controller.background = true;
+    controller.worker = Some(Worker {
         handle: thread::spawn(|| {}),
         receiver,
         cancel: Cancellation::default(),
         job: Job::BackgroundUpdates(vec!["fixture".into()]),
     });
-    controller.as_mut().poll();
+    controller.poll();
     let state: Value = serde_json::from_str(&controller.background_state().to_string()).unwrap();
     assert_eq!(state["available"], 3);
     assert_eq!(state["notify"], false);
@@ -3957,21 +3678,19 @@ fn background_worker_error_updates_failure_state_without_losing_known_count() {
     assert!(state["last_check"].as_u64().unwrap() > 1);
     assert!(!controller.busy());
 
-    controller
-        .as_mut()
-        .finish_background_error(&EngineError::Incomplete(vec![
-            BackendFailure {
+    controller.finish_background_error(&EngineError::Incomplete(vec![
+        BackendFailure {
+            backend: "apt".into(),
+            error: EngineError::Unavailable {
                 backend: "apt".into(),
-                error: EngineError::Unavailable {
-                    backend: "apt".into(),
-                    reason: "offline".into(),
-                },
+                reason: "offline".into(),
             },
-            BackendFailure {
-                backend: "flatpak".into(),
-                error: EngineError::Cancelled,
-            },
-        ]));
+        },
+        BackendFailure {
+            backend: "flatpak".into(),
+            error: EngineError::Cancelled,
+        },
+    ]));
     let state: Value = serde_json::from_str(&controller.background_state().to_string()).unwrap();
     assert_eq!(state["available"], 3);
     assert_eq!(state["failures"][0]["source"], "apt");
@@ -3984,26 +3703,23 @@ fn autostart_only_persists_after_a_successful_file_change() {
         "pkgdeck-controller-autostart-{}",
         std::process::id()
     ));
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller
-        .as_mut()
-        .use_autostart_path(path.join("autostart/app.desktop"));
-    assert!(controller.as_mut().set_autostart(true));
+    let mut controller = Controller::new();
+    controller.use_autostart_path(path.join("autostart/app.desktop"));
+    assert!(controller.set_autostart(true));
     assert!(std::fs::read_to_string(path.join("autostart/app.desktop"))
         .unwrap()
         .contains("--background"));
-    assert!(controller.as_mut().set_autostart(false));
+    assert!(controller.set_autostart(false));
     assert!(!path.join("autostart/app.desktop").exists());
     std::fs::write(path.join("blocked"), "synthetic").unwrap();
-    controller.as_mut().rust_mut().autostart_path = Some(path.join("blocked/app.desktop"));
-    assert!(!controller.as_mut().set_autostart(true));
+    controller.autostart_path = Some(path.join("blocked/app.desktop"));
+    assert!(!controller.set_autostart(true));
     assert!(controller
         .status()
         .to_string()
         .contains("Autostart couldn't be changed"));
-    controller.as_mut().rust_mut().autostart_path = None;
-    assert!(!controller.as_mut().set_autostart(true));
+    controller.autostart_path = None;
+    assert!(!controller.set_autostart(true));
     assert!(controller
         .status()
         .to_string()
@@ -4018,10 +3734,8 @@ fn queued_activity_and_mixed_batch_results_use_exact_targets() {
         std::process::id()
     ));
     let store = History::new(path.join("activity.json"));
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().activity_store =
-        Some(ActivityStore::at(path.join("activity.json")));
+    let mut controller = Controller::new();
+    controller.activity_store = Some(ActivityStore::at(path.join("activity.json")));
     let first = Operation::Upgrade(PackageId {
         backend: "fixture".into(),
         name: "first".into(),
@@ -4040,24 +3754,22 @@ fn queued_activity_and_mixed_batch_results_use_exact_targets() {
     });
     let operations = vec![first, second];
     let (_sender, receiver) = mpsc::channel();
-    controller.as_mut().rust_mut().worker = Some(Worker {
+    controller.worker = Some(Worker {
         handle: thread::spawn(|| {}),
         receiver,
         cancel: Cancellation::default(),
         job: Job::Load("Sources".into(), "".into()),
     });
-    controller
-        .as_mut()
-        .accept_confirmed(Job::UpgradeAll(operations.clone(), None));
+    controller.accept_confirmed(Job::UpgradeAll(operations.clone(), None));
     let entries = store.entries().unwrap();
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].operations, operations);
     assert_eq!(entries[0].state, State::Queued);
     // Activity is read on its own thread and published by poll().
-    assert!(*controller.needs_poll());
+    assert!(controller.needs_poll());
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline && !controller.activity().to_string().contains("queued") {
-        controller.as_mut().poll_activity();
+        controller.poll_activity();
         thread::sleep(Duration::from_millis(2));
     }
     assert!(controller.activity().to_string().contains("queued"));
@@ -4065,9 +3777,9 @@ fn queued_activity_and_mixed_batch_results_use_exact_targets() {
         .activity()
         .to_string()
         .contains("Update first (fixture)"));
-    controller.as_mut().cancel_queued();
+    controller.cancel_queued();
     assert_eq!(store.entries().unwrap()[0].state, State::Cancelled);
-    controller.as_mut().rust_mut().worker = None;
+    controller.worker = None;
 
     let id = store
         .begin("gui", operations.clone(), vec![], State::Running)
@@ -4079,14 +3791,14 @@ fn queued_activity_and_mixed_batch_results_use_exact_targets() {
             ("Second", Outcome::Failed, because("busy")),
         ]))))
         .unwrap();
-    controller.as_mut().rust_mut().active_activity_id = Some(id);
-    controller.as_mut().rust_mut().worker = Some(Worker {
+    controller.active_activity_id = Some(id);
+    controller.worker = Some(Worker {
         handle: thread::spawn(|| {}),
         receiver,
         cancel: Cancellation::default(),
         job: Job::UpgradeAll(operations.clone(), None),
     });
-    controller.as_mut().poll();
+    controller.poll();
     let entry = store
         .entries()
         .unwrap()
@@ -4112,18 +3824,16 @@ fn failed_queued_revalidation_records_failure_without_starting_a_write() {
     let id = store
         .begin("gui", vec![operation.clone()], vec![], State::Queued)
         .unwrap();
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().activity_store =
-        Some(ActivityStore::at(path.join("activity.json")));
-    controller.as_mut().rust_mut().revalidating = Some(Confirmed {
+    let mut controller = Controller::new();
+    controller.activity_store = Some(ActivityStore::at(path.join("activity.json")));
+    controller.revalidating = Some(Confirmed {
         job: Job::Write(operation, None, None),
         activity_id: Some(id),
         cleanup_preview: vec![],
     });
-    controller.as_mut().apply(Err(EngineError::NotFound));
-    assert!(controller.rust().revalidating.is_none());
-    assert!(controller.rust().worker.is_none());
+    controller.apply(Err(EngineError::NotFound));
+    assert!(controller.revalidating.is_none());
+    assert!(controller.worker.is_none());
     let entry = store.entries().unwrap().pop().unwrap();
     assert_eq!(entry.state, State::Failed);
     assert_eq!(entry.outcomes, [Outcome::Failed]);
@@ -4143,19 +3853,15 @@ fn unavailable_confirmed_target_has_a_terminal_activity_result() {
     let id = store
         .begin("gui", vec![operation.clone()], vec![], State::Queued)
         .unwrap();
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().activity_store =
-        Some(ActivityStore::at(path.join("activity.json")));
-    controller.as_mut().start_confirmed(Confirmed {
+    let mut controller = Controller::new();
+    controller.activity_store = Some(ActivityStore::at(path.join("activity.json")));
+    controller.start_confirmed(Confirmed {
         job: Job::Write(operation, None, None),
         activity_id: Some(id),
         cleanup_preview: vec![],
     });
     assert_eq!(store.entries().unwrap()[0].state, State::Running);
-    wait_until(&mut controller, |controller| {
-        controller.rust().worker.is_none()
-    });
+    wait_until(&mut controller, |controller| controller.worker.is_none());
     let entry = store
         .entries()
         .unwrap()
@@ -4188,21 +3894,20 @@ fn changed_native_plan_is_reviewed_before_a_deferred_page_load() {
             refusal: Refusal::PlanChanged,
         })))
         .unwrap();
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().worker = Some(Worker {
+    let mut controller = Controller::new();
+    controller.worker = Some(Worker {
         handle: thread::spawn(|| {}),
         receiver,
         cancel: Cancellation::default(),
         job: Job::Write(operation.clone(), Some(Box::new(plan)), None),
     });
-    controller.as_mut().rust_mut().deferred_load = Some(Job::Load("Search".into(), "query".into()));
-    controller.as_mut().poll();
+    controller.deferred_load = Some(Job::Load("Search".into(), "query".into()));
+    controller.poll();
     assert!(
-        matches!(controller.rust().worker.as_ref().map(|worker| &worker.job), Some(Job::PlanOperation(op, None)) if op == &operation)
+        matches!(controller.worker.as_ref().map(|worker| &worker.job), Some(Job::PlanOperation(op, None)) if op == &operation)
     );
     assert!(
-        matches!(&controller.rust().deferred_load, Some(Job::Load(view, query)) if view == "Search" && query == "query")
+        matches!(&controller.deferred_load, Some(Job::Load(view, query)) if view == "Search" && query == "query")
     );
     // The banner asks for another review instead of reporting a failure.
     let notice: Value = serde_json::from_str(&controller.notice().to_string()).unwrap();
@@ -4221,12 +3926,11 @@ fn selection_during_a_write_uses_retained_package_details() {
         "candidate_version":"2", "update":"available"
     }))
     .unwrap();
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().packages = vec![package];
+    let mut controller = Controller::new();
+    controller.packages = vec![package];
     let (_sender, receiver) = mpsc::channel();
     let cancel = Cancellation::default();
-    controller.as_mut().rust_mut().worker = Some(Worker {
+    controller.worker = Some(Worker {
         handle: thread::spawn(|| {}),
         receiver,
         cancel: cancel.clone(),
@@ -4238,11 +3942,8 @@ fn selection_during_a_write_uses_retained_package_details() {
             None,
         ),
     });
-    controller.as_mut().select(0);
-    assert_eq!(
-        controller.rust().selected.as_ref().unwrap().name,
-        "selected"
-    );
+    controller.select(0);
+    assert_eq!(controller.selected.as_ref().unwrap().name, "selected");
     assert!(controller
         .details()
         .to_string()
@@ -4513,82 +4214,68 @@ fn activity_reads_report_an_unreadable_lock() {
 
 #[test]
 fn preempting_read_reports_busy_until_fresh_rows_land() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     let (_sender, receiver) = mpsc::channel();
-    controller.as_mut().rust_mut().background = true;
-    controller.as_mut().rust_mut().worker = Some(Worker {
+    controller.background = true;
+    controller.worker = Some(Worker {
         handle: thread::spawn(|| {}),
         receiver,
         cancel: Cancellation::default(),
         job: Job::Load("Installed".into(), "".into()),
     });
-    controller
-        .as_mut()
-        .load("Search".into(), "fixture".into(), "".into(), false, true);
+    controller.load("Search", "fixture", "", false, true);
     // The new view cancels the in-flight load and waits behind it; the
     // table is empty until it runs, so idle must not be reported.
     assert!(matches!(
-        &controller.rust().queued,
+        &controller.queued,
         Some(Job::Load(view, query)) if view == "Search" && query == "fixture"
     ));
-    assert!(*controller.busy());
+    assert!(controller.busy());
 }
 
 #[test]
 fn superseded_search_drops_late_successful_payloads() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().set_rows("new-query-pending".into());
-    controller.as_mut().rust_mut().queued = Some(Job::Load("Search".into(), "new-query".into()));
-    controller
-        .as_mut()
-        .apply(Ok(Payload::Packages(PackageReport::default())));
+    let mut controller = Controller::new();
+    controller.set_rows("new-query-pending");
+    controller.queued = Some(Job::Load("Search".into(), "new-query".into()));
+    controller.apply(Ok(Payload::Packages(PackageReport::default())));
     assert_eq!(controller.rows().to_string(), "new-query-pending");
-    controller.as_mut().apply(Ok(Payload::Sources(vec![])));
+    controller.apply(Ok(Payload::Sources(vec![])));
     assert_eq!(controller.rows().to_string(), "new-query-pending");
-    controller.as_mut().apply(Ok(opened_payload(fixture_row())));
+    controller.apply(Ok(opened_payload(fixture_row())));
     assert!(controller.opened().is_empty());
-    assert!(controller.rust().opened_package.is_none());
-    assert!(controller.rust().packages.is_empty());
+    assert!(controller.opened_package.is_none());
+    assert!(controller.packages.is_empty());
 }
 
 #[test]
 fn sections_preload_from_startup_in_order() {
-    let mut controller = ffi::create_synthetic_controller(|_, _, _, _| Ok(Engine::default()));
-    let mut controller = controller.pin_mut();
-    assert_eq!(controller.rust().active_view, "Search");
+    let mut controller = Controller::synthetic(|_, _, _, _| Ok(Engine::default()));
+    assert_eq!(controller.active_view, "Search");
     for view in ["Installed", "Updates", "Clean", "Sources"] {
-        controller.as_mut().poll_prefetch();
+        controller.poll_prefetch();
         let worker = controller
-            .rust()
             .prefetch_worker
             .as_ref()
             .expect("start next preload");
         assert_eq!(worker.view, view);
         let key = cache_key(view, "", &[], false);
-        assert!(controller.rust().awaits_prefetch(&key));
-        assert!(!controller.rust().awaits_prefetch("a different view"));
-        if let Some(worker) = &mut controller.as_mut().rust_mut().prefetch_worker {
+        assert!(controller.awaits_prefetch(&key));
+        assert!(!controller.awaits_prefetch("a different view"));
+        if let Some(worker) = &mut controller.prefetch_worker {
             worker.stale = true;
         }
-        assert!(!controller.rust().awaits_prefetch(&key));
+        assert!(!controller.awaits_prefetch(&key));
         // Drop this worker before starting the next one so the assertions
         // do not depend on when the fake engine finishes.
-        let worker = controller
-            .as_mut()
-            .rust_mut()
-            .prefetch_worker
-            .take()
-            .expect("running preload");
+        let worker = controller.prefetch_worker.take().expect("running preload");
         worker.handle.join().expect("preload exits");
     }
-    controller.as_mut().poll_prefetch();
-    assert!(controller.rust().prefetch_worker.is_none());
-    controller.as_mut().rust_mut().invalidate_prefetch();
-    controller.as_mut().poll_prefetch();
+    controller.poll_prefetch();
+    assert!(controller.prefetch_worker.is_none());
+    controller.invalidate_prefetch();
+    controller.poll_prefetch();
     let worker = controller
-        .rust()
         .prefetch_worker
         .as_ref()
         .expect("restart preloads");
@@ -4616,13 +4303,10 @@ fn synthetic_package(name: &str, display_name: &str) -> Package {
         waiting_until: None,
     }
 }
-fn wait_until(
-    controller: &mut Pin<&mut ffi::PackageController>,
-    done: impl Fn(&ffi::PackageController) -> bool,
-) {
+fn wait_until(controller: &mut Controller, done: impl Fn(&Controller) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline && !done(controller) {
-        controller.as_mut().poll();
+        controller.poll();
         thread::sleep(Duration::from_millis(5));
     }
     assert!(done(controller));
@@ -4947,104 +4631,88 @@ fn finished_changes_explain_what_happened() {
     );
     assert_eq!(repository["title"], "The change finished");
     // The banner clears on request.
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().set_notice(encoded(denied));
-    controller.as_mut().dismiss_notice();
+    let mut controller = Controller::new();
+    controller.set_notice(encoded(denied));
+    controller.dismiss_notice();
     assert_eq!(controller.notice().to_string(), "{}");
 }
 #[test]
 fn opening_a_package_never_makes_the_page_busy() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().prefetch.clear();
-    controller.as_mut().rust_mut().source_filter = vec!["grok".into()];
+    let mut controller = Controller::new();
+    controller.prefetch.clear();
+    controller.source_filter = vec!["grok".into()];
     let mut package = synthetic_package("grok", "Grok");
     package.id.backend = "grok".into();
-    controller.as_mut().rust_mut().packages = vec![package];
-    controller.as_mut().select(0);
+    controller.packages = vec![package];
+    controller.select(0);
     // Details load beside the page: actions stay enabled meanwhile.
     assert!(controller.details().to_string().contains("Grok"));
-    assert!(controller.rust().details_worker.is_some());
-    assert!(controller.rust().worker.is_none());
-    assert!(!*controller.busy());
+    assert!(controller.details_worker.is_some());
+    assert!(controller.worker.is_none());
+    assert!(!controller.busy());
 }
 #[test]
 fn selecting_during_a_search_loads_details_alongside_it() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().prefetch.clear();
+    let mut controller = Controller::new();
+    controller.prefetch.clear();
     // A standalone tool keeps both jobs cheap and read-only.
-    controller.as_mut().rust_mut().source_filter = vec!["grok".into()];
+    controller.source_filter = vec!["grok".into()];
     let mut package = synthetic_package("grok", "Grok");
     package.id.backend = "grok".into();
-    controller.as_mut().rust_mut().packages = vec![package.clone()];
-    controller
-        .as_mut()
-        .start(Job::Load("Search".into(), "zzz".into()));
-    controller.as_mut().select(0);
+    controller.packages = vec![package.clone()];
+    controller.start(Job::Load("Search".into(), "zzz".into()));
+    controller.select(0);
     // The row shows at once; full details load on their own worker.
     assert!(controller.details().to_string().contains("Grok"));
-    assert!(controller.rust().details_worker.is_some());
-    assert!(controller.rust().queued.is_none());
+    assert!(controller.details_worker.is_some());
+    assert!(controller.queued.is_none());
     // Choosing that row again waits for the lookup already running.
-    let cancel = controller
-        .rust()
-        .details_worker
-        .as_ref()
-        .unwrap()
-        .cancel
-        .clone();
-    controller.as_mut().select(0);
+    let cancel = controller.details_worker.as_ref().unwrap().cancel.clone();
+    controller.select(0);
     assert!(!cancel.requested());
     assert!(controller
-        .rust()
         .worker
         .as_ref()
         .is_some_and(|worker| { matches!(worker.job, Job::Load(..)) }));
-    assert!(controller.rust().queued.is_none());
+    assert!(controller.queued.is_none());
     // A reply that arrives while the next search is queued is kept, so
     // opening the package again does not query the manager a second time.
-    controller.as_mut().rust_mut().queued = Some(Job::Load("Search".into(), "next".into()));
-    controller.as_mut().set_details("{}".into());
-    controller
-        .as_mut()
-        .apply(Ok(Payload::Details(Box::new(PackageDetails {
-            package: package.clone(),
-            description: "Full Grok details".into(),
-            homepage: None,
-            dependencies: vec![],
-            data: None,
-        }))));
+    controller.queued = Some(Job::Load("Search".into(), "next".into()));
+    controller.set_details("{}");
+    controller.apply(Ok(Payload::Details(Box::new(PackageDetails {
+        package: package.clone(),
+        description: "Full Grok details".into(),
+        homepage: None,
+        dependencies: vec![],
+        data: None,
+    }))));
     assert_eq!(controller.details().to_string(), "{}");
     assert!(controller
-        .rust()
         .detail_cache
         .get(&package.id)
         .is_some_and(|cached| cached.to_string().contains("Full Grok details")));
-    controller.as_mut().rust_mut().queued = None;
-    controller.as_mut().select(0);
+    controller.queued = None;
+    controller.select(0);
     assert!(controller
         .details()
         .to_string()
         .contains("Full Grok details"));
     // A reload drops the lookup so its reply can't refill the cache.
-    controller.as_mut().rust_mut().invalidate_details();
-    assert!(controller.rust().details_worker.is_none());
+    controller.invalidate_details();
+    assert!(controller.details_worker.is_none());
     // Selecting again replaces the pending lookup.
-    controller.as_mut().select(0);
+    controller.select(0);
     wait_until(&mut controller, |c| {
-        c.rust().details_worker.is_none() && c.rust().worker.is_none()
+        c.details_worker.is_none() && c.worker.is_none()
     });
-    assert_eq!(controller.rust().selected.as_ref(), Some(&package.id));
+    assert_eq!(controller.selected.as_ref(), Some(&package.id));
 }
 #[test]
 fn cancel_stops_the_parallel_details_lookup() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     let package = synthetic_package("fixture", "Fixture");
-    controller.as_mut().rust_mut().packages = vec![package.clone()];
-    controller.as_mut().rust_mut().selected = Some(package.id.clone());
+    controller.packages = vec![package.clone()];
+    controller.selected = Some(package.id.clone());
     let (sender, receiver) = mpsc::channel();
     let cancel = Cancellation::default();
     sender
@@ -5056,17 +4724,17 @@ fn cancel_stops_the_parallel_details_lookup() {
             data: None,
         })))
         .unwrap();
-    controller.as_mut().rust_mut().details_worker = Some(DetailsWorker {
+    controller.details_worker = Some(DetailsWorker {
         handle: thread::spawn(|| {}),
         receiver,
         cancel: cancel.clone(),
         id: package.id.clone(),
     });
-    controller.as_mut().cancel();
+    controller.cancel();
     assert!(cancel.requested());
-    assert!(controller.rust().details_worker.is_none());
-    controller.as_mut().poll();
-    assert!(controller.rust().detail_cache.is_empty());
+    assert!(controller.details_worker.is_none());
+    controller.poll();
+    assert!(controller.detail_cache.is_empty());
     assert!(!controller.details().to_string().contains("should not land"));
     assert!(controller.status().to_string().contains("Cancelling"));
     // The channel was dropped with the worker, so nothing further can land.
@@ -5085,72 +4753,67 @@ fn cancel_stops_the_parallel_details_lookup() {
 #[test]
 fn resting_on_a_row_loads_its_details_before_it_opens() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
     let first = fixture_row();
     let mut second = fixture_row();
     second.id.name = "other".into();
-    controller.as_mut().rust_mut().packages = vec![first.clone(), second.clone()];
-    let loading = |controller: &ffi::PackageController| {
+    controller.packages = vec![first.clone(), second.clone()];
+    let loading = |controller: &Controller| {
         controller
-            .rust()
             .details_worker
             .as_ref()
             .map(|worker| worker.id.clone())
     };
-    controller.as_mut().warm_details(-1);
+    controller.warm_details(-1);
     assert_eq!(loading(&controller), None);
-    controller.as_mut().warm_details(0);
+    controller.warm_details(0);
     assert_eq!(loading(&controller), Some(first.id.clone()));
-    controller.as_mut().warm_details(0);
+    controller.warm_details(0);
     assert_eq!(loading(&controller), Some(first.id.clone()));
     // Moving on to another row looks that one up instead.
-    controller.as_mut().warm_details(1);
+    controller.warm_details(1);
     assert_eq!(loading(&controller), Some(second.id.clone()));
     // Opening it shows what the row says while the same lookup finishes.
-    controller.as_mut().select(1);
+    controller.select(1);
     assert_eq!(loading(&controller), Some(second.id.clone()));
     let details: Value = serde_json::from_str(&controller.details().to_string()).unwrap();
     assert_eq!(details["more"], true);
     // The open package's lookup is never replaced.
-    controller.as_mut().warm_details(0);
+    controller.warm_details(0);
     assert_eq!(loading(&controller), Some(second.id.clone()));
     let started = Instant::now();
-    while controller.rust().details_worker.is_some() {
+    while controller.details_worker.is_some() {
         assert!(started.elapsed() < Duration::from_secs(10));
-        controller.as_mut().poll();
+        controller.poll();
         thread::sleep(Duration::from_millis(5));
     }
     let details: Value = serde_json::from_str(&controller.details().to_string()).unwrap();
     assert_ne!(details["more"], true);
     // Known, open, or behind a change: nothing to look up.
     controller
-        .as_mut()
-        .rust_mut()
         .detail_cache
         .insert(second.id.clone(), "{}".into());
-    controller.as_mut().rust_mut().selected = None;
-    controller.as_mut().warm_details(1);
+    controller.selected = None;
+    controller.warm_details(1);
     assert_eq!(loading(&controller), None);
-    controller.as_mut().rust_mut().detail_cache.clear();
-    controller.as_mut().rust_mut().selected = Some(second.id.clone());
-    controller.as_mut().warm_details(1);
+    controller.detail_cache.clear();
+    controller.selected = Some(second.id.clone());
+    controller.warm_details(1);
     assert_eq!(loading(&controller), None);
-    controller.as_mut().rust_mut().worker = Some(fake_worker(
+    controller.worker = Some(fake_worker(
         Job::Write(Operation::Install(first.id.clone()), None, None),
         vec![],
     ));
-    controller.as_mut().warm_details(0);
+    controller.warm_details(0);
     assert_eq!(loading(&controller), None);
-    controller.as_mut().rust_mut().worker = None;
+    controller.worker = None;
 }
 #[test]
 fn parallel_details_failure_replaces_the_row_preview() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     let package = synthetic_package("fixture", "Fixture");
-    controller.as_mut().rust_mut().packages = vec![package.clone()];
-    controller.as_mut().rust_mut().selected = Some(package.id.clone());
-    controller.as_mut().set_details(encoded(json!({
+    controller.packages = vec![package.clone()];
+    controller.selected = Some(package.id.clone());
+    controller.set_details(encoded(json!({
         "package": package_row(&package, &[], None),
         "description": package.summary,
     })));
@@ -5161,13 +4824,13 @@ fn parallel_details_failure_replaces_the_row_preview() {
             reason: "brew is not installed".into(),
         })))
         .unwrap();
-    controller.as_mut().rust_mut().details_worker = Some(DetailsWorker {
+    controller.details_worker = Some(DetailsWorker {
         handle: thread::spawn(|| {}),
         receiver,
         cancel: Cancellation::default(),
         id: package.id.clone(),
     });
-    controller.as_mut().poll();
+    controller.poll();
     let details: Value = serde_json::from_str(&controller.details().to_string()).unwrap();
     assert!(details["description"]
         .as_str()
@@ -5178,44 +4841,43 @@ fn parallel_details_failure_replaces_the_row_preview() {
         .unwrap()
         .contains("brew is not installed"));
     assert_eq!(details["package"]["name"], "fixture");
-    assert!(controller.rust().detail_cache.is_empty());
+    assert!(controller.detail_cache.is_empty());
     // A cancelled lookup stays quiet and leaves the preview in place.
-    controller.as_mut().set_details("{}".into());
+    controller.set_details("{}");
     let (sender, receiver) = mpsc::channel();
     sender
         .send(Reply::Done(Err(EngineError::Cancelled)))
         .unwrap();
-    controller.as_mut().rust_mut().details_worker = Some(DetailsWorker {
+    controller.details_worker = Some(DetailsWorker {
         handle: thread::spawn(|| {}),
         receiver,
         cancel: Cancellation::default(),
         id: package.id.clone(),
     });
-    controller.as_mut().poll();
+    controller.poll();
     assert_eq!(controller.details().to_string(), "{}");
     // A failure for a package that left the list has no row to explain.
-    controller.as_mut().rust_mut().packages.clear();
+    controller.packages.clear();
     let (sender, receiver) = mpsc::channel();
     sender
         .send(Reply::Done(Err(EngineError::NotFound)))
         .unwrap();
-    controller.as_mut().rust_mut().details_worker = Some(DetailsWorker {
+    controller.details_worker = Some(DetailsWorker {
         handle: thread::spawn(|| {}),
         receiver,
         cancel: Cancellation::default(),
         id: package.id,
     });
     let status = controller.status().to_string();
-    controller.as_mut().poll();
+    controller.poll();
     assert_eq!(controller.details().to_string(), "{}");
     assert_eq!(controller.status().to_string(), status);
 }
 #[test]
 fn finished_preloads_fill_sections_and_the_source_catalog() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     // A pending review blocks new preloads, so only these fakes run.
-    controller.as_mut().rust_mut().pending = Some(Job::Load("Search".into(), String::new()));
+    controller.pending = Some(Job::Load("Search".into(), String::new()));
     let mut inventory = PackageReport::default();
     inventory.packages.push(synthetic_package("warm", "warm"));
     let sources = vec![Source {
@@ -5224,7 +4886,7 @@ fn finished_preloads_fill_sections_and_the_source_catalog() {
         availability: Ok(Availability::Available),
     }];
     let key = cache_key("Sources", "", &[], false);
-    controller.as_mut().rust_mut().prefetch_worker = Some(fake_prefetch(
+    controller.prefetch_worker = Some(fake_prefetch(
         "Sources",
         key.clone(),
         vec![
@@ -5233,68 +4895,59 @@ fn finished_preloads_fill_sections_and_the_source_catalog() {
         ],
         false,
     ));
-    wait_until(&mut controller, |c| c.rust().prefetch_worker.is_none());
-    assert!(controller.rust().prefetched.contains_key(&key));
+    wait_until(&mut controller, |c| c.prefetch_worker.is_none());
+    assert!(controller.prefetched.contains_key(&key));
     assert!(controller
-        .rust()
         .prefetched
         .contains_key(&cache_key("Updates", "", &[], false)));
-    assert!(controller.rust().catalog_checked);
+    assert!(controller.catalog_checked);
     assert!(controller.source_catalog().to_string().contains("apt"));
     // A preload made stale by a write or filter change is dropped.
-    controller.as_mut().rust_mut().prefetched.clear();
+    controller.prefetched.clear();
     let key = cache_key("Clean", "", &[], false);
-    controller.as_mut().rust_mut().prefetch_worker = Some(fake_prefetch(
+    controller.prefetch_worker = Some(fake_prefetch(
         "Clean",
         key.clone(),
         vec![Reply::Done(Ok(Payload::Cleanup(CleanupReport::default())))],
         true,
     ));
-    wait_until(&mut controller, |c| c.rust().prefetch_worker.is_none());
-    assert!(controller.rust().prefetched.is_empty());
+    wait_until(&mut controller, |c| c.prefetch_worker.is_none());
+    assert!(controller.prefetched.is_empty());
 }
 #[test]
 fn open_sections_are_reloaded_when_their_preload_gets_old() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().pending = Some(Job::Load("Search".into(), String::new()));
-    controller.as_mut().rust_mut().prefetch.clear();
+    let mut controller = Controller::new();
+    controller.pending = Some(Job::Load("Search".into(), String::new()));
+    controller.prefetch.clear();
     let fresh = cached_view("fresh");
     let mut old = cached_view("old");
     old.loaded = Instant::now() - REWARM_AFTER;
     controller
-        .as_mut()
-        .rust_mut()
         .view_cache
         .insert(cache_key("Installed", "", &[], false), old);
     controller
-        .as_mut()
-        .rust_mut()
         .view_cache
         .insert(cache_key("Clean", "", &[], false), fresh);
-    controller.as_mut().rust_mut().last_rewarm = Instant::now() - Duration::from_secs(60);
-    controller.as_mut().poll();
+    controller.last_rewarm = Instant::now() - Duration::from_secs(60);
+    controller.poll();
     // Installed (old), Updates and Sources (never loaded) reload,
     // Installed first because it also fills Updates.
-    let mut order = controller.rust().prefetch.clone();
+    let mut order = controller.prefetch.clone();
     order.reverse();
     assert_eq!(order, ["Installed", "Updates", "Sources"]);
     // Checked at most every 30 seconds.
-    controller.as_mut().rust_mut().prefetch.clear();
-    controller.as_mut().poll();
-    assert!(controller.rust().prefetch.is_empty());
+    controller.prefetch.clear();
+    controller.poll();
+    assert!(controller.prefetch.is_empty());
 }
 #[test]
 fn updates_refresh_in_the_background_only_as_often_as_checks_run() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().pending = Some(Job::Load("Search".into(), String::new()));
-    controller.as_mut().set_check_interval(60);
+    let mut controller = Controller::new();
+    controller.pending = Some(Job::Load("Search".into(), String::new()));
+    controller.set_check_interval(60);
     let key = cache_key("Updates", "", &[], false);
     for view in ["Installed", "Clean", "Sources"] {
         controller
-            .as_mut()
-            .rust_mut()
             .view_cache
             .insert(cache_key(view, "", &[], false), cached_view("fresh"));
     }
@@ -5302,16 +4955,12 @@ fn updates_refresh_in_the_background_only_as_often_as_checks_run() {
     for (age, due) in [(REWARM_AFTER, false), (Duration::from_secs(60 * 60), true)] {
         let mut updates = cached_view("updates");
         updates.loaded = Instant::now() - age;
-        controller
-            .as_mut()
-            .rust_mut()
-            .view_cache
-            .insert(key.clone(), updates);
-        controller.as_mut().rust_mut().prefetch.clear();
-        controller.as_mut().rust_mut().last_rewarm = Instant::now() - Duration::from_secs(60);
-        controller.as_mut().poll();
+        controller.view_cache.insert(key.clone(), updates);
+        controller.prefetch.clear();
+        controller.last_rewarm = Instant::now() - Duration::from_secs(60);
+        controller.poll();
         assert_eq!(
-            controller.rust().prefetch,
+            controller.prefetch,
             if due {
                 vec!["Updates".to_owned()]
             } else {
@@ -5323,30 +4972,23 @@ fn updates_refresh_in_the_background_only_as_often_as_checks_run() {
 }
 #[test]
 fn preloads_start_on_their_own_worker_and_report_back() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     // A standalone tool keeps detection cheap and read-only.
-    controller.as_mut().rust_mut().source_filter = vec!["grok".into()];
-    controller.as_mut().rust_mut().prefetch = vec!["Clean".into()];
-    controller.as_mut().poll();
-    assert!(controller.rust().prefetch_worker.is_some());
-    assert!(controller.rust().worker.is_none());
-    wait_until(&mut controller, |c| c.rust().prefetch_worker.is_none());
-    assert!(controller.rust().prefetched.contains_key(&cache_key(
-        "Clean",
-        "",
-        &["grok".into()],
-        false
-    )));
+    controller.source_filter = vec!["grok".into()];
+    controller.prefetch = vec!["Clean".into()];
+    controller.poll();
+    assert!(controller.prefetch_worker.is_some());
+    assert!(controller.worker.is_none());
+    wait_until(&mut controller, |c| c.prefetch_worker.is_none());
+    assert!(controller
+        .prefetched
+        .contains_key(&cache_key("Clean", "", &["grok".into()], false)));
 }
 #[test]
 fn a_finished_preload_keeps_its_rows_but_does_not_replace_an_open_section() {
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
     let key = cache_key("Installed", "", &[], false);
     controller
-        .as_mut()
-        .rust_mut()
         .view_cache
         .insert(key.clone(), cached_view("already on screen"));
     let packages = vec![synthetic_package("another", "Another package")];
@@ -5355,7 +4997,7 @@ fn a_finished_preload_keeps_its_rows_but_does_not_replace_an_open_section() {
         packages: packages.clone(),
         ..PackageReport::default()
     };
-    controller.as_mut().rust_mut().prefetch_worker = Some(fake_prefetch(
+    controller.prefetch_worker = Some(fake_prefetch(
         "Installed",
         key.clone(),
         vec![
@@ -5365,35 +5007,32 @@ fn a_finished_preload_keeps_its_rows_but_does_not_replace_an_open_section() {
         ],
         false,
     ));
-    controller
-        .as_mut()
-        .load("Installed".into(), "".into(), "".into(), false, false);
-    let shown = controller.rows().clone();
+    controller.load("Installed", "", "", false, false);
+    let shown = controller.rows().to_owned();
     assert!(shown.to_string().contains("already on screen"));
-    assert!(!controller.rust().awaiting_prefetch);
-    controller.as_mut().rust_mut().worker = Some(fake_worker(
+    assert!(!controller.awaiting_prefetch);
+    controller.worker = Some(fake_worker(
         Job::Load("Search".into(), "foreground".into()),
         vec![],
     ));
     let deadline = Instant::now() + Duration::from_secs(10);
-    while controller.rust().prefetch_worker.is_some() && Instant::now() < deadline {
-        controller.as_mut().poll_prefetch();
+    while controller.prefetch_worker.is_some() && Instant::now() < deadline {
+        controller.poll_prefetch();
         thread::sleep(Duration::from_millis(1));
     }
-    assert!(controller.rust().prefetch_worker.is_none());
-    assert!(controller.rust().engine.is_none());
-    assert_eq!(controller.rows(), &shown);
-    assert!(controller.rust().prefetched.contains_key(&key));
-    assert_eq!(controller.rust().prepared_rows.0.len(), 1);
-    assert_eq!(controller.rust().prepared_rows.0[0].packages, packages);
+    assert!(controller.prefetch_worker.is_none());
+    assert!(controller.engine.is_none());
+    assert_eq!(controller.rows(), shown);
+    assert!(controller.prefetched.contains_key(&key));
+    assert_eq!(controller.prepared_rows.0.len(), 1);
+    assert_eq!(controller.prepared_rows.0[0].packages, packages);
 }
 
 #[test]
 fn background_sections_wait_for_the_active_preload_and_for_each_write_stage() {
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
     let (release, held) = mpsc::channel::<()>();
-    controller.as_mut().rust_mut().prefetch_worker = Some(PrefetchWorker {
+    controller.prefetch_worker = Some(PrefetchWorker {
         handle: thread::spawn(move || {
             let _ = held.recv_timeout(Duration::from_secs(10));
         }),
@@ -5406,13 +5045,11 @@ fn background_sections_wait_for_the_active_preload_and_for_each_write_stage() {
         answered: vec![],
         scope: (vec![], false, Instant::now()),
     });
-    controller.as_mut().rust_mut().prefetch = vec!["Installed".into()];
-    controller.as_mut().poll_prefetch();
-    assert_eq!(controller.rust().prefetch, ["Installed"]);
+    controller.prefetch = vec!["Installed".into()];
+    controller.poll_prefetch();
+    assert_eq!(controller.prefetch, ["Installed"]);
     release.send(()).expect("let the cleanup preload finish");
     controller
-        .as_mut()
-        .rust_mut()
         .prefetch_worker
         .take()
         .expect("same preload still running")
@@ -5423,31 +5060,25 @@ fn background_sections_wait_for_the_active_preload_and_for_each_write_stage() {
     for blocked_by in ["running", "approved", "review"] {
         match blocked_by {
             "running" => {
-                controller.as_mut().rust_mut().worker =
-                    Some(fake_worker(Job::CleanAll(vec![]), vec![]));
+                controller.worker = Some(fake_worker(Job::CleanAll(vec![]), vec![]));
             }
-            "approved" => controller
-                .as_mut()
-                .rust_mut()
-                .confirmed_queue
-                .push_back(Confirmed {
-                    job: Job::CleanAll(vec![]),
-                    activity_id: None,
-                    cleanup_preview: vec![],
-                }),
-            _ => controller.as_mut().rust_mut().pending = Some(Job::CleanAll(vec![])),
+            "approved" => controller.confirmed_queue.push_back(Confirmed {
+                job: Job::CleanAll(vec![]),
+                activity_id: None,
+                cleanup_preview: vec![],
+            }),
+            _ => controller.pending = Some(Job::CleanAll(vec![])),
         }
-        controller.as_mut().poll_prefetch();
-        assert!(controller.rust().prefetch_worker.is_none(), "{blocked_by}");
-        assert_eq!(controller.rust().prefetch, ["Installed"], "{blocked_by}");
-        controller.as_mut().rust_mut().worker = None;
-        controller.as_mut().rust_mut().confirmed_queue.clear();
-        controller.as_mut().rust_mut().pending = None;
+        controller.poll_prefetch();
+        assert!(controller.prefetch_worker.is_none(), "{blocked_by}");
+        assert_eq!(controller.prefetch, ["Installed"], "{blocked_by}");
+        controller.worker = None;
+        controller.confirmed_queue.clear();
+        controller.pending = None;
     }
-    controller.as_mut().poll_prefetch();
+    controller.poll_prefetch();
     assert_eq!(
         controller
-            .rust()
             .prefetch_worker
             .as_ref()
             .map(|worker| worker.view.as_str()),
@@ -5458,26 +5089,23 @@ fn background_sections_wait_for_the_active_preload_and_for_each_write_stage() {
 #[test]
 fn background_sections_skip_fresh_snapshots_and_refresh_expired_ones() {
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().prefetch =
-        vec!["Installed".into(), "Clean".into(), "Updates".into()];
-    controller.as_mut().rust_mut().view_cache.insert(
+    controller.prefetch = vec!["Installed".into(), "Clean".into(), "Updates".into()];
+    controller.view_cache.insert(
         cache_key("Updates", "", &[], false),
         cached_view("warm updates"),
     );
-    controller.as_mut().rust_mut().prefetched.insert(
+    controller.prefetched.insert(
         cache_key("Clean", "", &[], false),
         (Instant::now(), Payload::Cleanup(CleanupReport::default())),
     );
     let old = Instant::now() - VIEW_TTL - Duration::from_secs(1);
-    controller.as_mut().rust_mut().prefetched.insert(
+    controller.prefetched.insert(
         cache_key("Installed", "", &[], false),
         (old, Payload::Packages(PackageReport::default())),
     );
-    controller.as_mut().poll_prefetch();
+    controller.poll_prefetch();
     assert_eq!(
         controller
-            .rust()
             .prefetch_worker
             .as_ref()
             .map(|worker| worker.view.as_str()),
@@ -5499,28 +5127,25 @@ fn preloads_reuse_results_for_less_than_one_minute() {
 
 #[test]
 fn searches_reuse_a_recent_engine_and_keep_its_detection_time() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().prefetch.clear();
+    let mut controller = Controller::new();
+    controller.prefetch.clear();
     let job = Job::Load("Search".into(), "anything".into());
     let born = Instant::now() - Duration::from_secs(5);
     let scope = engine_source(&job, &[]);
-    controller.as_mut().rust_mut().engine = Some(Engine::default());
-    controller.as_mut().rust_mut().engine_scope = Some((scope.clone(), false, born));
-    controller.as_mut().start(job);
-    wait_until(&mut controller, |c| c.rust().worker.is_none());
-    let (sources, sudo, kept) = controller.rust().engine_scope.clone().unwrap();
+    controller.engine = Some(Engine::default());
+    controller.engine_scope = Some((scope.clone(), false, born));
+    controller.start(job);
+    wait_until(&mut controller, |c| c.worker.is_none());
+    let (sources, sudo, kept) = controller.engine_scope.clone().unwrap();
     assert_eq!((sources, sudo, kept), (scope, false, born));
-    assert!(controller.rust().engine.is_some());
+    assert!(controller.engine.is_some());
     // Changing the sources forgets it.
-    controller.as_mut().rust_mut().view_cache.insert(
+    controller.view_cache.insert(
         cache_key("Installed", "", &["apt".into()], false),
         cached_view("apt only"),
     );
-    controller
-        .as_mut()
-        .load("Installed".into(), "".into(), "apt".into(), false, false);
-    assert!(controller.rust().engine_scope.is_none());
+    controller.load("Installed", "", "apt", false, false);
+    assert!(controller.engine_scope.is_none());
     assert!(controller.rows().to_string().contains("apt only"));
 }
 
@@ -5533,9 +5158,8 @@ fn searches_only_reuse_engines_with_the_same_sources_elevation_and_age() {
         ("Search", false, false, 61, false),
         ("Installed", false, false, 5, false),
     ] {
-        let mut controller = ffi::create_synthetic_controller(|_, _, _, _| Ok(Engine::default()));
-        let mut controller = controller.pin_mut();
-        controller.as_mut().rust_mut().prefetch.clear();
+        let mut controller = Controller::synthetic(|_, _, _, _| Ok(Engine::default()));
+        controller.prefetch.clear();
         let job = Job::Load(view.into(), "example".into());
         let current_sources = engine_source(&job, &[]);
         let sources = if other_sources {
@@ -5544,12 +5168,11 @@ fn searches_only_reuse_engines_with_the_same_sources_elevation_and_age() {
             current_sources.clone()
         };
         let born = Instant::now() - Duration::from_secs(seconds);
-        controller.as_mut().rust_mut().engine = Some(Engine::default());
-        controller.as_mut().rust_mut().engine_scope = Some((sources, other_elevation, born));
-        controller.as_mut().start(job);
-        wait_until(&mut controller, |c| c.rust().worker.is_none());
+        controller.engine = Some(Engine::default());
+        controller.engine_scope = Some((sources, other_elevation, born));
+        controller.start(job);
+        wait_until(&mut controller, |c| c.worker.is_none());
         let (listed_sources, sudo, detected) = controller
-            .rust()
             .engine_scope
             .as_ref()
             .expect("the read returns an engine for the selected view");
@@ -5566,7 +5189,6 @@ fn searches_only_reuse_engines_with_the_same_sources_elevation_and_age() {
 #[test]
 fn rows_stay_actionable_only_while_rows_load() {
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
     let worker = |job| Worker {
         handle: thread::spawn(|| {}),
         receiver: mpsc::channel().1,
@@ -5576,104 +5198,87 @@ fn rows_stay_actionable_only_while_rows_load() {
     let refresh = Operation::Refresh {
         backend: "apt".into(),
     };
-    assert!(!controller.rust().only_reading());
-    controller.as_mut().rust_mut().worker = Some(worker(Job::Load("Search".into(), "x".into())));
-    controller.as_mut().sync_needs_poll();
-    assert!(*controller.reading());
+    assert!(!controller.only_reading());
+    controller.worker = Some(worker(Job::Load("Search".into(), "x".into())));
+    controller.sync_needs_poll();
+    assert!(controller.reading());
     // A change being prepared or queued blocks rows again.
-    controller.as_mut().rust_mut().queued = Some(Job::PlanOperation(refresh.clone(), None));
-    assert!(!controller.rust().only_reading());
-    controller.as_mut().rust_mut().queued = None;
-    controller.as_mut().rust_mut().worker = Some(worker(Job::Write(refresh, None, None)));
-    controller.as_mut().sync_needs_poll();
-    assert!(!*controller.reading());
-    controller.as_mut().rust_mut().worker = None;
+    controller.queued = Some(Job::PlanOperation(refresh.clone(), None));
+    assert!(!controller.only_reading());
+    controller.queued = None;
+    controller.worker = Some(worker(Job::Write(refresh, None, None)));
+    controller.sync_needs_poll();
+    assert!(!controller.reading());
+    controller.worker = None;
 }
 #[test]
 fn preloads_reuse_one_checked_engine_and_pass_it_on() {
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
     let scope = engine_source(&Job::Load("Installed".into(), String::new()), &[]);
     let born = Instant::now() - Duration::from_secs(5);
-    controller.as_mut().rust_mut().engine = Some(Engine::default());
-    controller.as_mut().rust_mut().engine_scope = Some((scope.clone(), false, born));
-    controller
-        .as_mut()
-        .start_prefetch("Installed".into(), cache_key("Installed", "", &[], false));
-    assert!(controller.rust().engine.is_none());
-    wait_until(&mut controller, |c| c.rust().prefetch_worker.is_none());
+    controller.engine = Some(Engine::default());
+    controller.engine_scope = Some((scope.clone(), false, born));
+    controller.start_prefetch("Installed".into(), cache_key("Installed", "", &[], false));
+    assert!(controller.engine.is_none());
+    wait_until(&mut controller, |c| c.prefetch_worker.is_none());
     // Handed back with its first check time, for the next preload or search.
-    assert_eq!(
-        controller.rust().engine_scope,
-        Some((scope.clone(), false, born))
-    );
-    assert!(controller.rust().engine.is_some());
+    assert_eq!(controller.engine_scope, Some((scope.clone(), false, born)));
+    assert!(controller.engine.is_some());
     // An engine checked over a minute ago is checked again.
     let old = Instant::now() - VIEW_TTL;
-    controller.as_mut().rust_mut().engine_scope = Some((scope.clone(), false, old));
-    controller
-        .as_mut()
-        .start_prefetch("Updates".into(), cache_key("Updates", "", &[], false));
-    wait_until(&mut controller, |c| c.rust().prefetch_worker.is_none());
-    let (_, _, checked) = controller.rust().engine_scope.clone().unwrap();
+    controller.engine_scope = Some((scope.clone(), false, old));
+    controller.start_prefetch("Updates".into(), cache_key("Updates", "", &[], false));
+    wait_until(&mut controller, |c| c.prefetch_worker.is_none());
+    let (_, _, checked) = controller.engine_scope.clone().unwrap();
     assert!(checked > old);
     // A preload made stale by a source change keeps nothing.
-    controller.as_mut().rust_mut().engine = None;
-    controller.as_mut().rust_mut().engine_scope = None;
-    controller.as_mut().rust_mut().prefetch_worker = Some(fake_prefetch(
+    controller.engine = None;
+    controller.engine_scope = None;
+    controller.prefetch_worker = Some(fake_prefetch(
         "Clean",
         cache_key("Clean", "", &[], false),
         vec![Reply::Engine(Box::default())],
         true,
     ));
-    wait_until(&mut controller, |c| c.rust().prefetch_worker.is_none());
-    assert!(controller.rust().engine.is_none());
+    wait_until(&mut controller, |c| c.prefetch_worker.is_none());
+    assert!(controller.engine.is_none());
 }
 #[test]
 fn a_better_name_from_details_updates_cached_sections_too() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     let package = synthetic_package("org.example.app", "org.example.app");
     let rows = encoded(vec![
         json!({"name": "org.example.app", "display_name": "org.example.app"}),
     ]);
-    controller.as_mut().rust_mut().packages = vec![package.clone()];
-    controller.as_mut().set_rows(rows.clone());
+    controller.packages = vec![package.clone()];
+    controller.set_rows(rows.clone());
     let mut cached = cached_view("unused");
     cached.packages = vec![package.clone()];
     cached.rows = rows;
     controller
-        .as_mut()
-        .rust_mut()
         .view_cache
         .insert(cache_key("Installed", "", &[], false), cached);
     // A section without it stays as it was.
     controller
-        .as_mut()
-        .rust_mut()
         .view_cache
         .insert(cache_key("Updates", "", &[], false), cached_view("other"));
     let mut named = package;
     named.display_name = "Example App".into();
-    controller
-        .as_mut()
-        .apply(Ok(Payload::Details(Box::new(PackageDetails {
-            package: named,
-            description: String::new(),
-            homepage: None,
-            dependencies: vec![],
-            data: None,
-        }))));
+    controller.apply(Ok(Payload::Details(Box::new(PackageDetails {
+        package: named,
+        description: String::new(),
+        homepage: None,
+        dependencies: vec![],
+        data: None,
+    }))));
     assert!(controller.rows().to_string().contains("Example App"));
     let cached = controller
-        .rust()
         .view_cache
         .get(&cache_key("Installed", "", &[], false))
         .unwrap();
     assert!(cached.rows.to_string().contains("Example App"));
     assert_eq!(cached.packages[0].display_name, "Example App");
     let other = controller
-        .rust()
         .view_cache
         .get(&cache_key("Updates", "", &[], false))
         .unwrap();
@@ -5684,9 +5289,8 @@ fn a_better_name_from_details_updates_cached_sections_too() {
 }
 #[test]
 fn updates_wait_for_an_installed_preload_and_cancel_older_reads() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().prefetch.clear();
+    let mut controller = Controller::new();
+    controller.prefetch.clear();
     let (release, gate) = mpsc::channel::<()>();
     let (sender, receiver) = mpsc::channel();
     let handle = thread::spawn(move || {
@@ -5700,7 +5304,7 @@ fn updates_wait_for_an_installed_preload_and_cancel_older_reads() {
         let _ = sender.send(Reply::Inventory(report.clone(), true));
         let _ = sender.send(Reply::Done(Ok(Payload::Packages(report))));
     });
-    controller.as_mut().rust_mut().prefetch_worker = Some(PrefetchWorker {
+    controller.prefetch_worker = Some(PrefetchWorker {
         handle,
         receiver,
         cancel: Cancellation::default(),
@@ -5712,24 +5316,19 @@ fn updates_wait_for_an_installed_preload_and_cancel_older_reads() {
         scope: (vec![], false, Instant::now()),
     });
     // An older foreground read is cancelled and its reply ignored.
-    controller
-        .as_mut()
-        .start(Job::Load("Search".into(), "zzz-no-such-package".into()));
-    controller
-        .as_mut()
-        .load("Updates".into(), "".into(), "".into(), false, false);
-    assert!(controller.rust().awaiting_prefetch);
-    assert!(controller.rust().background);
+    controller.start(Job::Load("Search".into(), "zzz-no-such-package".into()));
+    controller.load("Updates", "", "", false, false);
+    assert!(controller.awaiting_prefetch);
+    assert!(controller.background);
     release.send(()).unwrap();
-    wait_until(&mut controller, |c| !*c.busy() && c.rust().worker.is_none());
+    wait_until(&mut controller, |c| !c.busy() && c.worker.is_none());
     assert!(controller.rows().to_string().contains("pending"));
 }
 #[test]
 fn pending_sources_shrink_as_partials_arrive_and_clear_when_the_load_ends() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().prefetch.clear();
-    let pending = |c: &ffi::PackageController| -> Vec<String> {
+    let mut controller = Controller::new();
+    controller.prefetch.clear();
+    let pending = |c: &Controller| -> Vec<String> {
         serde_json::from_str(&c.pending_sources().to_string()).unwrap()
     };
     assert!(pending(&controller).is_empty());
@@ -5753,32 +5352,31 @@ fn pending_sources_shrink_as_partials_arrive_and_clear_when_the_load_ends() {
         // Gem never answers, as a source skipped quietly would not.
         let _ = sender.send(Reply::Done(Ok(Payload::Packages(report))));
     });
-    controller.as_mut().rust_mut().worker = Some(Worker {
+    controller.worker = Some(Worker {
         handle,
         receiver,
         cancel: Cancellation::default(),
         job: Job::Load("Search".into(), "fast".into()),
     });
-    controller.as_mut().set_busy(true);
-    wait_until(&mut controller, |c| !c.rust().asked.is_empty());
+    controller.set_busy(true);
+    wait_until(&mut controller, |c| !c.asked.is_empty());
     assert_eq!(pending(&controller), ["apt", "gem", "npm"]);
     step.send(()).unwrap();
-    wait_until(&mut controller, |c| c.rust().asked.len() == 2);
+    wait_until(&mut controller, |c| c.asked.len() == 2);
     assert_eq!(pending(&controller), ["gem", "npm"]);
     assert!(controller.rows().to_string().contains("fast"));
     step.send(()).unwrap();
-    wait_until(&mut controller, |c| c.rust().asked.len() == 1);
+    wait_until(&mut controller, |c| c.asked.len() == 1);
     assert_eq!(pending(&controller), ["gem"]);
     step.send(()).unwrap();
-    wait_until(&mut controller, |c| c.rust().worker.is_none());
+    wait_until(&mut controller, |c| c.worker.is_none());
     assert!(pending(&controller).is_empty());
 }
 #[test]
 fn pending_sources_clear_on_cancel_and_skip_background_loads() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().prefetch.clear();
-    let pending = |c: &ffi::PackageController| c.pending_sources().to_string();
+    let mut controller = Controller::new();
+    controller.prefetch.clear();
+    let pending = |c: &Controller| c.pending_sources().to_string();
     let worker = |job: Job| {
         let (step, gate) = mpsc::channel::<()>();
         let (sender, receiver) = mpsc::channel();
@@ -5802,45 +5400,44 @@ fn pending_sources_clear_on_cancel_and_skip_background_loads() {
     // Cancelling stops showing what the load waited for, and a partial
     // that still arrives does not bring it back.
     let (running, step) = worker(Job::Load("Installed".into(), "".into()));
-    controller.as_mut().rust_mut().worker = Some(running);
-    wait_until(&mut controller, |c| !c.rust().asked.is_empty());
+    controller.worker = Some(running);
+    wait_until(&mut controller, |c| !c.asked.is_empty());
     assert_eq!(pending(&controller), r#"["apt","npm"]"#);
-    controller.as_mut().cancel();
+    controller.cancel();
     assert_eq!(pending(&controller), "[]");
     step.send(()).unwrap();
     step.send(()).unwrap();
-    wait_until(&mut controller, |c| c.rust().worker.is_none());
+    wait_until(&mut controller, |c| c.worker.is_none());
     assert_eq!(pending(&controller), "[]");
     // Another request replacing the load hides it at the next poll,
     // before the replaced load winds down.
     let (running, step) = worker(Job::Load("Search".into(), "vim".into()));
-    controller.as_mut().rust_mut().worker = Some(running);
-    wait_until(&mut controller, |c| !c.rust().asked.is_empty());
-    controller.rust().worker.as_ref().unwrap().cancel.cancel();
-    controller.as_mut().rust_mut().background = true;
-    controller.as_mut().poll();
+    controller.worker = Some(running);
+    wait_until(&mut controller, |c| !c.asked.is_empty());
+    controller.worker.as_ref().unwrap().cancel.cancel();
+    controller.background = true;
+    controller.poll();
     assert_eq!(pending(&controller), "[]");
-    assert!(controller.rust().worker.is_some());
+    assert!(controller.worker.is_some());
     step.send(()).unwrap();
     step.send(()).unwrap();
-    wait_until(&mut controller, |c| c.rust().worker.is_none());
+    wait_until(&mut controller, |c| c.worker.is_none());
     assert_eq!(pending(&controller), "[]");
     // A section reloading out of sight never lists its sources.
     let (running, step) = worker(Job::Load("Updates".into(), "".into()));
-    controller.as_mut().rust_mut().worker = Some(running);
-    controller.as_mut().rust_mut().background = true;
+    controller.worker = Some(running);
+    controller.background = true;
     step.send(()).unwrap();
     step.send(()).unwrap();
-    wait_until(&mut controller, |c| c.rust().worker.is_none());
+    wait_until(&mut controller, |c| c.worker.is_none());
     assert_eq!(pending(&controller), "[]");
-    assert!(controller.rust().asked.is_empty());
+    assert!(controller.asked.is_empty());
 }
 #[test]
 fn a_section_waiting_on_its_preload_names_the_sources_still_loading() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().prefetch.clear();
-    let pending = |c: &ffi::PackageController| c.pending_sources().to_string();
+    let mut controller = Controller::new();
+    controller.prefetch.clear();
+    let pending = |c: &Controller| c.pending_sources().to_string();
     let (step, gate) = mpsc::channel::<()>();
     let (sender, receiver) = mpsc::channel();
     let handle = thread::spawn(move || {
@@ -5852,7 +5449,7 @@ fn a_section_waiting_on_its_preload_names_the_sources_still_loading() {
         report.successful_sources.push("brew".into());
         let _ = sender.send(Reply::Done(Ok(Payload::Packages(report))));
     });
-    controller.as_mut().rust_mut().prefetch_worker = Some(PrefetchWorker {
+    controller.prefetch_worker = Some(PrefetchWorker {
         handle,
         receiver,
         cancel: Cancellation::default(),
@@ -5865,63 +5462,48 @@ fn a_section_waiting_on_its_preload_names_the_sources_still_loading() {
     });
     // A preload nobody waits for stays quiet.
     wait_until(&mut controller, |c| {
-        c.rust().prefetch_worker.as_ref().unwrap().asked.len() == 2
+        c.prefetch_worker.as_ref().unwrap().asked.len() == 2
     });
     assert_eq!(pending(&controller), "[]");
-    controller
-        .as_mut()
-        .load("Updates".into(), "".into(), "".into(), false, false);
-    assert!(controller.rust().awaiting_prefetch);
+    controller.load("Updates", "", "", false, false);
+    assert!(controller.awaiting_prefetch);
     assert_eq!(pending(&controller), r#"["apt","brew"]"#);
     step.send(()).unwrap();
     wait_until(&mut controller, |c| {
         c.pending_sources().to_string() == r#"["apt"]"#
     });
     // Leaving the section stops naming them; coming back resumes.
-    controller
-        .as_mut()
-        .load("Search".into(), "".into(), "".into(), false, false);
+    controller.load("Search", "", "", false, false);
     assert_eq!(pending(&controller), "[]");
-    controller
-        .as_mut()
-        .load("Updates".into(), "".into(), "".into(), false, false);
+    controller.load("Updates", "", "", false, false);
     assert_eq!(pending(&controller), r#"["apt"]"#);
     step.send(()).unwrap();
-    wait_until(&mut controller, |c| c.rust().prefetch_worker.is_none());
-    assert!(!controller.rust().awaiting_prefetch);
+    wait_until(&mut controller, |c| c.prefetch_worker.is_none());
+    assert!(!controller.awaiting_prefetch);
     assert_eq!(pending(&controller), "[]");
 }
 #[test]
 fn a_stale_preload_names_nothing() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().prefetch.clear();
+    let mut controller = Controller::new();
+    controller.prefetch.clear();
     let key = cache_key("Installed", "", &[], false);
     let mut worker = fake_prefetch("Installed", key, vec![], false);
     worker.asked = vec!["apt".into()];
-    controller.as_mut().rust_mut().prefetch_worker = Some(worker);
-    controller.as_mut().rust_mut().active_view = "Installed".into();
-    controller.as_mut().rust_mut().awaiting_prefetch = true;
-    controller.as_mut().show_pending();
+    controller.prefetch_worker = Some(worker);
+    controller.active_view = "Installed".into();
+    controller.awaiting_prefetch = true;
+    controller.show_pending();
     assert_eq!(controller.pending_sources().to_string(), r#"["apt"]"#);
-    controller.as_mut().rust_mut().invalidate_prefetch();
-    controller.as_mut().rust_mut().awaiting_prefetch = true;
-    controller.as_mut().show_pending();
+    controller.invalidate_prefetch();
+    controller.awaiting_prefetch = true;
+    controller.show_pending();
     assert_eq!(controller.pending_sources().to_string(), "[]");
 }
 #[test]
 fn preloads_report_which_sources_answered_instead_of_rows() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    controller
-        .as_mut()
-        .start_prefetch("Installed".into(), cache_key("Installed", "", &[], false));
-    let worker = controller
-        .as_mut()
-        .rust_mut()
-        .prefetch_worker
-        .take()
-        .unwrap();
+    controller.start_prefetch("Installed".into(), cache_key("Installed", "", &[], false));
+    let worker = controller.prefetch_worker.take().unwrap();
     worker.handle.join().unwrap();
     let replies: Vec<_> = worker.receiver.try_iter().collect();
     assert!(matches!(&replies[0], Reply::Asked(asked) if asked == &["fixture"]));
@@ -5930,24 +5512,20 @@ fn preloads_report_which_sources_answered_instead_of_rows() {
 }
 #[test]
 fn retrying_a_source_in_a_section_ignores_search_text() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().prefetch.clear();
-    controller.as_mut().rust_mut().source_filter = vec!["grok".into()];
-    controller
-        .as_mut()
-        .retry_source("Clean".into(), "leftover text".into(), "grok".into());
+    let mut controller = Controller::new();
+    controller.prefetch.clear();
+    controller.source_filter = vec!["grok".into()];
+    controller.retry_source("Clean", "leftover text", "grok");
     assert!(matches!(
-        controller.rust().worker.as_ref().map(|worker| &worker.job),
+        controller.worker.as_ref().map(|worker| &worker.job),
         Some(Job::RetrySource(view, query, _)) if view == "Clean" && query.is_empty()
     ));
-    wait_until(&mut controller, |c| c.rust().worker.is_none());
+    wait_until(&mut controller, |c| c.worker.is_none());
 }
 #[test]
 fn opening_a_preloading_section_waits_for_that_preload() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().prefetch.clear();
+    let mut controller = Controller::new();
+    controller.prefetch.clear();
     let key = cache_key("Installed", "", &[], false);
     let (sender, receiver) = mpsc::channel();
     let (release, gate) = mpsc::channel::<()>();
@@ -5977,7 +5555,7 @@ fn opening_a_preloading_section_waits_for_that_preload() {
         report.successful_sources.push("apt".into());
         let _ = sender.send(Reply::Done(Ok(Payload::Packages(report))));
     });
-    controller.as_mut().rust_mut().prefetch_worker = Some(PrefetchWorker {
+    controller.prefetch_worker = Some(PrefetchWorker {
         handle,
         receiver,
         cancel: Cancellation::default(),
@@ -5988,22 +5566,20 @@ fn opening_a_preloading_section_waits_for_that_preload() {
         answered: vec![],
         scope: (vec![], false, Instant::now()),
     });
-    controller
-        .as_mut()
-        .load("Installed".into(), "".into(), "".into(), false, false);
+    controller.load("Installed", "", "", false, false);
     // No second query: the section waits for the preload in flight.
-    assert!(controller.rust().worker.is_none());
-    assert!(controller.rust().awaiting_prefetch);
-    assert!(*controller.busy());
+    assert!(controller.worker.is_none());
+    assert!(controller.awaiting_prefetch);
+    assert!(controller.busy());
     release.send(()).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < deadline && *controller.busy() {
-        controller.as_mut().poll();
+    while Instant::now() < deadline && controller.busy() {
+        controller.poll();
         thread::sleep(Duration::from_millis(5));
     }
-    assert!(!*controller.busy());
+    assert!(!controller.busy());
     assert!(controller.rows().to_string().contains("preloaded"));
-    assert!(controller.rust().worker.is_none());
+    assert!(controller.worker.is_none());
 }
 #[test]
 fn typed_searches_never_evict_preloaded_sections() {
@@ -6030,38 +5606,35 @@ fn typed_searches_never_evict_preloaded_sections() {
 
 #[test]
 fn source_catalog_check_is_lazy_and_single_flight() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    assert!(controller.rust().catalog_worker.is_none());
-    controller.as_mut().begin_catalog_check(|_| {
+    let mut controller = Controller::new();
+    assert!(controller.catalog_worker.is_none());
+    controller.begin_catalog_check(|_| {
         vec![Source {
             backend: "apt".into(),
             capabilities: vec![Capability::Search],
             availability: Ok(Availability::Available),
         }]
     });
-    controller
-        .as_mut()
-        .begin_catalog_check(|_| unreachable!("the check is single-flight"));
+    controller.begin_catalog_check(|_| unreachable!("the check is single-flight"));
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !controller.rust().catalog_checked && Instant::now() < deadline {
+    while !controller.catalog_checked && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(1));
-        controller.as_mut().poll();
+        controller.poll();
     }
-    assert!(controller.rust().catalog_checked);
+    assert!(controller.catalog_checked);
     let catalog: Value = serde_json::from_str(&controller.source_catalog().to_string()).unwrap();
     assert_eq!(catalog.as_array().unwrap().len(), 1);
     assert_eq!(catalog[0]["source"], "apt");
     assert_eq!(catalog[0]["availability_kind"], "available");
-    assert!(!*controller.busy());
-    assert!(controller.rust().worker.is_none());
-    controller.as_mut().begin_catalog_check(|_| Vec::new());
-    assert!(controller.rust().catalog_worker.is_none());
+    assert!(!controller.busy());
+    assert!(controller.worker.is_none());
+    controller.begin_catalog_check(|_| Vec::new());
+    assert!(controller.catalog_worker.is_none());
     // Try again: a fresh check replaces the catalog, and asking twice
     // while it runs starts it once.
-    controller.as_mut().forget_catalog();
+    controller.forget_catalog();
     let (release, wait) = mpsc::channel::<()>();
-    controller.as_mut().begin_catalog_check(move |_| {
+    controller.begin_catalog_check(move |_| {
         let _ = wait.recv();
         vec![Source {
             backend: "apt".into(),
@@ -6071,30 +5644,29 @@ fn source_catalog_check_is_lazy_and_single_flight() {
             ))),
         }]
     });
-    assert!(controller.rust().catalog_worker.is_some());
-    controller.as_mut().forget_catalog();
+    assert!(controller.catalog_worker.is_some());
+    controller.forget_catalog();
     // Would empty the catalog, if it ran.
-    controller.as_mut().begin_catalog_check(|_| Vec::new());
+    controller.begin_catalog_check(|_| Vec::new());
     release.send(()).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !controller.rust().catalog_checked && Instant::now() < deadline {
+    while !controller.catalog_checked && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(1));
-        controller.as_mut().poll();
+        controller.poll();
     }
-    assert!(controller.rust().catalog_checked);
+    assert!(controller.catalog_checked);
     let catalog: Value = serde_json::from_str(&controller.source_catalog().to_string()).unwrap();
     assert_eq!(catalog[0]["check_failed"], true);
 }
 
 #[test]
 fn an_older_preload_does_not_replace_a_recheck_in_flight() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     // No other preloads start, so only this one can land.
-    controller.as_mut().set_window_open(false);
+    controller.set_window_open(false);
     // The person asked to check the sources again, and it is still running.
     let (release, wait) = mpsc::channel::<()>();
-    controller.as_mut().begin_catalog_check(move |_| {
+    controller.begin_catalog_check(move |_| {
         let _ = wait.recv();
         vec![Source {
             backend: "apt".into(),
@@ -6120,17 +5692,17 @@ fn an_older_preload_does_not_replace_a_recheck_in_flight() {
     while !preload.handle.is_finished() {
         std::thread::sleep(Duration::from_millis(1));
     }
-    controller.as_mut().rust_mut().prefetch_worker = Some(preload);
-    controller.as_mut().poll();
-    assert!(controller.rust().prefetch_worker.is_none());
-    assert!(!controller.rust().catalog_checked);
+    controller.prefetch_worker = Some(preload);
+    controller.poll();
+    assert!(controller.prefetch_worker.is_none());
+    assert!(!controller.catalog_checked);
     release.send(()).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !controller.rust().catalog_checked && Instant::now() < deadline {
+    while !controller.catalog_checked && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(1));
-        controller.as_mut().poll();
+        controller.poll();
     }
-    assert!(controller.rust().catalog_checked);
+    assert!(controller.catalog_checked);
     let catalog: Value = serde_json::from_str(&controller.source_catalog().to_string()).unwrap();
     assert_eq!(catalog[0]["availability_kind"], "available");
     assert_eq!(catalog[0]["check_failed"], false);
@@ -6189,8 +5761,7 @@ fn dropping_controller_cancels_source_catalog_check() {
 
 #[test]
 fn cleanup_rows_show_preview_and_require_confirmation() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     let item = CleanupItem {
         id: CleanupId {
             backend: "apt".into(),
@@ -6203,34 +5774,28 @@ fn cleanup_rows_show_preview_and_require_confirmation() {
         bytes: None,
         restorable: false,
     };
-    controller
-        .as_mut()
-        .apply(Ok(Payload::Cleanup(CleanupReport {
-            items: vec![item],
-            failures: vec![],
-        })));
-    controller
-        .as_mut()
-        .stash_current(cache_key("Clean", "", &[], false));
-    controller.as_mut().rust_mut().cleanup.clear();
-    controller
-        .as_mut()
-        .load("Clean".into(), "".into(), "".into(), false, false);
-    assert_eq!(controller.rust().cleanup.len(), 1);
-    assert!(controller.rust().worker.is_none());
+    controller.apply(Ok(Payload::Cleanup(CleanupReport {
+        items: vec![item],
+        failures: vec![],
+    })));
+    controller.stash_current(cache_key("Clean", "", &[], false));
+    controller.cleanup.clear();
+    controller.load("Clean", "", "", false, false);
+    assert_eq!(controller.cleanup.len(), 1);
+    assert!(controller.worker.is_none());
     assert!(controller.rows().to_string().contains("cleanup"));
-    controller.as_mut().select(0);
+    controller.select(0);
     assert!(controller
         .details()
         .to_string()
         .contains("synthetic-runtime"));
-    controller.as_mut().propose("clean".into(), 0);
+    controller.propose("clean", 0);
     assert!(controller
         .confirmation()
         .to_string()
         .contains("Remv synthetic-runtime"));
     assert!(matches!(
-        controller.rust().pending,
+        controller.pending,
         Some(Job::Write(Operation::Clean(_), _, None))
     ));
     propose_every_cleanup(&mut controller);
@@ -6238,8 +5803,8 @@ fn cleanup_rows_show_preview_and_require_confirmation() {
         .confirmation()
         .to_string()
         .contains("Run 1 cleanup task?"));
-    assert!(matches!(controller.rust().pending, Some(Job::CleanAll(_))));
-    controller.as_mut().confirm(false);
+    assert!(matches!(controller.pending, Some(Job::CleanAll(_))));
+    controller.confirm(false);
 
     let failure = BackendFailure {
         backend: "homebrew".into(),
@@ -6248,99 +5813,88 @@ fn cleanup_rows_show_preview_and_require_confirmation() {
             reason: "synthetic executable missing".into(),
         },
     };
-    controller
-        .as_mut()
-        .apply(Ok(Payload::Cleanup(CleanupReport {
-            items: vec![],
-            failures: vec![failure],
-        })));
+    controller.apply(Ok(Payload::Cleanup(CleanupReport {
+        items: vec![],
+        failures: vec![failure],
+    })));
     assert!(controller
         .status()
         .to_string()
         .contains("could not be checked"));
     assert!(controller.rows().to_string().contains("failure"));
-    controller.as_mut().select(0);
+    controller.select(0);
     assert!(controller.details().to_string().contains("homebrew"));
     propose_every_cleanup(&mut controller);
     assert!(controller.confirmation().is_empty());
 }
 #[test]
 fn repository_confirmation_and_refresh_invalidate_cached_state() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().change_repository("broken".into());
+    let mut controller = Controller::new();
+    controller.change_repository("broken");
     assert!(controller
         .status()
         .to_string()
         .contains("This repository change isn't valid"));
-    controller.as_mut().change_repository(
-        r#"{"backend":"flatpak","name":"--all","scope":"system","action":"remove"}"#.into(),
+    controller.change_repository(
+        r#"{"backend":"flatpak","name":"--all","scope":"system","action":"remove"}"#,
     );
     let status = controller.status().to_string();
     // "repositories" is a part of PkgDeck, so it isn't named as a source.
     assert!(status.contains("Invalid repository name."), "{status}");
     assert!(!status.contains("repositories reported"), "{status}");
     let request = r#"{"backend":"flatpak","name":"fixture","scope":"system","action":"remove"}"#;
-    controller.as_mut().change_repository(request.into());
+    controller.change_repository(request.into());
     assert!(controller.confirmation().to_string().contains("System"));
     assert!(controller.confirmation().to_string().contains("fixture"));
     assert!(matches!(
-        controller.rust().pending,
+        controller.pending,
         Some(Job::Repositories(Some(_)))
     ));
-    assert!(!*controller.busy());
-    controller.as_mut().confirm(false);
-    assert!(controller.rust().pending.is_none());
+    assert!(!controller.busy());
+    controller.confirm(false);
+    assert!(controller.pending.is_none());
     assert!(controller.confirmation().to_string().is_empty());
     controller
-        .as_mut()
-        .rust_mut()
         .view_cache
         .insert("old".into(), cached_view("old"));
     let key = cache_key("Sources", "", &[], false);
     controller
-        .as_mut()
-        .rust_mut()
         .view_cache
         .insert(key, cached_view("cached sources"));
-    controller
-        .as_mut()
-        .load("Sources".into(), "".into(), "".into(), false, false);
-    assert!(!*controller.busy());
+    controller.load("Sources", "", "", false, false);
+    assert!(!controller.busy());
     assert!(controller.rows().to_string().contains("cached sources"));
-    controller
-        .as_mut()
-        .apply(Ok(Payload::Repositories(repositories::Report {
-            repositories: vec![
-                repositories::Repository {
-                    backend: "flatpak".into(),
-                    name: "fixture".into(),
-                    title: "Fixture".into(),
-                    url: "https://example.invalid".into(),
-                    scope: Scope::System,
-                    enabled: true,
-                    priority: Some(1),
-                },
-                repositories::Repository {
-                    backend: "flatpak".into(),
-                    name: "fixture-user".into(),
-                    title: "Fixture user".into(),
-                    url: "https://example.invalid".into(),
-                    scope: Scope::User { uid: 1000 },
-                    enabled: true,
-                    priority: None,
-                },
-            ],
-            errors: vec![repositories::Problem {
+    controller.apply(Ok(Payload::Repositories(repositories::Report {
+        repositories: vec![
+            repositories::Repository {
                 backend: "flatpak".into(),
+                name: "fixture".into(),
+                title: "Fixture".into(),
+                url: "https://example.invalid".into(),
                 scope: Scope::System,
-                file: None,
-                error: EngineError::Execution(pkgdeck_core::process::ExecutionError::Io(
-                    "Synthetic partial failure".into(),
-                )),
-            }],
-            features: repositories::Features::default(),
-        })));
+                enabled: true,
+                priority: Some(1),
+            },
+            repositories::Repository {
+                backend: "flatpak".into(),
+                name: "fixture-user".into(),
+                title: "Fixture user".into(),
+                url: "https://example.invalid".into(),
+                scope: Scope::User { uid: 1000 },
+                enabled: true,
+                priority: None,
+            },
+        ],
+        errors: vec![repositories::Problem {
+            backend: "flatpak".into(),
+            scope: Scope::System,
+            file: None,
+            error: EngineError::Execution(pkgdeck_core::process::ExecutionError::Io(
+                "Synthetic partial failure".into(),
+            )),
+        }],
+        features: repositories::Features::default(),
+    })));
     let report: Value = serde_json::from_str(&controller.repositories().to_string()).unwrap();
     assert_eq!(report["repositories"][0]["scope"], "system");
     assert_eq!(report["repositories"][1]["scope"], "user");
@@ -6350,15 +5904,13 @@ fn repository_confirmation_and_refresh_invalidate_cached_state() {
     );
     assert_eq!(report["repositories"][0]["where"], "Flatpak, System");
     assert!(controller
-        .rust()
         .view_cache
         .get("old")
         .is_some_and(CachedView::stale));
 }
 #[test]
 fn restricted_sources_propose_removal_only_when_their_source_can_remove() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     let mut app = synthetic_package("/Applications/Obsidian.app", "Obsidian");
     app.id.backend = "macos-apps".into();
     app.installed_version = Some("1.2.3".into());
@@ -6368,10 +5920,10 @@ fn restricted_sources_propose_removal_only_when_their_source_can_remove() {
     tool.installed_version = Some("1.0".into());
     let mut missing = tool.clone();
     missing.installed_version = None;
-    controller.as_mut().rust_mut().packages = vec![app, tool, missing];
-    let proposes = |controller: &mut Pin<&mut ffi::PackageController>, action: &str, index: i32| {
-        controller.as_mut().propose(action.into(), index);
-        let proposed = controller.rust().pending.is_some();
+    controller.packages = vec![app, tool, missing];
+    let proposes = |controller: &mut Controller, action: &str, index: i32| {
+        controller.propose(action.into(), index);
+        let proposed = controller.pending.is_some();
         assert_eq!(proposed, !controller.confirmation().is_empty());
         proposed
     };
@@ -6382,15 +5934,14 @@ fn restricted_sources_propose_removal_only_when_their_source_can_remove() {
         r#"[{"source":"macos-apps","capabilities":["search","installed"]},
                 {"source":"codex","capabilities":["installed","upgrade"]}]"#,
     ] {
-        controller.as_mut().set_source_catalog(catalog.into());
+        controller.set_source_catalog(catalog);
         for index in [0, 1] {
             assert!(!proposes(&mut controller, "remove", index));
         }
     }
-    controller.as_mut().set_source_catalog(
+    controller.set_source_catalog(
         r#"[{"source":"macos-apps","capabilities":["installed","remove"]},
-                {"source":"codex","capabilities":["installed","remove","upgrade"]}]"#
-            .into(),
+                {"source":"codex","capabilities":["installed","remove","upgrade"]}]"#,
     );
     // Inventory rows are still never installed or updated, and a source
     // PkgDeck never installs from offers no install.
@@ -6403,7 +5954,7 @@ fn restricted_sources_propose_removal_only_when_their_source_can_remove() {
     for (index, backend) in [(0, "macos-apps"), (1, "codex")] {
         assert!(proposes(&mut controller, "remove", index));
         assert!(
-            matches!(&controller.rust().pending, Some(Job::Write(Operation::Remove(id), _, None)) if id.backend == backend)
+            matches!(&controller.pending, Some(Job::Write(Operation::Remove(id), _, None)) if id.backend == backend)
         );
     }
 }
@@ -6424,8 +5975,7 @@ fn ordinary_sources_offer_removal_without_asking_the_catalog() {
 }
 #[test]
 fn firmware_actions_require_confirmation_and_never_offer_removal() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     let package = Package {
         id: PackageId {
             backend: "fwupd".into(),
@@ -6446,55 +5996,47 @@ fn firmware_actions_require_confirmation_and_never_offer_removal() {
         adopt_with: None,
         waiting_until: None,
     };
-    controller.as_mut().rust_mut().packages = vec![package.clone()];
-    controller.as_mut().rust_mut().detail_cache.insert(
+    controller.packages = vec![package.clone()];
+    controller.detail_cache.insert(
         package.id.clone(),
         encoded(json!({"description": "Synthetic cached firmware details"})),
     );
-    controller.as_mut().select(0);
+    controller.select(0);
     assert!(controller
         .details()
         .to_string()
         .contains("Synthetic cached firmware details"));
-    assert!(!*controller.busy());
+    assert!(!controller.busy());
 
-    controller.as_mut().rust_mut().detail_cache.clear();
+    controller.detail_cache.clear();
     let (_sender, receiver) = mpsc::channel();
     let cancelled = Cancellation::default();
     let mut previous = package.id.clone();
     previous.name = "previous-device".into();
-    controller.as_mut().rust_mut().worker = Some(Worker {
+    controller.worker = Some(Worker {
         handle: thread::spawn(|| {}),
         receiver,
         cancel: cancelled.clone(),
         job: Job::Details(previous),
     });
-    controller.as_mut().select(0);
+    controller.select(0);
     assert!(cancelled.requested());
-    assert!(matches!(&controller.rust().queued, Some(Job::Details(id)) if *id == package.id));
-    controller
-        .as_mut()
-        .rust_mut()
-        .worker
-        .take()
-        .unwrap()
-        .handle
-        .join()
-        .unwrap();
-    controller.as_mut().rust_mut().queued = None;
-    controller.as_mut().rust_mut().updates_view = true;
+    assert!(matches!(&controller.queued, Some(Job::Details(id)) if *id == package.id));
+    controller.worker.take().unwrap().handle.join().unwrap();
+    controller.queued = None;
+    controller.updates_view = true;
     for action in ["install", "remove"] {
-        controller.as_mut().propose(action.into(), 0);
-        assert!(controller.rust().pending.is_none());
+        controller.propose(action.into(), 0);
+        assert!(controller.pending.is_none());
     }
     for action in ["upgrade", "upgrade-all"] {
-        controller.as_mut().propose(action.into(), 0);
+        controller.propose(action.into(), 0);
         let confirmation = controller.confirmation().to_string();
         assert!(confirmation.contains("Synthetic BIOS"));
         assert!(confirmation.contains("AC power required"));
         assert!(confirmation.contains("Restart required"));
-        assert!(!*controller.writing());
-        controller.as_mut().confirm(false);
+        assert!(!controller.writing());
+        controller.confirm(false);
     }
     let identity = json!([[
         package.id.backend,
@@ -6504,17 +6046,15 @@ fn firmware_actions_require_confirmation_and_never_offer_removal() {
         package.id.scope
     ]])
     .to_string();
-    controller
-        .as_mut()
-        .propose_checked(identity.as_str().into());
+    controller.propose_checked(&identity);
     assert!(controller
         .confirmation()
         .to_string()
         .contains("Synthetic BIOS"));
-    controller.as_mut().propose_checked("[]".into());
-    assert!(controller.rust().pending.is_none());
+    controller.propose_checked("[]");
+    assert!(controller.pending.is_none());
     assert!(controller.status().to_string().contains("No selected"));
-    controller.as_mut().apply(Ok(Payload::Batch(Batch {
+    controller.apply(Ok(Payload::Batch(Batch {
         noun: "updates",
         steps: vec![Ended {
             title: "Update Synthetic BIOS".into(),
@@ -6529,12 +6069,11 @@ fn firmware_actions_require_confirmation_and_never_offer_removal() {
         .status()
         .to_string()
         .contains("Restart or shut down"));
-    assert!(!controller.rust().packages.is_empty());
+    assert!(!controller.packages.is_empty());
 }
 #[test]
 fn container_pull_is_explicit_and_requires_a_stored_tag() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     let package = Package {
         id: PackageId {
             backend: "docker".into(),
@@ -6555,62 +6094,55 @@ fn container_pull_is_explicit_and_requires_a_stored_tag() {
         adopt_with: None,
         waiting_until: None,
     };
-    controller.as_mut().rust_mut().packages = vec![package];
-    controller.as_mut().propose("upgrade".into(), 0);
+    controller.packages = vec![package];
+    controller.propose("upgrade", 0);
     assert!(matches!(
-        &controller.rust().pending,
+        &controller.pending,
         Some(Job::Write(Operation::Upgrade(_), _, None))
     ));
     assert!(controller
         .confirmation()
         .to_string()
         .contains("example/app:latest"));
-    controller.as_mut().confirm(false);
-    controller.as_mut().rust_mut().packages[0].id.reference = None;
-    controller.as_mut().propose("upgrade".into(), 0);
-    assert!(controller.rust().pending.is_none());
+    controller.confirm(false);
+    controller.packages[0].id.reference = None;
+    controller.propose("upgrade", 0);
+    assert!(controller.pending.is_none());
 }
 #[test]
 fn source_failures_and_busy_requests_preserve_the_active_operation() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller
-        .as_mut()
-        .load("Sources".into(), "".into(), "unknown".into(), false, false);
+    let mut controller = Controller::new();
+    controller.load("Sources", "", "unknown", false, false);
     assert_eq!(controller.status().to_string(), "Unknown source.");
-    assert!(!*controller.busy());
-    controller
-        .as_mut()
-        .rust_mut()
-        .failures
-        .push(BackendFailure {
+    assert!(!controller.busy());
+    controller.failures.push(BackendFailure {
+        backend: "fwupd".into(),
+        error: EngineError::Unavailable {
             backend: "fwupd".into(),
-            error: EngineError::Unavailable {
-                backend: "fwupd".into(),
-                reason: "Synthetic daemon offline".into(),
-            },
-        });
-    controller.as_mut().select(0);
+            reason: "Synthetic daemon offline".into(),
+        },
+    });
+    controller.select(0);
     assert!(controller
         .details()
         .to_string()
         .contains("PkgDeck couldn't use Firmware: synthetic daemon offline."));
-    controller.as_mut().rust_mut().failures.clear();
-    controller.as_mut().rust_mut().sources.push(Source {
+    controller.failures.clear();
+    controller.sources.push(Source {
         backend: "fwupd".into(),
         capabilities: vec![Capability::Refresh],
         availability: Ok(Availability::Unavailable("Synthetic unavailable".into())),
     });
-    controller.as_mut().select(0);
+    controller.select(0);
     assert!(controller
         .details()
         .to_string()
         .contains("Synthetic unavailable"));
-    controller.as_mut().propose("refresh".into(), 0);
-    assert!(controller.rust().pending.is_none());
+    controller.propose("refresh", 0);
+    assert!(controller.pending.is_none());
     let (sender, receiver) = mpsc::channel();
     let cancel = Cancellation::default();
-    controller.as_mut().rust_mut().worker = Some(Worker {
+    controller.worker = Some(Worker {
         handle: thread::spawn(|| {}),
         receiver,
         cancel: cancel.clone(),
@@ -6621,15 +6153,13 @@ fn source_failures_and_busy_requests_preserve_the_active_operation() {
             change: repositories::Change::Remove,
         })),
     });
-    controller.as_mut().load_repositories();
-    controller.as_mut().change_repository("invalid".into());
-    controller.as_mut().propose_checked("[]".into());
-    controller
-        .as_mut()
-        .load("Sources".into(), "".into(), "".into(), false, true);
+    controller.load_repositories();
+    controller.change_repository("invalid");
+    controller.propose_checked("[]");
+    controller.load("Sources", "", "", false, true);
     assert!(!cancel.requested());
-    assert!(controller.rust().queued.is_none());
-    controller.as_mut().cancel();
+    assert!(controller.queued.is_none());
+    controller.cancel();
     assert!(cancel.requested());
     assert!(controller
         .status()
@@ -6640,14 +6170,13 @@ fn source_failures_and_busy_requests_preserve_the_active_operation() {
             repositories::Report::default(),
         ))))
         .unwrap_or_else(|_| panic!("worker channel closed"));
-    controller.as_mut().poll();
-    assert!(controller.rust().worker.is_none());
-    assert!(!*controller.busy());
+    controller.poll();
+    assert!(controller.worker.is_none());
+    assert!(!controller.busy());
 }
 #[test]
 fn streamed_details_preserve_progress_and_finish_cleanly() {
-    let mut object = ffi::create_controller();
-    let mut controller = object.pin_mut();
+    let mut controller = Controller::new();
     let package = Package {
         id: PackageId {
             backend: "fwupd".into(),
@@ -6668,11 +6197,9 @@ fn streamed_details_preserve_progress_and_finish_cleanly() {
         adopt_with: None,
         waiting_until: None,
     };
-    controller.as_mut().rust_mut().packages = vec![package.clone()];
-    controller.as_mut().rust_mut().selected = Some(package.id.clone());
-    controller
-        .as_mut()
-        .set_rows(encoded(vec![package_row(&package, &[], None)]));
+    controller.packages = vec![package.clone()];
+    controller.selected = Some(package.id.clone());
+    controller.set_rows(encoded(vec![package_row(&package, &[], None)]));
     let mut details = PackageDetails {
         package: package.clone(),
         description: "Synthetic firmware details".into(),
@@ -6683,7 +6210,7 @@ fn streamed_details_preserve_progress_and_finish_cleanly() {
     details.package.display_name = "Synthetic BIOS".into();
     let (sender, receiver) = mpsc::channel();
     let (release, wait) = mpsc::channel();
-    controller.as_mut().rust_mut().worker = Some(Worker {
+    controller.worker = Some(Worker {
         handle: thread::spawn(move || {
             wait.recv_timeout(std::time::Duration::from_secs(10))
                 .unwrap();
@@ -6692,33 +6219,31 @@ fn streamed_details_preserve_progress_and_finish_cleanly() {
         cancel: Cancellation::default(),
         job: Job::Details(package.id.clone()),
     });
-    controller.as_mut().set_busy(true);
+    controller.set_busy(true);
     sender
         .send(Reply::DetailsPreview(Box::new(details.clone())))
         .unwrap_or_else(|_| panic!("closed channel"));
     sender
         .send(Reply::Progress("Loading device metadata".into()))
         .unwrap_or_else(|_| panic!("closed channel"));
-    controller.as_mut().poll();
+    controller.poll();
     assert_eq!(controller.status().to_string(), "Loading device metadata");
     assert!(controller
         .details()
         .to_string()
         .contains("Synthetic firmware details"));
     assert!(controller.rows().to_string().contains("Synthetic BIOS"));
-    assert!(*controller.busy());
+    assert!(controller.busy());
     release.send(()).unwrap();
     sender
         .send(Reply::Done(Ok(Payload::Details(Box::new(details)))))
         .unwrap_or_else(|_| panic!("closed channel"));
-    controller.as_mut().poll();
-    assert!(!*controller.busy());
-    assert!(controller.rust().worker.is_none());
-    controller
-        .as_mut()
-        .apply(Ok(Payload::Written(OperationOutcome {
-            cancellation_deferred: true,
-        })));
+    controller.poll();
+    assert!(!controller.busy());
+    assert!(controller.worker.is_none());
+    controller.apply(Ok(Payload::Written(OperationOutcome {
+        cancellation_deferred: true,
+    })));
     assert!(controller
         .status()
         .to_string()
@@ -6726,50 +6251,37 @@ fn streamed_details_preserve_progress_and_finish_cleanly() {
 }
 #[test]
 fn new_view_discards_superseded_reports_and_cancellation_errors() {
-    let mut object = ffi::create_controller();
-    let mut controller = object.pin_mut();
+    let mut controller = Controller::new();
     let (_sender, receiver) = mpsc::channel();
     let cancel = Cancellation::default();
-    controller.as_mut().rust_mut().worker = Some(Worker {
+    controller.worker = Some(Worker {
         handle: thread::spawn(|| {}),
         receiver,
         cancel: cancel.clone(),
         job: Job::Load("Sources".into(), "".into()),
     });
-    controller
-        .as_mut()
-        .load("Updates".into(), "".into(), "".into(), false, true);
+    controller.load("Updates", "", "", false, true);
     assert!(cancel.requested());
-    assert!(matches!(&controller.rust().queued, Some(Job::Load(view, _)) if view == "Updates"));
+    assert!(matches!(&controller.queued, Some(Job::Load(view, _)) if view == "Updates"));
     let status = controller.status().to_string();
-    controller.as_mut().apply(Err(EngineError::Cancelled));
+    controller.apply(Err(EngineError::Cancelled));
     assert_eq!(controller.status().to_string(), status);
-    controller.as_mut().apply(Err(EngineError::NotFound));
+    controller.apply(Err(EngineError::NotFound));
     assert!(controller
         .status()
         .to_string()
         .contains("No package matches"));
-    controller
-        .as_mut()
-        .apply(Ok(Payload::Packages(PackageReport::default())));
-    controller.as_mut().apply(Ok(Payload::Sources(vec![Source {
+    controller.apply(Ok(Payload::Packages(PackageReport::default())));
+    controller.apply(Ok(Payload::Sources(vec![Source {
         backend: "fwupd".into(),
         capabilities: vec![],
         availability: Ok(Availability::Available),
     }])));
-    assert!(controller.rust().sources.is_empty());
+    assert!(controller.sources.is_empty());
     assert_eq!(controller.rows().to_string(), "[]");
-    controller
-        .as_mut()
-        .rust_mut()
-        .worker
-        .take()
-        .unwrap()
-        .handle
-        .join()
-        .unwrap();
-    controller.as_mut().rust_mut().queued = None;
-    controller.as_mut().apply(Err(EngineError::Cancelled));
+    controller.worker.take().unwrap().handle.join().unwrap();
+    controller.queued = None;
+    controller.apply(Err(EngineError::Cancelled));
     assert_eq!(controller.status().to_string(), "Cancelled.");
 }
 struct Fixture {
@@ -7032,8 +6544,7 @@ fn an_automatic_run_remembers_casks_that_stopped_for_the_password() {
         .any(|reply| matches!(reply, Reply::NeedsPassword(id) if *id == mail.id)));
 
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().cask_versions = BTreeMap::from([
+    controller.cask_versions = BTreeMap::from([
         (mail.id.clone(), "2".to_owned()),
         (editor.id.clone(), "5".to_owned()),
     ]);
@@ -7041,14 +6552,14 @@ fn an_automatic_run_remembers_casks_that_stopped_for_the_password() {
         .into_iter()
         .filter(|reply| matches!(reply, Reply::NeedsPassword(_) | Reply::Done(_)))
         .collect();
-    controller.as_mut().rust_mut().worker = Some(fake_worker(job, replies));
-    controller.as_mut().poll();
+    controller.worker = Some(fake_worker(job, replies));
+    controller.poll();
     let notice: Value = serde_json::from_str(&controller.notice().to_string()).unwrap();
     assert_eq!(notice["kind"], "info");
     assert_eq!(notice["title"], "mail-app needs your password to update");
-    assert!(controller.rust().needs_password.skips("mail-app", "2"));
-    assert!(!controller.rust().needs_password.skips("editor-app", "5"));
-    assert!(controller.rust().password_casks.is_empty());
+    assert!(controller.needs_password.skips("mail-app", "2"));
+    assert!(!controller.needs_password.skips("editor-app", "5"));
+    assert!(controller.password_casks.is_empty());
 }
 #[test]
 fn casks_in_one_brew_show_as_it_reaches_each_one() {
@@ -7245,14 +6756,13 @@ fn only_updates_that_fail_on_their_own_are_remembered_as_failed() {
     };
     let remembered = |error: EngineError, job: Job| {
         let mut controller = synthetic_controller();
-        let mut controller = controller.pin_mut();
-        controller.as_mut().rust_mut().packages = vec![one.clone(), two.clone()];
+        controller.packages = vec![one.clone(), two.clone()];
         let mut engine = Engine::default();
         engine.register(StoppedTool(error)).unwrap();
         let replies = run_job(&mut engine, job.clone(), &Cancellation::default());
-        controller.as_mut().rust_mut().worker = Some(fake_worker(job, replies));
-        controller.as_mut().poll();
-        let failed = &controller.rust().failed_updates;
+        controller.worker = Some(fake_worker(job, replies));
+        controller.poll();
+        let failed = &controller.failed_updates;
         [&one, &two].map(|package| failed.skips(&package.id, "2"))
     };
     let killed = |signal| {
@@ -7401,7 +6911,7 @@ fn update_all_skips_updates_that_failed_until_they_work() {
     let mut tool = available("anchor", "anchor", "Anchor (AVM)", "2.0");
     tool.id.reference = Some("/home/fixture/.avm/bin/avm".into());
     let upgrade = |package: &Package| Operation::Upgrade(package.id.clone());
-    let run = |controller: &mut Pin<&mut ffi::PackageController>, job: Job, broken: bool| {
+    let run = |controller: &mut Controller, job: Job, broken: bool| {
         let mut engine = Engine::default();
         engine
             .register(PasswordCask { locked: "mail-app" })
@@ -7411,11 +6921,11 @@ fn update_all_skips_updates_that_failed_until_they_work() {
             .into_iter()
             .filter(|reply| matches!(reply, Reply::NeedsPassword(_) | Reply::Done(_)))
             .collect();
-        controller.as_mut().rust_mut().worker = Some(fake_worker(job, replies));
-        controller.as_mut().poll();
+        controller.worker = Some(fake_worker(job, replies));
+        controller.poll();
     };
-    let held = |controller: &Pin<&mut ffi::PackageController>| -> Vec<(String, String)> {
-        serde_json::from_str::<Vec<Value>>(controller.held_updates().as_str())
+    let held = |controller: &Controller| -> Vec<(String, String)> {
+        serde_json::from_str::<Vec<Value>>(controller.held_updates())
             .unwrap()
             .iter()
             .map(|held| {
@@ -7427,9 +6937,8 @@ fn update_all_skips_updates_that_failed_until_they_work() {
             .collect()
     };
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().packages = vec![mail.clone(), tool.clone()];
-    controller.as_mut().rust_mut().updates_view = true;
+    controller.packages = vec![mail.clone(), tool.clone()];
+    controller.updates_view = true;
     run(
         &mut controller,
         Job::UpgradeAll(vec![upgrade(&mail), upgrade(&tool)], None),
@@ -7443,9 +6952,9 @@ fn update_all_skips_updates_that_failed_until_they_work() {
     assert!(detail.contains("Anchor (AVM): "), "{detail}");
     assert!(detail.contains("Mail App: "), "{detail}");
     // The tool waits as a failure, the cask for the password.
-    assert!(controller.rust().failed_updates.skips(&tool.id, "2.0"));
-    assert!(!controller.rust().failed_updates.skips(&mail.id, "2"));
-    assert!(controller.rust().needs_password.skips("mail-app", "2"));
+    assert!(controller.failed_updates.skips(&tool.id, "2.0"));
+    assert!(!controller.failed_updates.skips(&mail.id, "2"));
+    assert!(controller.needs_password.skips("mail-app", "2"));
     assert_eq!(
         held(&controller),
         [
@@ -7457,14 +6966,14 @@ fn update_all_skips_updates_that_failed_until_they_work() {
     // the password for.
     let other = available("homebrew-cask", "other-app", "Other App", "7");
     let same_name = available("apt", "mail-app", "Mail App", "9");
-    controller.as_mut().rust_mut().packages = vec![other, same_name, mail.clone(), tool.clone()];
-    controller.as_mut().publish_held_updates();
+    controller.packages = vec![other, same_name, mail.clone(), tool.clone()];
+    controller.publish_held_updates();
     assert!(held(&controller).contains(&("mail-app".into(), "password".into())));
-    controller.as_mut().rust_mut().packages = vec![mail.clone(), tool.clone()];
+    controller.packages = vec![mail.clone(), tool.clone()];
     // Update all leaves the failed one out, and asks for the cask.
-    controller.as_mut().propose("upgrade-all".into(), -1);
+    controller.propose("upgrade-all", -1);
     assert!(matches!(
-        &controller.rust().pending,
+        &controller.pending,
         Some(Job::UpgradeAll(operations, _))
             if !operations.is_empty() && !operations.contains(&upgrade(&tool))
     ));
@@ -7475,22 +6984,22 @@ fn update_all_skips_updates_that_failed_until_they_work() {
         "{summary}"
     );
     // With nothing else left, it tries it again.
-    controller.as_mut().confirm(false);
-    controller.as_mut().rust_mut().packages = vec![tool.clone()];
-    controller.as_mut().propose("upgrade-all".into(), -1);
+    controller.confirm(false);
+    controller.packages = vec![tool.clone()];
+    controller.propose("upgrade-all", -1);
     assert!(matches!(
-        &controller.rust().pending,
+        &controller.pending,
         Some(Job::UpgradeAll(operations, _)) if operations == &[upgrade(&tool)]
     ));
-    controller.as_mut().confirm(false);
+    controller.confirm(false);
     // A newer version is tried again and isn't marked.
     let newer = available("anchor", "anchor", "Anchor (AVM)", "2.1");
     let newer = Package {
         id: tool.id.clone(),
         ..newer
     };
-    controller.as_mut().rust_mut().packages = vec![newer.clone()];
-    controller.as_mut().publish_held_updates();
+    controller.packages = vec![newer.clone()];
+    controller.publish_held_updates();
     assert!(held(&controller).iter().all(|(name, _)| name != "anchor"));
     // One change that fails on its own is remembered too.
     run(
@@ -7498,31 +7007,31 @@ fn update_all_skips_updates_that_failed_until_they_work() {
         Job::Write(upgrade(&tool), None, None),
         true,
     );
-    assert!(controller.rust().failed_updates.skips(&tool.id, "2.1"));
+    assert!(controller.failed_updates.skips(&tool.id, "2.1"));
     // A batch that failed before any step ran blames none of them.
-    controller.as_mut().rust_mut().packages = vec![mail.clone(), newer.clone()];
+    controller.packages = vec![mail.clone(), newer.clone()];
     let job = Job::UpgradeAll(vec![upgrade(&mail), upgrade(&tool)], None);
-    controller.as_mut().rust_mut().worker = Some(fake_worker(
+    controller.worker = Some(fake_worker(
         job,
         vec![Reply::Done(Err(EngineError::NotFound))],
     ));
-    controller.as_mut().poll();
-    assert!(!controller.rust().failed_updates.skips(&mail.id, "2"));
-    controller.as_mut().rust_mut().packages = vec![mail.clone(), tool.clone()];
+    controller.poll();
+    assert!(!controller.failed_updates.skips(&mail.id, "2"));
+    controller.packages = vec![mail.clone(), tool.clone()];
     // Once it works, it's forgotten, and so is the cask.
     run(
         &mut controller,
         Job::Write(upgrade(&tool), None, None),
         false,
     );
-    assert!(!controller.rust().failed_updates.skips(&tool.id, "2.0"));
+    assert!(!controller.failed_updates.skips(&tool.id, "2.0"));
     let mut engine = Engine::default();
     engine.register(PasswordCask { locked: "other" }).unwrap();
     let job = Job::Write(upgrade(&mail), None, None);
     let replies = run_job(&mut engine, job.clone(), &Cancellation::default());
-    controller.as_mut().rust_mut().worker = Some(fake_worker(job, replies));
-    controller.as_mut().poll();
-    assert!(!controller.rust().needs_password.skips("mail-app", "2"));
+    controller.worker = Some(fake_worker(job, replies));
+    controller.poll();
+    assert!(!controller.needs_password.skips("mail-app", "2"));
     assert!(held(&controller).is_empty());
 }
 #[test]
@@ -7577,22 +7086,17 @@ fn a_failure_notice_goes_once_its_updates_are_done() {
     tool.candidate_version = Some("2.0".into());
     tool.update = UpdateAvailability::Available;
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().updates_view = true;
-    let list = |controller: &mut Pin<&mut ffi::PackageController>, packages: Vec<Package>| {
-        controller
-            .as_mut()
-            .apply(Ok(Payload::Packages(PackageReport {
-                packages,
-                failures: vec![],
-                successful_sources: vec!["anchor".into()],
-            })));
+    controller.updates_view = true;
+    let list = |controller: &mut Controller, packages: Vec<Package>| {
+        controller.apply(Ok(Payload::Packages(PackageReport {
+            packages,
+            failures: vec![],
+            successful_sources: vec!["anchor".into()],
+        })));
     };
-    let fail = |controller: &mut Pin<&mut ffi::PackageController>, job: Job| {
-        controller.as_mut().rust_mut().retry_job = Some(job);
-        controller
-            .as_mut()
-            .set_notice(r#"{"kind":"error","title":"Anchor (AVM) didn't update"}"#.into());
+    let fail = |controller: &mut Controller, job: Job| {
+        controller.retry_job = Some(job);
+        controller.set_notice(r#"{"kind":"error","title":"Anchor (AVM) didn't update"}"#);
     };
     // Still waiting: the notice stays.
     fail(
@@ -7602,16 +7106,16 @@ fn a_failure_notice_goes_once_its_updates_are_done() {
     list(&mut controller, vec![tool.clone()]);
     assert_ne!(controller.notice().to_string(), "{}");
     // Only the Updates list tells: another page doesn't list it.
-    controller.as_mut().rust_mut().updates_view = false;
+    controller.updates_view = false;
     list(&mut controller, vec![]);
     assert_ne!(controller.notice().to_string(), "{}");
-    controller.as_mut().rust_mut().updates_view = true;
+    controller.updates_view = true;
     // Updated somewhere else, so still listed but current: it goes.
     let mut current = tool.clone();
     current.update = UpdateAvailability::Current;
     list(&mut controller, vec![current]);
     assert_eq!(controller.notice().to_string(), "{}");
-    assert!(controller.rust().retry_job.is_none());
+    assert!(controller.retry_job.is_none());
     // A whole source can't be told apart by package, so it stays.
     fail(
         &mut controller,
@@ -7639,8 +7143,7 @@ fn a_background_check_forgets_failed_updates_that_are_done() {
     let done = package("foundry", UpdateAvailability::Current);
     let unchecked = package("nix", UpdateAvailability::Available);
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().failed_updates.remember(
+    controller.failed_updates.remember(
         &[
             (waiting.id.clone(), "2.0".into()),
             (done.id.clone(), "2.0".into()),
@@ -7648,7 +7151,7 @@ fn a_background_check_forgets_failed_updates_that_are_done() {
         ],
         &[],
     );
-    controller.as_mut().finish_background_check(PackageReport {
+    controller.finish_background_check(PackageReport {
         packages: vec![waiting.clone(), done.clone()],
         failures: vec![BackendFailure {
             backend: "nix".into(),
@@ -7656,7 +7159,7 @@ fn a_background_check_forgets_failed_updates_that_are_done() {
         }],
         successful_sources: vec!["anchor".into(), "foundry".into()],
     });
-    let failed = &controller.rust().failed_updates;
+    let failed = &controller.failed_updates;
     // Still listed at that version: kept.
     assert!(failed.skips(&waiting.id, "2.0"));
     // Up to date now: forgotten.
@@ -7686,8 +7189,7 @@ fn a_failed_cleanup_line_names_the_step() {
 #[test]
 fn a_refused_password_reads_as_plain_advice_on_its_row() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().prefetch.clear();
+    controller.prefetch.clear();
     let package = synthetic_package("htop", "htop");
     let upgrade = Operation::Upgrade(package.id.clone());
     finish_write(
@@ -7708,45 +7210,37 @@ fn a_refused_password_reads_as_plain_advice_on_its_row() {
 }
 /// Proposes every listed cleanup task, as Clean all does.
 /// Checks every task, then cleans the checked ones.
-fn propose_every_cleanup(controller: &mut Pin<&mut ffi::PackageController>) {
+fn propose_every_cleanup(controller: &mut Controller) {
     let ids: Vec<_> = controller
-        .rust()
         .cleanup
         .iter()
         .map(|item| item.id.clone())
         .collect();
     for id in &ids {
-        let preferences = &mut controller.as_mut().rust_mut().cleanup_preferences;
+        let preferences = &mut controller.cleanup_preferences;
         preferences.set_included(id.clone(), true);
     }
-    controller
-        .as_mut()
-        .propose_clean_checked(encoded(json!(ids)));
+    controller.propose_clean_checked(&encoded(json!(ids)));
 }
 /// Lets `job` finish with `result`, as its worker would.
-fn finish_write(
-    controller: &mut Pin<&mut ffi::PackageController>,
-    job: Job,
-    result: Result<Payload, EngineError>,
-) {
+fn finish_write(controller: &mut Controller, job: Job, result: Result<Payload, EngineError>) {
     let (sender, receiver) = mpsc::channel();
     sender.send(Reply::Done(result)).unwrap();
-    controller.as_mut().rust_mut().worker = Some(Worker {
+    controller.worker = Some(Worker {
         handle: thread::spawn(|| {}),
         receiver,
         cancel: Cancellation::default(),
         job,
     });
-    wait_until(controller, |c| c.rust().worker.is_none());
+    wait_until(controller, |c| c.worker.is_none());
 }
-fn parsed(text: &QString) -> Value {
+fn parsed(text: &str) -> Value {
     serde_json::from_str(&text.to_string()).unwrap()
 }
 #[test]
 fn a_failed_step_marks_its_row_until_a_later_look_shows_it_done() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().prefetch.clear();
+    controller.prefetch.clear();
     let id = |key: &str| CleanupId {
         backend: "projects".into(),
         key: key.into(),
@@ -7781,10 +7275,10 @@ fn a_failed_step_marks_its_row_until_a_later_look_shows_it_done() {
     assert_eq!(failure["urgent"], false);
     assert_eq!(failure["retry"], true);
     // The toast going away leaves the failure and its Retry.
-    controller.as_mut().dismiss_notice();
+    controller.dismiss_notice();
     assert_eq!(controller.notice().to_string(), "{}");
     assert_ne!(controller.failure().to_string(), "{}");
-    assert!(controller.rust().retry_job.is_some());
+    assert!(controller.retry_job.is_some());
     // Cleaned some other way: its row and, once both are, the failure go.
     let item = |id: &CleanupId| CleanupItem {
         id: id.clone(),
@@ -7795,12 +7289,9 @@ fn a_failed_step_marks_its_row_until_a_later_look_shows_it_done() {
         bytes: None,
         restorable: false,
     };
-    let look =
-        |controller: &mut Pin<&mut ffi::PackageController>, items: Vec<CleanupItem>, failures| {
-            controller
-                .as_mut()
-                .apply(Ok(Payload::Cleanup(CleanupReport { items, failures })));
-        };
+    let look = |controller: &mut Controller, items: Vec<CleanupItem>, failures| {
+        controller.apply(Ok(Payload::Cleanup(CleanupReport { items, failures })));
+    };
     look(&mut controller, vec![item(&kept_id)], vec![]);
     assert_eq!(
         parsed(controller.failed_rows()).as_array().unwrap().len(),
@@ -7823,13 +7314,12 @@ fn a_failed_step_marks_its_row_until_a_later_look_shows_it_done() {
     look(&mut controller, vec![], vec![]);
     assert_eq!(controller.failed_rows().to_string(), "[]");
     assert_eq!(controller.failure().to_string(), "{}");
-    assert!(controller.rust().retry_job.is_none());
+    assert!(controller.retry_job.is_none());
 }
 #[test]
 fn a_cancelled_step_is_no_failure_and_a_removal_seen_gone_clears_its_row() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().prefetch.clear();
+    controller.prefetch.clear();
     let clean = Operation::Clean(CleanupId {
         backend: "projects".into(),
         key: "worktrees:/code/app".into(),
@@ -7851,15 +7341,13 @@ fn a_cancelled_step_is_no_failure_and_a_removal_seen_gone_clears_its_row() {
         parsed(controller.failed_rows()).as_array().unwrap().len(),
         1
     );
-    controller.as_mut().rust_mut().active_view = "Installed".into();
-    let look = |controller: &mut Pin<&mut ffi::PackageController>, packages: Vec<Package>| {
-        controller
-            .as_mut()
-            .apply(Ok(Payload::Packages(PackageReport {
-                packages,
-                failures: vec![],
-                successful_sources: vec!["apt".into()],
-            })));
+    controller.active_view = "Installed".into();
+    let look = |controller: &mut Controller, packages: Vec<Package>| {
+        controller.apply(Ok(Payload::Packages(PackageReport {
+            packages,
+            failures: vec![],
+            successful_sources: vec!["apt".into()],
+        })));
     };
     // Still installed: the removal didn't happen.
     look(&mut controller, vec![package]);
@@ -7885,8 +7373,7 @@ fn unrelated_source_reports_keep_failed_changes_and_their_retry() {
         clean,
     ] {
         let mut controller = synthetic_controller();
-        let mut controller = controller.pin_mut();
-        controller.as_mut().rust_mut().prefetch.clear();
+        controller.prefetch.clear();
         let cleaning = matches!(operation, Operation::Clean(_));
         let updating = matches!(operation, Operation::Upgrade(_));
         finish_write(
@@ -7894,7 +7381,7 @@ fn unrelated_source_reports_keep_failed_changes_and_their_retry() {
             Job::Write(operation.clone(), None, None),
             Err(EngineError::NotFound),
         );
-        controller.as_mut().rust_mut().active_view = if cleaning {
+        controller.active_view = if cleaning {
             "Clean"
         } else if updating {
             "Updates"
@@ -7902,10 +7389,10 @@ fn unrelated_source_reports_keep_failed_changes_and_their_retry() {
             "Installed"
         }
         .into();
-        controller.as_mut().rust_mut().updates_view = updating;
-        let look = |controller: &mut Pin<&mut ffi::PackageController>, source: &str| {
-            controller.as_mut().rust_mut().source_filter = vec![source.into()];
-            controller.as_mut().apply(Ok(if cleaning {
+        controller.updates_view = updating;
+        let look = |controller: &mut Controller, source: &str| {
+            controller.source_filter = vec![source.into()];
+            controller.apply(Ok(if cleaning {
                 Payload::Cleanup(CleanupReport {
                     items: vec![],
                     failures: vec![],
@@ -7925,22 +7412,20 @@ fn unrelated_source_reports_keep_failed_changes_and_their_retry() {
             "{operation:?}"
         );
         assert_ne!(controller.failure().to_string(), "{}", "{operation:?}");
-        assert!(controller.rust().retry_job.is_some(), "{operation:?}");
+        assert!(controller.retry_job.is_some(), "{operation:?}");
         if !cleaning {
-            controller.as_mut().rust_mut().source_filter.clear();
-            controller
-                .as_mut()
-                .apply(Ok(Payload::Packages(PackageReport::default())));
+            controller.source_filter.clear();
+            controller.apply(Ok(Payload::Packages(PackageReport::default())));
             assert_eq!(
                 parsed(controller.failed_rows()).as_array().unwrap().len(),
                 1
             );
-            assert!(controller.rust().retry_job.is_some());
+            assert!(controller.retry_job.is_some());
         }
         look(&mut controller, operation.backend());
         assert_eq!(controller.failed_rows().to_string(), "[]");
         assert_eq!(controller.failure().to_string(), "{}");
-        assert!(controller.rust().retry_job.is_none());
+        assert!(controller.retry_job.is_none());
     }
 }
 #[test]
@@ -7957,8 +7442,7 @@ fn a_step_outside_a_package_or_task_is_named_by_its_title() {
 #[test]
 fn a_refused_password_is_urgent_and_a_step_that_works_clears_its_row() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().prefetch.clear();
+    controller.prefetch.clear();
     let package = synthetic_package("htop", "htop");
     let install = Operation::Install(package.id.clone());
     finish_write(
@@ -7997,13 +7481,11 @@ fn a_refused_password_is_urgent_and_a_step_that_works_clears_its_row() {
     // installed package is not evidence about the failed target either.
     let mut offered = package.clone();
     offered.installed_version = None;
-    controller
-        .as_mut()
-        .apply(Ok(Payload::Packages(PackageReport {
-            packages: vec![offered, synthetic_package("vim", "vim")],
-            failures: vec![],
-            successful_sources: vec!["apt".into()],
-        })));
+    controller.apply(Ok(Payload::Packages(PackageReport {
+        packages: vec![offered, synthetic_package("vim", "vim")],
+        failures: vec![],
+        successful_sources: vec!["apt".into()],
+    })));
     assert_eq!(
         parsed(controller.failed_rows())
             .as_array()
@@ -8011,17 +7493,15 @@ fn a_refused_password_is_urgent_and_a_step_that_works_clears_its_row() {
             .len(),
         1
     );
-    assert!(controller.rust().retry_job.is_some());
+    assert!(controller.retry_job.is_some());
     // Installed after all: the row and the failure clear.
     let mut installed = package.clone();
     installed.installed_version = Some("1".into());
-    controller
-        .as_mut()
-        .apply(Ok(Payload::Packages(PackageReport {
-            packages: vec![installed],
-            failures: vec![],
-            successful_sources: vec!["apt".into()],
-        })));
+    controller.apply(Ok(Payload::Packages(PackageReport {
+        packages: vec![installed],
+        failures: vec![],
+        successful_sources: vec!["apt".into()],
+    })));
     assert_eq!(controller.failed_rows().to_string(), "[]");
     assert_eq!(controller.failure().to_string(), "{}");
     // Retrying runs it again and forgets the failure.
@@ -8030,7 +7510,7 @@ fn a_refused_password_is_urgent_and_a_step_that_works_clears_its_row() {
         Job::Write(install.clone(), None, None),
         Err(EngineError::NotFound),
     );
-    controller.as_mut().retry_change();
+    controller.retry_change();
     assert_eq!(controller.failure().to_string(), "{}");
     // Once it works, its row clears.
     finish_write(
@@ -8056,14 +7536,13 @@ fn a_failed_cleanup_is_named_by_its_row_not_its_key() {
     };
     let clean = Operation::Clean(item.id.clone());
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().cleanup = vec![item];
-    let names = controller.rust().names_for(std::slice::from_ref(&clean));
+    controller.cleanup = vec![item];
+    let names = controller.names_for(std::slice::from_ref(&clean));
     // Remembered at confirmation, so a refresh that drops the row
     // still names it.
-    controller.as_mut().rust_mut().names.extend(names);
-    controller.as_mut().rust_mut().cleanup.clear();
-    let names = controller.rust().names_for(std::slice::from_ref(&clean));
+    controller.names.extend(names);
+    controller.cleanup.clear();
+    let names = controller.names_for(std::slice::from_ref(&clean));
     let notice = write_notice(
         &Job::CleanAll(vec![clean.clone()]),
         &Ok(ran(&[(
@@ -8296,12 +7775,10 @@ fn update_all_leaves_apt_out_when_removals_are_off() {
         package
     };
     for allowed in [true, false] {
-        let mut controller = ffi::create_controller();
-        let mut controller = controller.pin_mut();
-        controller.as_mut().set_allow_removals(allowed);
-        controller.as_mut().rust_mut().packages =
-            vec![available("apt", "linux"), available("homebrew", "wget")];
-        controller.as_mut().apply(Ok(Payload::UpgradePreview(
+        let mut controller = Controller::new();
+        controller.set_allow_removals(allowed);
+        controller.packages = vec![available("apt", "linux"), available("homebrew", "wget")];
+        controller.apply(Ok(Payload::UpgradePreview(
             vec![all("apt"), all("homebrew")],
             2,
             Some(plan.clone()),
@@ -8309,7 +7786,7 @@ fn update_all_leaves_apt_out_when_removals_are_off() {
         )));
         let confirmation = controller.confirmation().to_string();
         let pending = expect!(
-            &controller.rust().pending,
+            &controller.pending,
             Some(Job::UpgradeAll(operations, apt)) => (operations.clone(), apt.clone())
         );
         if allowed {
@@ -8325,16 +7802,15 @@ fn update_all_leaves_apt_out_when_removals_are_off() {
         }
     }
     // With nothing else to update, nothing waits for confirmation.
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().set_allow_removals(false);
-    controller.as_mut().apply(Ok(Payload::UpgradePreview(
+    let mut controller = Controller::new();
+    controller.set_allow_removals(false);
+    controller.apply(Ok(Payload::UpgradePreview(
         vec![all("apt")],
         1,
         Some(plan),
         None,
     )));
-    assert!(controller.rust().pending.is_none());
+    assert!(controller.pending.is_none());
     assert!(controller
         .status()
         .to_string()
@@ -8352,9 +7828,8 @@ fn update_all_confirms_the_versions_and_packages_in_the_fresh_apt_plan() {
         installs: vec![],
         removals: vec![],
     };
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().apply(Ok(Payload::UpgradePreview(
+    let mut controller = Controller::new();
+    controller.apply(Ok(Payload::UpgradePreview(
         vec![operation],
         1,
         Some(plan),
@@ -8383,15 +7858,14 @@ fn update_all_stops_when_the_fresh_apt_plan_is_empty() {
         installs: vec![],
         removals: vec![],
     };
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().apply(Ok(Payload::UpgradePreview(
+    let mut controller = Controller::new();
+    controller.apply(Ok(Payload::UpgradePreview(
         vec![operation],
         1,
         Some(plan),
         None,
     )));
-    assert!(controller.rust().pending.is_none());
+    assert!(controller.pending.is_none());
     assert_eq!(controller.status().to_string(), "APT has no updates ready.");
 }
 
@@ -8410,17 +7884,16 @@ fn a_queued_update_shows_the_original_non_apt_rows_if_apt_is_omitted() {
     let mut flatpak = fixture_row();
     flatpak.id.backend = "flatpak".into();
     flatpak.update = UpdateAvailability::Available;
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    assert!(controller.rust().packages.is_empty());
-    controller.as_mut().apply(Ok(Payload::UpgradePreview(
+    let mut controller = Controller::new();
+    assert!(controller.packages.is_empty());
+    controller.apply(Ok(Payload::UpgradePreview(
         vec![all("apt"), all("flatpak")],
         2,
         Some(plan),
         Some(vec![flatpak]),
     )));
     assert!(
-        matches!(&controller.rust().pending, Some(Job::UpgradeAll(operations, None)) if operations == &[all("flatpak")])
+        matches!(&controller.pending, Some(Job::UpgradeAll(operations, None)) if operations == &[all("flatpak")])
     );
     let confirmation = controller.confirmation().to_string();
     assert!(confirmation.contains("APT is left out because it would downgrade"));
@@ -8433,10 +7906,9 @@ fn update_all_waits_for_a_running_write_before_showing_the_apt_plan() {
     apt.id.backend = "apt".into();
     apt.installed_version = Some("1.0".into());
     apt.update = UpdateAvailability::Available;
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     let (_sender, receiver) = mpsc::channel();
-    let rust = controller.as_mut().rust_mut();
+    let rust = &mut controller;
     rust.updates_view = true;
     rust.packages = vec![apt];
     rust.worker = Some(Worker {
@@ -8451,10 +7923,10 @@ fn update_all_waits_for_a_running_write_before_showing_the_apt_plan() {
             None,
         ),
     });
-    controller.as_mut().propose("upgrade-all".into(), 0);
-    assert!(controller.rust().pending.is_none());
+    controller.propose("upgrade-all", 0);
+    assert!(controller.pending.is_none());
     assert!(
-        matches!(&controller.rust().queued, Some(Job::PlanUpgrade(operations, 1, Some(rows)))
+        matches!(&controller.queued, Some(Job::PlanUpgrade(operations, 1, Some(rows)))
             if operations == &[Operation::UpgradeAll { backend: "apt".into() }]
                 && rows.len() == 1 && rows[0].id.backend == "apt")
     );
@@ -8604,26 +8076,23 @@ fn a_preload_waits_for_new_releases_like_any_other_load() {
             None,
         ))
     }
-    let mut controller = ffi::create_synthetic_controller(gem_engine);
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().natives.release_watch = a_day;
-    controller.as_mut().rust_mut().prefetch.clear();
+    let mut controller = Controller::synthetic(gem_engine);
+    controller.natives.release_watch = a_day;
+    controller.prefetch.clear();
     let key = cache_key("Updates", "", &[], false);
-    controller
-        .as_mut()
-        .start_prefetch("Updates".into(), key.clone());
-    wait_until(&mut controller, |c| c.rust().prefetch_worker.is_none());
-    let Some((_, Payload::Packages(report))) = controller.rust().prefetched.get(&key) else {
+    controller.start_prefetch("Updates".into(), key.clone());
+    wait_until(&mut controller, |c| c.prefetch_worker.is_none());
+    let Some((_, Payload::Packages(report))) = controller.prefetched.get(&key) else {
         panic!("the preload kept nothing");
     };
     assert!(report.packages[0].waiting());
 
     // Changing the wait leaves nothing read under the old one.
-    assert!(controller.rust().engine.is_some());
-    controller.as_mut().forget_update_list();
-    assert!(controller.rust().prefetched.is_empty());
-    assert!(controller.rust().engine.is_none());
-    assert!(controller.rust().engine_scope.is_none());
+    assert!(controller.engine.is_some());
+    controller.forget_update_list();
+    assert!(controller.prefetched.is_empty());
+    assert!(controller.engine.is_none());
+    assert!(controller.engine_scope.is_none());
 }
 
 #[test]
@@ -8737,23 +8206,17 @@ fn a_background_check_doesnt_announce_or_queue_a_waiting_release() {
         failures: vec![],
         successful_sources: vec!["homebrew".into()],
     };
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().prefetch.clear();
-    controller.as_mut().set_auto_update(true);
-    controller
-        .as_mut()
-        .finish_background_check(report(vec![row("new", Some(u64::MAX))]));
+    let mut controller = Controller::new();
+    controller.prefetch.clear();
+    controller.set_auto_update(true);
+    controller.finish_background_check(report(vec![row("new", Some(u64::MAX))]));
     let state: Value = serde_json::from_str(&controller.background_state().to_string()).unwrap();
     assert_eq!(state["notify"], false, "{state}");
-    assert!(controller.rust().validated_confirmed.is_none());
+    assert!(controller.validated_confirmed.is_none());
 
     // Once its wait is over, it goes.
-    controller
-        .as_mut()
-        .finish_background_check(report(vec![row("new", Some(1))]));
+    controller.finish_background_check(report(vec![row("new", Some(1))]));
     let queued = controller
-        .rust()
         .validated_confirmed
         .as_ref()
         .map(|entry| entry.job.operations());
@@ -8790,12 +8253,11 @@ fn background_checks_queue_only_what_may_update_unattended() {
         successful_sources: vec!["homebrew".into(), "apt".into(), "fwupd".into()],
     };
     for automatic in [false, true] {
-        let mut controller = ffi::create_controller();
-        let mut controller = controller.pin_mut();
-        controller.as_mut().rust_mut().prefetch.clear();
-        controller.as_mut().set_auto_update(automatic);
-        controller.as_mut().set_allow_removals(automatic);
-        controller.as_mut().finish_background_check(report.clone());
+        let mut controller = Controller::new();
+        controller.prefetch.clear();
+        controller.set_auto_update(automatic);
+        controller.set_allow_removals(automatic);
+        controller.finish_background_check(report.clone());
         let state: Value =
             serde_json::from_str(&controller.background_state().to_string()).unwrap();
         // What automatic updates leave for you is announced either way.
@@ -8805,12 +8267,10 @@ fn background_checks_queue_only_what_may_update_unattended() {
             if automatic { json!(3) } else { Value::Null }
         );
         let queued = controller
-            .rust()
             .validated_confirmed
             .as_ref()
             .map(|entry| entry.job.operations());
         assert!(controller
-            .rust()
             .validated_confirmed
             .as_ref()
             .is_none_or(|entry| matches!(entry.job, Job::AutoUpgrade(_, removals) if removals)));
@@ -8826,12 +8286,11 @@ fn background_checks_queue_only_what_may_update_unattended() {
         }
     }
     // Nothing starts while a change waits for confirmation.
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().set_auto_update(true);
-    controller.as_mut().rust_mut().pending = Some(Job::Load("Search".into(), String::new()));
-    controller.as_mut().finish_background_check(report);
-    assert!(controller.rust().validated_confirmed.is_none());
+    let mut controller = Controller::new();
+    controller.set_auto_update(true);
+    controller.pending = Some(Job::Load("Search".into(), String::new()));
+    controller.finish_background_check(report);
+    assert!(controller.validated_confirmed.is_none());
 }
 #[test]
 fn automatic_updates_leave_the_sources_you_picked_for_you() {
@@ -8849,12 +8308,11 @@ fn automatic_updates_leave_the_sources_you_picked_for_you() {
     };
     let temp = pkgdeck_tools::Temp::new();
     let store = ActivityStore::at(temp.0.join("activity.json"));
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().prefetch.clear();
-    controller.as_mut().rust_mut().activity_store = Some(store.clone());
-    controller.as_mut().set_auto_update(true);
-    controller.as_mut().set_manual_sources(vec!["cargo".into()]);
+    let mut controller = Controller::new();
+    controller.prefetch.clear();
+    controller.activity_store = Some(store.clone());
+    controller.set_auto_update(true);
+    controller.set_manual_sources(vec!["cargo".into()]);
     assert_eq!(controller.manual_sources(), ["cargo"]);
     let both = report(vec![
         available("homebrew", "wget"),
@@ -8865,9 +8323,8 @@ fn automatic_updates_leave_the_sources_you_picked_for_you() {
             ..available("homebrew", "current-tool")
         },
     ]);
-    assert_eq!(controller.as_mut().schedule_auto_update(&both), Some(2));
+    assert_eq!(controller.schedule_auto_update(&both), Some(2));
     let queued = controller
-        .rust()
         .validated_confirmed
         .as_ref()
         .map(|entry| entry.job.operations());
@@ -8890,16 +8347,12 @@ fn automatic_updates_leave_the_sources_you_picked_for_you() {
         )
     );
     let operations = queued.expect("Homebrew was queued");
-    controller
-        .as_mut()
-        .set_background_state(encoded(json!({"available": 3, "notify": true})));
+    controller.set_background_state(encoded(json!({"available": 3, "notify": true})));
     let Payload::Batch(finished) = ran(&[("Update Homebrew", Outcome::Finished, Said::Completed)])
     else {
         panic!("a completed batch");
     };
-    controller
-        .as_mut()
-        .forget_finished_updates(&operations, &finished);
+    controller.forget_finished_updates(&operations, &finished);
     let state: Value = parsed(controller.background_state());
     assert_eq!(
         state["available"], 2,
@@ -8907,30 +8360,22 @@ fn automatic_updates_leave_the_sources_you_picked_for_you() {
     );
     assert_eq!(state["notify"], false);
     // Only sources left for you: nothing runs, and the check tells.
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().prefetch.clear();
-    controller.as_mut().set_auto_update(true);
-    controller
-        .as_mut()
-        .set_manual_sources(vec!["homebrew".into()]);
-    controller
-        .as_mut()
-        .finish_background_check(report(vec![available("homebrew", "wget")]));
+    let mut controller = Controller::new();
+    controller.prefetch.clear();
+    controller.set_auto_update(true);
+    controller.set_manual_sources(vec!["homebrew".into()]);
+    controller.finish_background_check(report(vec![available("homebrew", "wget")]));
     let state: Value = serde_json::from_str(&controller.background_state().to_string()).unwrap();
-    assert!(controller.rust().validated_confirmed.is_none());
+    assert!(controller.validated_confirmed.is_none());
     assert_eq!(state["notify"], true);
     assert_eq!(state["manual"], Value::Null);
     // Everything installs on its own: the run tells when it's done.
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().prefetch.clear();
-    controller.as_mut().set_auto_update(true);
-    controller
-        .as_mut()
-        .finish_background_check(report(vec![available("homebrew", "wget")]));
+    let mut controller = Controller::new();
+    controller.prefetch.clear();
+    controller.set_auto_update(true);
+    controller.finish_background_check(report(vec![available("homebrew", "wget")]));
     let state: Value = serde_json::from_str(&controller.background_state().to_string()).unwrap();
-    assert!(controller.rust().validated_confirmed.is_some());
+    assert!(controller.validated_confirmed.is_some());
     assert_eq!(state["notify"], false);
     assert_eq!(state["manual"], 0);
 }
@@ -8965,12 +8410,11 @@ fn cua_driver_updates_by_itself_once_nothing_is_using_it() {
         failures: vec![],
         successful_sources: vec!["cua-driver".into()],
     };
-    let state = |controller: &Pin<&mut ffi::PackageController>| -> Value {
+    let state = |controller: &Controller| -> Value {
         serde_json::from_str(&controller.background_state().to_string()).unwrap()
     };
-    let queued = |controller: &Pin<&mut ffi::PackageController>| -> Vec<String> {
+    let queued = |controller: &Controller| -> Vec<String> {
         match controller
-            .rust()
             .validated_confirmed
             .as_ref()
             .map(|entry| &entry.job)
@@ -8982,41 +8426,32 @@ fn cua_driver_updates_by_itself_once_nothing_is_using_it() {
             _ => vec![],
         }
     };
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().set_auto_update(true);
-    controller.as_mut().rust_mut().natives.hold = never_hold;
+    let mut controller = Controller::new();
+    controller.set_auto_update(true);
+    controller.natives.hold = never_hold;
 
     // Nothing running: nothing to interrupt.
-    controller
-        .as_mut()
-        .finish_background_check(driver_only.clone());
+    controller.finish_background_check(driver_only.clone());
     assert_eq!(queued(&controller), ["cua-driver"]);
     assert_eq!(state(&controller)["driver_in_use"], false);
-    controller.as_mut().rust_mut().validated_confirmed = None;
+    controller.validated_confirmed = None;
 
     // An open agent's server: wait, without announcing it as one to do by
     // hand, since it runs by itself.
-    controller.as_mut().rust_mut().natives.driver_work = driver_open;
+    controller.natives.driver_work = driver_open;
     let now = epoch_seconds();
     assert!(controller
-        .as_mut()
-        .rust_mut()
         .background_schedule
         .ready(now, true, false, false, false, false));
-    controller
-        .as_mut()
-        .finish_background_check(driver_only.clone());
+    controller.finish_background_check(driver_only.clone());
     assert!(queued(&controller).is_empty());
     assert_eq!(state(&controller)["driver_in_use"], true);
     assert_eq!(state(&controller)["notify"], false);
     assert_eq!(state(&controller)["manual"], 0);
 
     // The other sources don't wait with it, and one left for you still counts.
-    controller
-        .as_mut()
-        .set_manual_sources(vec!["cargo".to_owned()]);
-    controller.as_mut().finish_background_check(PackageReport {
+    controller.set_manual_sources(vec!["cargo".to_owned()]);
+    controller.finish_background_check(PackageReport {
         packages: vec![
             package("cua-driver", "cua-driver"),
             package("codex", "codex"),
@@ -9028,61 +8463,49 @@ fn cua_driver_updates_by_itself_once_nothing_is_using_it() {
     assert_eq!(queued(&controller), ["codex"]);
     assert_eq!(state(&controller)["driver_in_use"], true);
     assert_eq!(state(&controller)["manual"], 1);
-    controller.as_mut().rust_mut().validated_confirmed = None;
+    controller.validated_confirmed = None;
 
     // A build doesn't let it through, and both reasons show.
-    controller.as_mut().rust_mut().natives.hold = building;
-    controller
-        .as_mut()
-        .finish_background_check(driver_only.clone());
+    controller.natives.hold = building;
+    controller.finish_background_check(driver_only.clone());
     assert!(queued(&controller).is_empty());
     assert_eq!(state(&controller)["driver_in_use"], true);
-    controller.as_mut().rust_mut().natives.hold = never_hold;
+    controller.natives.hold = never_hold;
 
     // Checking too soon doesn't start the update.
-    controller
-        .as_mut()
-        .check_updates("cua-driver".into(), true, false, false, false);
-    assert!(controller.rust().worker.is_none());
+    controller.check_updates("cua-driver", true, false, false, false);
+    assert!(controller.worker.is_none());
 
     // Idle for long enough: the next tick checks again right away, and the
     // update goes ahead.
     let earlier = now - 300;
     controller
-        .as_mut()
-        .rust_mut()
         .driver_idle
         .update(DriverWork::default(), earlier);
     controller
-        .as_mut()
-        .rust_mut()
         .driver_idle
         .update(driver_open(&pkgdeck_core::host::Host::current()), earlier);
-    controller
-        .as_mut()
-        .check_updates("cua-driver".into(), true, false, false, false);
+    controller.check_updates("cua-driver", true, false, false, false);
     assert!(matches!(
-        controller.rust().worker.as_ref().map(|worker| &worker.job),
+        controller.worker.as_ref().map(|worker| &worker.job),
         Some(Job::BackgroundUpdates(sources)) if sources == &["cua-driver"]
     ));
     settle(&mut controller);
-    controller
-        .as_mut()
-        .finish_background_check(driver_only.clone());
+    controller.finish_background_check(driver_only.clone());
     assert_eq!(queued(&controller), ["cua-driver"]);
     assert_eq!(state(&controller)["driver_in_use"], false);
-    controller.as_mut().rust_mut().validated_confirmed = None;
+    controller.validated_confirmed = None;
 
     // On battery, nothing runs, and that's the only reason given.
-    controller.as_mut().rust_mut().natives.hold = on_battery;
-    controller.as_mut().finish_background_check(driver_only);
+    controller.natives.hold = on_battery;
+    controller.finish_background_check(driver_only);
     assert_eq!(state(&controller)["waiting"], "battery");
     assert_eq!(state(&controller)["driver_in_use"], false);
 
     // Turning automatic updates off forgets the wait.
-    controller.as_mut().rust_mut().driver_in_use = true;
-    controller.as_mut().set_auto_update(false);
-    assert!(!controller.rust().driver_in_use);
+    controller.driver_in_use = true;
+    controller.set_auto_update(false);
+    assert!(!controller.driver_in_use);
 }
 #[test]
 fn a_tool_that_is_its_own_source_is_named_once() {
@@ -9138,16 +8561,15 @@ fn a_finished_automatic_run_counts_and_names_what_it_updated() {
             .map(str::to_owned)
             .to_vec(),
     };
-    let available = |controller: &Pin<&mut ffi::PackageController>| {
+    let available = |controller: &Controller| {
         let state: Value =
             serde_json::from_str(&controller.background_state().to_string()).unwrap();
         (state["available"].as_u64(), state["notify"].as_bool())
     };
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().set_auto_update(true);
-    controller.as_mut().rust_mut().natives.hold = never_hold;
-    assert!(controller.as_mut().rust_mut().background_schedule.ready(
+    let mut controller = Controller::new();
+    controller.set_auto_update(true);
+    controller.natives.hold = never_hold;
+    assert!(controller.background_schedule.ready(
         epoch_seconds(),
         true,
         false,
@@ -9155,19 +8577,18 @@ fn a_finished_automatic_run_counts_and_names_what_it_updated() {
         false,
         false
     ));
-    controller.as_mut().finish_background_check(report);
+    controller.finish_background_check(report);
     assert_eq!(available(&controller).0, Some(4));
     let Some(Confirmed {
         job: Job::AutoUpgrade(operations, removals),
         ..
-    }) = controller.as_mut().rust_mut().validated_confirmed.take()
+    }) = controller.validated_confirmed.take()
     else {
         panic!("no automatic run queued");
     };
     // Activity names them the way the list does, even though no page has
     // listed them, and a package without a name keeps its ID.
     let names: Vec<_> = controller
-        .rust()
         .names
         .of(&operations)
         .into_iter()
@@ -9194,7 +8615,7 @@ fn a_finished_automatic_run_counts_and_names_what_it_updated() {
         })
         .collect();
     let job = Job::AutoUpgrade(operations, removals);
-    controller.as_mut().rust_mut().worker = Some(fake_worker(
+    controller.worker = Some(fake_worker(
         job,
         vec![Reply::Done(Ok(Payload::Batch(Batch {
             noun: "updates",
@@ -9202,18 +8623,16 @@ fn a_finished_automatic_run_counts_and_names_what_it_updated() {
             note: None,
         })))],
     ));
-    controller.as_mut().poll();
+    controller.poll();
     assert_eq!(available(&controller), (Some(1), Some(false)));
-    assert!(controller.rust().auto_run_updates.is_empty());
+    assert!(controller.auto_run_updates.is_empty());
 
     // Refreshing a source's metadata updates nothing, even when it finishes.
     let mut waiting = synthetic_package("waiting", "waiting");
     waiting.id.backend = "codex".into();
-    controller.as_mut().rust_mut().auto_run_updates = vec![waiting.id];
-    controller
-        .as_mut()
-        .set_background_state(encoded(json!({"available": 3, "notify": true})));
-    controller.as_mut().forget_finished_updates(
+    controller.auto_run_updates = vec![waiting.id];
+    controller.set_background_state(encoded(json!({"available": 3, "notify": true})));
+    controller.forget_finished_updates(
         &[Operation::Refresh {
             backend: "codex".into(),
         }],
@@ -9248,40 +8667,33 @@ fn turned_off_waits_let_updates_run_and_cleaning_ignores_metered() {
         (on_metered, true, true, false),
         (on_metered, true, false, true),
     ] {
-        let mut controller = ffi::create_controller();
-        let mut controller = controller.pin_mut();
-        controller.as_mut().rust_mut().prefetch.clear();
-        controller.as_mut().set_auto_update(true);
-        controller.as_mut().set_waits(battery, metered);
+        let mut controller = Controller::new();
+        controller.prefetch.clear();
+        controller.set_auto_update(true);
+        controller.set_waits(battery, metered);
         assert_eq!(controller.waits(), Waits { battery, metered });
-        controller.as_mut().rust_mut().natives.hold = hold;
-        let left = controller.as_mut().schedule_auto_update(&report);
+        controller.natives.hold = hold;
+        let left = controller.schedule_auto_update(&report);
         assert_eq!(left.is_some(), runs, "{battery} {metered}");
     }
     // Cleaning runs on a metered connection, and waits for the charger.
     let cleans = |hold: fn(&pkgdeck_core::host::Host, Waits) -> Option<Hold>, battery| {
-        let mut controller = ffi::create_controller();
-        let mut controller = controller.pin_mut();
-        controller.as_mut().rust_mut().natives.hold = hold;
-        controller.as_mut().set_waits(battery, true);
-        controller
-            .as_mut()
-            .set_auto_clean(true, epoch_seconds() - 25 * 60 * 60);
-        controller.as_mut().schedule_auto_clean();
-        controller.rust().validated_confirmed.is_some()
+        let mut controller = Controller::new();
+        controller.natives.hold = hold;
+        controller.set_waits(battery, true);
+        controller.set_auto_clean(true, epoch_seconds() - 25 * 60 * 60);
+        controller.schedule_auto_clean();
+        controller.validated_confirmed.is_some()
     };
     assert!(cleans(on_metered, true));
     assert!(!cleans(on_battery, true));
     assert!(cleans(on_battery, false));
     // A full day after the last clean is soon enough.
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().natives.hold = never_hold;
-    controller
-        .as_mut()
-        .set_auto_clean(true, epoch_seconds() - 24 * 60 * 60);
-    controller.as_mut().schedule_auto_clean();
-    assert!(controller.rust().validated_confirmed.is_some());
+    let mut controller = Controller::new();
+    controller.natives.hold = never_hold;
+    controller.set_auto_clean(true, epoch_seconds() - 24 * 60 * 60);
+    controller.schedule_auto_clean();
+    assert!(controller.validated_confirmed.is_some());
 }
 #[test]
 fn automatic_updates_wait_for_power_and_builds_then_check_again() {
@@ -9294,90 +8706,74 @@ fn automatic_updates_wait_for_power_and_builds_then_check_again() {
         failures: vec![],
         successful_sources: vec!["homebrew".into()],
     };
-    let state = |controller: &ffi::PackageController| -> Value {
+    let state = |controller: &Controller| -> Value {
         serde_json::from_str(&controller.background_state().to_string()).unwrap()
     };
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().prefetch.clear();
-    controller.as_mut().set_auto_update(true);
+    let mut controller = Controller::new();
+    controller.prefetch.clear();
+    controller.set_auto_update(true);
     // The last check just started, so the next isn't due for a while.
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_secs();
     assert!(controller
-        .as_mut()
-        .rust_mut()
         .background_schedule
         .ready(now, true, false, false, false, false));
 
     // On battery, the updates wait and the check tells about them instead.
-    controller.as_mut().rust_mut().natives.hold = on_battery;
-    controller.as_mut().finish_background_check(report.clone());
-    assert!(controller.rust().validated_confirmed.is_none());
+    controller.natives.hold = on_battery;
+    controller.finish_background_check(report.clone());
+    assert!(controller.validated_confirmed.is_none());
     assert_eq!(state(&controller)["notify"], true);
     assert_eq!(state(&controller)["waiting"], "battery");
 
     // Plugged in during a build: still waiting, now for the build.
-    controller.as_mut().rust_mut().natives.hold = building;
-    controller
-        .as_mut()
-        .check_updates("homebrew".into(), true, false, false, false);
-    assert!(controller.rust().worker.is_none());
+    controller.natives.hold = building;
+    controller.check_updates("homebrew", true, false, false, false);
+    assert!(controller.worker.is_none());
     assert_eq!(state(&controller)["waiting"], "build");
     assert_eq!(state(&controller)["notify"], false);
     // Asking again with the same answer changes nothing.
-    controller
-        .as_mut()
-        .check_updates("homebrew".into(), true, false, false, false);
-    assert!(controller.rust().worker.is_none());
+    controller.check_updates("homebrew", true, false, false, false);
+    assert!(controller.worker.is_none());
     assert_eq!(state(&controller)["waiting"], "build");
 
     // Once the build ends, PkgDeck checks again right away, but not
     // while a confirmation is open.
-    controller.as_mut().rust_mut().natives.hold = never_hold;
-    controller.as_mut().rust_mut().pending = Some(Job::CleanAll(vec![]));
-    controller
-        .as_mut()
-        .check_updates("homebrew".into(), true, false, false, false);
-    assert!(controller.rust().worker.is_none());
-    controller.as_mut().rust_mut().pending = None;
-    controller
-        .as_mut()
-        .check_updates("homebrew".into(), true, false, false, false);
+    controller.natives.hold = never_hold;
+    controller.pending = Some(Job::CleanAll(vec![]));
+    controller.check_updates("homebrew", true, false, false, false);
+    assert!(controller.worker.is_none());
+    controller.pending = None;
+    controller.check_updates("homebrew", true, false, false, false);
     // The wait is over when that check finishes.
-    assert_eq!(controller.rust().auto_held, Some(Hold::Build));
+    assert_eq!(controller.auto_held, Some(Hold::Build));
     assert_eq!(state(&controller)["waiting"], "build");
     assert!(matches!(
-        controller.rust().worker.as_ref().map(|worker| &worker.job),
+        controller.worker.as_ref().map(|worker| &worker.job),
         Some(Job::BackgroundUpdates(sources)) if sources == &["homebrew"]
     ));
     settle(&mut controller);
-    controller.as_mut().finish_background_check(report.clone());
-    assert!(controller.rust().validated_confirmed.is_some());
+    controller.finish_background_check(report.clone());
+    assert!(controller.validated_confirmed.is_some());
     assert_eq!(state(&controller)["waiting"], Value::Null);
 
     // Turning automatic updates off forgets the wait, so nothing checks
     // before the interval.
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().set_auto_update(true);
-    controller.as_mut().rust_mut().natives.hold = building;
+    let mut controller = Controller::new();
+    controller.set_auto_update(true);
+    controller.natives.hold = building;
     assert!(controller
-        .as_mut()
-        .rust_mut()
         .background_schedule
         .ready(now, true, false, false, false, false));
-    controller.as_mut().finish_background_check(report);
-    assert_eq!(controller.rust().auto_held, Some(Hold::Build));
-    controller.as_mut().set_auto_update(false);
-    assert_eq!(controller.rust().auto_held, None);
-    controller.as_mut().rust_mut().natives.hold = never_hold;
-    controller
-        .as_mut()
-        .check_updates("homebrew".into(), true, false, false, false);
-    assert!(controller.rust().worker.is_none());
+    controller.finish_background_check(report);
+    assert_eq!(controller.auto_held, Some(Hold::Build));
+    controller.set_auto_update(false);
+    assert_eq!(controller.auto_held, None);
+    controller.natives.hold = never_hold;
+    controller.check_updates("homebrew", true, false, false, false);
+    assert!(controller.worker.is_none());
 }
 fn run_job(engine: &mut Engine, job: Job, cancel: &Cancellation) -> Vec<Reply> {
     let mut replies = Vec::new();
@@ -9544,33 +8940,26 @@ fn jobs_without_a_worker_engine_path_answer_directly() {
 }
 #[test]
 fn inventory_picker_rejects_remote_paths_and_bad_selection() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller
-        .as_mut()
-        .export_inventory(QUrl::from("https://example.invalid/list.json"), "[]".into());
+    let mut controller = Controller::new();
+    controller.export_inventory("https://example.invalid/list.json", "[]");
     assert!(controller.status().to_string().contains("local inventory"));
-    controller
-        .as_mut()
-        .preview_inventory(QUrl::from("https://example.invalid/list.json"));
+    controller.preview_inventory("https://example.invalid/list.json");
     assert!(controller.status().to_string().contains("local inventory"));
-    let file = QUrl::from_local_file(&"/tmp/synthetic-list.json".into());
-    controller.as_mut().export_inventory(file, "broken".into());
+    let file = "file:///tmp/synthetic-list.json";
+    controller.export_inventory(file, "broken");
     assert!(controller
         .status()
         .to_string()
         .contains("Invalid package selection"));
-    controller
-        .as_mut()
-        .apply(Ok(Payload::ManifestPreview(manifest::Preview {
-            schema_version: manifest::SCHEMA_VERSION,
-            packages: vec![],
-        })));
+    controller.apply(Ok(Payload::ManifestPreview(manifest::Preview {
+        schema_version: manifest::SCHEMA_VERSION,
+        packages: vec![],
+    })));
     assert!(controller
         .manifest_preview()
         .to_string()
         .contains("packages"));
-    controller.as_mut().apply(Ok(Payload::ManifestExport(2)));
+    controller.apply(Ok(Payload::ManifestExport(2)));
     assert!(controller
         .status()
         .to_string()
@@ -9581,35 +8970,21 @@ fn inventory_picker_rejects_remote_paths_and_bad_selection() {
     let (sender, receiver) = mpsc::channel();
     drop(sender);
     let cancellation = Cancellation::default();
-    controller.as_mut().rust_mut().background = true;
-    controller.as_mut().rust_mut().worker = Some(Worker {
+    controller.background = true;
+    controller.worker = Some(Worker {
         handle: thread::spawn(|| {}),
         receiver,
         cancel: cancellation.clone(),
         job: Job::Load("Installed".into(), String::new()),
     });
-    let local = QUrl::from_local_file(&"/tmp/synthetic-list.json".into());
-    controller.as_mut().preview_inventory(local.clone());
-    assert!(matches!(
-        controller.rust().queued,
-        Some(Job::ManifestPreview(_))
-    ));
+    let local = "file:///tmp/synthetic-list.json";
+    controller.preview_inventory(local);
+    assert!(matches!(controller.queued, Some(Job::ManifestPreview(_))));
     assert!(cancellation.requested());
-    controller.as_mut().export_inventory(local, "[]".into());
-    assert!(matches!(
-        controller.rust().queued,
-        Some(Job::ManifestExport(_, _))
-    ));
-    controller
-        .as_mut()
-        .rust_mut()
-        .worker
-        .take()
-        .unwrap()
-        .handle
-        .join()
-        .unwrap();
-    controller.as_mut().rust_mut().queued = None;
+    controller.export_inventory(local, "[]");
+    assert!(matches!(controller.queued, Some(Job::ManifestExport(_, _))));
+    controller.worker.take().unwrap().handle.join().unwrap();
+    controller.queued = None;
 }
 fn cached_view(name: &str) -> CachedView {
     CachedView {
@@ -9956,7 +9331,6 @@ fn prepared_rows_keep_both_entries_at_the_budget_boundary() {
 #[test]
 fn a_batch_of_partials_shows_only_the_newest() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
     let row = |name: &str| {
         let mut row = fixture_row();
         row.id.name = name.into();
@@ -9976,16 +9350,15 @@ fn a_batch_of_partials_shows_only_the_newest() {
             Reply::Partial(report(&["first", "second"])),
         ],
     );
-    controller.as_mut().rust_mut().worker = Some(worker);
+    controller.worker = Some(worker);
     let shown = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counter = shown.clone();
-    controller
-        .as_mut()
-        .on_rows_changed(move |_| {
+    controller.on_change(move |_, property| {
+        if property == "rows" {
             counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        })
-        .release();
-    controller.as_mut().poll();
+        }
+    });
+    controller.poll();
     assert_eq!(shown.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert!(controller.rows().to_string().contains("second"));
     drop(gate);
@@ -10003,9 +9376,9 @@ fn a_batch_of_partials_shows_only_the_newest() {
     while !worker.handle.is_finished() {
         thread::yield_now();
     }
-    controller.as_mut().rust_mut().worker = Some(worker);
-    controller.as_mut().poll();
-    assert!(controller.rust().worker.is_none());
+    controller.worker = Some(worker);
+    controller.poll();
+    assert!(controller.worker.is_none());
     assert!(controller.rows().to_string().contains("fourth"));
 }
 #[test]
@@ -10059,30 +9432,25 @@ fn huge_searches_keep_only_the_best_matches() {
 
     // The page says how many matched in all.
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().natives = Natives {
+    controller.natives = Natives {
         warm_catalog: true,
         ..SYNTHETIC
     };
-    controller
-        .as_mut()
-        .load("Search".into(), "v".into(), "".into(), false, false);
+    controller.load("Search", "v", "", false, false);
     settle(&mut controller);
-    controller.as_mut().rust_mut().worker = Some(fake_worker(
+    controller.worker = Some(fake_worker(
         Job::Load("Search".into(), "v".into()),
         vec![
             Reply::Matches(2002),
             Reply::Done(Ok(Payload::Packages(report))),
         ],
     ));
-    controller.as_mut().poll();
+    controller.poll();
     let state: Value = serde_json::from_str(&controller.report_state().to_string()).unwrap();
     assert_eq!(state["matches"], 2002);
     // A new search starts counting again.
-    controller
-        .as_mut()
-        .start(Job::Load("Search".into(), "vl".into()));
-    assert_eq!(controller.rust().search_matches, 0);
+    controller.start(Job::Load("Search".into(), "vl".into()));
+    assert_eq!(controller.search_matches, 0);
     settle(&mut controller);
 }
 #[test]
@@ -10792,9 +10160,9 @@ fn fake_worker(job: Job, replies: Vec<Reply>) -> Worker {
         job,
     }
 }
-fn idle_controller() -> crate::qt::UniquePtr<ffi::PackageController> {
-    let mut controller = ffi::create_controller();
-    controller.pin_mut().rust_mut().prefetch.clear();
+fn idle_controller() -> Controller {
+    let mut controller = Controller::new();
+    controller.prefetch.clear();
     controller
 }
 #[test]
@@ -11096,9 +10464,8 @@ fn retry_runs_only_the_steps_that_failed() {
 fn a_failed_change_offers_its_output_and_retry_once() {
     use pkgdeck_core::process::{Completion, ExecutionError as E};
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
     let row = fixture_row();
-    controller.as_mut().rust_mut().packages = vec![row.clone()];
+    controller.packages = vec![row.clone()];
     let job = Job::Write(Operation::Upgrade(row.id.clone()), None, None);
     let failure = EngineError::Execution(E::Failed(Completion {
         code: Some(1),
@@ -11108,26 +10475,26 @@ fn a_failed_change_offers_its_output_and_retry_once() {
         truncated: false,
         cancellation_deferred: false,
     }));
-    controller.as_mut().rust_mut().worker = Some(fake_worker(
+    controller.worker = Some(fake_worker(
         job,
         vec![
             Reply::FailureOutput("Upgrade\nthe batch log".into()),
             Reply::Done(Err(failure)),
         ],
     ));
-    controller.as_mut().poll();
+    controller.poll();
     let notice: Value = serde_json::from_str(&controller.notice().to_string()).unwrap();
     assert_eq!(notice["kind"], "error");
     assert_eq!(notice["output"], "Upgrade\nthe batch log");
     assert_eq!(notice["retry"], true);
     // Retry clears the banner and runs the change again, once.
-    controller.as_mut().retry_change();
+    controller.retry_change();
     assert_eq!(controller.notice().to_string(), "{}");
-    assert!(controller.rust().worker.is_some());
+    assert!(controller.worker.is_some());
     settle(&mut controller);
     let finished = controller.notice().to_string();
     assert!(finished.contains("\"success\""));
-    controller.as_mut().retry_change();
+    controller.retry_change();
     assert_eq!(controller.notice().to_string(), finished);
 }
 #[test]
@@ -11389,13 +10756,12 @@ fn engine_errors_become_one_plain_sentence() {
 #[test]
 fn errors_shown_by_the_controller_are_plain() {
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
     for reason in [
         "run the frontend as an unprivileged user",
         "the frontend is running as root",
         "the frontend runs as root",
     ] {
-        controller.as_mut().apply(Err(EngineError::Execution(
+        controller.apply(Err(EngineError::Execution(
             pkgdeck_core::process::ExecutionError::Disabled(reason.into()),
         )));
         assert_eq!(controller.status().to_string(), ROOT_MESSAGE, "{reason}");
@@ -11406,7 +10772,7 @@ fn errors_shown_by_the_controller_are_plain() {
             backend: "cargo".into(),
             reason: format!("host command failed (Some(1)): error: {output}"),
         };
-        controller.as_mut().apply(Err(error));
+        controller.apply(Err(error));
         assert_eq!(controller.status().to_string(), expected);
     }
     let failure = BackendFailure {
@@ -11416,13 +10782,11 @@ fn errors_shown_by_the_controller_are_plain() {
                 reason: "host command failed (Some(1)): error: rustup could not choose a version of cargo to run".into(),
             },
         };
-    controller
-        .as_mut()
-        .apply(Ok(Payload::Packages(PackageReport {
-            packages: vec![synthetic_package("htop", "htop")],
-            failures: vec![failure.clone()],
-            successful_sources: vec!["apt".into()],
-        })));
+    controller.apply(Ok(Payload::Packages(PackageReport {
+        packages: vec![synthetic_package("htop", "htop")],
+        failures: vec![failure.clone()],
+        successful_sources: vec!["apt".into()],
+    })));
     // The sentence already names Cargo first.
     assert_eq!(
         controller.status().to_string(),
@@ -11434,12 +10798,10 @@ fn errors_shown_by_the_controller_are_plain() {
     assert_eq!(rows[1]["source"], "cargo");
     let state: Value = serde_json::from_str(&controller.report_state().to_string()).unwrap();
     assert_eq!(state["failures"][0]["detail"], expected);
-    controller
-        .as_mut()
-        .apply(Ok(Payload::Cleanup(CleanupReport {
-            items: vec![],
-            failures: vec![failure],
-        })));
+    controller.apply(Ok(Payload::Cleanup(CleanupReport {
+        items: vec![],
+        failures: vec![failure],
+    })));
     let rows: Value = serde_json::from_str(&controller.rows().to_string()).unwrap();
     assert_eq!(rows[0]["summary"], expected);
     let state: Value = serde_json::from_str(&controller.report_state().to_string()).unwrap();
@@ -11553,15 +10915,14 @@ fn activity_refreshes_off_the_gui_thread_and_repeats_when_asked_again() {
     let _ = std::fs::remove_dir_all(&path);
     let store = ActivityStore::at(path.join("activity.json"));
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
     // Without a store nothing starts.
-    controller.as_mut().refresh_activity();
-    assert!(controller.rust().activity_worker.is_none());
-    controller.as_mut().poll();
-    assert!(!*controller.needs_poll());
-    controller.as_mut().rust_mut().activity_store = Some(store.clone());
-    controller.as_mut().refresh_activity();
-    assert!(*controller.needs_poll());
+    controller.refresh_activity();
+    assert!(controller.activity_worker.is_none());
+    controller.poll();
+    assert!(!controller.needs_poll());
+    controller.activity_store = Some(store.clone());
+    controller.refresh_activity();
+    assert!(controller.needs_poll());
     // A second request while reading reads again afterwards.
     store
         .begin(
@@ -11573,17 +10934,17 @@ fn activity_refreshes_off_the_gui_thread_and_repeats_when_asked_again() {
             State::Queued,
         )
         .unwrap();
-    controller.as_mut().refresh_activity();
-    assert!(controller.rust().activity_again);
+    controller.refresh_activity();
+    assert!(controller.activity_again);
     wait_until(&mut controller, |controller| {
         controller
             .activity()
             .to_string()
             .contains("Refresh Flatpak package lists")
-            && controller.rust().activity_worker.is_none()
+            && controller.activity_worker.is_none()
     });
-    assert!(!controller.rust().activity_again);
-    assert!(!*controller.needs_poll());
+    assert!(!controller.activity_again);
+    assert!(!controller.needs_poll());
     std::fs::remove_dir_all(path).unwrap();
 }
 #[test]
@@ -11602,55 +10963,53 @@ fn activity_shows_once_its_reader_replies_even_before_its_thread_ends() {
         )
         .unwrap();
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
     // The reader replied and woke the window; its thread ends a moment later.
     let (sender, receiver) = mpsc::channel();
     sender.send(store.load()).unwrap();
     let handle = thread::spawn(|| thread::sleep(Duration::from_millis(300)));
-    controller.as_mut().rust_mut().activity_worker = Some(ActivityWorker { handle, receiver });
-    controller.as_mut().poll();
+    controller.activity_worker = Some(ActivityWorker { handle, receiver });
+    controller.poll();
     assert!(controller
         .activity()
         .to_string()
         .contains("Refresh Flatpak package lists"));
-    assert!(controller.rust().activity_worker.is_none());
-    assert!(!*controller.needs_poll());
+    assert!(controller.activity_worker.is_none());
+    assert!(!controller.needs_poll());
     std::fs::remove_dir_all(path).unwrap();
 }
 #[test]
 fn needs_poll_is_true_exactly_while_work_is_outstanding() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     // Startup preloads wait for poll().
-    assert!(*controller.needs_poll());
-    controller.as_mut().rust_mut().prefetch.clear();
-    controller.as_mut().poll();
-    assert!(!*controller.needs_poll());
+    assert!(controller.needs_poll());
+    controller.prefetch.clear();
+    controller.poll();
+    assert!(!controller.needs_poll());
     // A confirmation holds preloads back; declining lets them run.
-    controller.as_mut().rust_mut().prefetch = vec!["Clean".into()];
-    controller.as_mut().rust_mut().pending = Some(Job::CleanAll(vec![]));
-    controller.as_mut().sync_needs_poll();
-    assert!(!*controller.needs_poll());
-    controller.as_mut().confirm(false);
-    assert!(*controller.needs_poll());
-    controller.as_mut().rust_mut().prefetch.clear();
+    controller.prefetch = vec!["Clean".into()];
+    controller.pending = Some(Job::CleanAll(vec![]));
+    controller.sync_needs_poll();
+    assert!(!controller.needs_poll());
+    controller.confirm(false);
+    assert!(controller.needs_poll());
+    controller.prefetch.clear();
     // Details start synchronously and flip it at once.
-    controller.as_mut().rust_mut().source_filter = vec!["grok".into()];
+    controller.source_filter = vec!["grok".into()];
     let mut package = synthetic_package("grok", "Grok");
     package.id.backend = "grok".into();
-    controller.as_mut().rust_mut().packages = vec![package];
-    controller.as_mut().poll();
-    assert!(!*controller.needs_poll());
-    controller.as_mut().select(0);
-    assert!(*controller.needs_poll());
+    controller.packages = vec![package];
+    controller.poll();
+    assert!(!controller.needs_poll());
+    controller.select(0);
+    assert!(controller.needs_poll());
     wait_until(&mut controller, |controller| {
-        controller.rust().details_worker.is_none()
+        controller.details_worker.is_none()
     });
-    controller.as_mut().poll();
-    assert!(!*controller.needs_poll());
+    controller.poll();
+    assert!(!controller.needs_poll());
     // Cancelling with nothing running keeps it false.
-    controller.as_mut().cancel();
-    assert!(!*controller.needs_poll());
+    controller.cancel();
+    assert!(!controller.needs_poll());
     // Each worker kind counts.
     let mut rust = Controller::default();
     rust.prefetch.clear();
@@ -11676,22 +11035,15 @@ fn needs_poll_is_true_exactly_while_work_is_outstanding() {
 #[test]
 fn returning_to_a_recent_section_publishes_it_at_once() {
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
     let key = cache_key("Updates", "", &[], false);
     let mut cached = cached_view("recent update");
     cached.report_state = r#"{"phase":"complete","checked_at":1234}"#.into();
-    controller
-        .as_mut()
-        .rust_mut()
-        .view_cache
-        .insert(key, cached);
-    controller
-        .as_mut()
-        .load("Updates".into(), "".into(), "".into(), false, false);
+    controller.view_cache.insert(key, cached);
+    controller.load("Updates", "", "", false, false);
     assert!(controller.rows().to_string().contains("recent update"));
-    assert!(!*controller.busy());
-    assert!(!*controller.refreshing());
-    assert!(controller.rust().worker.is_none());
+    assert!(!controller.busy());
+    assert!(!controller.refreshing());
+    assert!(controller.worker.is_none());
     let state: Value = serde_json::from_str(&controller.report_state().to_string()).unwrap();
     assert_eq!(state["phase"], "cached");
     assert_eq!(state["checked_at"], 1234);
@@ -11699,30 +11051,22 @@ fn returning_to_a_recent_section_publishes_it_at_once() {
 #[test]
 fn returning_to_an_old_section_refreshes_quietly_behind_it() {
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
     let key = cache_key("Installed", "", &[], false);
     let mut cached = cached_view("old package");
     cached.loaded = Instant::now() - VIEW_TTL;
-    controller
-        .as_mut()
-        .rust_mut()
-        .view_cache
-        .insert(key.clone(), cached);
+    controller.view_cache.insert(key.clone(), cached);
     // The previous section still reads in the background.
-    controller.as_mut().rust_mut().background = true;
-    controller.as_mut().rust_mut().worker =
-        Some(fake_worker(Job::Load("Sources".into(), "".into()), vec![]));
-    controller
-        .as_mut()
-        .load("Installed".into(), "".into(), "".into(), false, false);
+    controller.background = true;
+    controller.worker = Some(fake_worker(Job::Load("Sources".into(), "".into()), vec![]));
+    controller.load("Installed", "", "", false, false);
     assert!(controller.rows().to_string().contains("old package"));
-    assert!(!*controller.busy());
-    assert!(*controller.refreshing());
-    assert!(*controller.needs_poll());
-    assert!(matches!(&controller.rust().queued, Some(Job::Load(view, _)) if view == "Installed"));
+    assert!(!controller.busy());
+    assert!(controller.refreshing());
+    assert!(controller.needs_poll());
+    assert!(matches!(&controller.queued, Some(Job::Load(view, _)) if view == "Installed"));
     // Asking for it again keeps the one reload.
-    controller.as_mut().rust_mut().background = false;
-    controller.as_mut().rust_mut().queued = None;
+    controller.background = false;
+    controller.queued = None;
     let report = PackageReport {
         packages: vec![synthetic_package("fresh", "Fresh")],
         failures: vec![],
@@ -11733,101 +11077,74 @@ fn returning_to_an_old_section_refreshes_quietly_behind_it() {
         vec![Reply::Done(Ok(Payload::Packages(report)))],
     );
     let cancel = reload.cancel.clone();
-    controller.as_mut().rust_mut().worker = Some(reload);
-    controller
-        .as_mut()
-        .load("Installed".into(), "".into(), "".into(), false, false);
+    controller.worker = Some(reload);
+    controller.load("Installed", "", "", false, false);
     assert!(!cancel.requested());
-    assert!(*controller.refreshing());
-    assert!(!*controller.busy());
+    assert!(controller.refreshing());
+    assert!(!controller.busy());
     // The reload lands: fresh rows, spinner off, checked time recorded.
-    wait_until(&mut controller, |controller| {
-        controller.rust().worker.is_none()
-    });
+    wait_until(&mut controller, |controller| controller.worker.is_none());
     assert!(controller.rows().to_string().contains("fresh"));
-    assert!(!*controller.refreshing());
-    assert!(!*controller.busy());
+    assert!(!controller.refreshing());
+    assert!(!controller.busy());
     let state: Value = serde_json::from_str(&controller.report_state().to_string()).unwrap();
     assert!(state["checked_at"].as_u64().unwrap() > 0);
 }
 #[test]
 fn a_users_request_replaces_a_quiet_refresh() {
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().active_view = "Installed".into();
-    controller.as_mut().set_refreshing(true);
+    controller.active_view = "Installed".into();
+    controller.set_refreshing(true);
     let refresh = fake_worker(Job::Load("Installed".into(), "".into()), vec![]);
     let cancel = refresh.cancel.clone();
-    controller.as_mut().rust_mut().worker = Some(refresh);
+    controller.worker = Some(refresh);
     let operation = Operation::Install(synthetic_package("htop", "htop").id);
-    controller
-        .as_mut()
-        .start(Job::PlanOperation(operation.clone(), None));
+    controller.start(Job::PlanOperation(operation.clone(), None));
     assert!(cancel.requested());
-    assert!(!*controller.refreshing());
-    assert!(*controller.busy());
-    assert!(controller.rust().background);
-    assert!(
-        matches!(&controller.rust().queued, Some(Job::PlanOperation(op, None)) if *op == operation)
-    );
+    assert!(!controller.refreshing());
+    assert!(controller.busy());
+    assert!(controller.background);
+    assert!(matches!(&controller.queued, Some(Job::PlanOperation(op, None)) if *op == operation));
     // Guards that refused while a foreground read ran let requests
     // through to start() while only a quiet refresh runs.
-    controller.as_mut().rust_mut().background = false;
-    controller.as_mut().set_refreshing(true);
-    controller.as_mut().load_repositories();
-    assert!(matches!(
-        &controller.rust().queued,
-        Some(Job::Repositories(None))
-    ));
+    controller.background = false;
+    controller.set_refreshing(true);
+    controller.load_repositories();
+    assert!(matches!(&controller.queued, Some(Job::Repositories(None))));
 }
 #[test]
 fn a_waited_for_preload_of_an_old_section_is_quiet() {
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
     let key = cache_key("Clean", "", &[], false);
     let mut cached = cached_view("old cleanup");
     cached.expired = true;
-    controller
-        .as_mut()
-        .rust_mut()
-        .view_cache
-        .insert(key.clone(), cached);
-    controller.as_mut().rust_mut().prefetch_worker =
-        Some(fake_prefetch("Clean", key, vec![], false));
-    controller
-        .as_mut()
-        .load("Clean".into(), "".into(), "".into(), false, false);
-    assert!(controller.rust().awaiting_prefetch);
-    assert!(*controller.refreshing());
-    assert!(!*controller.busy());
+    controller.view_cache.insert(key.clone(), cached);
+    controller.prefetch_worker = Some(fake_prefetch("Clean", key, vec![], false));
+    controller.load("Clean", "", "", false, false);
+    assert!(controller.awaiting_prefetch);
+    assert!(controller.refreshing());
+    assert!(!controller.busy());
 }
 #[test]
 fn a_preloaded_section_says_when_it_was_read() {
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
     let key = cache_key("Updates", "", &[], false);
     let loaded = Instant::now() - Duration::from_secs(20);
     controller
-        .as_mut()
-        .rust_mut()
         .prefetched
         .insert(key, (loaded, Payload::Packages(PackageReport::default())));
-    controller
-        .as_mut()
-        .load("Updates".into(), "".into(), "".into(), false, false);
+    controller.load("Updates", "", "", false, false);
     let state: Value = serde_json::from_str(&controller.report_state().to_string()).unwrap();
     let checked = state["checked_at"].as_u64().unwrap();
     assert!(epoch_seconds() - checked >= 19);
-    assert!(!*controller.busy());
-    assert!(!*controller.refreshing());
+    assert!(!controller.busy());
+    assert!(!controller.refreshing());
     assert_eq!(epoch_seconds_at(Instant::now()), epoch_seconds());
     // A loading partial carries no checked time.
-    controller
-        .as_mut()
-        .set_package_report_state(&PackageReport::default(), true);
+    controller.set_package_report_state(&PackageReport::default(), true);
     let state: Value = serde_json::from_str(&controller.report_state().to_string()).unwrap();
     assert!(state.get("checked_at").is_none());
-    controller.as_mut().apply(Ok(Payload::Sources(vec![])));
+    controller.apply(Ok(Payload::Sources(vec![])));
     let state: Value = serde_json::from_str(&controller.report_state().to_string()).unwrap();
     assert!(state["checked_at"].as_u64().is_some());
 }
@@ -12173,7 +11490,6 @@ fn unpacking_another_package_does_not_prove_the_previous_update_succeeded() {
 #[test]
 fn followed_output_moves_the_running_update_all_on() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
     let mut package = synthetic_package("beta", "Beta App");
     package.id.backend = "homebrew-cask".into();
     package.update = UpdateAvailability::Available;
@@ -12184,13 +11500,13 @@ fn followed_output_moves_the_running_update_all_on() {
     let mut state =
         ProgressState::new(&job, None, &Names::new()).with_rows(std::slice::from_ref(&package));
     state.apply(&Event::Started(casks));
-    controller.as_mut().rust_mut().progress_state = Some(state);
+    controller.progress_state = Some(state);
     let (sender, receiver) = mpsc::channel();
     let (release, hold) = mpsc::channel::<()>();
     sender
         .send(Reply::Output("==> Upgrading beta".into()))
         .unwrap();
-    controller.as_mut().rust_mut().worker = Some(Worker {
+    controller.worker = Some(Worker {
         handle: thread::spawn(move || {
             let _ = hold.recv();
             drop(sender);
@@ -12199,17 +11515,17 @@ fn followed_output_moves_the_running_update_all_on() {
         cancel: Cancellation::default(),
         job,
     });
-    controller.as_mut().poll();
+    controller.poll();
     let progress: Value = serde_json::from_str(&controller.progress().to_string()).unwrap();
     assert_eq!(progress["label"], "Updating Beta App…");
     assert_eq!(progress["current"], target_row(&package.id));
     // A line that names no package leaves it where it was.
-    controller.as_mut().follow_output("Nothing to see here");
+    controller.follow_output("Nothing to see here");
     let unchanged: Value = serde_json::from_str(&controller.progress().to_string()).unwrap();
     assert_eq!(unchanged, progress);
     drop(release);
-    controller.as_mut().rust_mut().progress_state = None;
-    controller.as_mut().follow_output("==> Upgrading beta");
+    controller.progress_state = None;
+    controller.follow_output("==> Upgrading beta");
     settle(&mut controller);
 }
 #[test]
@@ -12284,51 +11600,42 @@ fn undo_is_offered_only_where_it_is_safe() {
 #[test]
 fn confirmed_changes_remember_display_names_for_their_results() {
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
     let package = synthetic_package("htop", "Process Viewer");
-    controller.as_mut().rust_mut().packages = vec![package.clone()];
+    controller.packages = vec![package.clone()];
     // The remembered names stay bounded.
     for index in 0..300 {
         let id = synthetic_package(&format!("old-{index}"), "Old").id;
-        controller
-            .as_mut()
-            .rust_mut()
-            .names
-            .insert(id, "Old".into());
+        controller.names.insert(id, "Old".into());
     }
     // A busy worker keeps the confirmed change queued.
-    controller.as_mut().rust_mut().worker =
-        Some(fake_worker(Job::Load("Sources".into(), "".into()), vec![]));
-    controller.as_mut().accept_confirmed(Job::Write(
+    controller.worker = Some(fake_worker(Job::Load("Sources".into(), "".into()), vec![]));
+    controller.accept_confirmed(Job::Write(
         Operation::Remove(package.id.clone()),
         None,
         None,
     ));
-    controller.as_mut().rust_mut().packages.clear();
-    assert_eq!(controller.rust().names.len(), 1);
+    controller.packages.clear();
+    assert_eq!(controller.names.len(), 1);
     assert_eq!(
-        controller.rust().names.get(&package.id).map(String::as_str),
+        controller.names.get(&package.id).map(String::as_str),
         Some("Process Viewer")
     );
     let notice = write_notice(
         &Job::Write(Operation::Remove(package.id.clone()), None, None),
         &Ok(Payload::Written(OperationOutcome::default())),
         false,
-        &controller
-            .rust()
-            .names_for(&[Operation::Remove(package.id)]),
+        &controller.names_for(&[Operation::Remove(package.id)]),
     );
     assert_eq!(notice["title"], "Remove Process Viewer (APT) finished");
     assert_eq!(notice["undo_action"], "install");
-    controller.as_mut().cancel_queued();
-    let worker = controller.as_mut().rust_mut().worker.take().unwrap();
+    controller.cancel_queued();
+    let worker = controller.worker.take().unwrap();
     worker.handle.join().unwrap();
 }
 #[test]
 fn opened_repositories_and_cleanups_confirm_in_plain_words() {
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().cleanup = vec![CleanupItem {
+    controller.cleanup = vec![CleanupItem {
         id: CleanupId {
             backend: "apt".into(),
             key: "autoremove".into(),
@@ -12345,8 +11652,8 @@ fn opened_repositories_and_cleanups_confirm_in_plain_words() {
         .confirmation()
         .to_string()
         .contains("Unused packages (APT)"));
-    controller.as_mut().change_repository(
-        r#"{"backend":"flatpak","name":"flathub","scope":"system","action":"remove"}"#.into(),
+    controller.change_repository(
+        r#"{"backend":"flatpak","name":"flathub","scope":"system","action":"remove"}"#,
     );
     assert!(controller
         .confirmation()
@@ -12495,8 +11802,7 @@ fn appimage_adoption_previews_the_move_the_appimage_source_plans() {
 }
 #[test]
 fn managing_every_appimage_reviews_them_once() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     let demo = external_appimage();
     let mut other = external_appimage();
     other.id.name = "/home/user/AppImages/other.appimage".into();
@@ -12551,8 +11857,8 @@ fn managing_every_appimage_reviews_them_once() {
         };
         (app.clone(), operation, Box::new(plan))
     };
-    controller.as_mut().rust_mut().packages = vec![demo.clone(), other.clone()];
-    controller.as_mut().apply(Ok(Payload::AdoptAllPreview(
+    controller.packages = vec![demo.clone(), other.clone()];
+    controller.apply(Ok(Payload::AdoptAllPreview(
         vec![plan(&demo, Some("2.0")), plan(&other, None)],
         vec![],
     )));
@@ -12566,15 +11872,13 @@ fn managing_every_appimage_reviews_them_once() {
         .as_str()
         .unwrap()
         .starts_with("Manage 2 AppImages with PkgDeck"));
-    controller.as_mut().confirm(true);
+    controller.confirm(true);
     let queued: Vec<Vec<Operation>> = controller
-        .rust()
         .worker
         .iter()
         .map(|worker| worker.job.operations())
         .chain(
             controller
-                .rust()
                 .confirmed_queue
                 .iter()
                 .map(|entry| entry.job.operations()),
@@ -12583,7 +11887,7 @@ fn managing_every_appimage_reviews_them_once() {
     assert_eq!(queued.len(), 2, "{}", queued.len());
     settle(&mut controller);
     // One that couldn't move is named, and the count reads right.
-    controller.as_mut().apply(Ok(Payload::AdoptAllPreview(
+    controller.apply(Ok(Payload::AdoptAllPreview(
         vec![plan(&demo, Some("2.0"))],
         vec!["Other".into()],
     )));
@@ -12593,23 +11897,22 @@ fn managing_every_appimage_reviews_them_once() {
         .unwrap()
         .starts_with("Manage 1 AppImage with PkgDeck"));
     assert!(data["notes"][1].as_str().unwrap().contains("Other"));
-    controller.as_mut().confirm(false);
+    controller.confirm(false);
     // A later review never runs the moves an earlier one listed.
-    controller.as_mut().apply(Ok(Payload::AdoptAllPreview(
+    controller.apply(Ok(Payload::AdoptAllPreview(
         vec![plan(&demo, Some("2.0")), plan(&other, None)],
         vec![],
     )));
-    controller.as_mut().rust_mut().pending = Some(Job::PlanCleanAll(vec![]));
-    controller.as_mut().confirm(true);
-    assert!(controller.rust().confirmed_queue.is_empty());
+    controller.pending = Some(Job::PlanCleanAll(vec![]));
+    controller.confirm(true);
+    assert!(controller.confirmed_queue.is_empty());
     assert!(!controller
-        .rust()
         .worker
         .as_ref()
         .is_some_and(|worker| matches!(worker.job, Job::Write(..))));
     settle(&mut controller);
     // Just one: the usual review, which says it moves.
-    controller.as_mut().apply(Ok(Payload::AdoptAllPreview(
+    controller.apply(Ok(Payload::AdoptAllPreview(
         vec![plan(&demo, Some("2.0"))],
         vec![],
     )));
@@ -12619,23 +11922,21 @@ fn managing_every_appimage_reviews_them_once() {
         data.to_string().contains("Move Demo 2.0 into PkgDeck"),
         "{data}"
     );
-    controller.as_mut().confirm(false);
+    controller.confirm(false);
     // None left to move.
-    controller
-        .as_mut()
-        .apply(Ok(Payload::AdoptAllPreview(vec![], vec!["Demo".into()])));
+    controller.apply(Ok(Payload::AdoptAllPreview(vec![], vec!["Demo".into()])));
     assert_eq!(controller.confirmation().to_string(), "");
     assert!(controller.status().to_string().contains("No AppImage"));
     // The button plans every AppImage installed some other way.
-    controller.as_mut().propose("adopt-all".into(), -1);
+    controller.propose("adopt-all", -1);
     assert!(matches!(
-        &controller.rust().worker,
+        &controller.worker,
         Some(worker) if matches!(&worker.job, Job::PlanAdoptAll(apps) if apps.len() == 2)
     ));
     settle(&mut controller);
-    controller.as_mut().rust_mut().packages = vec![];
-    controller.as_mut().propose("adopt-all".into(), -1);
-    assert!(controller.rust().worker.is_none());
+    controller.packages = vec![];
+    controller.propose("adopt-all", -1);
+    assert!(controller.worker.is_none());
     // A failed plan says what it was for.
     let notice = preflight_notice(
         &Job::PlanAdoptAll(vec![demo]),
@@ -12651,17 +11952,16 @@ fn managing_every_appimage_reviews_them_once() {
 }
 #[test]
 fn appimage_adoption_confirms_as_manage_with_pkgdeck() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     let app = external_appimage();
-    controller.as_mut().rust_mut().packages = vec![app.clone()];
+    controller.packages = vec![app.clone()];
     let reply = plan_appimage_adoption_with(Some(&app.id.name), app.clone());
     assert!(matches!(
         &reply,
         Reply::Done(Ok(Payload::AdoptionPreview(..)))
     ));
     if let Reply::Done(result) = reply {
-        controller.as_mut().apply(result);
+        controller.apply(result);
     }
     let data: Value = serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
     assert_eq!(data["action"], "Manage with PkgDeck");
@@ -12673,24 +11973,22 @@ fn appimage_adoption_confirms_as_manage_with_pkgdeck() {
         "{data}"
     );
     assert!(matches!(
-        &controller.rust().pending,
+        &controller.pending,
         Some(Job::Write(Operation::Install(_), Some(plan), None)) if plan.adopts.is_some()
     ));
-    controller.as_mut().confirm(false);
+    controller.confirm(false);
     // Opening a file that's installed some other way previews the move.
     let mut opened = app.clone();
     opened.id.scope = Scope::Environment {
         path: "/home/user/.local/share/pkgdeck/appimages".into(),
     };
-    controller
-        .as_mut()
-        .apply(Ok(opened_payload(opened.clone())));
+    controller.apply(Ok(opened_payload(opened.clone())));
     // Its page offers Manage, which previews the move.
     let page: Value = serde_json::from_str(&controller.opened().to_string()).unwrap();
     assert_eq!(page["action"], "Manage");
-    controller.as_mut().install_opened();
+    controller.install_opened();
     assert!(matches!(
-        &controller.rust().worker,
+        &controller.worker,
         Some(worker) if matches!(&worker.job, Job::PlanAdoption(found) if found.id == opened.id)
     ));
     settle(&mut controller);
@@ -12874,51 +12172,46 @@ fn appimages_open_whatever_their_file_is_called() {
 #[test]
 fn adoption_is_proposed_only_for_rows_a_cask_can_manage() {
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
     let mut plain = adoptable_app();
     plain.adopt_with = None;
     let mut other = synthetic_package("obsidian", "Obsidian");
     other.adopt_with = Some("obsidian".into());
-    controller.as_mut().rust_mut().packages = vec![adoptable_app(), plain, other];
+    controller.packages = vec![adoptable_app(), plain, other];
     assert_eq!(
         package_row(&adoptable_app(), &[], None)["adopt_with"],
         "obsidian"
     );
-    assert!(package_row(&controller.rust().packages[1], &[], None)["adopt_with"].is_null());
+    assert!(package_row(&controller.packages[1], &[], None)["adopt_with"].is_null());
     // A quiet background read keeps the job queued, so no real Homebrew
     // is asked.
-    controller.as_mut().rust_mut().background = true;
-    controller.as_mut().rust_mut().worker = Some(fake_worker(
+    controller.background = true;
+    controller.worker = Some(fake_worker(
         Job::Load("Installed".into(), "".into()),
         vec![],
     ));
     for index in [1, 2, 3, -1] {
-        controller.as_mut().propose("adopt".into(), index);
-        assert!(controller.rust().pending.is_none());
-        assert!(!matches!(
-            controller.rust().queued,
-            Some(Job::PlanAdoption(_))
-        ));
+        controller.propose("adopt", index);
+        assert!(controller.pending.is_none());
+        assert!(!matches!(controller.queued, Some(Job::PlanAdoption(_))));
     }
-    controller.as_mut().propose("adopt".into(), 0);
+    controller.propose("adopt", 0);
     assert!(matches!(
-        &controller.rust().queued,
+        &controller.queued,
         Some(Job::PlanAdoption(app)) if **app == adoptable_app()
     ));
     // The read-only row still never offers its own writes.
-    controller.as_mut().rust_mut().queued = None;
+    controller.queued = None;
     for action in ["install", "remove", "upgrade"] {
-        controller.as_mut().propose(action.into(), 0);
-        assert!(controller.rust().pending.is_none());
-        assert!(controller.rust().queued.is_none());
+        controller.propose(action.into(), 0);
+        assert!(controller.pending.is_none());
+        assert!(controller.queued.is_none());
     }
-    controller.as_mut().rust_mut().worker = None;
+    controller.worker = None;
 }
 #[test]
 fn adoption_confirms_in_plain_words_and_offers_no_undo() {
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().packages = vec![adoptable_app()];
+    controller.packages = vec![adoptable_app()];
     let cask = obsidian_cask();
     let operation = Operation::Install(cask.id.clone());
     let plan = TransactionPlan {
@@ -12931,7 +12224,7 @@ fn adoption_confirms_in_plain_words_and_offers_no_undo() {
         restart_required: None,
         adopts: Some("/Applications/Obsidian.app".into()),
     };
-    controller.as_mut().apply(Ok(Payload::AdoptionPreview(
+    controller.apply(Ok(Payload::AdoptionPreview(
         Box::new(cask.clone()),
         operation.clone(),
         Box::new(plan.clone()),
@@ -12949,10 +12242,10 @@ fn adoption_confirms_in_plain_words_and_offers_no_undo() {
         .to_string()
         .contains("already in /Applications"));
     assert!(
-        matches!(&controller.rust().pending, Some(Job::Write(op, Some(reviewed), None)) if *op == operation && **reviewed == plan)
+        matches!(&controller.pending, Some(Job::Write(op, Some(reviewed), None)) if *op == operation && **reviewed == plan)
     );
     assert_eq!(
-        controller.rust().names.get(&cask.id).map(String::as_str),
+        controller.names.get(&cask.id).map(String::as_str),
         Some("Obsidian")
     );
     // Removing the cask afterwards would delete the app the user had.
@@ -12961,7 +12254,7 @@ fn adoption_confirms_in_plain_words_and_offers_no_undo() {
         &job,
         &Ok(Payload::Written(OperationOutcome::default())),
         false,
-        &controller.rust().names,
+        &controller.names,
     );
     assert_eq!(notice["kind"], "success");
     assert_eq!(notice["undo"], false);
@@ -12970,7 +12263,7 @@ fn adoption_confirms_in_plain_words_and_offers_no_undo() {
         &Job::Write(operation.clone(), None, None),
         &Ok(Payload::Written(OperationOutcome::default())),
         false,
-        &controller.rust().names,
+        &controller.names,
     );
     assert_eq!(plain["undo"], true);
     // Reviewing a fresh install does not make it an adoption.
@@ -12983,7 +12276,7 @@ fn adoption_confirms_in_plain_words_and_offers_no_undo() {
         &Job::Write(operation.clone(), Some(Box::new(fresh)), None),
         &Ok(Payload::Written(OperationOutcome::default())),
         false,
-        &controller.rust().names,
+        &controller.names,
     );
     assert_eq!(reviewed, plain);
     // A refused adoption explains itself before anything runs.
@@ -13002,13 +12295,13 @@ fn adoption_confirms_in_plain_words_and_offers_no_undo() {
         "Managing Obsidian with Homebrew couldn't be prepared"
     );
     assert!(refusal["detail"].as_str().unwrap().contains("another copy"));
-    controller.as_mut().confirm(false);
-    assert!(controller.rust().pending.is_none());
+    controller.confirm(false);
+    assert!(controller.pending.is_none());
     // Once the checked copy is gone from the list, the cask's name stands in.
-    controller.as_mut().rust_mut().packages = vec![];
+    controller.packages = vec![];
     let mut named = cask;
     named.display_name = "Obsidian (cask)".into();
-    controller.as_mut().apply(Ok(Payload::AdoptionPreview(
+    controller.apply(Ok(Payload::AdoptionPreview(
         Box::new(named),
         operation,
         Box::new(plan),
@@ -13019,7 +12312,7 @@ fn adoption_confirms_in_plain_words_and_offers_no_undo() {
         summary.starts_with("Manage Obsidian (cask) with Homebrew"),
         "{summary}"
     );
-    controller.as_mut().confirm(false);
+    controller.confirm(false);
 }
 
 /// A package from the synthetic system: installed, with an update.
@@ -13162,26 +12455,24 @@ fn the_engine_jobs_use_offers_everywhere() {
 }
 #[test]
 fn sources_are_checked_again_on_request() {
-    let mut controller = ffi::create_synthetic_controller(fixture_engine);
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().catalog_checked = true;
-    controller.as_mut().check_sources();
-    assert!(controller.rust().catalog_worker.is_none());
-    controller.as_mut().recheck_sources();
-    assert!(controller.rust().catalog_worker.is_some());
+    let mut controller = Controller::synthetic(fixture_engine);
+    controller.catalog_checked = true;
+    controller.check_sources();
+    assert!(controller.catalog_worker.is_none());
+    controller.recheck_sources();
+    assert!(controller.catalog_worker.is_some());
 }
 #[test]
 fn synthetic_controllers_stay_off_the_system() {
-    let mut controller = ffi::create_synthetic_controller(fixture_engine);
-    let natives = controller.rust().natives;
+    let mut controller = Controller::synthetic(fixture_engine);
+    let natives = controller.natives;
     assert_eq!(natives.root, "/nonexistent/pkgdeck");
     assert!(!natives.warm_catalog);
     assert!((natives.metadata.fetch)("https://flathub.org/x", &Cancellation::default()).is_empty());
     let _ = (natives.metadata.catalog)();
     assert!((natives.approve)(&(natives.host)(), true, &Cancellation::default()).is_err());
-    assert!(controller.rust().activity_store.is_none());
-    let mut controller = controller.pin_mut();
-    controller.as_mut().check_sources();
+    assert!(controller.activity_store.is_none());
+    controller.check_sources();
     settle(&mut controller);
     let catalog: Value = serde_json::from_str(&controller.source_catalog().to_string()).unwrap();
     assert_eq!(catalog[0]["source"], "fixture");
@@ -13215,27 +12506,24 @@ const SYNTHETIC: Natives = Natives {
     driver_work: super::no_driver,
     release_watch: no_release_watch,
 };
-fn synthetic_controller() -> crate::qt::UniquePtr<ffi::PackageController> {
+fn synthetic_controller() -> Controller {
     let mut controller = idle_controller();
-    controller.pin_mut().rust_mut().natives = SYNTHETIC;
+    controller.natives = SYNTHETIC;
     controller
 }
-fn settle(controller: &mut Pin<&mut ffi::PackageController>) {
+fn settle(controller: &mut Controller) {
     wait_until(controller, |controller| {
-        controller.rust().worker.is_none()
-            && controller.rust().details_worker.is_none()
-            && controller.rust().catalog_worker.is_none()
+        controller.worker.is_none()
+            && controller.details_worker.is_none()
+            && controller.catalog_worker.is_none()
     });
 }
 #[test]
 fn background_checks_repositories_and_source_catalogs_use_the_system_workers() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    controller
-        .as_mut()
-        .check_updates("apt,,flatpak".into(), true, false, false, true);
+    controller.check_updates("apt,,flatpak", true, false, false, true);
     assert!(matches!(
-        &controller.rust().worker,
+        &controller.worker,
         Some(worker) if matches!(&worker.job, Job::BackgroundUpdates(sources) if sources == &["apt", "flatpak"])
     ));
     assert!(!controller.busy());
@@ -13243,18 +12531,18 @@ fn background_checks_repositories_and_source_catalogs_use_the_system_workers() {
     let state: Value = serde_json::from_str(&controller.background_state().to_string()).unwrap();
     assert_eq!(state["available"], 1);
 
-    controller.as_mut().load_repositories();
+    controller.load_repositories();
     settle(&mut controller);
     let repositories: Value = serde_json::from_str(&controller.repositories().to_string()).unwrap();
     assert_eq!(repositories["repositories"], json!([]));
     assert_eq!(controller.status().to_string(), "Repositories loaded.");
 
-    controller.as_mut().check_sources();
+    controller.check_sources();
     settle(&mut controller);
     let catalog: Value = serde_json::from_str(&controller.source_catalog().to_string()).unwrap();
     assert_eq!(catalog[0]["source"], "fixture");
     assert_eq!(catalog[0]["availability_kind"], "available");
-    assert!(controller.rust().catalog_checked);
+    assert!(controller.catalog_checked);
 }
 /// Answers details for its one package.
 struct Described(Package);
@@ -13281,7 +12569,6 @@ impl Backend for Described {
 #[test]
 fn details_reuse_a_warm_engine_and_fall_back_to_a_fresh_one() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
     let mut row = fixture_row();
     row.id.backend = "described".into();
     let mut warm = Engine::default();
@@ -13290,16 +12577,16 @@ fn details_reuse_a_warm_engine_and_fall_back_to_a_fresh_one() {
         warm.discover(&Cancellation::default())[0].availability,
         Ok(Availability::Available)
     );
-    controller.as_mut().rust_mut().packages = vec![row.clone()];
-    controller.as_mut().rust_mut().selected = Some(row.id.clone());
-    controller.as_mut().rust_mut().engine = Some(warm);
-    controller.as_mut().start(Job::Details(row.id.clone()));
+    controller.packages = vec![row.clone()];
+    controller.selected = Some(row.id.clone());
+    controller.engine = Some(warm);
+    controller.start(Job::Details(row.id.clone()));
     settle(&mut controller);
     let details: Value = serde_json::from_str(&controller.details().to_string()).unwrap();
     assert_eq!(details["description"], "Described by the warm engine");
     assert_eq!(details["dependencies"], json!(["libsynthetic"]));
     // The warm engine goes back for the next lookup.
-    assert!(controller.rust().engine.is_some());
+    assert!(controller.engine.is_some());
 
     // The warm engine's own failure is reported as is.
     let mut warm = Engine::default();
@@ -13308,18 +12595,18 @@ fn details_reuse_a_warm_engine_and_fall_back_to_a_fresh_one() {
         fail: false,
     })
     .unwrap();
-    controller.as_mut().rust_mut().engine = Some(warm);
-    controller.as_mut().start(Job::Details(fixture_row().id));
+    controller.engine = Some(warm);
+    controller.start(Job::Details(fixture_row().id));
     settle(&mut controller);
     assert_eq!(
         controller.status().to_string(),
         plain_error(&EngineError::NotFound, None, false)
     );
-    assert!(controller.rust().engine.is_some());
+    assert!(controller.engine.is_some());
 
     // A source it never detected needs a fresh engine.
-    controller.as_mut().rust_mut().natives.engine = missing_engine;
-    controller.as_mut().start(Job::Details(row.id.clone()));
+    controller.natives.engine = missing_engine;
+    controller.start(Job::Details(row.id.clone()));
     settle(&mut controller);
     assert!(controller
         .status()
@@ -13365,47 +12652,42 @@ fn fixture_details(description: &str) -> Box<PackageDetails> {
 #[test]
 fn background_workers_keep_catalogs_and_report_their_own_failure() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
     let source = Source {
         backend: "fixture".into(),
         capabilities: vec![],
         availability: Ok(Availability::Available),
     };
-    controller.as_mut().rust_mut().background = true;
-    controller.as_mut().rust_mut().worker = Some(fake_worker(
+    controller.background = true;
+    controller.worker = Some(fake_worker(
         Job::Load("Sources".into(), String::new()),
         vec![
             Reply::Engine(Box::default()),
             Reply::Done(Ok(Payload::Sources(vec![source]))),
         ],
     ));
-    controller.as_mut().poll();
-    assert!(controller.rust().worker.is_none());
-    assert!(controller.rust().catalog_checked);
+    controller.poll();
+    assert!(controller.worker.is_none());
+    assert!(controller.catalog_checked);
     assert!(controller.source_catalog().to_string().contains("fixture"));
     // A quiet read never leaves its engine for later searches.
-    assert!(controller.rust().engine.is_none());
+    assert!(controller.engine.is_none());
     assert!(controller
-        .rust()
         .prefetched
         .contains_key(&cache_key("Sources", "", &[], false)));
 
     // A quiet result for anything but a section is not kept.
-    controller.as_mut().rust_mut().background = true;
-    controller.as_mut().rust_mut().worker = Some(fake_worker(
+    controller.background = true;
+    controller.worker = Some(fake_worker(
         Job::Details(fixture_row().id),
         vec![Reply::Done(Ok(Payload::Details(fixture_details("Quiet"))))],
     ));
-    controller.as_mut().poll();
+    controller.poll();
     assert!(!controller.details().to_string().contains("Quiet"));
-    assert_eq!(controller.rust().prefetched.len(), 1);
+    assert_eq!(controller.prefetched.len(), 1);
 
-    controller.as_mut().rust_mut().background = true;
-    controller.as_mut().rust_mut().worker =
-        Some(failing_worker(Job::BackgroundUpdates(vec!["apt".into()])));
-    wait_until(&mut controller, |controller| {
-        controller.rust().worker.is_none()
-    });
+    controller.background = true;
+    controller.worker = Some(failing_worker(Job::BackgroundUpdates(vec!["apt".into()])));
+    wait_until(&mut controller, |controller| controller.worker.is_none());
     let state: Value = serde_json::from_str(&controller.background_state().to_string()).unwrap();
     assert_eq!(
         state["failures"],
@@ -13413,11 +12695,8 @@ fn background_workers_keep_catalogs_and_report_their_own_failure() {
     );
 
     let status = controller.status().to_string();
-    controller.as_mut().rust_mut().worker =
-        Some(failing_worker(Job::Load("Installed".into(), String::new())));
-    wait_until(&mut controller, |controller| {
-        controller.rust().worker.is_none()
-    });
+    controller.worker = Some(failing_worker(Job::Load("Installed".into(), String::new())));
+    wait_until(&mut controller, |controller| controller.worker.is_none());
     assert_ne!(controller.status().to_string(), status);
     assert_eq!(
         controller.status().to_string(),
@@ -13427,10 +12706,9 @@ fn background_workers_keep_catalogs_and_report_their_own_failure() {
 #[test]
 fn running_and_finished_workers_show_details_previews() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
     let row = fixture_row();
-    controller.as_mut().rust_mut().packages = vec![row.clone()];
-    controller.as_mut().rust_mut().selected = Some(row.id.clone());
+    controller.packages = vec![row.clone()];
+    controller.selected = Some(row.id.clone());
     let (worker, gate) = held_worker(
         Job::Load("Installed".into(), String::new()),
         vec![
@@ -13443,26 +12721,26 @@ fn running_and_finished_workers_show_details_previews() {
             Reply::Engine(Box::default()),
         ],
     );
-    controller.as_mut().rust_mut().worker = Some(worker);
-    controller.as_mut().poll();
-    assert!(controller.rust().worker.is_some());
+    controller.worker = Some(worker);
+    controller.poll();
+    assert!(controller.worker.is_some());
     assert!(controller.details().to_string().contains("While loading"));
     assert!(controller.rows().to_string().contains("synthetic"));
     // A running worker's engine is not taken early.
-    assert!(controller.rust().engine.is_none());
+    assert!(controller.engine.is_none());
     drop(gate);
     settle(&mut controller);
 
-    controller.as_mut().rust_mut().detail_cache.clear();
-    controller.as_mut().rust_mut().worker = Some(fake_worker(
+    controller.detail_cache.clear();
+    controller.worker = Some(fake_worker(
         Job::Details(row.id.clone()),
         vec![
             Reply::DetailsPreview(fixture_details("Preview")),
             Reply::Done(Ok(Payload::Details(fixture_details("Finished")))),
         ],
     ));
-    controller.as_mut().poll();
-    assert!(controller.rust().worker.is_none());
+    controller.poll();
+    assert!(controller.worker.is_none());
     assert!(controller.details().to_string().contains("Finished"));
 
     // Flathub's description and screenshots are fetched after the first
@@ -13471,41 +12749,40 @@ fn running_and_finished_workers_show_details_previews() {
     flathub.package.id.backend = "flatpak".into();
     flathub.package.id.name = "io.example.PreviewOnly".into();
     flathub.package.id.remote = Some("flathub".into());
-    let more = |controller: &Pin<&mut ffi::PackageController>| {
+    let more = |controller: &Controller| {
         serde_json::from_str::<Value>(&controller.details().to_string()).unwrap()["more"] == true
     };
-    controller.as_mut().rust_mut().packages = vec![flathub.package.clone()];
-    controller.as_mut().rust_mut().selected = Some(flathub.package.id.clone());
-    controller.as_mut().rust_mut().detail_cache.clear();
+    controller.packages = vec![flathub.package.clone()];
+    controller.selected = Some(flathub.package.id.clone());
+    controller.detail_cache.clear();
     let (worker, gate) = held_worker(
         Job::Details(flathub.package.id.clone()),
         vec![Reply::DetailsPreview(flathub.clone())],
     );
-    controller.as_mut().rust_mut().worker = Some(worker);
-    controller.as_mut().poll();
+    controller.worker = Some(worker);
+    controller.poll();
     assert!(more(&controller));
-    assert!(controller.rust().detail_cache.is_empty());
+    assert!(controller.detail_cache.is_empty());
     drop(gate);
     settle(&mut controller);
-    controller.as_mut().rust_mut().worker = Some(fake_worker(
+    controller.worker = Some(fake_worker(
         Job::Details(flathub.package.id.clone()),
         vec![Reply::Done(Ok(Payload::Details(flathub)))],
     ));
-    controller.as_mut().poll();
+    controller.poll();
     assert!(!more(&controller));
-    assert_eq!(controller.rust().detail_cache.len(), 1);
+    assert_eq!(controller.detail_cache.len(), 1);
 }
 #[test]
 fn finished_reviews_notices_and_activity_follow_the_job() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
     let row = fixture_row();
-    controller.as_mut().rust_mut().packages = vec![row.clone()];
+    controller.packages = vec![row.clone()];
     let install = Operation::Install(row.id.clone());
 
     // Only reviews are dropped after their confirmation was cancelled.
-    controller.as_mut().rust_mut().discard_revalidation = true;
-    controller.as_mut().rust_mut().worker = Some(fake_worker(
+    controller.discard_revalidation = true;
+    controller.worker = Some(fake_worker(
         Job::Load("Installed".into(), String::new()),
         vec![Reply::Done(Ok(Payload::Packages(PackageReport {
             packages: vec![row.clone()],
@@ -13513,11 +12790,11 @@ fn finished_reviews_notices_and_activity_follow_the_job() {
             successful_sources: vec!["fixture".into()],
         })))],
     ));
-    controller.as_mut().poll();
+    controller.poll();
     assert!(controller.rows().to_string().contains("synthetic"));
-    assert!(!controller.rust().discard_revalidation);
-    controller.as_mut().rust_mut().discard_revalidation = true;
-    controller.as_mut().rust_mut().worker = Some(fake_worker(
+    assert!(!controller.discard_revalidation);
+    controller.discard_revalidation = true;
+    controller.worker = Some(fake_worker(
         Job::PlanOperation(install.clone(), None),
         vec![Reply::Done(Ok(Payload::OperationPreview(
             install.clone(),
@@ -13525,16 +12802,16 @@ fn finished_reviews_notices_and_activity_follow_the_job() {
             None,
         )))],
     ));
-    controller.as_mut().poll();
-    assert!(controller.rust().pending.is_none());
-    assert!(!controller.rust().discard_revalidation);
+    controller.poll();
+    assert!(controller.pending.is_none());
+    assert!(!controller.discard_revalidation);
 
     // A review that cannot be prepared says so.
-    controller.as_mut().rust_mut().worker = Some(fake_worker(
+    controller.worker = Some(fake_worker(
         Job::PlanOperation(install.clone(), None),
         vec![Reply::Done(Err(ExecutionError::AuthorizationDenied.into()))],
     ));
-    controller.as_mut().poll();
+    controller.poll();
     let notice: Value = serde_json::from_str(&controller.notice().to_string()).unwrap();
     assert_eq!(notice["kind"], "error");
     assert_eq!(
@@ -13549,52 +12826,51 @@ fn finished_reviews_notices_and_activity_follow_the_job() {
     let id = store
         .begin("gui", vec![upgrade.clone()], vec![], State::Running)
         .unwrap();
-    controller.as_mut().rust_mut().activity_store = Some(store.clone());
-    controller.as_mut().rust_mut().active_activity_id = Some(id);
-    controller.as_mut().rust_mut().worker = Some(fake_worker(
+    controller.activity_store = Some(store.clone());
+    controller.active_activity_id = Some(id);
+    controller.worker = Some(fake_worker(
         Job::Write(upgrade.clone(), None, None),
         vec![Reply::Done(Err(EngineError::Cancelled))],
     ));
-    controller.as_mut().poll();
+    controller.poll();
     let entry = store.entries().unwrap().pop().unwrap();
     assert_eq!(entry.outcomes, [Outcome::Cancelled]);
     let finished = store
         .begin("gui", vec![upgrade.clone()], vec![], State::Running)
         .unwrap();
-    controller.as_mut().rust_mut().active_activity_id = Some(finished);
-    controller.as_mut().rust_mut().worker = Some(fake_worker(
+    controller.active_activity_id = Some(finished);
+    controller.worker = Some(fake_worker(
         Job::Write(upgrade.clone(), None, None),
         vec![Reply::Done(Ok(Payload::Written(
             OperationOutcome::default(),
         )))],
     ));
-    controller.as_mut().poll();
+    controller.poll();
     let entry = store.entries().unwrap().pop().unwrap();
     assert_eq!(
         (entry.id, entry.outcomes),
         (finished, vec![Outcome::Finished])
     );
-    assert!(controller.rust().active_activity_id.is_none());
+    assert!(controller.active_activity_id.is_none());
 
     // Without a history the finished write only forgets its entry.
-    controller.as_mut().rust_mut().activity_store = None;
-    controller.as_mut().rust_mut().active_activity_id = Some(finished + 1);
-    controller.as_mut().rust_mut().worker = Some(fake_worker(
+    controller.activity_store = None;
+    controller.active_activity_id = Some(finished + 1);
+    controller.worker = Some(fake_worker(
         Job::Write(upgrade, None, None),
         vec![Reply::Done(Ok(Payload::Written(
             OperationOutcome::default(),
         )))],
     ));
-    controller.as_mut().poll();
-    assert!(controller.rust().active_activity_id.is_none());
+    controller.poll();
+    assert!(controller.active_activity_id.is_none());
     assert_eq!(store.entries().unwrap().len(), 2);
 }
 #[test]
 fn retried_update_sources_plan_the_update_they_were_retried_for() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().active_view = "Updates".into();
-    controller.as_mut().rust_mut().updates_view = true;
+    controller.active_view = "Updates".into();
+    controller.updates_view = true;
     let retried = |packages: Vec<Package>| {
         fake_worker(
             Job::RetryFailedUpdates(vec!["fixture".into()]),
@@ -13608,72 +12884,67 @@ fn retried_update_sources_plan_the_update_they_were_retried_for() {
             )))],
         )
     };
-    controller.as_mut().rust_mut().worker = Some(retried(vec![]));
-    controller.as_mut().poll();
+    controller.worker = Some(retried(vec![]));
+    controller.poll();
     assert_eq!(
         controller.status().to_string(),
         "No available updates after retrying source checks."
     );
-    assert!(controller.rust().worker.is_none());
+    assert!(controller.worker.is_none());
 
-    controller.as_mut().rust_mut().worker = Some(retried(vec![fixture_row()]));
-    controller.as_mut().poll();
+    controller.worker = Some(retried(vec![fixture_row()]));
+    controller.poll();
     let upgrade = Operation::UpgradeAll {
         backend: "fixture".into(),
     };
     assert!(matches!(
-        &controller.rust().worker,
+        &controller.worker,
         Some(worker) if matches!(&worker.job, Job::PlanUpgrade(operations, 1, _) if operations == std::slice::from_ref(&upgrade))
     ));
     settle(&mut controller);
     assert!(matches!(
-        &controller.rust().pending,
+        &controller.pending,
         Some(Job::UpgradeAll(operations, None)) if operations == &[upgrade]
     ));
 }
 #[test]
 fn shutdown_refuses_a_retry_behind_the_cancelling_worker() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
     let row = fixture_row();
     let retry = Job::Write(Operation::Upgrade(row.id), None, None);
-    controller.as_mut().rust_mut().retry_job = Some(retry);
-    controller.as_mut().rust_mut().worker = Some(fake_worker(
+    controller.retry_job = Some(retry);
+    controller.worker = Some(fake_worker(
         Job::Load("Installed".into(), String::new()),
         vec![Reply::Done(Err(EngineError::Cancelled))],
     ));
-    controller.as_mut().shutdown();
-    controller.as_mut().retry_change();
-    assert!(controller.rust().confirmed_queue.is_empty());
-    controller.as_mut().poll();
-    assert!(controller.rust().worker.is_none());
-    assert!(!*controller.busy());
+    controller.shutdown();
+    controller.retry_change();
+    assert!(controller.confirmed_queue.is_empty());
+    controller.poll();
+    assert!(controller.worker.is_none());
+    assert!(!controller.busy());
 }
 
 #[test]
 fn shutdown_refuses_late_file_and_refresh_requests() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().shutdown();
-    controller.as_mut().open_input("/test/incoming.deb".into());
-    controller
-        .as_mut()
-        .load("Installed".into(), "".into(), "[]".into(), false, true);
+    controller.shutdown();
+    controller.open_input("/test/incoming.deb");
+    controller.load("Installed", "", "[]", false, true);
     let before = controller.report_state().to_string();
-    controller.as_mut().check_for_updates("apt".into());
+    controller.check_for_updates("apt");
     assert_eq!(controller.report_state().to_string(), before);
-    assert!(controller.rust().prefetch.is_empty());
-    assert!(controller.rust().worker.is_none());
-    assert!(controller.rust().queued.is_none());
-    assert!(!*controller.busy());
+    assert!(controller.prefetch.is_empty());
+    assert!(controller.worker.is_none());
+    assert!(controller.queued.is_none());
+    assert!(!controller.busy());
 }
 
 #[test]
 fn finished_workers_start_confirmed_reviewed_and_deferred_jobs() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
     let row = fixture_row();
-    controller.as_mut().rust_mut().packages = vec![row.clone()];
+    controller.packages = vec![row.clone()];
     let upgrade = Operation::Upgrade(row.id.clone());
     let done = || {
         fake_worker(
@@ -13687,11 +12958,11 @@ fn finished_workers_start_confirmed_reviewed_and_deferred_jobs() {
         cleanup_preview: vec![],
     };
 
-    controller.as_mut().rust_mut().validated_confirmed = Some(confirmed());
-    controller.as_mut().rust_mut().worker = Some(done());
-    controller.as_mut().poll();
+    controller.validated_confirmed = Some(confirmed());
+    controller.worker = Some(done());
+    controller.poll();
     assert!(matches!(
-        &controller.rust().worker,
+        &controller.worker,
         Some(worker) if matches!(&worker.job, Job::Write(operation, None, None) if *operation == upgrade)
     ));
     assert!(controller.writing());
@@ -13699,26 +12970,21 @@ fn finished_workers_start_confirmed_reviewed_and_deferred_jobs() {
     let notice: Value = serde_json::from_str(&controller.notice().to_string()).unwrap();
     assert_eq!(notice["kind"], "success");
 
-    controller
-        .as_mut()
-        .rust_mut()
-        .confirmed_queue
-        .push_back(confirmed());
-    controller.as_mut().rust_mut().worker = Some(done());
-    controller.as_mut().poll();
-    assert!(controller.rust().revalidating.is_some());
+    controller.confirmed_queue.push_back(confirmed());
+    controller.worker = Some(done());
+    controller.poll();
+    assert!(controller.revalidating.is_some());
     assert!(matches!(
-        &controller.rust().worker,
+        &controller.worker,
         Some(worker) if matches!(&worker.job, Job::PlanOperation(operation, None) if *operation == upgrade)
     ));
     settle(&mut controller);
 
-    controller.as_mut().rust_mut().deferred_load =
-        Some(Job::Load("Installed".into(), String::new()));
-    controller.as_mut().rust_mut().worker = Some(done());
-    controller.as_mut().poll();
+    controller.deferred_load = Some(Job::Load("Installed".into(), String::new()));
+    controller.worker = Some(done());
+    controller.poll();
     assert!(matches!(
-        &controller.rust().worker,
+        &controller.worker,
         Some(worker) if matches!(&worker.job, Job::Load(view, _) if view == "Installed")
     ));
     settle(&mut controller);
@@ -13986,14 +13252,11 @@ fn refresh_failures_replace_only_the_same_sources_read_failure() {
 
 #[test]
 fn refresh_failed_operations_do_not_claim_a_successful_check_and_keep_the_error_notice() {
-    let mut controller = synthetic_controller();
-    let mut ctl = controller.pin_mut();
-    ctl.as_mut().rust_mut().active_view = "Installed".into();
-    ctl.as_mut()
-        .rust_mut()
-        .last_success
-        .insert("apt".into(), 123);
-    ctl.as_mut().rust_mut().worker = Some(fake_worker(
+    let controller = synthetic_controller();
+    let mut ctl = controller;
+    ctl.active_view = "Installed".into();
+    ctl.last_success.insert("apt".into(), 123);
+    ctl.worker = Some(fake_worker(
         check_job(
             vec![
                 Operation::Refresh {
@@ -14011,55 +13274,54 @@ fn refresh_failed_operations_do_not_claim_a_successful_check_and_keep_the_error_
         )))],
     ));
     settle(&mut ctl);
-    assert_eq!(ctl.rust().last_success["apt"], 123);
-    assert!(ctl.rust().last_success["flatpak"] > 123);
-    let notice: Value = serde_json::from_str(ctl.notice().as_str()).unwrap();
+    assert_eq!(ctl.last_success["apt"], 123);
+    assert!(ctl.last_success["flatpak"] > 123);
+    let notice: Value = serde_json::from_str(ctl.notice()).unwrap();
     assert_eq!(notice["kind"], "error");
     assert_eq!(notice["retry"], true);
 }
 
 #[test]
 fn a_visible_check_that_cannot_start_its_engine_is_not_cancelled() {
-    let mut controller = ffi::create_synthetic_controller(missing_engine);
-    let mut ctl = controller.pin_mut();
-    ctl.as_mut().check_for_updates("apt".into());
+    let mut ctl = Controller::synthetic(missing_engine);
+    ctl.check_for_updates("apt");
     assert!(ctl.checking_updates());
     settle(&mut ctl);
     assert!(!ctl.checking_updates());
-    let state: Value = serde_json::from_str(ctl.report_state().as_str()).expect("report");
+    let state: Value = serde_json::from_str(ctl.report_state()).expect("report");
     assert_ne!(state["phase"], "cancelled");
-    let notice: Value = serde_json::from_str(ctl.notice().as_str()).expect("notice");
+    let notice: Value = serde_json::from_str(ctl.notice()).expect("notice");
     assert_eq!(notice["kind"], "error");
 }
 
 #[test]
 fn refresh_a_failed_check_without_a_report_is_not_reported_as_cancelled() {
-    let mut controller = synthetic_controller();
-    let mut ctl = controller.pin_mut();
-    ctl.as_mut().rust_mut().worker = Some(fake_worker(
+    let controller = synthetic_controller();
+    let mut ctl = controller;
+    ctl.worker = Some(fake_worker(
         check_job(vec![], vec!["apt".into()]),
         vec![Reply::Done(Err(EngineError::Execution(
             ExecutionError::AuthorizationDenied,
         )))],
     ));
     settle(&mut ctl);
-    let state: Value = serde_json::from_str(ctl.report_state().as_str()).unwrap();
+    let state: Value = serde_json::from_str(ctl.report_state()).unwrap();
     assert_ne!(state["phase"], "cancelled");
-    let notice: Value = serde_json::from_str(ctl.notice().as_str()).unwrap();
+    let notice: Value = serde_json::from_str(ctl.notice()).unwrap();
     assert_eq!(notice["kind"], "error");
 }
 
 #[test]
 fn refresh_checking_snap_and_macports_does_not_apply_their_software_updates() {
-    let mut controller = synthetic_controller();
-    let mut ctl = controller.pin_mut();
-    ctl.as_mut().set_source_catalog(encoded(json!([
+    let controller = synthetic_controller();
+    let mut ctl = controller;
+    ctl.set_source_catalog(encoded(json!([
         {"source":"snap", "available":true, "capabilities":["refresh", "installed"]},
         {"source":"macports", "available":true, "capabilities":["refresh", "installed"]},
         {"source":"apt", "available":true, "capabilities":["refresh", "installed"]}
     ])));
-    ctl.as_mut().check_for_updates("snap,macports,apt".into());
-    let job = &ctl.rust().worker.as_ref().unwrap().job;
+    ctl.check_for_updates("snap,macports,apt");
+    let job = &ctl.worker.as_ref().unwrap().job;
     let (ops, sources) =
         expect!(job, Job::CheckUpdates { operations: ops, sources, .. } => (ops, sources));
     // Snap's refresh only lists snaps. APT refreshes as the check reads
@@ -14098,10 +13360,9 @@ fn refresh_final_rows_are_prepared_on_the_worker_before_the_report_is_published(
             .unwrap();
         Ok(engine)
     }
-    let mut controller = ffi::create_synthetic_controller(engine);
-    let mut ctl = controller.pin_mut();
-    ctl.as_mut().check_for_updates("npm".into());
-    let worker = ctl.as_mut().rust_mut().worker.take().unwrap();
+    let mut ctl = Controller::synthetic(engine);
+    ctl.check_for_updates("npm");
+    let worker = ctl.worker.take().unwrap();
     worker.handle.join().unwrap();
     let replies: Vec<_> = worker.receiver.try_iter().collect();
     let rows = replies
@@ -14163,32 +13424,30 @@ fn refresh_sources_that_are_not_installed_are_not_reported_as_failed_checks() {
         }
         Ok(engine)
     }
-    let mut controller = ffi::create_synthetic_controller(engine);
-    let mut ctl = controller.pin_mut();
-    ctl.as_mut()
-        .check_for_updates(NOT_INSTALLED.join(",").into());
+    let mut ctl = Controller::synthetic(engine);
+    ctl.check_for_updates(&NOT_INSTALLED.join(","));
     settle(&mut ctl);
-    let state: Value = serde_json::from_str(ctl.report_state().as_str()).unwrap();
+    let state: Value = serde_json::from_str(ctl.report_state()).unwrap();
     assert_eq!(state["phase"], "complete");
     assert_eq!(state["failures"], json!([]));
 }
 #[test]
 fn refresh_skips_sources_that_cannot_run_here() {
-    let mut controller = synthetic_controller();
-    let mut ctl = controller.pin_mut();
-    ctl.as_mut().set_source_catalog(encoded(json!([
+    let controller = synthetic_controller();
+    let mut ctl = controller;
+    ctl.set_source_catalog(encoded(json!([
         {"source":"macos-apps", "available":false, "capabilities":["installed"]},
         {"source":"pip", "available":false, "capabilities":["installed"]},
         {"source":"npm", "available":true, "capabilities":["installed"]}
     ])));
-    ctl.as_mut().check_for_updates("macos-apps,npm,pip".into());
-    let job = &ctl.rust().worker.as_ref().unwrap().job;
+    ctl.check_for_updates("macos-apps,npm,pip");
+    let job = &ctl.worker.as_ref().unwrap().job;
     let sources = expect!(job, Job::CheckUpdates { sources, .. } => sources);
     assert_eq!(*sources, ["npm"]);
     settle(&mut ctl);
     // Nothing left to check: nothing starts.
-    ctl.as_mut().check_for_updates("macos-apps,pip".into());
-    assert!(ctl.rust().worker.is_none());
+    ctl.check_for_updates("macos-apps,pip");
+    assert!(ctl.worker.is_none());
 }
 #[test]
 fn refresh_a_real_error_still_reports_its_source_next_to_missing_ones() {
@@ -14214,11 +13473,10 @@ fn refresh_a_real_error_still_reports_its_source_next_to_missing_ones() {
             .unwrap();
         Ok(engine)
     }
-    let mut controller = ffi::create_synthetic_controller(engine);
-    let mut ctl = controller.pin_mut();
-    ctl.as_mut().check_for_updates("amp,npm".into());
+    let mut ctl = Controller::synthetic(engine);
+    ctl.check_for_updates("amp,npm");
     settle(&mut ctl);
-    let state: Value = serde_json::from_str(ctl.report_state().as_str()).unwrap();
+    let state: Value = serde_json::from_str(ctl.report_state()).unwrap();
     assert_eq!(state["phase"], "failed");
     assert_eq!(state["failures"].as_array().unwrap().len(), 1);
     assert_eq!(state["failures"][0]["source"], "npm");
@@ -14245,11 +13503,10 @@ fn refresh_an_installed_but_broken_source_still_reports_a_failed_check() {
             .unwrap();
         Ok(engine)
     }
-    let mut controller = ffi::create_synthetic_controller(engine);
-    let mut ctl = controller.pin_mut();
-    ctl.as_mut().check_for_updates("amp,docker".into());
+    let mut ctl = Controller::synthetic(engine);
+    ctl.check_for_updates("amp,docker");
     settle(&mut ctl);
-    let state: Value = serde_json::from_str(ctl.report_state().as_str()).unwrap();
+    let state: Value = serde_json::from_str(ctl.report_state()).unwrap();
     assert_eq!(state["phase"], "failed");
     assert_eq!(state["failures"].as_array().unwrap().len(), 1);
     assert_eq!(state["failures"][0]["source"], "docker");
@@ -14312,19 +13569,18 @@ fn refresh_cancellation_during_the_read_keeps_the_old_rows_and_marks_the_check_s
     assert!(
         matches!(replies.last(), Some(Reply::Done(Ok(Payload::Batch(ran)))) if ran.steps.is_empty())
     );
-    let mut controller = synthetic_controller();
-    let mut ctl = controller.pin_mut();
-    ctl.as_mut().rust_mut().active_view = "Updates".into();
-    ctl.as_mut().rust_mut().source_filter = vec!["npm".into()];
-    ctl.as_mut()
-        .set_rows("[{\"kind\":\"package\",\"name\":\"known-update\",\"source\":\"npm\"}]".into());
+    let controller = synthetic_controller();
+    let mut ctl = controller;
+    ctl.active_view = "Updates".into();
+    ctl.source_filter = vec!["npm".into()];
+    ctl.set_rows("[{\"kind\":\"package\",\"name\":\"known-update\",\"source\":\"npm\"}]");
     let before = ctl.rows().to_string();
     let mut worker = fake_worker(job, replies);
     worker.cancel = cancel;
-    ctl.as_mut().rust_mut().worker = Some(worker);
+    ctl.worker = Some(worker);
     settle(&mut ctl);
     assert_eq!(ctl.rows().to_string(), before);
-    let state: Value = serde_json::from_str(ctl.report_state().as_str()).unwrap();
+    let state: Value = serde_json::from_str(ctl.report_state()).unwrap();
     assert_eq!(state["phase"], "cancelled");
     assert!(state.get("checked_at").is_none());
 }
@@ -14344,9 +13600,9 @@ fn refresh_checked_update_reports_apply_without_an_extra_read_and_refresh_jobs_d
         check_job(operations.clone(), vec![]).operations(),
         operations
     );
-    let mut controller = synthetic_controller();
-    let mut ctl = controller.pin_mut();
-    ctl.as_mut().apply(Ok(Payload::CheckedUpdates(
+    let controller = synthetic_controller();
+    let mut ctl = controller;
+    ctl.apply(Ok(Payload::CheckedUpdates(
         Box::new(PackageReport {
             packages: vec![fixture_row()],
             failures: vec![],
@@ -14354,8 +13610,8 @@ fn refresh_checked_update_reports_apply_without_an_extra_read_and_refresh_jobs_d
         }),
         Batch::default(),
     )));
-    assert_eq!(ctl.rust().packages.len(), 1);
-    assert!(ctl.rust().worker.is_none());
+    assert_eq!(ctl.packages.len(), 1);
+    assert!(ctl.worker.is_none());
     assert!(retry_job(
         &check_job(vec![], vec!["npm".into()]),
         &Ok(Payload::Batch(Batch::default()))
@@ -14373,17 +13629,14 @@ fn refresh_explicit_check_source_selection_is_deduplicated_skips_unavailable_and
             for refresh in 0..8_u8 {
                 let ids = ["apt", "flatpak", "npm"];
                 let mut ctl = synthetic_controller();
-                let mut ctl = ctl.pin_mut();
-                ctl.as_mut().set_source_catalog(encoded(json!(ids.iter().enumerate().map(|(i, source)| json!({"source":source, "available": available & (1<<i) != 0, "capabilities": if refresh & (1<<i) != 0 { vec!["refresh"] } else { vec!["installed"] }})).collect::<Vec<_>>())));
+                ctl.set_source_catalog(encoded(json!(ids.iter().enumerate().map(|(i, source)| json!({"source":source, "available": available & (1<<i) != 0, "capabilities": if refresh & (1<<i) != 0 { vec!["refresh"] } else { vec!["installed"] }})).collect::<Vec<_>>())));
                 let sources: Vec<_> = ids
                     .iter()
                     .enumerate()
                     .filter(|(i, _)| chosen & (1 << i) != 0)
                     .map(|(_, id)| *id)
                     .collect();
-                ctl.as_mut().check_for_updates(
-                    format!("{},{}", sources.join(","), sources.join(",")).into(),
-                );
+                ctl.check_for_updates(&format!("{},{}", sources.join(","), sources.join(",")));
                 // Sources that can't run here are skipped.
                 let checked: Vec<_> = ids
                     .iter()
@@ -14392,7 +13645,7 @@ fn refresh_explicit_check_source_selection_is_deduplicated_skips_unavailable_and
                     .map(|(_, id)| *id)
                     .collect();
                 assert_eq!(ctl.checking_updates(), !checked.is_empty());
-                let Some(worker) = ctl.rust().worker.as_ref() else {
+                let Some(worker) = ctl.worker.as_ref() else {
                     continue;
                 };
                 let job = &worker.job;
@@ -14409,49 +13662,43 @@ fn refresh_explicit_check_source_selection_is_deduplicated_skips_unavailable_and
                     .collect();
                 assert_eq!(ops, &expected);
                 assert_eq!(engine_source(job, &[]), selected.clone());
-                ctl.as_mut().check_for_updates("apt".into());
-                assert!(
-                    ctl.rust().confirmed_queue.is_empty(),
-                    "a second click queued work"
-                );
+                ctl.check_for_updates("apt");
+                assert!(ctl.confirmed_queue.is_empty(), "a second click queued work");
                 settle(&mut ctl);
             }
         }
     }
     let mut ctl = synthetic_controller();
-    let mut ctl = ctl.pin_mut();
     for invalid in ["", ",,", "unknown", "apt,unknown"] {
-        ctl.as_mut().check_for_updates(invalid.into());
-        assert!(ctl.rust().worker.is_none());
+        ctl.check_for_updates(invalid);
+        assert!(ctl.worker.is_none());
     }
-    ctl.as_mut().rust_mut().pending = Some(Job::Write(
+    ctl.pending = Some(Job::Write(
         Operation::Refresh {
             backend: "apt".into(),
         },
         None,
         None,
     ));
-    ctl.as_mut().check_for_updates("apt".into());
-    assert!(ctl.rust().worker.is_none());
+    ctl.check_for_updates("apt");
+    assert!(ctl.worker.is_none());
 }
 #[test]
 fn refresh_an_explicit_check_never_replaces_a_new_pages_rows_or_source_selection() {
     for view in ["Installed", "Search", "Updates"] {
-        let mut controller = synthetic_controller();
-        let mut ctl = controller.pin_mut();
-        ctl.as_mut().rust_mut().active_view = view.into();
-        ctl.as_mut().rust_mut().source_filter = vec!["npm".into()];
-        ctl.as_mut().rust_mut().deferred_load = Some(Job::Load(view.into(), "new query".into()));
-        ctl.as_mut().set_rows(
-            "[{\"kind\":\"package\",\"name\":\"current-page\",\"source\":\"npm\"}]".into(),
-        );
+        let controller = synthetic_controller();
+        let mut ctl = controller;
+        ctl.active_view = view.into();
+        ctl.source_filter = vec!["npm".into()];
+        ctl.deferred_load = Some(Job::Load(view.into(), "new query".into()));
+        ctl.set_rows("[{\"kind\":\"package\",\"name\":\"current-page\",\"source\":\"npm\"}]");
         let before = ctl.rows().to_string();
         let report = PackageReport {
             packages: vec![fixture_row()],
             successful_sources: vec!["apt".into()],
             failures: vec![],
         };
-        ctl.as_mut().rust_mut().worker = Some(fake_worker(
+        ctl.worker = Some(fake_worker(
             check_job(vec![], vec!["apt".into()]),
             vec![Reply::Done(Ok(Payload::CheckedUpdates(
                 Box::new(report),
@@ -14465,7 +13712,6 @@ fn refresh_an_explicit_check_never_replaces_a_new_pages_rows_or_source_selection
             "late Updates report replaced {view}"
         );
         assert!(ctl
-            .rust()
             .view_cache
             .get(&cache_key("Updates", "", &["npm".into()], false))
             .is_none());
@@ -14489,13 +13735,13 @@ fn refresh_a_check_never_runs_a_refresh_that_needs_root() {
         ("snap", true),
         ("fwupd", true),
     ] {
-        let mut controller = synthetic_controller();
-        let mut ctl = controller.pin_mut();
-        ctl.as_mut().set_source_catalog(encoded(
+        let controller = synthetic_controller();
+        let mut ctl = controller;
+        ctl.set_source_catalog(encoded(
             json!([{"source":source, "available":true, "capabilities":["refresh"]}]),
         ));
-        ctl.as_mut().check_for_updates(source.into());
-        let job = &ctl.rust().worker.as_ref().unwrap().job;
+        ctl.check_for_updates(source);
+        let job = &ctl.worker.as_ref().unwrap().job;
         let ops = job.operations();
         if refreshes {
             assert_eq!(
@@ -14508,41 +13754,36 @@ fn refresh_a_check_never_runs_a_refresh_that_needs_root() {
         } else {
             assert!(ops.is_empty(), "{source} check refreshed");
         }
-        assert!(
-            ctl.rust().confirmed_queue.is_empty(),
-            "{source} check queued work"
-        );
+        assert!(ctl.confirmed_queue.is_empty(), "{source} check queued work");
         settle(&mut ctl);
     }
 }
 
 #[test]
 fn refresh_checks_preempt_background_reads_and_are_identified_while_queued() {
-    let mut controller = synthetic_controller();
-    let mut ctl = controller.pin_mut();
-    ctl.as_mut().set_source_catalog(encoded(
+    let controller = synthetic_controller();
+    let mut ctl = controller;
+    ctl.set_source_catalog(encoded(
         json!([{"source":"flatpak", "available":true, "capabilities":["refresh"]}]),
     ));
-    ctl.as_mut().rust_mut().worker =
-        Some(fake_worker(Job::Load("Updates".into(), "".into()), vec![]));
-    ctl.as_mut().rust_mut().background = true;
-    ctl.as_mut()
-        .check_for_updates(" flatpak , flatpak , ".into());
+    ctl.worker = Some(fake_worker(Job::Load("Updates".into(), "".into()), vec![]));
+    ctl.background = true;
+    ctl.check_for_updates(" flatpak , flatpak , ");
     assert!(ctl.checking_updates());
-    assert_eq!(ctl.rust().confirmed_queue.len(), 1);
-    assert!(ctl.rust().worker.as_ref().unwrap().cancel.requested());
+    assert_eq!(ctl.confirmed_queue.len(), 1);
+    assert!(ctl.worker.as_ref().unwrap().cancel.requested());
     settle(&mut ctl);
     assert!(!ctl.checking_updates());
-    assert!(ctl.rust().confirmed_queue.is_empty());
+    assert!(ctl.confirmed_queue.is_empty());
 }
 
 #[test]
 fn refresh_a_finished_explicit_check_publishes_and_caches_its_final_report() {
-    let mut controller = synthetic_controller();
-    let mut ctl = controller.pin_mut();
-    ctl.as_mut().rust_mut().active_view = "Updates".into();
-    ctl.as_mut().rust_mut().updates_view = true;
-    ctl.as_mut().rust_mut().source_filter = vec!["npm".into()];
+    let controller = synthetic_controller();
+    let mut ctl = controller;
+    ctl.active_view = "Updates".into();
+    ctl.updates_view = true;
+    ctl.source_filter = vec!["npm".into()];
     let mut package = fixture_row();
     package.id.backend = "npm".into();
     let report = PackageReport {
@@ -14550,27 +13791,26 @@ fn refresh_a_finished_explicit_check_publishes_and_caches_its_final_report() {
         successful_sources: vec!["npm".into()],
         failures: vec![],
     };
-    ctl.as_mut().rust_mut().worker = Some(fake_worker(
+    ctl.worker = Some(fake_worker(
         check_job(vec![], vec!["npm".into()]),
         vec![Reply::Done(Ok(Payload::CheckedUpdates(
             Box::new(report),
             Batch::default(),
         )))],
     ));
-    ctl.as_mut().set_busy(true);
-    ctl.as_mut().set_writing(true);
+    ctl.set_busy(true);
+    ctl.set_writing(true);
     settle(&mut ctl);
     assert!(!ctl.busy());
     assert!(!ctl.writing());
     assert!(!ctl.checking_updates());
-    assert_eq!(ctl.rust().packages.len(), 1);
-    assert!(ctl.rust().queued.is_none());
-    assert!(ctl.notice().is_empty() || ctl.notice().as_str() == "{}");
-    let state: Value = serde_json::from_str(ctl.report_state().as_str()).unwrap();
+    assert_eq!(ctl.packages.len(), 1);
+    assert!(ctl.queued.is_none());
+    assert!(ctl.notice().is_empty() || ctl.notice() == "{}");
+    let state: Value = serde_json::from_str(ctl.report_state()).unwrap();
     assert_eq!(state["phase"], "complete");
     assert!(state["checked_at"].as_u64().unwrap() > 0);
     assert!(ctl
-        .rust()
         .view_cache
         .get(&cache_key("Updates", "", &["npm".into()], false))
         .is_some());
@@ -14611,7 +13851,6 @@ fn a_refresh_batch_counts_source_refreshes() {
 #[test]
 fn cleanup_shows_what_it_frees_and_clean_all_waits_for_data_to_be_checked() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
     let volumes = sized(
         "docker",
         "unused-volumes",
@@ -14631,20 +13870,18 @@ fn cleanup_shows_what_it_frees_and_clean_all_waits_for_data_to_be_checked() {
         CleanupKind::PackageCache,
         Some(2_000_000_000),
     );
-    controller
-        .as_mut()
-        .apply(Ok(Payload::Cleanup(CleanupReport {
-            items: vec![
-                unknown.clone(),
-                build.clone(),
-                volumes.clone(),
-                cargo.clone(),
-            ],
-            failures: vec![],
-        })));
+    controller.apply(Ok(Payload::Cleanup(CleanupReport {
+        items: vec![
+            unknown.clone(),
+            build.clone(),
+            volumes.clone(),
+            cargo.clone(),
+        ],
+        failures: vec![],
+    })));
     // The biggest first, and tasks that can't tell at the end.
     assert_eq!(
-        controller.rust().cleanup,
+        controller.cleanup,
         [
             volumes.clone(),
             cargo.clone(),
@@ -14660,28 +13897,25 @@ fn cleanup_shows_what_it_frees_and_clean_all_waits_for_data_to_be_checked() {
         "About 12 GB can be freed. Review a cleanup task before running it."
     );
     // One task tells its size.
-    controller.as_mut().propose("clean".into(), 1);
+    controller.propose("clean", 1);
     let confirmation = controller.confirmation().to_string();
     assert!(
         confirmation.contains("Frees about 2.0 GB."),
         "{confirmation}"
     );
-    controller.as_mut().confirm(false);
-    controller.as_mut().propose("clean".into(), 3);
+    controller.confirm(false);
+    controller.propose("clean", 3);
     assert!(!controller.confirmation().to_string().contains("Frees"));
-    controller.as_mut().confirm(false);
+    controller.confirm(false);
     // Clean all: every checked task, with what each frees. The volumes
     // wait to be checked.
     let ids: Vec<_> = controller
-        .rust()
         .cleanup
         .iter()
         .map(|item| item.id.clone())
         .collect();
-    controller
-        .as_mut()
-        .propose_clean_checked(encoded(json!(ids)));
-    let pending = controller.rust().pending.as_ref();
+    controller.propose_clean_checked(&encoded(json!(ids)));
+    let pending = controller.pending.as_ref();
     assert!(matches!(pending, Some(Job::CleanAll(_))));
     assert_eq!(
         pending.map(Job::operations).unwrap_or_default(),
@@ -14696,39 +13930,32 @@ fn cleanup_shows_what_it_frees_and_clean_all_waits_for_data_to_be_checked() {
     assert!(body.starts_with("cargo task (Caches), about 2.0 GB\nEmpties cargo"));
     assert!(body.contains("clean task (APT)\nEmpties clean"));
     assert!(!body.contains("unused-volumes"));
-    controller.as_mut().confirm(false);
+    controller.confirm(false);
     // Once checked, they go with the rest.
     propose_every_cleanup(&mut controller);
     assert_eq!(
         controller
-            .rust()
             .pending
             .as_ref()
             .map(Job::operations)
             .unwrap_or_default(),
         [&volumes, &cargo, &build, &unknown].map(|item| Operation::Clean(item.id.clone()))
     );
-    controller.as_mut().confirm(false);
+    controller.confirm(false);
     // Unchecked again: nothing for Clean all to do.
-    controller
-        .as_mut()
-        .apply(Ok(Payload::Cleanup(CleanupReport {
-            items: vec![volumes.clone()],
-            failures: vec![],
-        })));
-    let preferences = &mut controller.as_mut().rust_mut().cleanup_preferences;
+    controller.apply(Ok(Payload::Cleanup(CleanupReport {
+        items: vec![volumes.clone()],
+        failures: vec![],
+    })));
+    let preferences = &mut controller.cleanup_preferences;
     preferences.set_included(volumes.id.clone(), false);
-    controller
-        .as_mut()
-        .propose_clean_checked(encoded(json!([volumes.id])));
-    assert!(controller.rust().pending.is_none());
+    controller.propose_clean_checked(&encoded(json!([volumes.id])));
+    assert!(controller.pending.is_none());
     // Sizes that can't be told keep the plain status.
-    controller
-        .as_mut()
-        .apply(Ok(Payload::Cleanup(CleanupReport {
-            items: vec![unknown],
-            failures: vec![],
-        })));
+    controller.apply(Ok(Payload::Cleanup(CleanupReport {
+        items: vec![unknown],
+        failures: vec![],
+    })));
     assert_eq!(
         controller.status().to_string(),
         "Review a cleanup task before running it."
@@ -14739,10 +13966,10 @@ fn cleanup_shows_what_it_frees_and_clean_all_waits_for_data_to_be_checked() {
         activity_id: None,
         cleanup_preview: vec![cargo.clone()],
     };
-    controller.as_mut().rust_mut().revalidating = Some(entry);
+    controller.revalidating = Some(entry);
     let mut changed = cargo.clone();
     changed.preview = "Empties more".into();
-    controller.as_mut().apply(Ok(Payload::CleanPreview(
+    controller.apply(Ok(Payload::CleanPreview(
         vec![Operation::Clean(cargo.id.clone())],
         vec![changed],
     )));
@@ -14960,19 +14187,16 @@ fn automatic_worktree_cleanup_is_independent_and_only_runs_project_tasks() {
 
 #[test]
 fn checked_cleanup_uses_current_exact_keys_deduplicates_and_skips_unchecked_data() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     let items = vec![
         sized("projects", "one", CleanupKind::Worktree, Some(10)),
         sized("projects", "two", CleanupKind::Worktree, Some(20)),
         sized("projects", "volume", CleanupKind::Data, Some(30)),
     ];
-    controller
-        .as_mut()
-        .apply(Ok(Payload::Cleanup(CleanupReport {
-            items: items.clone(),
-            failures: vec![],
-        })));
+    controller.apply(Ok(Payload::Cleanup(CleanupReport {
+        items: items.clone(),
+        failures: vec![],
+    })));
     let wanted = vec![
         items[1].id.clone(),
         items[1].id.clone(),
@@ -14982,19 +14206,17 @@ fn checked_cleanup_uses_current_exact_keys_deduplicates_and_skips_unchecked_data
             key: "gone".into(),
         },
     ];
-    controller
-        .as_mut()
-        .propose_clean_checked(serde_json::to_string(&wanted).unwrap().into());
+    controller.propose_clean_checked(&serde_json::to_string(&wanted).unwrap());
     assert!(
-        matches!(&controller.rust().pending, Some(Job::CleanAll(ops)) if ops == &vec![Operation::Clean(items[1].id.clone())])
+        matches!(&controller.pending, Some(Job::CleanAll(ops)) if ops == &vec![Operation::Clean(items[1].id.clone())])
     );
     assert!(controller
         .confirmation()
         .to_string()
         .contains("Run 1 cleanup task?"));
     for input in ["[]", "not json", r#"[{"backend":"other","key":"two"}]"#] {
-        controller.as_mut().propose_clean_checked(input.into());
-        assert!(controller.rust().pending.is_none());
+        controller.propose_clean_checked(input.into());
+        assert!(controller.pending.is_none());
         assert!(controller.confirmation().to_string().is_empty());
     }
 }
@@ -15025,34 +14247,23 @@ fn excluded_tasks_never_run_automatically_or_in_batches() {
         &Cancellation::default(),
     );
     assert_eq!(*ran.lock().unwrap(), vec!["cargo"]);
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller
-        .as_mut()
-        .apply(Ok(Payload::Cleanup(CleanupReport {
-            items: items.clone(),
-            failures: vec![],
-        })));
+    let mut controller = Controller::new();
+    controller.apply(Ok(Payload::Cleanup(CleanupReport {
+        items: items.clone(),
+        failures: vec![],
+    })));
     let ids = serde_json::to_string(&items.iter().map(|item| item.id.clone()).collect::<Vec<_>>())
         .unwrap();
-    controller
-        .as_mut()
-        .propose_clean_checked(ids.as_str().into());
+    controller.propose_clean_checked(&ids);
     assert!(
-        matches!(&controller.rust().pending, Some(Job::CleanAll(ops)) if ops == &vec![Operation::Clean(items[1].id.clone())])
+        matches!(&controller.pending, Some(Job::CleanAll(ops)) if ops == &vec![Operation::Clean(items[1].id.clone())])
     );
     let mut preferences = preferences;
     preferences.set_included(items[1].id.clone(), false);
-    controller
-        .as_mut()
-        .set_cleanup_preferences(serde_json::to_string(&preferences).unwrap().into());
-    controller
-        .as_mut()
-        .set_cleanup_preferences("bad json".into());
-    controller
-        .as_mut()
-        .propose_clean_checked(ids.as_str().into());
-    assert!(controller.rust().pending.is_none());
+    controller.set_cleanup_preferences(&serde_json::to_string(&preferences).unwrap());
+    controller.set_cleanup_preferences("bad json");
+    controller.propose_clean_checked(&ids);
+    assert!(controller.pending.is_none());
     ran.lock().unwrap().clear();
     run_job(
         &mut engine,
@@ -15078,28 +14289,22 @@ fn excluded_tasks_never_run_automatically_or_in_batches() {
 #[test]
 fn worktree_only_cleaning_respects_interval_power_and_pending_work() {
     for case in 0..5 {
-        let mut controller = ffi::create_controller();
-        let mut controller = controller.pin_mut();
+        let mut controller = Controller::new();
         assert!(!controller.auto_clean_worktrees());
-        controller.as_mut().set_auto_clean_worktrees(true);
+        controller.set_auto_clean_worktrees(true);
         assert!(controller.auto_clean_worktrees());
-        controller.as_mut().rust_mut().natives.hold = never_hold;
+        controller.natives.hold = never_hold;
         let now = epoch_seconds();
-        controller
-            .as_mut()
-            .set_auto_clean(false, now - 25 * 60 * 60);
+        controller.set_auto_clean(false, now - 25 * 60 * 60);
         match case {
             0 => {}
-            1 => controller
-                .as_mut()
-                .set_auto_clean(false, now - 23 * 60 * 60),
-            2 => controller.as_mut().rust_mut().natives.hold = on_battery,
-            3 => controller.as_mut().rust_mut().pending = Some(Job::CleanAll(vec![])),
-            _ => controller.as_mut().set_auto_clean_worktrees(false),
+            1 => controller.set_auto_clean(false, now - 23 * 60 * 60),
+            2 => controller.natives.hold = on_battery,
+            3 => controller.pending = Some(Job::CleanAll(vec![])),
+            _ => controller.set_auto_clean_worktrees(false),
         }
-        controller.as_mut().schedule_auto_clean();
+        controller.schedule_auto_clean();
         let scheduled = controller
-            .rust()
             .validated_confirmed
             .as_ref()
             .is_some_and(|entry| {
@@ -15118,15 +14323,12 @@ fn worktree_only_cleaning_respects_interval_power_and_pending_work() {
 
 #[test]
 fn arbitrary_cleanup_selection_text_never_creates_an_operation() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     let item = sized("projects", "fixture-key", CleanupKind::Worktree, Some(1));
-    controller
-        .as_mut()
-        .apply(Ok(Payload::Cleanup(CleanupReport {
-            items: vec![item],
-            failures: vec![],
-        })));
+    controller.apply(Ok(Payload::Cleanup(CleanupReport {
+        items: vec![item],
+        failures: vec![],
+    })));
     let mut seed = 12345u64;
     for length in 0..128 {
         let text: String = (0..length)
@@ -15137,24 +14339,23 @@ fn arbitrary_cleanup_selection_text_never_creates_an_operation() {
                 char::from(32 + (seed % 95) as u8)
             })
             .collect();
-        controller.as_mut().propose_clean_checked(text.into());
-        assert!(controller.rust().pending.is_none());
+        controller.propose_clean_checked(&text);
+        assert!(controller.pending.is_none());
     }
 }
 
 #[test]
 fn automatic_updates_read_back_as_set() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     assert!(!controller.auto_update());
-    controller.as_mut().set_auto_update(true);
+    controller.set_auto_update(true);
     assert!(controller.auto_update());
-    controller.as_mut().set_auto_update(false);
+    controller.set_auto_update(false);
     assert!(!controller.auto_update());
 }
 #[test]
 fn automatic_cleaning_waits_a_day_for_power_builds_and_other_work() {
-    let state = |controller: &ffi::PackageController| -> Value {
+    let state = |controller: &Controller| -> Value {
         serde_json::from_str(&controller.background_state().to_string()).unwrap()
     };
     let empty = PackageReport {
@@ -15162,76 +14363,65 @@ fn automatic_cleaning_waits_a_day_for_power_builds_and_other_work() {
         failures: vec![],
         successful_sources: vec![],
     };
-    let scheduled = |controller: &Pin<&mut ffi::PackageController>| {
+    let scheduled = |controller: &Controller| {
         matches!(
             controller
-                .rust()
                 .validated_confirmed
                 .as_ref()
                 .map(|entry| &entry.job),
             Some(Job::AutoClean { .. })
         )
     };
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().natives.hold = never_hold;
+    let mut controller = Controller::new();
+    controller.natives.hold = never_hold;
     // Off by default.
-    controller.as_mut().finish_background_check(empty.clone());
+    controller.finish_background_check(empty.clone());
     assert!(!scheduled(&controller));
     let now = epoch_seconds();
     // Cleaned less than a day ago.
-    controller.as_mut().set_auto_clean(true, now - 23 * 60 * 60);
-    controller.as_mut().finish_background_check(empty.clone());
+    controller.set_auto_clean(true, now - 23 * 60 * 60);
+    controller.finish_background_check(empty.clone());
     assert!(!scheduled(&controller));
     // On battery or during a build.
-    controller.as_mut().set_auto_clean(true, now - 25 * 60 * 60);
-    controller.as_mut().rust_mut().natives.hold = on_battery;
-    controller.as_mut().finish_background_check(empty.clone());
+    controller.set_auto_clean(true, now - 25 * 60 * 60);
+    controller.natives.hold = on_battery;
+    controller.finish_background_check(empty.clone());
     assert!(!scheduled(&controller));
-    controller.as_mut().rust_mut().natives.hold = never_hold;
+    controller.natives.hold = never_hold;
     // Something else waits to run.
     for busy in 0..3 {
         match busy {
-            0 => controller.as_mut().rust_mut().pending = Some(Job::CleanAll(vec![])),
-            1 => {
-                controller.as_mut().rust_mut().queued =
-                    Some(Job::Load("Installed".into(), String::new()))
-            }
-            _ => controller
-                .as_mut()
-                .rust_mut()
-                .confirmed_queue
-                .push_back(Confirmed {
-                    job: Job::CleanAll(vec![]),
-                    activity_id: None,
-                    cleanup_preview: vec![],
-                }),
+            0 => controller.pending = Some(Job::CleanAll(vec![])),
+            1 => controller.queued = Some(Job::Load("Installed".into(), String::new())),
+            _ => controller.confirmed_queue.push_back(Confirmed {
+                job: Job::CleanAll(vec![]),
+                activity_id: None,
+                cleanup_preview: vec![],
+            }),
         }
-        controller.as_mut().finish_background_check(empty.clone());
+        controller.finish_background_check(empty.clone());
         assert!(!scheduled(&controller), "{busy}");
-        controller.as_mut().rust_mut().pending = None;
-        controller.as_mut().rust_mut().queued = None;
-        controller.as_mut().rust_mut().confirmed_queue.clear();
+        controller.pending = None;
+        controller.queued = None;
+        controller.confirmed_queue.clear();
     }
-    controller.as_mut().finish_background_check(empty.clone());
+    controller.finish_background_check(empty.clone());
     assert!(scheduled(&controller));
     // A second check while it waits changes nothing.
-    controller.as_mut().finish_background_check(empty);
+    controller.finish_background_check(empty);
     assert!(scheduled(&controller));
-    controller.as_mut().rust_mut().validated_confirmed = None;
+    controller.validated_confirmed = None;
 
     // What it did is kept for the window to tell and remember.
-    controller
-        .as_mut()
-        .set_background_state(encoded(json!({"available": 3, "notify": true})));
-    controller.as_mut().apply(Ok(Payload::AutoCleaned {
+    controller.set_background_state(encoded(json!({"available": 3, "notify": true})));
+    controller.apply(Ok(Payload::AutoCleaned {
         cleaned: 2,
         failed: 1,
         bytes: 3_000_000,
         tasks: vec![],
         started_at: 0,
     }));
-    let after = controller.rust().auto_cleaned_at;
+    let after = controller.auto_cleaned_at;
     assert!(after >= now);
     assert_eq!(state(&controller)["available"], 3);
     assert_eq!(state(&controller)["notify"], false);
@@ -15245,10 +14435,9 @@ fn automatic_cleaning_waits_a_day_for_power_builds_and_other_work() {
         "stale"
     );
     // Nothing cleaned leaves the lists alone.
-    let mut quiet = ffi::create_controller();
-    let mut quiet = quiet.pin_mut();
-    quiet.as_mut().set_background_state("not json".into());
-    quiet.as_mut().apply(Ok(Payload::AutoCleaned {
+    let mut quiet = Controller::new();
+    quiet.set_background_state("not json");
+    quiet.apply(Ok(Payload::AutoCleaned {
         cleaned: 0,
         failed: 0,
         bytes: 0,
@@ -15263,58 +14452,50 @@ fn automatic_cleaning_waits_a_day_for_power_builds_and_other_work() {
 }
 #[test]
 fn automatic_cleaning_runs_between_checks_after_updates_and_holds() {
-    let scheduled = |controller: &Pin<&mut ffi::PackageController>| {
+    let scheduled = |controller: &Controller| {
         matches!(
             controller
-                .rust()
                 .validated_confirmed
                 .as_ref()
                 .map(|entry| &entry.job),
             Some(Job::AutoClean { .. })
         )
     };
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().natives.hold = building;
+    let mut controller = Controller::new();
+    controller.natives.hold = building;
     let now = epoch_seconds();
-    controller.as_mut().set_auto_clean(true, now - 25 * 60 * 60);
+    controller.set_auto_clean(true, now - 25 * 60 * 60);
     // The last check was just now, so none is due.
-    controller.as_mut().resume_checks(now);
-    let tick = |controller: &mut Pin<&mut ffi::PackageController>, enabled: bool| {
-        controller
-            .as_mut()
-            .check_updates("apt".into(), enabled, false, false, false);
+    controller.resume_checks(now);
+    let tick = |controller: &mut Controller, enabled: bool| {
+        controller.check_updates("apt", enabled, false, false, false);
     };
     // A build doesn't hold cleaning back: each task that build uses waits
     // for it on its own.
     tick(&mut controller, true);
     assert!(scheduled(&controller));
-    controller.as_mut().rust_mut().validated_confirmed = None;
-    controller.as_mut().set_auto_clean(true, now - 25 * 60 * 60);
+    controller.validated_confirmed = None;
+    controller.set_auto_clean(true, now - 25 * 60 * 60);
     // An automatic update is about to run.
-    controller.as_mut().rust_mut().natives.hold = never_hold;
-    controller.as_mut().rust_mut().validated_confirmed = Some(Confirmed {
+    controller.natives.hold = never_hold;
+    controller.validated_confirmed = Some(Confirmed {
         job: Job::AutoUpgrade(vec![], false),
         activity_id: None,
         cleanup_preview: vec![],
     });
     tick(&mut controller, true);
     assert!(matches!(
-        controller
-            .rust()
-            .validated_confirmed
-            .as_ref()
-            .map(|c| &c.job),
+        controller.validated_confirmed.as_ref().map(|c| &c.job),
         Some(Job::AutoUpgrade(..))
     ));
     // Without background checks, nothing runs on its own.
-    controller.as_mut().rust_mut().validated_confirmed = None;
+    controller.validated_confirmed = None;
     tick(&mut controller, false);
     assert!(!scheduled(&controller));
     // The update is done: the next tick cleans, without waiting for a check.
     tick(&mut controller, true);
     assert!(scheduled(&controller));
-    assert!(controller.rust().worker.is_none());
+    assert!(controller.worker.is_none());
 }
 fn cleanup_item(key: &str) -> CleanupItem {
     CleanupItem {
@@ -15333,34 +14514,33 @@ fn cleanup_item(key: &str) -> CleanupItem {
 #[test]
 fn open_reference_scope_changes_only_a_pending_flatpak_reference_install() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().set_open_flatpak_scope(false);
-    assert!(controller.rust().pending.is_none());
+    controller.set_open_flatpak_scope(false);
+    assert!(controller.pending.is_none());
     let mut native = fixture_row();
     native.id.backend = "apt".into();
-    controller.as_mut().rust_mut().pending = Some(Job::Write(
+    controller.pending = Some(Job::Write(
         Operation::Install(native.id.clone()),
         None,
         None,
     ));
-    controller.as_mut().set_open_flatpak_scope(false);
+    controller.set_open_flatpak_scope(false);
     assert!(matches!(
-        &controller.rust().pending,
+        &controller.pending,
         Some(Job::Write(Operation::Install(id), None, None)) if *id == native.id
     ));
     let mut reference = native.clone();
     reference.id.backend = "flatpak".into();
     reference.id.reference = Some("flatpakref:https://example.invalid/app.flatpakref".into());
-    controller.as_mut().rust_mut().pending = Some(Job::Write(
+    controller.pending = Some(Job::Write(
         Operation::Install(reference.id.clone()),
         None,
         None,
     ));
     // A row review has no opened file, even if the ID looks like a link.
-    controller.as_mut().set_open_flatpak_scope(true);
-    controller.as_mut().set_open_flatpak_scope(false);
+    controller.set_open_flatpak_scope(true);
+    controller.set_open_flatpak_scope(false);
     assert!(matches!(
-        &controller.rust().pending,
+        &controller.pending,
         Some(Job::Write(Operation::Install(id), None, None)) if id.scope == Scope::System
     ));
 }
@@ -15369,17 +14549,14 @@ fn activity_names_a_cleanup_task_after_it_is_gone() {
     let temp = pkgdeck_tools::Temp::new();
     let store = ActivityStore::at(temp.0.join("activity.json"));
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().activity_store = Some(store.clone());
+    controller.activity_store = Some(store.clone());
     let (item, package) = (cleanup_item("orphans"), fixture_row());
-    controller.as_mut().rust_mut().cleanup = vec![item.clone()];
+    controller.cleanup = vec![item.clone()];
     controller
-        .as_mut()
-        .rust_mut()
         .names
         .insert(package.id.clone(), "Fixture App".into());
     // Behind a running write, so it only queues.
-    controller.as_mut().rust_mut().worker = Some(fake_worker(
+    controller.worker = Some(fake_worker(
         Job::Write(
             Operation::Refresh {
                 backend: "apt".into(),
@@ -15396,9 +14573,7 @@ fn activity_names_a_cleanup_task_after_it_is_gone() {
             backend: "fixture".into(),
         },
     ];
-    controller
-        .as_mut()
-        .accept_confirmed(Job::CleanAll(operations.clone()));
+    controller.accept_confirmed(Job::CleanAll(operations.clone()));
     let entry = store.entries().unwrap().pop().unwrap();
     assert_eq!(
         entry.names,
@@ -15439,52 +14614,37 @@ fn activity_names_a_cleanup_task_after_it_is_gone() {
 #[test]
 fn confirmed_changes_queue_behind_running_work_and_can_be_cancelled() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
     let items = vec![cleanup_item("orphans"), cleanup_item("cache")];
-    controller.as_mut().rust_mut().cleanup = items.clone();
+    controller.cleanup = items.clone();
     let upgrade = Operation::Upgrade(fixture_row().id);
     // A running write is never cancelled for a queued change.
-    controller.as_mut().rust_mut().worker =
-        Some(fake_worker(Job::Write(upgrade.clone(), None, None), vec![]));
-    controller
-        .as_mut()
-        .accept_confirmed(Job::CleanAll(vec![Operation::Clean(items[1].id.clone())]));
-    assert!(!controller
-        .rust()
-        .worker
-        .as_ref()
-        .unwrap()
-        .cancel
-        .requested());
+    controller.worker = Some(fake_worker(Job::Write(upgrade.clone(), None, None), vec![]));
+    controller.accept_confirmed(Job::CleanAll(vec![Operation::Clean(items[1].id.clone())]));
+    assert!(!controller.worker.as_ref().unwrap().cancel.requested());
     assert_eq!(
-        controller.rust().confirmed_queue[0].cleanup_preview,
+        controller.confirmed_queue[0].cleanup_preview,
         [items[1].clone()]
     );
     assert_eq!(controller.status().to_string(), "Operation queued.");
-    controller.as_mut().rust_mut().worker = None;
+    controller.worker = None;
     // Changes wait behind earlier queued ones even with nothing running.
-    controller
-        .as_mut()
-        .accept_confirmed(Job::CleanAll(vec![Operation::Clean(items[0].id.clone())]));
-    assert_eq!(controller.rust().confirmed_queue.len(), 2);
-    assert!(controller.rust().worker.is_none());
-    controller.as_mut().rust_mut().validated_confirmed = Some(Confirmed {
+    controller.accept_confirmed(Job::CleanAll(vec![Operation::Clean(items[0].id.clone())]));
+    assert_eq!(controller.confirmed_queue.len(), 2);
+    assert!(controller.worker.is_none());
+    controller.validated_confirmed = Some(Confirmed {
         job: Job::Write(upgrade.clone(), None, None),
         activity_id: None,
         cleanup_preview: vec![],
     });
-    controller.as_mut().cancel_queued();
-    assert!(controller.rust().confirmed_queue.is_empty());
-    assert!(controller.rust().validated_confirmed.is_none());
+    controller.cancel_queued();
+    assert!(controller.confirmed_queue.is_empty());
+    assert!(controller.validated_confirmed.is_none());
 
     // A running write keeps a new request waiting, not queued.
-    controller.as_mut().rust_mut().worker =
-        Some(fake_worker(Job::Write(upgrade, None, None), vec![]));
-    controller
-        .as_mut()
-        .start(Job::Load("Installed".into(), String::new()));
-    assert!(controller.rust().queued.is_none());
-    controller.as_mut().rust_mut().worker = None;
+    controller.worker = Some(fake_worker(Job::Write(upgrade, None, None), vec![]));
+    controller.start(Job::Load("Installed".into(), String::new()));
+    assert!(controller.queued.is_none());
+    controller.worker = None;
 
     // Source changes run without a separate review. The bare host has
     // no editor, so nothing opens.
@@ -15494,13 +14654,13 @@ fn confirmed_changes_queue_behind_running_work_and_can_be_cancelled() {
         scope: Scope::System,
         change: repositories::Change::OpenEditor,
     };
-    controller.as_mut().validate_confirmed(Confirmed {
+    controller.validate_confirmed(Confirmed {
         job: Job::Repositories(Some(action)),
         activity_id: None,
         cleanup_preview: vec![],
     });
     assert!(matches!(
-        &controller.rust().worker,
+        &controller.worker,
         Some(worker) if matches!(worker.job, Job::Repositories(Some(_)))
     ));
     settle(&mut controller);
@@ -15509,8 +14669,7 @@ fn confirmed_changes_queue_behind_running_work_and_can_be_cancelled() {
 #[test]
 fn reads_report_unsupported_sources_and_ignore_invalid_requests() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().set_package_report_state(
+    controller.set_package_report_state(
         &PackageReport {
             packages: vec![],
             failures: vec![BackendFailure {
@@ -15526,7 +14685,7 @@ fn reads_report_unsupported_sources_and_ignore_invalid_requests() {
     );
     let state: Value = serde_json::from_str(&controller.report_state().to_string()).unwrap();
     assert_eq!(state["phase"], "unsupported");
-    controller.as_mut().set_package_report_state(
+    controller.set_package_report_state(
         &PackageReport {
             packages: vec![],
             failures: vec![BackendFailure {
@@ -15541,42 +14700,30 @@ fn reads_report_unsupported_sources_and_ignore_invalid_requests() {
     assert_eq!(state["phase"], "failed");
 
     let status = controller.status().to_string();
-    controller.as_mut().load(
-        "Bogus".into(),
-        String::new().as_str().into(),
-        String::new().as_str().into(),
-        false,
-        false,
-    );
-    assert!(controller.rust().worker.is_none());
+    controller.load("Bogus", "", "", false, false);
+    assert!(controller.worker.is_none());
     assert_eq!(controller.status().to_string(), status);
 
     // Nothing starts beside a foreground read.
-    controller.as_mut().rust_mut().worker = Some(fake_worker(
+    controller.worker = Some(fake_worker(
         Job::Load("Installed".into(), String::new()),
         vec![],
     ));
-    controller
-        .as_mut()
-        .retry_source("Installed".into(), "".into(), "flatpak".into());
+    controller.retry_source("Installed", "", "flatpak");
     let path = std::env::temp_dir().join("pkgdeck-never-written.json");
-    let url = QUrl::from_local_file(&path.to_string_lossy().as_ref().into());
-    controller
-        .as_mut()
-        .export_inventory(url.clone(), "[]".into());
-    controller.as_mut().preview_inventory(url);
+    let url = format!("file://{}", path.to_string_lossy());
+    controller.export_inventory(&url, "[]");
+    controller.preview_inventory(&url);
     assert!(matches!(
-        &controller.rust().worker,
+        &controller.worker,
         Some(worker) if matches!(worker.job, Job::Load(..))
     ));
-    assert!(controller.rust().queued.is_none());
-    controller.as_mut().rust_mut().worker = None;
+    assert!(controller.queued.is_none());
+    controller.worker = None;
 
-    controller
-        .as_mut()
-        .retry_source("Search".into(), "synthetic".into(), "flatpak".into());
+    controller.retry_source("Search", "synthetic", "flatpak");
     assert!(matches!(
-        &controller.rust().worker,
+        &controller.worker,
         Some(worker) if matches!(&worker.job, Job::RetrySource(view, query, source)
             if view == "Search" && query == "synthetic" && source == "flatpak")
     ));
@@ -15586,52 +14733,44 @@ fn reads_report_unsupported_sources_and_ignore_invalid_requests() {
 
 #[test]
 fn a_source_retry_or_refresh_does_not_interrupt_a_pending_confirmation() {
-    let mut owned = synthetic_controller();
-    let mut controller = owned.pin_mut();
+    let owned = synthetic_controller();
+    let mut controller = owned;
     let change = Job::Write(Operation::Install(fixture_row().id), None, None);
-    controller.as_mut().rust_mut().pending = Some(change);
-    controller.as_mut().set_phase("stale");
+    controller.pending = Some(change);
+    controller.set_phase("stale");
     let before = controller.report_state().to_string();
 
-    controller
-        .as_mut()
-        .retry_source("Updates".into(), "".into(), "flatpak".into());
+    controller.retry_source("Updates", "", "flatpak");
     assert_eq!(controller.report_state().to_string(), before);
-    assert!(controller.rust().worker.is_none());
+    assert!(controller.worker.is_none());
 
-    controller.as_mut().refresh_sources("flatpak".into());
+    controller.refresh_sources("flatpak");
     assert_eq!(controller.report_state().to_string(), before);
-    assert!(controller.rust().worker.is_none());
-    assert!(matches!(controller.rust().pending, Some(Job::Write(..))));
+    assert!(controller.worker.is_none());
+    assert!(matches!(controller.pending, Some(Job::Write(..))));
 }
 
 #[test]
 fn a_background_check_leaves_confirmed_work_next_in_line() {
-    let mut owned = synthetic_controller();
-    let mut controller = owned.pin_mut();
-    controller
-        .as_mut()
-        .rust_mut()
-        .confirmed_queue
-        .push_back(Confirmed {
-            job: Job::Write(Operation::Install(fixture_row().id), None, None),
-            cleanup_preview: vec![],
-            activity_id: None,
-        });
-    controller
-        .as_mut()
-        .check_updates("flatpak".into(), true, false, false, true);
-    assert_eq!(controller.rust().confirmed_queue.len(), 1);
-    assert!(!controller.rust().background);
-    assert!(controller.rust().worker.is_none());
+    let owned = synthetic_controller();
+    let mut controller = owned;
+    controller.confirmed_queue.push_back(Confirmed {
+        job: Job::Write(Operation::Install(fixture_row().id), None, None),
+        cleanup_preview: vec![],
+        activity_id: None,
+    });
+    controller.check_updates("flatpak", true, false, false, true);
+    assert_eq!(controller.confirmed_queue.len(), 1);
+    assert!(!controller.background);
+    assert!(controller.worker.is_none());
 }
 
 #[test]
 fn the_automatic_cleanup_setting_reads_back_both_states() {
-    let mut owned = synthetic_controller();
-    let mut controller = owned.pin_mut();
+    let owned = synthetic_controller();
+    let mut controller = owned;
     for enabled in [true, false] {
-        controller.as_mut().set_auto_clean(enabled, 100);
+        controller.set_auto_clean(enabled, 100);
         assert_eq!(controller.auto_clean(), enabled);
     }
 }
@@ -15661,18 +14800,16 @@ fn a_failure_row_opens_its_own_details_after_packages_or_cleanup_tasks() {
             failures: failures(),
         }),
     ] {
-        let mut owned = synthetic_controller();
-        let mut controller = owned.pin_mut();
-        controller.as_mut().apply(Ok(payload));
+        let owned = synthetic_controller();
+        let mut controller = owned;
+        controller.apply(Ok(payload));
         let rows: Vec<Value> =
             serde_json::from_str(&controller.rows().to_string()).expect("read the displayed rows");
         let index = rows
             .iter()
             .position(|row| row["kind"] == "failure" && row["source"] == "dnf")
             .expect("the first source failure is shown");
-        controller
-            .as_mut()
-            .select(i32::try_from(index).expect("the fixture row has a small index"));
+        controller.select(i32::try_from(index).expect("the fixture row has a small index"));
         let details: Value = serde_json::from_str(&controller.details().to_string())
             .expect("the selected row shows source failure details");
         assert_eq!(details["failure"]["backend"], "dnf");
@@ -15681,63 +14818,58 @@ fn a_failure_row_opens_its_own_details_after_packages_or_cleanup_tasks() {
 
 #[test]
 fn cleanup_only_settles_failures_for_tasks_that_are_gone() {
-    let mut owned = synthetic_controller();
-    let mut controller = owned.pin_mut();
+    let owned = synthetic_controller();
+    let mut controller = owned;
     let kept = cleanup_item("kept");
     let gone = cleanup_item("gone");
     let installed = fixture_row();
     let keep_failure = Operation::Clean(kept.id.clone());
     let install_failure = Operation::Install(installed.id.clone());
     let gone_failure = Operation::Clean(gone.id);
-    let rust = controller.as_mut().rust_mut();
+    let rust = &mut controller;
     rust.packages = vec![installed];
     rust.failed = [keep_failure.clone(), install_failure.clone(), gone_failure]
         .map(|operation| (operation, "a known failure".into()))
         .into();
 
-    controller.as_mut().settle_failures(Some(&CleanupReport {
+    controller.settle_failures(Some(&CleanupReport {
         items: vec![kept],
         failures: vec![],
     }));
-    let left: Vec<_> = controller.rust().failed.iter().map(|(op, _)| op).collect();
+    let left: Vec<_> = controller.failed.iter().map(|(op, _)| op).collect();
     assert_eq!(left, [&keep_failure, &install_failure]);
 
     // Finding the same catalog ID is not proof the package was installed.
-    controller.as_mut().rust_mut().packages[0].installed_version = None;
-    controller.as_mut().settle_failures(None);
-    let left: Vec<_> = controller.rust().failed.iter().map(|(op, _)| op).collect();
+    controller.packages[0].installed_version = None;
+    controller.settle_failures(None);
+    let left: Vec<_> = controller.failed.iter().map(|(op, _)| op).collect();
     assert_eq!(left, [&keep_failure, &install_failure]);
-    controller.as_mut().rust_mut().packages[0].installed_version = Some("2".into());
-    controller.as_mut().settle_failures(None);
-    let left: Vec<_> = controller.rust().failed.iter().map(|(op, _)| op).collect();
+    controller.packages[0].installed_version = Some("2".into());
+    controller.settle_failures(None);
+    let left: Vec<_> = controller.failed.iter().map(|(op, _)| op).collect();
     assert_eq!(left, [&keep_failure]);
 }
 
 #[test]
 fn a_finished_retry_forgets_only_its_old_failure() {
-    let mut owned = synthetic_controller();
-    let mut controller = owned.pin_mut();
+    let owned = synthetic_controller();
+    let mut controller = owned;
     let first = Operation::Clean(cleanup_item("first").id);
     let second = Operation::Clean(cleanup_item("second").id);
     let job = Job::CleanAll(vec![first, second.clone()]);
-    controller
-        .as_mut()
-        .remember_failed_rows(&job, &Err(EngineError::NotFound));
-    assert_eq!(controller.rust().failed.len(), 2);
-    controller
-        .as_mut()
-        .remember_failed_rows(&job, &Ok(ended(&[Outcome::Finished, Outcome::Cancelled])));
-    let left: Vec<_> = controller.rust().failed.iter().map(|(op, _)| op).collect();
+    controller.remember_failed_rows(&job, &Err(EngineError::NotFound));
+    assert_eq!(controller.failed.len(), 2);
+    controller.remember_failed_rows(&job, &Ok(ended(&[Outcome::Finished, Outcome::Cancelled])));
+    let left: Vec<_> = controller.failed.iter().map(|(op, _)| op).collect();
     assert_eq!(left, [&second]);
 }
 
 #[test]
 fn reviewed_plans_travel_to_the_write_engine() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
     let row = fixture_row();
-    controller.as_mut().rust_mut().packages = vec![row.clone()];
-    controller.as_mut().rust_mut().cleanup = vec![cleanup_item("orphans")];
+    controller.packages = vec![row.clone()];
+    controller.cleanup = vec![cleanup_item("orphans")];
     let upgrade_all = Operation::UpgradeAll {
         backend: "fixture".into(),
     };
@@ -15747,9 +14879,7 @@ fn reviewed_plans_travel_to_the_write_engine() {
         installs: vec![],
         removals: vec![],
     };
-    controller
-        .as_mut()
-        .start(Job::UpgradeAll(vec![upgrade_all], Some(apt_plan)));
+    controller.start(Job::UpgradeAll(vec![upgrade_all], Some(apt_plan)));
     settle(&mut controller);
     let notice: Value = serde_json::from_str(&controller.notice().to_string()).unwrap();
     assert_eq!(notice["kind"], "success");
@@ -15763,9 +14893,7 @@ fn reviewed_plans_travel_to_the_write_engine() {
         restart_required: None,
         adopts: None,
     };
-    controller
-        .as_mut()
-        .start(Job::Write(upgrade, Some(Box::new(plan)), None));
+    controller.start(Job::Write(upgrade, Some(Box::new(plan)), None));
     settle(&mut controller);
     let notice: Value = serde_json::from_str(&controller.notice().to_string()).unwrap();
     // The fixture now plans nothing, so the reviewed plan is stale: it
@@ -15779,38 +14907,30 @@ fn reviewed_plans_travel_to_the_write_engine() {
 #[test]
 fn automatic_runs_use_their_batch_mode_and_report_what_they_did() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
     let operations = vec![Operation::UpgradeAll {
         backend: "fixture".into(),
     }];
-    controller
-        .as_mut()
-        .start(Job::AutoUpgrade(operations.clone(), false));
+    controller.start(Job::AutoUpgrade(operations.clone(), false));
     settle(&mut controller);
     let result: Value = serde_json::from_str(&controller.auto_update_result().to_string()).unwrap();
     assert_eq!(result, json!({"updated": 1, "failed": 0, "total": 1}));
     // A run that never reached its batch leaves the last result alone.
-    controller.as_mut().set_auto_update_result("{}".into());
-    controller.as_mut().rust_mut().natives = Natives {
+    controller.set_auto_update_result("{}");
+    controller.natives = Natives {
         engine: missing_engine,
         ..SYNTHETIC
     };
-    controller
-        .as_mut()
-        .start(Job::AutoUpgrade(operations, false));
+    controller.start(Job::AutoUpgrade(operations, false));
     settle(&mut controller);
     assert_eq!(controller.auto_update_result().to_string(), "{}");
 }
 #[test]
 fn a_finished_refresh_counts_as_a_successful_check() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
     let refresh = Operation::Refresh {
         backend: "fixture".into(),
     };
-    controller
-        .as_mut()
-        .start(Job::Write(refresh.clone(), None, None));
+    controller.start(Job::Write(refresh.clone(), None, None));
     settle(&mut controller);
     let state: Value = serde_json::from_str(&controller.report_state().to_string()).unwrap();
     assert!(
@@ -15818,12 +14938,10 @@ fn a_finished_refresh_counts_as_a_successful_check() {
         "{state}"
     );
     // A batch records only the refreshes that finished.
-    controller.as_mut().rust_mut().last_success.clear();
-    controller
-        .as_mut()
-        .start(Job::UpgradeAll(vec![refresh], None));
+    controller.last_success.clear();
+    controller.start(Job::UpgradeAll(vec![refresh], None));
     settle(&mut controller);
-    assert!(controller.rust().last_success.contains_key("fixture"));
+    assert!(controller.last_success.contains_key("fixture"));
 }
 #[test]
 fn a_change_that_replaces_pkgdeck_asks_for_a_restart() {
@@ -15839,31 +14957,29 @@ fn a_change_that_replaces_pkgdeck_asks_for_a_restart() {
     ] {
         std::fs::write(&program, "old").unwrap();
         let mut controller = synthetic_controller();
-        let mut controller = controller.pin_mut();
         let install = pkgdeck_core::relaunch::Install::program(&program);
-        controller.as_mut().rust_mut().install = Some(install.clone());
+        controller.install = Some(install.clone());
         // Nothing replaced yet.
-        controller.as_mut().start(job.clone());
+        controller.start(job.clone());
         settle(&mut controller);
         assert_eq!(controller.self_update().to_string(), "");
         std::fs::write(dir.join("new"), "new").unwrap();
         std::fs::rename(dir.join("new"), &program).unwrap();
-        controller.as_mut().start(job);
+        controller.start(job);
         settle(&mut controller);
         assert_eq!(controller.self_update().to_string(), expected);
         // The updated copy starts once this test process exits.
-        assert!(controller.as_mut().restart_app(true));
+        assert!(controller.restart_app(true));
     }
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    assert!(!controller.as_mut().restart_app(false));
+    assert!(!controller.restart_app(false));
     // A Flatpak restarts through flatpak-spawn, missing outside one.
-    controller.as_mut().rust_mut().install = pkgdeck_core::relaunch::Install::detect(
+    controller.install = pkgdeck_core::relaunch::Install::detect(
             &Default::default(),
             Some("[Instance]\napp-path=/var/lib/flatpak/app/io.github.astrovm.PkgDeck/x86_64/stable/abc/files\n"),
             std::path::Path::new("/app/bin/pkgdeck"),
         );
-    assert!(!controller.as_mut().restart_app(false));
+    assert!(!controller.restart_app(false));
     assert!(controller
         .status()
         .to_string()
@@ -15872,25 +14988,23 @@ fn a_change_that_replaces_pkgdeck_asks_for_a_restart() {
 #[test]
 fn system_update_approval_is_saved_removed_and_explained() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().natives = Natives {
+    controller.natives = Natives {
         approve: synthetic_approval,
         ..SYNTHETIC
     };
-    let approval_idle =
-        |controller: &ffi::PackageController| controller.rust().approval_worker.is_none();
-    controller.as_mut().allow_system_updates(true);
+    let approval_idle = |controller: &Controller| controller.approval_worker.is_none();
+    controller.allow_system_updates(true);
     assert!(controller.needs_poll());
     wait_until(&mut controller, approval_idle);
     assert_eq!(controller.system_approval().to_string(), "synthetic-helper");
     assert_eq!(controller.approval_error().to_string(), "");
-    controller.as_mut().allow_system_updates(false);
+    controller.allow_system_updates(false);
     wait_until(&mut controller, approval_idle);
     assert_eq!(controller.system_approval().to_string(), "");
 
     // Without the helper, the reason is shown and nothing is saved.
-    controller.as_mut().rust_mut().natives = SYNTHETIC;
-    controller.as_mut().allow_system_updates(true);
+    controller.natives = SYNTHETIC;
+    controller.allow_system_updates(true);
     wait_until(&mut controller, approval_idle);
     assert_eq!(controller.system_approval().to_string(), "");
     assert_eq!(
@@ -15901,20 +15015,20 @@ fn system_update_approval_is_saved_removed_and_explained() {
     // While the password prompt is open, another toggle waits and the
     // answer is read once it arrives.
     let (sender, receiver) = mpsc::channel();
-    controller.as_mut().rust_mut().approval_worker = Some(ApprovalWorker {
+    controller.approval_worker = Some(ApprovalWorker {
         handle: thread::spawn(|| {}),
         receiver,
     });
-    controller.as_mut().allow_system_updates(false);
-    controller.as_mut().poll();
-    assert!(controller.rust().approval_worker.is_some());
+    controller.allow_system_updates(false);
+    controller.poll();
+    assert!(controller.approval_worker.is_some());
     assert_eq!(
         controller.approval_error().to_string(),
         "PkgDeck's system helper is not installed"
     );
     sender.send(Ok("later-helper".into())).unwrap();
-    controller.as_mut().poll();
-    assert!(controller.rust().approval_worker.is_none());
+    controller.poll();
+    assert!(controller.approval_worker.is_none());
     assert_eq!(controller.system_approval().to_string(), "later-helper");
 }
 #[test]
@@ -15973,8 +15087,7 @@ fn automatic_updates_wait_for_changes_already_approved_by_the_user() {
     };
     for validated in [true, false] {
         let mut controller = idle_controller();
-        let mut controller = controller.pin_mut();
-        controller.as_mut().set_auto_update(true);
+        controller.set_auto_update(true);
         let existing = Operation::Refresh {
             backend: "apt".into(),
         };
@@ -15984,23 +15097,19 @@ fn automatic_updates_wait_for_changes_already_approved_by_the_user() {
             cleanup_preview: vec![],
         };
         if validated {
-            controller.as_mut().rust_mut().validated_confirmed = Some(entry);
+            controller.validated_confirmed = Some(entry);
         } else {
-            controller
-                .as_mut()
-                .rust_mut()
-                .confirmed_queue
-                .push_back(entry);
+            controller.confirmed_queue.push_back(entry);
         }
         assert_eq!(
-            controller.as_mut().schedule_auto_update(&report),
+            controller.schedule_auto_update(&report),
             None,
             "validated = {validated}"
         );
         let next = if validated {
-            controller.rust().validated_confirmed.as_ref()
+            controller.validated_confirmed.as_ref()
         } else {
-            controller.rust().confirmed_queue.front()
+            controller.confirmed_queue.front()
         };
         assert_eq!(
             next.expect("user's change stays queued").job.operations(),
@@ -16012,7 +15121,6 @@ fn automatic_updates_wait_for_changes_already_approved_by_the_user() {
 #[test]
 fn only_a_truncated_search_reports_a_larger_match_count() {
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
     let report = PackageReport {
         packages: vec![synthetic_package("visible", "Visible result")],
         successful_sources: vec!["apt".into()],
@@ -16023,9 +15131,9 @@ fn only_a_truncated_search_reports_a_larger_match_count() {
         ("Search", 2, json!(2)),
         ("Installed", 2, Value::Null),
     ] {
-        controller.as_mut().rust_mut().active_view = view.into();
-        controller.as_mut().rust_mut().search_matches = total;
-        controller.as_mut().set_package_report_state(&report, false);
+        controller.active_view = view.into();
+        controller.search_matches = total;
+        controller.set_package_report_state(&report, false);
         assert_eq!(
             parsed(controller.report_state())["matches"],
             expected,
@@ -16037,19 +15145,16 @@ fn only_a_truncated_search_reports_a_larger_match_count() {
 #[test]
 fn a_saved_approval_counts_only_for_the_helper_it_names() {
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
-    assert!(!controller.rust().approval_current());
-    controller
-        .as_mut()
-        .restore_system_approval("some-other-helper".into());
-    let current = controller.rust().approval_current();
+    assert!(!controller.approval_current());
+    controller.restore_system_approval("some-other-helper");
+    let current = controller.approval_current();
     // The test binary has no root-owned helper beside it on Linux.
     #[cfg(not(target_os = "macos"))]
     assert!(!current);
     #[cfg(target_os = "macos")]
     let _ = current;
     // Nothing that may update unattended: no run is queued.
-    controller.as_mut().set_auto_update(true);
+    controller.set_auto_update(true);
     let mut firmware = synthetic_package("firmware", "Firmware");
     firmware.id.backend = "fwupd".into();
     firmware.update = UpdateAvailability::Available;
@@ -16059,8 +15164,8 @@ fn a_saved_approval_counts_only_for_the_helper_it_names() {
         failures: vec![],
         successful_sources: vec!["fwupd".into()],
     };
-    assert_eq!(controller.as_mut().schedule_auto_update(&report), None);
-    assert!(controller.rust().validated_confirmed.is_none());
+    assert_eq!(controller.schedule_auto_update(&report), None);
+    assert!(controller.validated_confirmed.is_none());
 }
 
 #[test]
@@ -16102,25 +15207,24 @@ fn only_a_current_approval_queues_a_system_update() {
     ] {
         AVAILABLE.store(available, Ordering::Relaxed);
         let mut controller = idle_controller();
-        let mut controller = controller.pin_mut();
-        controller.as_mut().rust_mut().natives.approval_probe = probe;
-        controller.as_mut().set_auto_update(true);
-        controller.as_mut().restore_system_approval(key.into());
+        controller.natives.approval_probe = probe;
+        controller.set_auto_update(true);
+        controller.restore_system_approval(key.into());
         #[cfg(target_os = "macos")]
         if key == "sudoers:macports" {
             assert!(controller.system_approval().is_empty());
         } else {
-            assert_eq!(controller.system_approval().as_str(), key);
+            assert_eq!(controller.system_approval(), key);
         }
         #[cfg(not(target_os = "macos"))]
-        assert_eq!(controller.system_approval().as_str(), key);
+        assert_eq!(controller.system_approval(), key);
 
         assert_eq!(
-            controller.as_mut().schedule_auto_update(&report),
+            controller.schedule_auto_update(&report),
             expected,
             "approval {key:?}, helper available {available}"
         );
-        let queued = controller.rust().validated_confirmed.as_ref();
+        let queued = controller.validated_confirmed.as_ref();
         if expected.is_some() {
             assert_eq!(
                 queued.expect("approved update is queued").job.operations(),
@@ -16190,44 +15294,25 @@ fn automatic_runs_without_apt_skip_its_plan_and_hold_it_when_planning_fails() {
 #[test]
 fn details_workers_replace_older_lookups_and_report_failures() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
     let first = fixture_row();
     let mut second = fixture_row();
     second.id.name = "second".into();
-    controller.as_mut().rust_mut().packages = vec![first.clone(), second.clone()];
-    controller.as_mut().select(0);
-    let older = controller
-        .rust()
-        .details_worker
-        .as_ref()
-        .unwrap()
-        .cancel
-        .clone();
-    controller.as_mut().select(1);
+    controller.packages = vec![first.clone(), second.clone()];
+    controller.select(0);
+    let older = controller.details_worker.as_ref().unwrap().cancel.clone();
+    controller.select(1);
     assert!(older.requested());
     // Choosing the package that is loading does not start it again.
-    let current = controller
-        .rust()
-        .details_worker
-        .as_ref()
-        .unwrap()
-        .cancel
-        .clone();
-    controller.as_mut().select(1);
+    let current = controller.details_worker.as_ref().unwrap().cancel.clone();
+    controller.select(1);
     assert!(!current.requested());
     settle(&mut controller);
     let (worker, gate) = held_worker(Job::Details(first.id.clone()), vec![]);
-    controller.as_mut().rust_mut().worker = Some(worker);
-    controller.as_mut().select(0);
-    assert!(!controller
-        .rust()
-        .worker
-        .as_ref()
-        .unwrap()
-        .cancel
-        .requested());
-    assert!(controller.rust().queued.is_none());
-    assert!(controller.rust().details_worker.is_none());
+    controller.worker = Some(worker);
+    controller.select(0);
+    assert!(!controller.worker.as_ref().unwrap().cancel.requested());
+    assert!(controller.queued.is_none());
+    assert!(controller.details_worker.is_none());
     drop(gate);
     settle(&mut controller);
     // The fixture has no details; the row preview stays with the reason.
@@ -16236,8 +15321,8 @@ fn details_workers_replace_older_lookups_and_report_failures() {
     let status = controller.status().to_string();
     assert_eq!(status, "No package matches the selection.");
 
-    controller.as_mut().rust_mut().natives.engine = missing_engine;
-    controller.as_mut().select(0);
+    controller.natives.engine = missing_engine;
+    controller.select(0);
     settle(&mut controller);
     assert!(controller
         .status()
@@ -16247,7 +15332,7 @@ fn details_workers_replace_older_lookups_and_report_failures() {
     // Replies other than details are ignored.
     let (sender, receiver) = mpsc::channel();
     sender.send(Reply::Engine(Box::default())).unwrap();
-    controller.as_mut().rust_mut().details_worker = Some(DetailsWorker {
+    controller.details_worker = Some(DetailsWorker {
         handle: thread::spawn(move || drop(sender)),
         receiver,
         cancel: Cancellation::default(),
@@ -16260,79 +15345,75 @@ fn details_workers_replace_older_lookups_and_report_failures() {
 #[test]
 fn failed_preloads_leave_their_section_unloaded() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().natives.engine = missing_engine;
+    controller.natives.engine = missing_engine;
     let key = cache_key("Installed", "", &[], false);
-    controller
-        .as_mut()
-        .start_prefetch("Installed".into(), key.clone());
+    controller.start_prefetch("Installed".into(), key.clone());
     wait_until(&mut controller, |controller| {
-        controller.rust().prefetch_worker.is_none()
+        controller.prefetch_worker.is_none()
     });
-    assert!(!controller.rust().prefetched.contains_key(&key));
+    assert!(!controller.prefetched.contains_key(&key));
 }
 
 #[test]
 fn proposals_review_native_plans_and_retry_failed_sources_first() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
     let row = fixture_row();
     let mut apt = fixture_row();
     apt.id.backend = "apt".into();
-    controller.as_mut().rust_mut().packages = vec![row.clone()];
+    controller.packages = vec![row.clone()];
     // Updating everything is offered only in the Updates section.
-    controller.as_mut().propose("upgrade-all".into(), -1);
-    assert!(controller.rust().worker.is_none());
-    assert!(controller.rust().pending.is_none());
+    controller.propose("upgrade-all", -1);
+    assert!(controller.worker.is_none());
+    assert!(controller.pending.is_none());
 
-    controller.as_mut().rust_mut().updates_view = true;
-    controller.as_mut().rust_mut().failures = vec![BackendFailure {
+    controller.updates_view = true;
+    controller.failures = vec![BackendFailure {
         backend: "fixture".into(),
         error: EngineError::Cancelled,
     }];
-    controller.as_mut().propose("upgrade-all".into(), -1);
+    controller.propose("upgrade-all", -1);
     assert_eq!(
         controller.status().to_string(),
         "Retrying failed source checks before updating…"
     );
     assert!(matches!(
-        &controller.rust().worker,
+        &controller.worker,
         Some(worker) if matches!(&worker.job, Job::RetryFailedUpdates(sources) if sources == &["fixture"])
     ));
     settle(&mut controller);
 
     // APT updates and APT changes to one package get a native plan first.
-    controller.as_mut().rust_mut().failures.clear();
-    controller.as_mut().rust_mut().packages = vec![apt.clone()];
-    controller.as_mut().propose("upgrade-all".into(), -1);
+    controller.failures.clear();
+    controller.packages = vec![apt.clone()];
+    controller.propose("upgrade-all", -1);
     assert!(matches!(
-        &controller.rust().worker,
+        &controller.worker,
         Some(worker) if matches!(&worker.job, Job::PlanUpgrade(operations, 1, _)
             if operations == &[Operation::UpgradeAll { backend: "apt".into() }])
     ));
     settle(&mut controller);
-    controller.as_mut().rust_mut().packages = vec![apt.clone()];
-    controller.as_mut().propose("remove".into(), 0);
+    controller.packages = vec![apt.clone()];
+    controller.propose("remove", 0);
     assert!(matches!(
-        &controller.rust().worker,
+        &controller.worker,
         Some(worker) if matches!(&worker.job, Job::PlanOperation(Operation::Remove(id), None) if *id == apt.id)
     ));
     settle(&mut controller);
 
     // Other managers confirm without a native plan.
-    controller.as_mut().rust_mut().packages = vec![row.clone()];
-    controller.as_mut().propose("remove".into(), 0);
-    assert!(controller.rust().worker.is_none());
+    controller.packages = vec![row.clone()];
+    controller.propose("remove", 0);
+    assert!(controller.worker.is_none());
     assert!(matches!(
-        &controller.rust().pending,
+        &controller.pending,
         Some(Job::Write(Operation::Remove(id), None, None)) if *id == row.id
     ));
 
     let mut second = row.clone();
     second.id.name = "second".into();
-    controller.as_mut().rust_mut().packages = vec![row, second];
-    controller.as_mut().propose_checked(
-            r#"[["fixture","synthetic","all",null,"system",null],["fixture","second","all",null,"system",null]]"#.into(),
+    controller.packages = vec![row, second];
+    controller.propose_checked(
+            r#"[["fixture","synthetic","all",null,"system",null],["fixture","second","all",null,"system",null]]"#,
         );
     let data: Value = serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
     assert_eq!(
@@ -16340,20 +15421,18 @@ fn proposals_review_native_plans_and_retry_failed_sources_first() {
         "Update 2 selected packages\nIf one update fails, the others can still finish."
     );
     // One update has no others to finish.
-    controller
-        .as_mut()
-        .propose_checked(r#"[["fixture","synthetic","all",null,"system",null]]"#.into());
+    controller.propose_checked(r#"[["fixture","synthetic","all",null,"system",null]]"#);
     let data: Value = serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
     assert_eq!(data["summary"], "Update 1 selected package");
 
     // The Software Sources editor opens without a confirmation.
-    controller.as_mut().rust_mut().pending = None;
-    controller.as_mut().change_repository(
-        r#"{"backend":"apt","name":"sources","scope":"system","action":"open_editor"}"#.into(),
+    controller.pending = None;
+    controller.change_repository(
+        r#"{"backend":"apt","name":"sources","scope":"system","action":"open_editor"}"#,
     );
-    assert!(controller.rust().pending.is_none());
+    assert!(controller.pending.is_none());
     assert!(matches!(
-        &controller.rust().worker,
+        &controller.worker,
         Some(worker) if matches!(&worker.job, Job::Repositories(Some(action))
             if matches!(action.change, repositories::Change::OpenEditor))
     ));
@@ -16363,15 +15442,12 @@ fn proposals_review_native_plans_and_retry_failed_sources_first() {
 #[test]
 fn applied_results_change_only_what_they_describe() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
     let row = fixture_row();
-    controller
-        .as_mut()
-        .apply(Ok(Payload::BackgroundUpdates(PackageReport {
-            packages: vec![row.clone()],
-            failures: vec![],
-            successful_sources: vec!["fixture".into()],
-        })));
+    controller.apply(Ok(Payload::BackgroundUpdates(PackageReport {
+        packages: vec![row.clone()],
+        failures: vec![],
+        successful_sources: vec!["fixture".into()],
+    })));
     let state: Value = serde_json::from_str(&controller.background_state().to_string()).unwrap();
     assert_eq!(state["available"], 1);
 
@@ -16379,10 +15455,10 @@ fn applied_results_change_only_what_they_describe() {
     let mut apt = fixture_row();
     apt.id.backend = "apt".into();
     apt.installed_version = None;
-    controller.as_mut().apply(Ok(opened_payload(apt.clone())));
-    controller.as_mut().install_opened();
+    controller.apply(Ok(opened_payload(apt.clone())));
+    controller.install_opened();
     assert!(matches!(
-        &controller.rust().worker,
+        &controller.worker,
         Some(worker) if matches!(&worker.job, Job::PlanOperation(Operation::Install(id), Some(_)) if *id == apt.id)
     ));
     settle(&mut controller);
@@ -16396,22 +15472,21 @@ fn applied_results_change_only_what_they_describe() {
         activity_id: None,
         cleanup_preview: vec![],
     };
-    controller.as_mut().rust_mut().revalidating =
-        Some(queued(Job::UpgradeAll(operations.clone(), None)));
-    controller.as_mut().apply(Ok(Payload::UpgradePreview(
+    controller.revalidating = Some(queued(Job::UpgradeAll(operations.clone(), None)));
+    controller.apply(Ok(Payload::UpgradePreview(
         operations.clone(),
         1,
         None,
         None,
     )));
-    assert!(controller.rust().validated_confirmed.is_some());
-    assert!(controller.rust().pending.is_none());
-    controller.as_mut().rust_mut().validated_confirmed = None;
+    assert!(controller.validated_confirmed.is_some());
+    assert!(controller.pending.is_none());
+    controller.validated_confirmed = None;
 
     // A changed one asks again, naming what could not be checked.
-    controller.as_mut().rust_mut().revalidating = Some(queued(Job::UpgradeAll(vec![], None)));
-    controller.as_mut().rust_mut().packages = vec![row.clone()];
-    controller.as_mut().rust_mut().failures = ["apt", "dnf"]
+    controller.revalidating = Some(queued(Job::UpgradeAll(vec![], None)));
+    controller.packages = vec![row.clone()];
+    controller.failures = ["apt", "dnf"]
         .map(|backend| BackendFailure {
             backend: backend.into(),
             error: EngineError::Cancelled,
@@ -16423,16 +15498,16 @@ fn applied_results_change_only_what_they_describe() {
         installs: vec![],
         removals: vec![],
     };
-    controller.as_mut().apply(Ok(Payload::UpgradePreview(
+    controller.apply(Ok(Payload::UpgradePreview(
         operations.clone(),
         1,
         Some(plan.clone()),
         None,
     )));
-    assert!(controller.rust().revalidating.is_none());
-    assert!(controller.rust().validated_confirmed.is_none());
+    assert!(controller.revalidating.is_none());
+    assert!(controller.validated_confirmed.is_none());
     assert!(matches!(
-        &controller.rust().pending,
+        &controller.pending,
         Some(Job::UpgradeAll(pending, Some(reviewed))) if *pending == operations && *reviewed == plan
     ));
     let data: Value = serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
@@ -16440,8 +15515,8 @@ fn applied_results_change_only_what_they_describe() {
         data["summary"],
         "Update 1 package\n2 sources could not be checked. Updates from them are not included."
     );
-    controller.as_mut().rust_mut().failures.clear();
-    controller.as_mut().apply(Ok(Payload::UpgradePreview(
+    controller.failures.clear();
+    controller.apply(Ok(Payload::UpgradePreview(
         operations.clone(),
         2,
         None,
@@ -16459,25 +15534,19 @@ fn applied_results_change_only_what_they_describe() {
         .iter()
         .map(|item| Operation::Clean(item.id.clone()))
         .collect();
-    controller.as_mut().rust_mut().pending = None;
-    controller.as_mut().rust_mut().revalidating = Some(queued(Job::CleanAll(cleanups.clone())));
-    controller
-        .as_mut()
-        .apply(Ok(Payload::CleanPreview(cleanups.clone(), items.clone())));
+    controller.pending = None;
+    controller.revalidating = Some(queued(Job::CleanAll(cleanups.clone())));
+    controller.apply(Ok(Payload::CleanPreview(cleanups.clone(), items.clone())));
     let data: Value = serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
     assert_eq!(data["action"], "Clean 2 tasks");
-    assert!(
-        matches!(&controller.rust().pending, Some(Job::CleanAll(pending)) if *pending == cleanups)
-    );
+    assert!(matches!(&controller.pending, Some(Job::CleanAll(pending)) if *pending == cleanups));
     // Without a queued cleanup a preview only refreshes nothing.
-    controller.as_mut().rust_mut().pending = None;
-    controller
-        .as_mut()
-        .apply(Ok(Payload::CleanPreview(cleanups, items)));
-    assert!(controller.rust().pending.is_none());
+    controller.pending = None;
+    controller.apply(Ok(Payload::CleanPreview(cleanups, items)));
+    assert!(controller.pending.is_none());
 
     // Every source failing is a failed read.
-    controller.as_mut().apply(Ok(Payload::Sources(vec![Source {
+    controller.apply(Ok(Payload::Sources(vec![Source {
         backend: "fixture".into(),
         capabilities: vec![],
         availability: Err(EngineError::Cancelled),
@@ -16489,17 +15558,11 @@ fn applied_results_change_only_what_they_describe() {
     for index in 0..128 {
         let mut id = row.id.clone();
         id.name = format!("cached-{index}");
-        controller
-            .as_mut()
-            .rust_mut()
-            .detail_cache
-            .insert(id, "{}".into());
+        controller.detail_cache.insert(id, "{}".into());
     }
-    controller
-        .as_mut()
-        .apply(Ok(Payload::Details(fixture_details("Fresh"))));
-    assert_eq!(controller.rust().detail_cache.len(), 1);
-    assert!(controller.rust().detail_cache.contains_key(&row.id));
+    controller.apply(Ok(Payload::Details(fixture_details("Fresh"))));
+    assert_eq!(controller.detail_cache.len(), 1);
+    assert!(controller.detail_cache.contains_key(&row.id));
 }
 
 fn described_engine(
@@ -16517,42 +15580,34 @@ fn described_engine(
 #[test]
 fn elevated_reads_and_opened_packages_use_their_own_workers() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
     // An empty search only remembers the chosen sources and elevation.
-    controller
-        .as_mut()
-        .load("Search".into(), "  ".into(), "apt".into(), true, false);
-    assert!(controller.rust().worker.is_none());
-    assert_eq!(controller.rust().source_filter, ["apt"]);
-    assert!(controller.rust().sudo);
+    controller.load("Search", "  ", "apt", true, false);
+    assert!(controller.worker.is_none());
+    assert_eq!(controller.source_filter, ["apt"]);
+    assert!(controller.sudo);
 
-    controller
-        .as_mut()
-        .load("Installed".into(), "".into(), "".into(), true, true);
+    controller.load("Installed", "", "", true, true);
     assert!(matches!(
-        &controller.rust().worker,
+        &controller.worker,
         Some(worker) if matches!(&worker.job, Job::Load(view, _) if view == "Installed")
     ));
     settle(&mut controller);
     assert!(controller.rows().to_string().contains("synthetic"));
-    controller
-        .as_mut()
-        .start_prefetch("Updates".into(), cache_key("Updates", "", &[], true));
+    controller.start_prefetch("Updates".into(), cache_key("Updates", "", &[], true));
     wait_until(&mut controller, |controller| {
-        controller.rust().prefetch_worker.is_none()
+        controller.prefetch_worker.is_none()
     });
     assert!(controller
-        .rust()
         .prefetched
         .contains_key(&cache_key("Updates", "", &[], true)));
 
     // Details of an opened package arrive from the details worker.
     let mut row = fixture_row();
     row.id.backend = "described".into();
-    controller.as_mut().rust_mut().natives.engine = described_engine;
-    controller.as_mut().rust_mut().packages = vec![row];
-    controller.as_mut().select(0);
-    assert!(controller.rust().details_worker.is_some());
+    controller.natives.engine = described_engine;
+    controller.packages = vec![row];
+    controller.select(0);
+    assert!(controller.details_worker.is_some());
     settle(&mut controller);
     let details: Value = serde_json::from_str(&controller.details().to_string()).unwrap();
     assert_eq!(details["description"], "Described by the warm engine");
@@ -16560,23 +15615,22 @@ fn elevated_reads_and_opened_packages_use_their_own_workers() {
 #[test]
 fn rows_offer_installs_and_source_refreshes() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
     let mut row = fixture_row();
     row.installed_version = None;
-    controller.as_mut().rust_mut().packages = vec![row.clone()];
-    controller.as_mut().propose("install".into(), 0);
+    controller.packages = vec![row.clone()];
+    controller.propose("install", 0);
     assert!(matches!(
-        &controller.rust().pending,
+        &controller.pending,
         Some(Job::Write(Operation::Install(id), None, None)) if *id == row.id
     ));
-    controller.as_mut().rust_mut().sources = vec![Source {
+    controller.sources = vec![Source {
         backend: "fixture".into(),
         capabilities: vec![Capability::Refresh],
         availability: Ok(Availability::Available),
     }];
-    controller.as_mut().propose("refresh".into(), 0);
+    controller.propose("refresh", 0);
     assert!(matches!(
-        &controller.rust().pending,
+        &controller.pending,
         Some(Job::Write(Operation::Refresh { backend }, None, None)) if backend == "fixture"
     ));
 }
@@ -16584,18 +15638,16 @@ fn rows_offer_installs_and_source_refreshes() {
 #[test]
 fn running_worker_events_publish_progress_only_while_tracking_a_write() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
     let operation = Operation::Refresh {
         backend: "apt".into(),
     };
     let job = Job::Write(operation.clone(), None, None);
-    controller.as_mut().rust_mut().progress_state =
-        Some(ProgressState::new(&job, Some(42), &Names::new()));
+    controller.progress_state = Some(ProgressState::new(&job, Some(42), &Names::new()));
     let (sender, receiver) = mpsc::channel();
     let (release, hold) = mpsc::channel::<()>();
     // Keep the worker alive until after polling: a finished worker takes
     // a different path that clears progress instead of publishing it.
-    controller.as_mut().rust_mut().worker = Some(Worker {
+    controller.worker = Some(Worker {
         handle: thread::spawn(move || {
             let _ = hold.recv();
         }),
@@ -16615,7 +15667,7 @@ fn running_worker_events_publish_progress_only_while_tracking_a_write() {
             },
         }))
         .unwrap();
-    controller.as_mut().poll();
+    controller.poll();
     let progress: Value = serde_json::from_str(&controller.progress().to_string()).unwrap();
     assert_eq!(progress["activity_id"], 42);
     assert_eq!(progress["label"], "Refreshing APT package lists…");
@@ -16623,14 +15675,14 @@ fn running_worker_events_publish_progress_only_while_tracking_a_write() {
     assert_eq!(progress["transfer_total"], 100);
 
     // A late event without a tracked write leaves the visible snapshot.
-    controller.as_mut().rust_mut().progress_state = None;
+    controller.progress_state = None;
     sender
         .send(Reply::ProgressEvent(Event::Finished {
             operation,
             result: Ok(OperationOutcome::default()),
         }))
         .unwrap();
-    controller.as_mut().poll();
+    controller.poll();
     assert_eq!(
         serde_json::from_str::<Value>(&controller.progress().to_string()).unwrap(),
         progress
@@ -16711,10 +15763,9 @@ fn a_cleanup_a_build_uses_waits_and_cleans_once_the_build_ends() {
             if tasks == &[(item.clone(), Outcome::Waiting, Some(WAITS_FOR_BUILD.to_owned()))]
     ));
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().natives.engine = building_caches;
-    controller.as_mut().rust_mut().activity_store = Some(store.clone());
-    controller.as_mut().apply(Ok(payload));
+    controller.natives.engine = building_caches;
+    controller.activity_store = Some(store.clone());
+    controller.apply(Ok(payload));
     // Activity shows it, waiting and why.
     let automatic = store.entries().unwrap().pop().unwrap();
     assert_eq!(automatic.frontend, "auto");
@@ -16722,23 +15773,23 @@ fn a_cleanup_a_build_uses_waits_and_cleans_once_the_build_ends() {
     assert_eq!(automatic.outcomes, [Outcome::Waiting]);
     assert_eq!(automatic.reasons, [Some(WAITS_FOR_BUILD.to_owned())]);
     assert_eq!(automatic.names, [Some("cargo task".to_owned())]);
-    assert_eq!(controller.rust().names.cleanup[&item.id], "cargo task");
+    assert_eq!(controller.names.cleanup[&item.id], "cargo task");
 
     // Cleaning it by hand meanwhile waits too, without failing its row.
-    controller.as_mut().rust_mut().cleanup = vec![item.clone()];
+    controller.cleanup = vec![item.clone()];
     let clean = Operation::Clean(item.id.clone());
     let by_hand = store
         .begin("gui", vec![clean.clone()], vec![], State::Running)
         .unwrap();
-    controller.as_mut().rust_mut().active_activity_id = Some(by_hand);
-    controller.as_mut().rust_mut().worker = Some(fake_worker(
+    controller.active_activity_id = Some(by_hand);
+    controller.worker = Some(fake_worker(
         Job::Write(clean.clone(), None, None),
         vec![Reply::Done(Err(EngineError::Refused {
             backend: "dev-caches".into(),
             refusal: Refusal::Building,
         }))],
     ));
-    controller.as_mut().poll();
+    controller.poll();
     let notice: Value = serde_json::from_str(&controller.notice().to_string()).unwrap();
     assert_eq!(notice["kind"], "info");
     assert_eq!(notice["title"], "Clean cargo task waits for a build");
@@ -16750,7 +15801,7 @@ fn a_cleanup_a_build_uses_waits_and_cleans_once_the_build_ends() {
         (by_hand, vec![Outcome::Waiting])
     );
     assert_eq!(
-        controller.rust().waiting_cleans,
+        controller.waiting_cleans,
         [WaitingClean {
             item: item.clone(),
             activity: vec![(automatic.id, 0), (by_hand, 0)],
@@ -16758,53 +15809,48 @@ fn a_cleanup_a_build_uses_waits_and_cleans_once_the_build_ends() {
     );
 
     // It isn't tried while something else waits to run.
-    controller.as_mut().rust_mut().pending = Some(Job::CleanAll(vec![]));
-    controller.as_mut().retry_waiting_cleans();
-    assert!(controller.rust().worker.is_none());
-    controller.as_mut().rust_mut().pending = None;
-    let retrying = |controller: &ffi::PackageController| {
+    controller.pending = Some(Job::CleanAll(vec![]));
+    controller.retry_waiting_cleans();
+    assert!(controller.worker.is_none());
+    controller.pending = None;
+    let retrying = |controller: &Controller| {
         matches!(
-            controller.rust().worker.as_ref().map(|worker| &worker.job),
+            controller.worker.as_ref().map(|worker| &worker.job),
             Some(Job::RetryCleans(_))
         )
     };
     // Still building: it keeps waiting, and isn't tried again for a minute.
-    controller.as_mut().retry_waiting_cleans();
+    controller.retry_waiting_cleans();
     assert!(matches!(
-        controller.rust().worker.as_ref().map(|worker| &worker.job),
+        controller.worker.as_ref().map(|worker| &worker.job),
         Some(Job::RetryCleans(items)) if items == std::slice::from_ref(&item)
     ));
     wait_until(&mut controller, |controller| !retrying(controller));
-    assert_eq!(controller.rust().waiting_cleans.len(), 1);
-    controller.as_mut().retry_waiting_cleans();
+    assert_eq!(controller.waiting_cleans.len(), 1);
+    controller.retry_waiting_cleans();
     assert!(!retrying(&controller));
     // The build ended: it cleans, and both runs say so.
     CARGO_BUILDING.store(false, std::sync::atomic::Ordering::SeqCst);
-    controller.as_mut().rust_mut().cleans_tried_at = 0;
-    wait_until(&mut controller, |controller| {
-        controller.rust().worker.is_none()
-    });
-    controller.as_mut().retry_waiting_cleans();
+    controller.cleans_tried_at = 0;
+    wait_until(&mut controller, |controller| controller.worker.is_none());
+    controller.retry_waiting_cleans();
     assert!(retrying(&controller));
     wait_until(&mut controller, |controller| {
-        controller.rust().waiting_cleans.is_empty()
+        controller.waiting_cleans.is_empty()
     });
     for entry in store.entries().unwrap() {
         assert_eq!(entry.outcomes, [Outcome::Finished], "{}", entry.id);
         assert!(entry.reasons.is_empty());
     }
     // Nothing waits, so nothing is tried.
-    controller.as_mut().rust_mut().cleans_tried_at = 0;
-    wait_until(&mut controller, |controller| {
-        controller.rust().worker.is_none()
-    });
-    controller.as_mut().retry_waiting_cleans();
+    controller.cleans_tried_at = 0;
+    wait_until(&mut controller, |controller| controller.worker.is_none());
+    controller.retry_waiting_cleans();
     assert!(!retrying(&controller));
 }
 #[test]
 fn a_cleanup_retry_yields_to_approved_work_and_runs_on_its_first_due_tick() {
-    let mut controller = ffi::create_synthetic_controller(|_, _, _, _| Ok(Engine::default()));
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::synthetic(|_, _, _, _| Ok(Engine::default()));
     let waiting = sized("dev-caches", "cargo", CleanupKind::PackageCache, None);
     let approved = || Confirmed {
         job: Job::Write(Operation::Clean(waiting.id.clone()), None, None),
@@ -16813,38 +15859,28 @@ fn a_cleanup_retry_yields_to_approved_work_and_runs_on_its_first_due_tick() {
     };
     let started_at = 1_000;
     let due = started_at + RETRY_CLEANS_EVERY;
-    let rust = controller.as_mut().rust_mut();
+    let rust = &mut controller;
     rust.cleans_tried_at = started_at;
     rust.waiting_cleans.push(WaitingClean {
         item: waiting.clone(),
         activity: vec![],
     });
-    controller.as_mut().retry_waiting_cleans_at(due - 1);
-    assert!(controller.rust().worker.is_none());
-    controller.as_mut().rust_mut().validated_confirmed = Some(approved());
-    controller.as_mut().retry_waiting_cleans_at(due);
-    assert!(
-        controller.rust().worker.is_none(),
-        "approved work runs first"
-    );
-    controller.as_mut().rust_mut().validated_confirmed = None;
-    controller
-        .as_mut()
-        .rust_mut()
-        .confirmed_queue
-        .push_back(approved());
-    controller.as_mut().retry_waiting_cleans_at(due);
-    assert!(
-        controller.rust().worker.is_none(),
-        "confirmed queue runs first"
-    );
-    assert_eq!(controller.rust().cleans_tried_at, started_at);
-    controller.as_mut().rust_mut().confirmed_queue.clear();
-    controller.as_mut().retry_waiting_cleans_at(due);
-    assert_eq!(controller.rust().cleans_tried_at, due);
-    assert!(controller.rust().background);
+    controller.retry_waiting_cleans_at(due - 1);
+    assert!(controller.worker.is_none());
+    controller.validated_confirmed = Some(approved());
+    controller.retry_waiting_cleans_at(due);
+    assert!(controller.worker.is_none(), "approved work runs first");
+    controller.validated_confirmed = None;
+    controller.confirmed_queue.push_back(approved());
+    controller.retry_waiting_cleans_at(due);
+    assert!(controller.worker.is_none(), "confirmed queue runs first");
+    assert_eq!(controller.cleans_tried_at, started_at);
+    controller.confirmed_queue.clear();
+    controller.retry_waiting_cleans_at(due);
+    assert_eq!(controller.cleans_tried_at, due);
+    assert!(controller.background);
     assert!(matches!(
-        controller.rust().worker.as_ref().map(|worker| &worker.job),
+        controller.worker.as_ref().map(|worker| &worker.job),
         Some(Job::RetryCleans(items)) if items == std::slice::from_ref(&waiting)
     ));
 }
@@ -16868,19 +15904,18 @@ fn a_retry_settles_only_the_tasks_it_ran() {
         )
         .unwrap();
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().activity_store = Some(store.clone());
+    controller.activity_store = Some(store.clone());
     let waiting = |item: &CleanupItem, index| WaitingClean {
         item: item.clone(),
         activity: vec![(run, index)],
     };
-    controller.as_mut().rust_mut().keep_waiting(vec![
+    controller.keep_waiting(vec![
         waiting(&cargo, 0),
         waiting(&gradle, 1),
         waiting(&bun, 2),
     ]);
     let cache_key = "retry-test-inventory".to_owned();
-    controller.as_mut().rust_mut().prefetched.insert(
+    controller.prefetched.insert(
         cache_key.clone(),
         (Instant::now(), Payload::Packages(PackageReport::default())),
     );
@@ -16894,7 +15929,7 @@ fn a_retry_settles_only_the_tasks_it_ran() {
     // Gradle failed after all, Bun's retry was cancelled, and a task that
     // stopped waiting meanwhile is left alone.
     let other = item("go-build");
-    controller.as_mut().finish_retried_cleans(
+    controller.finish_retried_cleans(
         &[gradle.clone(), bun.clone(), other],
         &Batch {
             noun: "cleanup tasks",
@@ -16914,43 +15949,40 @@ fn a_retry_settles_only_the_tasks_it_ran() {
     assert_eq!(entry.reasons[1].as_deref(), Some("Disk full."));
     assert_eq!(entry.state, State::Failed);
     let left: Vec<_> = controller
-        .rust()
         .waiting_cleans
         .iter()
         .map(|waiting| waiting.item.id.key.as_str())
         .collect();
     assert_eq!(left, ["cargo", "bun"]);
     assert!(
-        controller.rust().prefetched.contains_key(&cache_key),
+        controller.prefetched.contains_key(&cache_key),
         "no listed cleanup finished"
     );
     // A retry's result settles nothing when it reaches the foreground.
-    controller
-        .as_mut()
-        .apply(Ok(Payload::RetriedCleans(vec![], Batch::default())));
-    assert_eq!(controller.rust().waiting_cleans.len(), 2);
+    controller.apply(Ok(Payload::RetriedCleans(vec![], Batch::default())));
+    assert_eq!(controller.waiting_cleans.len(), 2);
     // A task Clean no longer lists has no review to wait with.
-    controller.as_mut().wait_for_builds(
+    controller.wait_for_builds(
         &Job::Write(Operation::Clean(item("gone").id), None, None),
         &[(Outcome::Waiting, Some(WAITS_FOR_BUILD.into()))],
         Some(run),
     );
-    assert_eq!(controller.rust().waiting_cleans.len(), 2);
+    assert_eq!(controller.waiting_cleans.len(), 2);
     // A failed retry keeps them waiting too.
-    controller.as_mut().rust_mut().background = true;
-    controller.as_mut().rust_mut().worker = Some(fake_worker(
+    controller.background = true;
+    controller.worker = Some(fake_worker(
         Job::RetryCleans(vec![cargo.clone()]),
         vec![Reply::Done(Err(EngineError::Unavailable {
             backend: "dev-caches".into(),
             reason: "synthetic".into(),
         }))],
     ));
-    controller.as_mut().poll();
-    assert_eq!(controller.rust().waiting_cleans.len(), 2);
+    controller.poll();
+    assert_eq!(controller.waiting_cleans.len(), 2);
     assert_eq!(controller.failure().to_string(), "{}");
     // Without a history, a cleaned task just stops waiting.
-    controller.as_mut().rust_mut().activity_store = None;
-    controller.as_mut().finish_retried_cleans(
+    controller.activity_store = None;
+    controller.finish_retried_cleans(
         &[cargo],
         &Batch {
             noun: "cleanup tasks",
@@ -16958,9 +15990,9 @@ fn a_retry_settles_only_the_tasks_it_ran() {
             note: None,
         },
     );
-    assert_eq!(controller.rust().waiting_cleans.len(), 1);
+    assert_eq!(controller.waiting_cleans.len(), 1);
     assert!(
-        !controller.rust().prefetched.contains_key(&cache_key),
+        !controller.prefetched.contains_key(&cache_key),
         "the inventory is stale after a cleanup"
     );
 }
@@ -17188,26 +16220,25 @@ fn automatic_updates_during_a_build_hold_only_what_a_build_may_run() {
         packages,
         failures: vec![],
     };
-    let state = |controller: &ffi::PackageController| -> Value {
+    let state = |controller: &Controller| -> Value {
         serde_json::from_str(&controller.background_state().to_string()).unwrap()
     };
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().set_auto_update(true);
-    controller.as_mut().rust_mut().natives.hold = building;
+    controller.set_auto_update(true);
+    controller.natives.hold = building;
     // A coding assistant updates; the tools a build may run wait.
-    controller.as_mut().finish_background_check(report(vec![
+    controller.finish_background_check(report(vec![
         package("homebrew", "wget"),
         package("npm", "typescript"),
         package("codex", "codex"),
     ]));
-    let confirmed = controller.rust().validated_confirmed.as_ref().unwrap();
+    let confirmed = controller.validated_confirmed.as_ref().unwrap();
     assert!(matches!(
         &confirmed.job,
         Job::AutoUpgrade(operations, _)
             if operations.iter().map(Operation::backend).collect::<Vec<_>>() == ["codex"]
     ));
-    assert_eq!(controller.rust().auto_held, Some(Hold::Build));
+    assert_eq!(controller.auto_held, Some(Hold::Build));
     assert_eq!(state(&controller)["waiting"], "build");
     assert_eq!(
         state(&controller)["waiting_for"],
@@ -17215,25 +16246,19 @@ fn automatic_updates_during_a_build_hold_only_what_a_build_may_run() {
     );
     // Only what a build never runs: nothing waits.
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().set_auto_update(true);
-    controller.as_mut().rust_mut().natives.hold = building;
-    controller
-        .as_mut()
-        .finish_background_check(report(vec![package("codex", "codex")]));
-    assert!(controller.rust().validated_confirmed.is_some());
-    assert_eq!(controller.rust().auto_held, None);
+    controller.set_auto_update(true);
+    controller.natives.hold = building;
+    controller.finish_background_check(report(vec![package("codex", "codex")]));
+    assert!(controller.validated_confirmed.is_some());
+    assert_eq!(controller.auto_held, None);
     assert_eq!(state(&controller)["waiting"], Value::Null);
     assert_eq!(state(&controller)["waiting_for"], json!([]));
     // Only tools: they all wait.
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().set_auto_update(true);
-    controller.as_mut().rust_mut().natives.hold = building;
-    controller
-        .as_mut()
-        .finish_background_check(report(vec![package("homebrew", "wget")]));
-    assert!(controller.rust().validated_confirmed.is_none());
+    controller.set_auto_update(true);
+    controller.natives.hold = building;
+    controller.finish_background_check(report(vec![package("homebrew", "wget")]));
+    assert!(controller.validated_confirmed.is_none());
     assert_eq!(state(&controller)["waiting_for"], json!(["Homebrew"]));
 }
 
@@ -17297,8 +16322,7 @@ fn app_data_item() -> CleanupItem {
 
 #[test]
 fn an_apps_page_moves_its_data_to_the_trash_after_review() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     let mut app = synthetic_package("org.example.App", "Example");
     app.id.backend = "flatpak".into();
     let mut gone = app.clone();
@@ -17306,23 +16330,20 @@ fn an_apps_page_moves_its_data_to_the_trash_after_review() {
     gone.installed_version = None;
     let mut apt = synthetic_package("example", "Example");
     apt.installed_version = Some("1".into());
-    controller.as_mut().rust_mut().packages = vec![app.clone(), gone, apt];
+    controller.packages = vec![app.clone(), gone, apt];
     // Its page shows where the data is and how much it takes.
-    controller
-        .as_mut()
-        .apply(Ok(Payload::Details(Box::new(PackageDetails {
-            package: app.clone(),
-            description: String::new(),
-            homepage: None,
-            dependencies: vec![],
-            data: Some(pkgdeck_core::package::AppData {
-                folder: "/home/user/.var/app/org.example.App".into(),
-                shown: "~/.var/app/org.example.App".into(),
-                bytes: 2_000_000,
-            }),
-        }))));
-    let page: Value =
-        serde_json::from_str(&controller.rust().detail_cache[&app.id].to_string()).unwrap();
+    controller.apply(Ok(Payload::Details(Box::new(PackageDetails {
+        package: app.clone(),
+        description: String::new(),
+        homepage: None,
+        dependencies: vec![],
+        data: Some(pkgdeck_core::package::AppData {
+            folder: "/home/user/.var/app/org.example.App".into(),
+            shown: "~/.var/app/org.example.App".into(),
+            bytes: 2_000_000,
+        }),
+    }))));
+    let page: Value = serde_json::from_str(&controller.detail_cache[&app.id].to_string()).unwrap();
     assert_eq!(
         page["data"],
         json!({
@@ -17333,25 +16354,23 @@ fn an_apps_page_moves_its_data_to_the_trash_after_review() {
     );
     // Only an installed app from a source that keeps such folders.
     for index in [1, 2, 9] {
-        controller.as_mut().propose("trash-data".into(), index);
-        assert!(controller.rust().worker.is_none(), "{index}");
-        assert!(controller.rust().pending.is_none(), "{index}");
+        controller.propose("trash-data", index);
+        assert!(controller.worker.is_none(), "{index}");
+        assert!(controller.pending.is_none(), "{index}");
     }
     // The installed Flatpak's own folder is planned first.
-    controller.as_mut().propose("trash-data".into(), 0);
+    controller.propose("trash-data", 0);
     assert!(matches!(
-        controller.rust().worker.as_ref().map(|worker| &worker.job),
+        controller.worker.as_ref().map(|worker| &worker.job),
         Some(Job::PlanCleanup(id)) if id.backend == "flatpak" && id.key == "data:org.example.App"
     ));
-    wait_until(&mut controller, |c| c.rust().worker.is_none());
+    wait_until(&mut controller, |c| c.worker.is_none());
     // The review names the folder and says it can come back.
     let item = app_data_item();
-    controller
-        .as_mut()
-        .apply(Ok(Payload::CleanupPlan(item.clone())));
+    controller.apply(Ok(Payload::CleanupPlan(item.clone())));
     let operations = vec![Operation::Clean(item.id.clone())];
     assert_eq!(
-        controller.rust().pending.as_ref().map(Job::operations),
+        controller.pending.as_ref().map(Job::operations),
         Some(operations.clone())
     );
     let text = controller.confirmation().to_string();
@@ -17365,27 +16384,26 @@ fn an_apps_page_moves_its_data_to_the_trash_after_review() {
     // Confirmed, it runs as it was reviewed, and still is.
     let job = Job::CleanAll(operations.clone());
     let preview = controller
-        .rust()
         .cleanup
         .iter()
-        .chain(&controller.rust().page_cleanup)
+        .chain(&controller.page_cleanup)
         .filter(|candidate| operations.contains(&Operation::Clean(candidate.id.clone())))
         .cloned()
         .collect::<Vec<_>>();
     assert_eq!(preview, std::slice::from_ref(&item));
     let leftover = sized("flatpak", "leftover:org.old.App", CleanupKind::Data, None);
-    controller.as_mut().rust_mut().revalidating = Some(Confirmed {
+    controller.revalidating = Some(Confirmed {
         job,
         activity_id: None,
         cleanup_preview: preview,
     });
-    controller.as_mut().apply(Ok(Payload::CleanPreview(
+    controller.apply(Ok(Payload::CleanPreview(
         operations,
         vec![leftover.clone(), item.clone()],
     )));
-    assert!(controller.rust().validated_confirmed.is_some());
+    assert!(controller.validated_confirmed.is_some());
     // The Clean page keeps listing only its own tasks.
-    assert_eq!(controller.rust().cleanup, [leftover]);
+    assert_eq!(controller.cleanup, [leftover]);
 }
 
 #[test]
@@ -17481,27 +16499,21 @@ fn confirmations_say_what_the_trash_can_bring_back() {
 
 #[test]
 fn update_all_is_offered_on_the_updates_page_only_however_it_loaded() {
-    let mut controller = ffi::create_synthetic_controller(fixture_engine);
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().prefetch.clear();
-    let offered = |controller: &mut Pin<&mut ffi::PackageController>| {
-        controller.as_mut().rust_mut().pending = None;
-        controller.as_mut().propose("upgrade-all".into(), -1);
-        let started = controller.rust().pending.is_some() || controller.rust().worker.is_some();
-        controller.as_mut().rust_mut().pending = None;
+    let mut controller = Controller::synthetic(fixture_engine);
+    controller.prefetch.clear();
+    let offered = |controller: &mut Controller| {
+        controller.pending = None;
+        controller.propose("upgrade-all", -1);
+        let started = controller.pending.is_some() || controller.worker.is_some();
+        controller.pending = None;
         started
     };
     // Read from the managers.
     for (view, expected) in [("Updates", true), ("Installed", false), ("Updates", true)] {
-        controller
-            .as_mut()
-            .load(view.into(), "".into(), "".into(), false, true);
+        controller.load(view.into(), "", "", false, true);
         settle(&mut controller);
-        assert!(
-            !controller.rust().packages.is_empty(),
-            "{view} listed nothing"
-        );
-        assert_eq!(controller.rust().updates_view, expected, "{view}");
+        assert!(!controller.packages.is_empty(), "{view} listed nothing");
+        assert_eq!(controller.updates_view, expected, "{view}");
         assert_eq!(offered(&mut controller), expected, "{view}");
         settle(&mut controller);
     }
@@ -17514,20 +16526,16 @@ fn update_all_is_offered_on_the_updates_page_only_however_it_loaded() {
         let mut report = PackageReport::default();
         report.packages.push(fixture_row());
         let key = cache_key(view, "", &[], false);
-        controller.as_mut().rust_mut().view_cache.expire();
+        controller.view_cache.expire();
         controller
-            .as_mut()
-            .rust_mut()
             .prefetched
             .insert(key.clone(), (Instant::now(), Payload::Packages(report)));
-        controller
-            .as_mut()
-            .load(view.into(), "".into(), "".into(), false, false);
+        controller.load(view.into(), "", "", false, false);
         assert!(
-            !controller.rust().prefetched.contains_key(&key),
+            !controller.prefetched.contains_key(&key),
             "{view} was not taken from the preload"
         );
-        assert_eq!(controller.rust().updates_view, expected, "{view} preloaded");
+        assert_eq!(controller.updates_view, expected, "{view} preloaded");
         assert_eq!(offered(&mut controller), expected, "{view} preloaded");
         settle(&mut controller);
     }
@@ -17535,8 +16543,7 @@ fn update_all_is_offered_on_the_updates_page_only_however_it_loaded() {
 
 #[test]
 fn preloaded_updates_keep_only_the_rows_with_an_update() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     let mut waiting = synthetic_package("waiting", "Waiting");
     waiting.update = UpdateAvailability::Available;
     let mut current = synthetic_package("current", "Current");
@@ -17547,8 +16554,8 @@ fn preloaded_updates_keep_only_the_rows_with_an_update() {
         packages: vec![current, waiting.clone(), unknown],
         ..PackageReport::default()
     };
-    controller.as_mut().warm_inventory(report, true);
-    let kept = |key| match &controller.rust().prefetched.get(&key).unwrap().1 {
+    controller.warm_inventory(report, true);
+    let kept = |key| match &controller.prefetched.get(&key).unwrap().1 {
         Payload::Packages(report) => report
             .packages
             .iter()
@@ -17566,12 +16573,11 @@ fn preloaded_updates_keep_only_the_rows_with_an_update() {
 
 #[test]
 fn the_full_details_of_the_open_package_land_in_the_pane_and_the_cache() {
-    let mut controller = ffi::create_controller();
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::new();
     let package = synthetic_package("fixture", "Fixture");
-    controller.as_mut().rust_mut().packages = vec![package.clone()];
-    controller.as_mut().rust_mut().selected = Some(package.id.clone());
-    controller.as_mut().set_details("{}".into());
+    controller.packages = vec![package.clone()];
+    controller.selected = Some(package.id.clone());
+    controller.set_details("{}");
     let (sender, receiver) = mpsc::channel();
     sender
         .send(Reply::Done(Ok(Payload::Details(Box::new(
@@ -17584,13 +16590,13 @@ fn the_full_details_of_the_open_package_land_in_the_pane_and_the_cache() {
             },
         )))))
         .unwrap();
-    controller.as_mut().rust_mut().details_worker = Some(DetailsWorker {
+    controller.details_worker = Some(DetailsWorker {
         handle: thread::spawn(|| {}),
         receiver,
         cancel: Cancellation::default(),
         id: package.id.clone(),
     });
-    controller.as_mut().poll();
+    controller.poll();
     let details = controller.details().to_string();
     assert!(
         details.contains("Full description from the lookup"),
@@ -17598,7 +16604,6 @@ fn the_full_details_of_the_open_package_land_in_the_pane_and_the_cache() {
     );
     assert!(details.contains("libsynthetic"), "{details}");
     assert!(controller
-        .rust()
         .detail_cache
         .get(&package.id)
         .is_some_and(|cached| cached
@@ -17622,11 +16627,10 @@ fn system_error_codes_and_parts_of_pkgdeck_stay_out_of_sentences() {
 #[test]
 fn closing_the_window_keeps_the_engine_a_running_change_uses() {
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().engine = Some(Engine::default());
-    controller.as_mut().rust_mut().worker = Some(fake_worker(Job::Repositories(None), vec![]));
-    controller.as_mut().set_window_open(false);
-    assert!(controller.rust().engine.is_some());
+    controller.engine = Some(Engine::default());
+    controller.worker = Some(fake_worker(Job::Repositories(None), vec![]));
+    controller.set_window_open(false);
+    assert!(controller.engine.is_some());
     settle(&mut controller);
 }
 #[test]
@@ -17638,14 +16642,10 @@ fn automatic_updates_keep_a_cask_password_wait_until_casks_list_again() {
     app.update = UpdateAvailability::Available;
     let temp = pkgdeck_tools::Temp::new();
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().activity_store =
-        Some(ActivityStore::at(temp.0.join("activity.json")));
-    controller.as_mut().rust_mut().natives.hold = never_hold;
-    controller.as_mut().set_auto_update(true);
+    controller.activity_store = Some(ActivityStore::at(temp.0.join("activity.json")));
+    controller.natives.hold = never_hold;
+    controller.set_auto_update(true);
     controller
-        .as_mut()
-        .rust_mut()
         .needs_password
         .remember(&[("mail-app".into(), "2".into())], &[]);
     // While casks can't be read, the one that asked for a password waits.
@@ -17657,47 +16657,41 @@ fn automatic_updates_keep_a_cask_password_wait_until_casks_list_again() {
         }],
         successful_sources: vec![],
     };
-    assert_eq!(controller.as_mut().schedule_auto_update(&failed), None);
-    assert!(controller.rust().needs_password.skips("mail-app", "2"));
+    assert_eq!(controller.schedule_auto_update(&failed), None);
+    assert!(controller.needs_password.skips("mail-app", "2"));
     // Once they list a newer version, it updates at that version.
     let listed = PackageReport {
         packages: vec![app.clone()],
         failures: vec![],
         successful_sources: vec!["homebrew-cask".into()],
     };
-    assert!(controller.as_mut().schedule_auto_update(&listed).is_some());
-    assert!(!controller.rust().needs_password.skips("mail-app", "2"));
+    assert!(controller.schedule_auto_update(&listed).is_some());
+    assert!(!controller.needs_password.skips("mail-app", "2"));
     assert_eq!(
-        controller
-            .rust()
-            .cask_versions
-            .get(&app.id)
-            .map(String::as_str),
+        controller.cask_versions.get(&app.id).map(String::as_str),
         Some("3")
     );
 }
 #[test]
 fn activity_that_cannot_be_read_keeps_what_it_showed() {
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
     let before = controller.activity().to_string();
     let (sender, receiver) = mpsc::channel();
     sender
         .send(Err(std::io::Error::other("unreadable")))
         .unwrap();
-    controller.as_mut().rust_mut().activity_worker = Some(ActivityWorker {
+    controller.activity_worker = Some(ActivityWorker {
         handle: thread::spawn(|| {}),
         receiver,
     });
-    controller.as_mut().poll();
+    controller.poll();
     assert_eq!(controller.activity().to_string(), before);
-    assert!(controller.rust().activity_worker.is_none());
+    assert!(controller.activity_worker.is_none());
 }
 #[test]
 fn cancelling_a_revalidation_with_no_running_check_discards_it() {
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().revalidating = Some(Confirmed {
+    controller.revalidating = Some(Confirmed {
         job: Job::Write(
             Operation::Refresh {
                 backend: "fixture".into(),
@@ -17708,14 +16702,13 @@ fn cancelling_a_revalidation_with_no_running_check_discards_it() {
         activity_id: None,
         cleanup_preview: vec![],
     });
-    controller.as_mut().cancel_queued();
-    assert!(controller.rust().revalidating.is_none());
-    assert!(controller.rust().discard_revalidation);
+    controller.cancel_queued();
+    assert!(controller.revalidating.is_none());
+    assert!(controller.discard_revalidation);
 }
 #[test]
 fn a_catalog_check_that_lands_after_sources_loaded_keeps_their_catalog() {
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
     let (sender, receiver) = mpsc::channel();
     sender
         .send(vec![Source {
@@ -17724,23 +16717,22 @@ fn a_catalog_check_that_lands_after_sources_loaded_keeps_their_catalog() {
             availability: Ok(Availability::Available),
         }])
         .unwrap();
-    controller.as_mut().rust_mut().catalog_worker = Some(CatalogWorker {
+    controller.catalog_worker = Some(CatalogWorker {
         handle: thread::spawn(|| {}),
         receiver,
         cancel: Cancellation::default(),
     });
-    controller.as_mut().rust_mut().catalog_checked = true;
+    controller.catalog_checked = true;
     let before = controller.source_catalog().to_string();
-    controller.as_mut().poll();
-    assert!(controller.rust().catalog_worker.is_none());
+    controller.poll();
+    assert!(controller.catalog_worker.is_none());
     assert_eq!(controller.source_catalog().to_string(), before);
 }
 #[test]
 fn a_finished_refresh_records_its_time_even_without_a_readable_report_state() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().set_report_state("".into());
-    controller.as_mut().rust_mut().worker = Some(fake_worker(
+    controller.set_report_state("");
+    controller.worker = Some(fake_worker(
         Job::Write(
             Operation::Refresh {
                 backend: "apt".into(),
@@ -17752,7 +16744,7 @@ fn a_finished_refresh_records_its_time_even_without_a_readable_report_state() {
             OperationOutcome::default(),
         )))],
     ));
-    controller.as_mut().poll();
+    controller.poll();
     let state: Value = serde_json::from_str(&controller.report_state().to_string()).unwrap();
     assert!(state["last_success"]["apt"].is_u64(), "{state}");
     settle(&mut controller);
@@ -17771,11 +16763,8 @@ fn an_automatic_run_keeps_a_cask_password_wait_and_names_only_what_it_runs() {
     let waiting = cask_update("mail-app", "Mail App", "2");
     let ready = cask_update("editor-app", "Editor App", "5");
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().set_auto_update(true);
+    controller.set_auto_update(true);
     controller
-        .as_mut()
-        .rust_mut()
         .needs_password
         .remember(&[("mail-app".into(), "2".into())], &[]);
     let report = PackageReport {
@@ -17783,34 +16772,33 @@ fn an_automatic_run_keeps_a_cask_password_wait_and_names_only_what_it_runs() {
         failures: vec![],
         successful_sources: vec!["homebrew-cask".into()],
     };
-    assert!(controller.as_mut().schedule_auto_update(&report).is_some());
+    assert!(controller.schedule_auto_update(&report).is_some());
     // The cask still lists the version that asked for the password.
-    assert!(controller.rust().needs_password.skips("mail-app", "2"));
+    assert!(controller.needs_password.skips("mail-app", "2"));
     assert!(matches!(
-        &controller.rust().validated_confirmed,
+        &controller.validated_confirmed,
         Some(Confirmed { job: Job::AutoUpgrade(operations, _), .. })
             if *operations == [Operation::Upgrade(ready.id.clone())]
     ));
     // Only the update that runs is named for its notice.
     assert_eq!(
-        controller.rust().names.get(&ready.id).map(String::as_str),
+        controller.names.get(&ready.id).map(String::as_str),
         Some("Editor App")
     );
-    assert_eq!(controller.rust().names.get(&waiting.id), None);
-    controller.as_mut().rust_mut().validated_confirmed = None;
+    assert_eq!(controller.names.get(&waiting.id), None);
+    controller.validated_confirmed = None;
 }
 #[test]
 fn an_update_notice_nobody_saw_is_announced_again() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().set_auto_update(false);
+    controller.set_auto_update(false);
     let report = PackageReport {
         packages: vec![fixture_row()],
         failures: vec![],
         successful_sources: vec!["fixture".into()],
     };
     for _ in 0..2 {
-        controller.as_mut().finish_background_check(report.clone());
+        controller.finish_background_check(report.clone());
         let state: Value =
             serde_json::from_str(&controller.background_state().to_string()).unwrap();
         assert_eq!(state["notify"], true);
@@ -17819,7 +16807,7 @@ fn an_update_notice_nobody_saw_is_announced_again() {
             .to_string()
             .contains("synthetic"));
     }
-    controller.as_mut().acknowledge_notification();
+    controller.acknowledge_notification();
     assert!(controller
         .notification_history()
         .to_string()
@@ -17828,16 +16816,15 @@ fn an_update_notice_nobody_saw_is_announced_again() {
 #[test]
 fn an_activity_read_that_ends_without_an_answer_is_let_go() {
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
     let (sender, receiver) = mpsc::channel();
     drop(sender);
     let handle = thread::spawn(|| {});
     while !handle.is_finished() {
         thread::yield_now();
     }
-    controller.as_mut().rust_mut().activity_worker = Some(ActivityWorker { handle, receiver });
-    controller.as_mut().poll();
-    assert!(controller.rust().activity_worker.is_none());
+    controller.activity_worker = Some(ActivityWorker { handle, receiver });
+    controller.poll();
+    assert!(controller.activity_worker.is_none());
 }
 #[cfg(not(target_os = "macos"))]
 #[test]
@@ -17853,16 +16840,13 @@ fn only_sudo_skips_the_password_dialog_on_linux() {
         Err(EngineError::NotFound)
     }
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().natives.engine = recording;
-    controller.as_mut().rust_mut().sudo = true;
-    controller
-        .as_mut()
-        .start(Job::Load("Installed".into(), String::new()));
+    controller.natives.engine = recording;
+    controller.sudo = true;
+    controller.start(Job::Load("Installed".into(), String::new()));
     settle(&mut controller);
     // An automatic run uses the polkit rule on Linux.
-    controller.as_mut().rust_mut().sudo = false;
-    controller.as_mut().start(Job::AutoUpgrade(
+    controller.sudo = false;
+    controller.start(Job::AutoUpgrade(
         vec![Operation::Upgrade(fixture_row().id)],
         false,
     ));
@@ -17961,17 +16945,11 @@ fn worker_replies_carry_rows_previews_and_catalog_names() {
         thread::yield_now();
     }
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().natives.engine = listing;
-    controller.as_mut().rust_mut().natives.metadata = sources;
+    controller.natives.engine = listing;
+    controller.natives.metadata = sources;
     let mut replies = |job: Job| -> Vec<Reply> {
-        controller.as_mut().start(job);
-        let worker = controller
-            .as_mut()
-            .rust_mut()
-            .worker
-            .take()
-            .expect("the job runs");
+        controller.start(job);
+        let worker = controller.worker.take().expect("the job runs");
         worker.handle.join().unwrap();
         worker.receiver.try_iter().collect()
     };
@@ -18014,67 +16992,53 @@ fn worker_replies_carry_rows_previews_and_catalog_names() {
 #[test]
 fn a_forced_reload_holds_rows_only_while_something_is_on_screen() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().active_view = "Installed".into();
-    controller.as_mut().set_rows("[]".into());
+    controller.active_view = "Installed".into();
+    controller.set_rows("[]");
     // A reload that already finished left nothing on screen to keep.
-    controller.as_mut().rust_mut().hold_partials = true;
-    controller
-        .as_mut()
-        .load("Installed".into(), "".into(), "".into(), false, true);
-    assert!(!controller.rust().hold_partials);
+    controller.hold_partials = true;
+    controller.load("Installed", "", "", false, true);
+    assert!(!controller.hold_partials);
     settle(&mut controller);
 }
 #[test]
 fn an_empty_search_clears_the_rows_on_screen() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().packages = vec![fixture_row()];
-    controller.as_mut().set_rows(r#"[{"name":"shown"}]"#.into());
-    controller
-        .as_mut()
-        .load("Search".into(), "".into(), "".into(), false, false);
+    controller.packages = vec![fixture_row()];
+    controller.set_rows(r#"[{"name":"shown"}]"#);
+    controller.load("Search", "", "", false, false);
     assert_eq!(controller.rows().to_string(), "[]");
-    assert!(controller.rust().packages.is_empty());
+    assert!(controller.packages.is_empty());
 }
 #[test]
 fn a_fresh_snapshot_stops_the_read_running_behind_it() {
     for refreshing in [false, true] {
         let mut controller = synthetic_controller();
-        let mut controller = controller.pin_mut();
         controller
-            .as_mut()
-            .rust_mut()
             .view_cache
             .insert(cache_key("Installed", "", &[], false), cached_view("fresh"));
         let (_sender, receiver) = mpsc::channel();
         let cancel = Cancellation::default();
-        controller.as_mut().rust_mut().worker = Some(Worker {
+        controller.worker = Some(Worker {
             handle: thread::spawn(|| {}),
             receiver,
             cancel: cancel.clone(),
             job: Job::Load("Installed".into(), String::new()),
         });
-        controller.as_mut().set_refreshing(refreshing);
-        controller
-            .as_mut()
-            .load("Installed".into(), "".into(), "".into(), false, false);
+        controller.set_refreshing(refreshing);
+        controller.load("Installed", "", "", false, false);
         assert!(controller.rows().to_string().contains("fresh"));
         assert!(cancel.requested(), "refreshing: {refreshing}");
-        assert!(controller.rust().background);
-        controller.as_mut().rust_mut().worker = None;
+        assert!(controller.background);
+        controller.worker = None;
     }
 }
 #[test]
 fn a_section_nobody_preloads_starts_loading_at_once() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    controller
-        .as_mut()
-        .load("Installed".into(), "".into(), "".into(), false, false);
-    assert!(!controller.rust().awaiting_prefetch);
+    controller.load("Installed", "", "", false, false);
+    assert!(!controller.awaiting_prefetch);
     assert!(matches!(
-        &controller.rust().worker,
+        &controller.worker,
         Some(worker) if matches!(&worker.job, Job::Load(view, _) if view == "Installed")
     ));
     settle(&mut controller);
@@ -18092,16 +17056,15 @@ fn moving_all_appimages_in_takes_only_installed_ones_pkgdeck_can_adopt() {
     };
     let adoptable = appimage("adoptable", Some("appimage"), true);
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().packages = vec![
+    controller.packages = vec![
         synthetic_package("apt-tool", "APT tool"),
         appimage("kept", None, true),
         adoptable.clone(),
         appimage("gone", Some("appimage"), false),
     ];
-    controller.as_mut().propose("adopt-all".into(), 0);
+    controller.propose("adopt-all", 0);
     assert!(matches!(
-        &controller.rust().worker,
+        &controller.worker,
         Some(worker) if matches!(&worker.job, Job::PlanAdoptAll(apps) if *apps == [adoptable.clone()])
     ));
     settle(&mut controller);
@@ -18109,14 +17072,13 @@ fn moving_all_appimages_in_takes_only_installed_ones_pkgdeck_can_adopt() {
 #[test]
 fn an_adoption_names_the_checked_copy_over_its_cask() {
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
     let mut other = adoptable_app();
     other.id.name = "/Applications/Other.app".into();
     other.display_name = "Other".into();
     let mut unrelated = adoptable_app();
     unrelated.id.backend = "fixture".into();
     unrelated.display_name = "Unrelated".into();
-    controller.as_mut().rust_mut().packages = vec![other, unrelated, adoptable_app()];
+    controller.packages = vec![other, unrelated, adoptable_app()];
     let mut cask = obsidian_cask();
     cask.display_name = "Obsidian (cask)".into();
     let operation = Operation::Install(cask.id.clone());
@@ -18129,31 +17091,28 @@ fn an_adoption_names_the_checked_copy_over_its_cask() {
         restart_required: None,
         adopts: Some("/Applications/Obsidian.app".into()),
     };
-    let summary = |controller: &mut Pin<&mut ffi::PackageController>| {
-        controller.as_mut().apply(Ok(Payload::AdoptionPreview(
+    let summary = |controller: &mut Controller| {
+        controller.apply(Ok(Payload::AdoptionPreview(
             Box::new(cask.clone()),
             operation.clone(),
             Box::new(plan.clone()),
         )));
         let data: Value =
             serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
-        controller.as_mut().confirm(false);
+        controller.confirm(false);
         data["summary"].as_str().unwrap().to_owned()
     };
     assert!(summary(&mut controller).starts_with("Manage Obsidian with Homebrew"));
     // A checked copy without a name goes by its cask's.
-    controller.as_mut().rust_mut().packages[2]
-        .display_name
-        .clear();
+    controller.packages[2].display_name.clear();
     assert!(summary(&mut controller).starts_with("Manage Obsidian (cask) with Homebrew"));
 }
 #[test]
 fn a_details_preview_fills_the_page_before_the_lookup_ends() {
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
     let package = fixture_row();
-    controller.as_mut().rust_mut().packages = vec![package.clone()];
-    controller.as_mut().rust_mut().selected = Some(package.id.clone());
+    controller.packages = vec![package.clone()];
+    controller.selected = Some(package.id.clone());
     let (sender, receiver) = mpsc::channel();
     sender
         .send(Reply::DetailsPreview(Box::new(PackageDetails {
@@ -18165,7 +17124,7 @@ fn a_details_preview_fills_the_page_before_the_lookup_ends() {
         })))
         .unwrap();
     let (gate, wait) = mpsc::channel::<()>();
-    controller.as_mut().rust_mut().details_worker = Some(DetailsWorker {
+    controller.details_worker = Some(DetailsWorker {
         handle: thread::spawn(move || {
             let _ = wait.recv();
             drop(sender);
@@ -18174,7 +17133,7 @@ fn a_details_preview_fills_the_page_before_the_lookup_ends() {
         cancel: Cancellation::default(),
         id: package.id.clone(),
     });
-    controller.as_mut().poll_details();
+    controller.poll_details();
     assert!(controller
         .details()
         .to_string()
@@ -18185,21 +17144,16 @@ fn a_details_preview_fills_the_page_before_the_lookup_ends() {
 #[test]
 fn a_details_failure_for_another_selection_changes_nothing() {
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
     let first = fixture_row();
     let mut second = fixture_row();
     second.id.name = "second".into();
-    controller.as_mut().rust_mut().packages = vec![first.clone(), second.clone()];
-    controller.as_mut().rust_mut().selected = Some(second.id.clone());
-    controller.as_mut().set_details("{}".into());
-    controller
-        .as_mut()
-        .show_details_error(&first.id, &EngineError::NotFound);
+    controller.packages = vec![first.clone(), second.clone()];
+    controller.selected = Some(second.id.clone());
+    controller.set_details("{}");
+    controller.show_details_error(&first.id, &EngineError::NotFound);
     assert_eq!(controller.details().to_string(), "{}");
     // The open package says why its details are missing.
-    controller
-        .as_mut()
-        .show_details_error(&second.id, &EngineError::NotFound);
+    controller.show_details_error(&second.id, &EngineError::NotFound);
     assert!(controller
         .details()
         .to_string()
@@ -18226,46 +17180,41 @@ fn running_worker(job: Job, replies: Vec<Reply>) -> (Worker, mpsc::Sender<()>) {
 #[test]
 fn a_read_in_the_background_shows_no_sources_it_waits_for() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
     let (worker, gate) = running_worker(
         Job::Load("Installed".into(), String::new()),
         vec![Reply::Asked(vec!["fixture".into()])],
     );
-    controller.as_mut().rust_mut().worker = Some(worker);
-    controller.as_mut().rust_mut().background = true;
-    controller.as_mut().set_asked(vec!["apt".into()]);
-    controller.as_mut().poll();
-    assert!(controller.rust().asked.is_empty());
+    controller.worker = Some(worker);
+    controller.background = true;
+    controller.set_asked(vec!["apt".into()]);
+    controller.poll();
+    assert!(controller.asked.is_empty());
     drop(gate);
     settle(&mut controller);
 }
 #[test]
 fn rows_a_live_read_made_are_kept_for_its_section() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
     let (worker, gate) = running_worker(
         Job::Load("Installed".into(), String::new()),
         vec![Reply::Rows(PreparedRows::new(&[fixture_row()]))],
     );
-    controller.as_mut().rust_mut().worker = Some(worker);
-    controller.as_mut().poll();
-    assert_eq!(controller.rust().prepared_rows.0.len(), 1);
+    controller.worker = Some(worker);
+    controller.poll();
+    assert_eq!(controller.prepared_rows.0.len(), 1);
     drop(gate);
     settle(&mut controller);
 }
 #[test]
 fn a_cleanup_retry_that_cannot_start_leaves_the_check_state_alone() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    controller
-        .as_mut()
-        .set_background_state(r#"{"available":3}"#.into());
-    controller.as_mut().rust_mut().background = true;
-    controller.as_mut().rust_mut().worker = Some(fake_worker(
+    controller.set_background_state(r#"{"available":3}"#);
+    controller.background = true;
+    controller.worker = Some(fake_worker(
         Job::RetryCleans(vec![]),
         vec![Reply::Done(Err(EngineError::NotFound))],
     ));
-    controller.as_mut().poll();
+    controller.poll();
     assert_eq!(
         controller.background_state().to_string(),
         r#"{"available":3}"#
@@ -18282,14 +17231,11 @@ fn a_finished_read_is_kept_unless_a_newer_load_is_waiting() {
     let updates = cache_key("Updates", "", &[], false);
     let finish = |job: Job, payload: Payload, queued: Option<Job>| {
         let mut controller = synthetic_controller();
-        let mut controller = controller.pin_mut();
-        controller.as_mut().rust_mut().active_view = "Installed".into();
-        controller.as_mut().rust_mut().queued = queued;
-        controller.as_mut().rust_mut().worker =
-            Some(fake_worker(job, vec![Reply::Done(Ok(payload))]));
-        controller.as_mut().poll();
-        let kept =
-            [&installed, &updates].map(|key| controller.rust().view_cache.get(key).is_some());
+        controller.active_view = "Installed".into();
+        controller.queued = queued;
+        controller.worker = Some(fake_worker(job, vec![Reply::Done(Ok(payload))]));
+        controller.poll();
+        let kept = [&installed, &updates].map(|key| controller.view_cache.get(key).is_some());
         settle(&mut controller);
         kept
     };
@@ -18311,40 +17257,36 @@ fn a_finished_read_is_kept_unless_a_newer_load_is_waiting() {
 #[test]
 fn a_replaced_quiet_reload_keeps_its_spinner_for_the_next_one() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().rust_mut().active_view = "Installed".into();
-    controller.as_mut().set_refreshing(true);
-    controller.as_mut().rust_mut().background = true;
-    controller.as_mut().rust_mut().queued = Some(Job::Load("Installed".into(), String::new()));
-    controller.as_mut().rust_mut().worker = Some(fake_worker(
+    controller.active_view = "Installed".into();
+    controller.set_refreshing(true);
+    controller.background = true;
+    controller.queued = Some(Job::Load("Installed".into(), String::new()));
+    controller.worker = Some(fake_worker(
         Job::Load("Installed".into(), String::new()),
         vec![Reply::Done(Ok(Payload::Packages(PackageReport::default())))],
     ));
-    controller.as_mut().poll();
-    assert!(*controller.refreshing());
+    controller.poll();
+    assert!(controller.refreshing());
     assert!(matches!(
-        &controller.rust().worker,
+        &controller.worker,
         Some(worker) if matches!(&worker.job, Job::Load(view, _) if view == "Installed")
     ));
     settle(&mut controller);
-    assert!(!*controller.refreshing());
+    assert!(!controller.refreshing());
 }
 
 #[test]
 fn shutdown_refuses_late_approval_and_revoke_requests() {
     for allow in [true, false] {
         let mut controller = synthetic_controller();
-        let mut controller = controller.pin_mut();
-        controller.as_mut().rust_mut().natives = Natives {
+        controller.natives = Natives {
             approve: synthetic_approval,
             ..SYNTHETIC
         };
-        controller
-            .as_mut()
-            .set_approval_error("previous error".into());
-        controller.as_mut().shutdown();
-        controller.as_mut().allow_system_updates(allow);
-        assert!(controller.rust().approval_worker.is_none());
+        controller.set_approval_error("previous error");
+        controller.shutdown();
+        controller.allow_system_updates(allow);
+        assert!(controller.approval_worker.is_none());
         assert_eq!(controller.approval_error().to_string(), "previous error");
     }
 }
@@ -18353,22 +17295,21 @@ fn shutdown_refuses_late_approval_and_revoke_requests() {
 fn shutdown_publishes_a_pending_approval_once_even_if_its_helper_stops() {
     for reply in [Some(Ok("saved".to_owned())), None] {
         let mut controller = synthetic_controller();
-        let mut controller = controller.pin_mut();
         let (sender, receiver) = mpsc::channel();
-        controller.as_mut().rust_mut().approval_worker = Some(ApprovalWorker {
+        controller.approval_worker = Some(ApprovalWorker {
             handle: thread::spawn(|| {}),
             receiver,
         });
-        controller.as_mut().shutdown();
-        controller.as_mut().poll();
-        assert!(*controller.needs_poll());
+        controller.shutdown();
+        controller.poll();
+        assert!(controller.needs_poll());
         if let Some(value) = reply.clone() {
             sender.send(value).expect("deliver pending approval");
         }
         drop(sender);
-        controller.as_mut().poll();
-        assert!(controller.rust().approval_worker.is_none());
-        assert!(!*controller.needs_poll());
+        controller.poll();
+        assert!(controller.approval_worker.is_none());
+        assert!(!controller.needs_poll());
         if reply.is_some() {
             assert_eq!(controller.system_approval().to_string(), "saved");
         } else {
@@ -18380,200 +17321,173 @@ fn shutdown_publishes_a_pending_approval_once_even_if_its_helper_stops() {
 #[test]
 fn shutdown_does_not_start_more_queries_from_the_last_frame() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
     let temp = pkgdeck_tools::Temp::new();
-    controller.as_mut().rust_mut().activity_store =
-        Some(ActivityStore::at(temp.0.join("activity.json")));
-    controller.as_mut().forget_catalog();
-    controller.as_mut().shutdown();
-    controller.as_mut().start_details(fixture_row().id);
-    assert!(controller.rust().details_worker.is_none());
-    controller.as_mut().begin_catalog_check(|_| vec![]);
-    assert!(controller.rust().catalog_worker.is_none());
-    controller.as_mut().refresh_activity();
-    assert!(controller.rust().activity_worker.is_none());
+    controller.activity_store = Some(ActivityStore::at(temp.0.join("activity.json")));
+    controller.forget_catalog();
+    controller.shutdown();
+    controller.start_details(fixture_row().id);
+    assert!(controller.details_worker.is_none());
+    controller.begin_catalog_check(|_| vec![]);
+    assert!(controller.catalog_worker.is_none());
+    controller.refresh_activity();
+    assert!(controller.activity_worker.is_none());
 }
 
 #[test]
 fn shutdown_prevents_rewarming_the_list_after_a_long_running_job() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
-    controller.as_mut().set_window_open(true);
-    controller.as_mut().rust_mut().last_rewarm = Instant::now() - Duration::from_secs(60);
-    controller.as_mut().shutdown();
-    controller.as_mut().poll();
-    assert!(controller.rust().prefetch_worker.is_none());
-    assert!(controller.rust().prefetch.is_empty());
-    controller
-        .as_mut()
-        .load("Installed".into(), "".into(), "".into(), false, false);
-    assert_eq!(controller.rust().active_view, "Search");
-    assert!(controller.rust().prefetch.is_empty());
-    assert!(!*controller.needs_poll());
+    controller.set_window_open(true);
+    controller.last_rewarm = Instant::now() - Duration::from_secs(60);
+    controller.shutdown();
+    controller.poll();
+    assert!(controller.prefetch_worker.is_none());
+    assert!(controller.prefetch.is_empty());
+    controller.load("Installed", "", "", false, false);
+    assert_eq!(controller.active_view, "Search");
+    assert!(controller.prefetch.is_empty());
+    assert!(!controller.needs_poll());
 }
 
 #[test]
 fn shutdown_cancels_a_preload_and_never_retries_it_as_a_foreground_load() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
     let worker = fake_prefetch("Installed", "current".to_owned(), vec![], false);
     let cancel = worker.cancel.clone();
-    controller.as_mut().rust_mut().prefetch_worker = Some(worker);
-    controller.as_mut().rust_mut().active_view = "Installed".to_string();
-    controller.as_mut().rust_mut().awaiting_prefetch = true;
-    controller.as_mut().set_busy(true);
-    controller.as_mut().shutdown();
+    controller.prefetch_worker = Some(worker);
+    controller.active_view = "Installed".to_string();
+    controller.awaiting_prefetch = true;
+    controller.set_busy(true);
+    controller.shutdown();
     assert!(cancel.requested());
-    wait_until(&mut controller, |c| !*c.needs_poll());
-    assert!(!*controller.busy());
-    assert!(controller.rust().worker.is_none());
+    wait_until(&mut controller, |c| !c.needs_poll());
+    assert!(!controller.busy());
+    assert!(controller.worker.is_none());
 }
 
-fn open_preloading_installed(controller: &mut Pin<&mut ffi::PackageController>) {
+fn open_preloading_installed(controller: &mut Controller) {
     // Start the preload without collecting any worker replies until after navigation.
-    controller.as_mut().poll_prefetch();
-    controller
-        .as_mut()
-        .load("Installed".into(), "".into(), "".into(), false, false);
-    assert!(controller.rust().awaiting_prefetch);
-    assert!(*controller.busy());
+    controller.poll_prefetch();
+    controller.load("Installed", "", "", false, false);
+    assert!(controller.awaiting_prefetch);
+    assert!(controller.busy());
 }
 
 #[test]
 fn invalidating_a_preload_on_close_allows_quit_from_the_tray() {
-    let mut controller = ffi::create_synthetic_controller(fixture_engine);
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::synthetic(fixture_engine);
     open_preloading_installed(&mut controller);
-    assert!(controller.rust().worker.is_none());
+    assert!(controller.worker.is_none());
 
-    controller.as_mut().set_window_open(false);
-    assert!(!controller.rust().awaiting_prefetch);
-    assert!(*controller.needs_poll());
-    let busy_in_tray = *controller.busy();
-    controller.as_mut().shutdown();
-    wait_until(&mut controller, |c| !*c.needs_poll());
-    assert!(!*controller.busy());
+    controller.set_window_open(false);
+    assert!(!controller.awaiting_prefetch);
+    assert!(controller.needs_poll());
+    let busy_in_tray = controller.busy();
+    controller.shutdown();
+    wait_until(&mut controller, |c| !c.needs_poll());
+    assert!(!controller.busy());
     assert!(!busy_in_tray);
-    assert!(controller.rust().worker.is_none());
-    assert!(controller.rust().prefetched.is_empty());
+    assert!(controller.worker.is_none());
+    assert!(controller.prefetched.is_empty());
 }
 
 #[test]
 fn invalidating_a_preload_when_forgetting_updates_releases_busy() {
-    let mut controller = ffi::create_synthetic_controller(fixture_engine);
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::synthetic(fixture_engine);
     open_preloading_installed(&mut controller);
-    controller.as_mut().forget_update_list();
-    assert!(!controller.rust().awaiting_prefetch);
-    assert!(!*controller.busy());
+    controller.forget_update_list();
+    assert!(!controller.awaiting_prefetch);
+    assert!(!controller.busy());
 }
 
 #[test]
 fn invalidating_a_preload_keeps_active_and_queued_update_checks_busy() {
     for queued in [false, true] {
-        let mut controller = ffi::create_synthetic_controller(fixture_engine);
-        let mut controller = controller.pin_mut();
+        let mut controller = Controller::synthetic(fixture_engine);
         if queued {
             // Opening Installed cancels this search. The check waits for it to exit.
-            controller
-                .as_mut()
-                .load("Search".into(), "synthetic".into(), "".into(), false, false);
+            controller.load("Search", "synthetic", "", false, false);
         }
         open_preloading_installed(&mut controller);
-        assert!(controller.rust().awaiting_prefetch);
-        controller.as_mut().check_for_updates("apt".into());
-        assert!(!controller.rust().awaiting_prefetch);
-        controller.as_mut().set_window_open(false);
-        assert!(!controller.rust().resume_preload);
-        assert!(*controller.busy());
+        assert!(controller.awaiting_prefetch);
+        controller.check_for_updates("apt");
+        assert!(!controller.awaiting_prefetch);
+        controller.set_window_open(false);
+        assert!(!controller.resume_preload);
+        assert!(controller.busy());
         assert!(controller.checking_updates());
         if queued {
             assert!(matches!(
-                controller
-                    .rust()
-                    .confirmed_queue
-                    .front()
-                    .map(|entry| &entry.job),
+                controller.confirmed_queue.front().map(|entry| &entry.job),
                 Some(Job::CheckUpdates { .. })
             ));
         }
-        wait_until(&mut controller, |c| !*c.needs_poll());
-        assert!(!*controller.busy());
+        wait_until(&mut controller, |c| !c.needs_poll());
+        assert!(!controller.busy());
     }
 }
 
 #[test]
 fn reopening_a_window_finishes_the_section_whose_preload_was_discarded() {
     for reply_already_drained in [false, true] {
-        let mut controller = ffi::create_synthetic_controller(fixture_engine);
-        let mut controller = controller.pin_mut();
+        let mut controller = Controller::synthetic(fixture_engine);
         open_preloading_installed(&mut controller);
-        controller.as_mut().set_window_open(false);
+        controller.set_window_open(false);
         if reply_already_drained {
-            wait_until(&mut controller, |c| !*c.needs_poll());
+            wait_until(&mut controller, |c| !c.needs_poll());
         }
-        controller.as_mut().set_window_open(true);
-        wait_until(&mut controller, |c| !*c.needs_poll());
+        controller.set_window_open(true);
+        wait_until(&mut controller, |c| !c.needs_poll());
         assert!(
-            controller.rows().as_str().contains("synthetic"),
+            controller.rows().contains("synthetic"),
             "{}",
-            controller.rows().as_str()
+            controller.rows()
         );
-        assert!(!*controller.busy());
-        assert!(!*controller.refreshing());
+        assert!(!controller.busy());
+        assert!(!controller.refreshing());
     }
 }
 
 #[test]
 fn navigating_while_hidden_supersedes_the_interrupted_preload() {
-    let mut controller = ffi::create_synthetic_controller(fixture_engine);
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::synthetic(fixture_engine);
     open_preloading_installed(&mut controller);
-    controller.as_mut().set_window_open(false);
-    controller
-        .as_mut()
-        .load("Search".into(), "".into(), "".into(), false, false);
-    controller.as_mut().set_window_open(true);
-    wait_until(&mut controller, |c| !*c.needs_poll());
-    assert_eq!(controller.rust().active_view, "Search");
-    assert_eq!(controller.rows().as_str(), "[]");
+    controller.set_window_open(false);
+    controller.load("Search", "", "", false, false);
+    controller.set_window_open(true);
+    wait_until(&mut controller, |c| !c.needs_poll());
+    assert_eq!(controller.active_view, "Search");
+    assert_eq!(controller.rows(), "[]");
 }
 
 #[test]
 fn reopening_a_window_resumes_a_quiet_preload_of_a_stale_snapshot() {
-    let mut controller = ffi::create_synthetic_controller(fixture_engine);
-    let mut controller = controller.pin_mut();
+    let mut controller = Controller::synthetic(fixture_engine);
     let mut cached = cached_view("old snapshot");
     cached.expired = true;
     controller
-        .as_mut()
-        .rust_mut()
         .view_cache
         .insert(cache_key("Installed", "", &[], false), cached);
-    controller.as_mut().poll_prefetch();
-    controller
-        .as_mut()
-        .load("Installed".into(), "".into(), "".into(), false, false);
-    assert!(controller.rows().as_str().contains("old snapshot"));
-    assert!(controller.rust().awaiting_prefetch);
-    assert!(*controller.refreshing());
-    assert!(!*controller.busy());
+    controller.poll_prefetch();
+    controller.load("Installed", "", "", false, false);
+    assert!(controller.rows().contains("old snapshot"));
+    assert!(controller.awaiting_prefetch);
+    assert!(controller.refreshing());
+    assert!(!controller.busy());
 
-    controller.as_mut().set_window_open(false);
-    wait_until(&mut controller, |c| !*c.needs_poll());
-    controller.as_mut().set_window_open(true);
-    wait_until(&mut controller, |c| !*c.needs_poll());
+    controller.set_window_open(false);
+    wait_until(&mut controller, |c| !c.needs_poll());
+    controller.set_window_open(true);
+    wait_until(&mut controller, |c| !c.needs_poll());
     assert!(
-        controller.rows().as_str().contains("synthetic"),
+        controller.rows().contains("synthetic"),
         "{}",
-        controller.rows().as_str()
+        controller.rows()
     );
-    assert!(!*controller.refreshing());
+    assert!(!controller.refreshing());
 }
 #[test]
 fn reopening_unsupported_updates_does_not_turn_them_into_a_successful_check() {
     let mut controller = synthetic_controller();
-    let mut controller = controller.pin_mut();
     let key = cache_key("Updates", "", &[], false);
     let report = PackageReport {
         failures: vec![BackendFailure {
@@ -18586,22 +17500,18 @@ fn reopening_unsupported_updates_does_not_turn_them_into_a_successful_check() {
         ..PackageReport::default()
     };
     controller
-        .as_mut()
-        .rust_mut()
         .prefetched
         .insert(key, (Instant::now(), Payload::Packages(report)));
 
     // Opening a preload and reopening its saved view must give the same result.
     for _ in 0..2 {
-        controller
-            .as_mut()
-            .load("Updates".into(), "".into(), "".into(), false, false);
+        controller.load("Updates", "", "", false, false);
         let state: Value = serde_json::from_str(&controller.report_state().to_string())
             .expect("saved update report");
         assert_eq!(state["phase"], "unsupported");
         assert_eq!(state["failures"], json!([]));
         assert!(state["checked_at"].as_u64().is_some());
-        assert!(!*controller.busy());
+        assert!(!controller.busy());
     }
     // During a write the saved rows stay visible until the deferred load
     // runs. An empty, unsupported section must not look up to date.
@@ -18609,18 +17519,16 @@ fn reopening_unsupported_updates_does_not_turn_them_into_a_successful_check() {
         Job::Write(Operation::Install(fixture_row().id), None, None),
         vec![],
     );
-    controller.as_mut().rust_mut().worker = Some(worker);
-    controller.as_mut().set_writing(true);
-    controller
-        .as_mut()
-        .load("Updates".into(), "".into(), "".into(), false, false);
+    controller.worker = Some(worker);
+    controller.set_writing(true);
+    controller.load("Updates", "", "", false, false);
     let state: Value =
-        serde_json::from_str(controller.report_state().as_str()).expect("deferred update report");
+        serde_json::from_str(controller.report_state()).expect("deferred update report");
     assert_eq!(state["phase"], "unsupported");
-    assert!(controller.rust().deferred_load.is_some());
+    assert!(controller.deferred_load.is_some());
     drop(gate);
     settle(&mut controller);
-    controller.as_mut().set_phase("loading");
+    controller.set_phase("loading");
     let state: Value =
         serde_json::from_str(&controller.report_state().to_string()).expect("new update report");
     assert_eq!(state["phase"], "loading");
@@ -18629,12 +17537,11 @@ fn reopening_unsupported_updates_does_not_turn_them_into_a_successful_check() {
 #[test]
 fn an_explicit_check_supersedes_the_quiet_updates_preload() {
     for queued in [true, false] {
-        let mut controller = ffi::create_synthetic_controller(fixture_engine);
-        let mut controller = controller.pin_mut();
+        let mut controller = Controller::synthetic(fixture_engine);
         // A cancelled search can take longer to finish than the preload.
         let gate = queued.then(|| {
             let (worker, gate) = held_worker(Job::Load("Search".into(), "abc".into()), vec![]);
-            controller.as_mut().rust_mut().worker = Some(worker);
+            controller.worker = Some(worker);
             gate
         });
         let sources = vec!["apt".into()];
@@ -18642,61 +17549,51 @@ fn an_explicit_check_supersedes_the_quiet_updates_preload() {
         let mut cached = cached_view("old update");
         cached.updates_view = true;
         cached.expired = true;
-        let rust = controller.as_mut().rust_mut();
+        let rust = &mut controller;
         rust.source_filter = sources;
         rust.view_cache.insert(key.clone(), cached);
-        controller.as_mut().start_prefetch("Updates".into(), key);
-        controller
-            .as_mut()
-            .load("Updates".into(), "".into(), "apt".into(), false, false);
-        assert!(controller.rust().awaiting_prefetch);
-        assert!(*controller.refreshing());
-        assert!(!*controller.busy());
+        controller.start_prefetch("Updates".into(), key);
+        controller.load("Updates", "", "apt", false, false);
+        assert!(controller.awaiting_prefetch);
+        assert!(controller.refreshing());
+        assert!(!controller.busy());
 
-        controller.as_mut().check_for_updates("apt".into());
+        controller.check_for_updates("apt");
         if queued {
-            wait_until(&mut controller, |c| c.rust().prefetch_worker.is_none());
+            wait_until(&mut controller, |c| c.prefetch_worker.is_none());
             assert!(matches!(
-                controller
-                    .rust()
-                    .confirmed_queue
-                    .front()
-                    .map(|entry| &entry.job),
+                controller.confirmed_queue.front().map(|entry| &entry.job),
                 Some(Job::CheckUpdates { .. })
             ));
-            assert!(controller.rust().prefetched.is_empty());
+            assert!(controller.prefetched.is_empty());
         }
         assert!(controller.checking_updates());
-        assert!(*controller.busy());
-        assert!(!*controller.refreshing());
-        assert!(!controller.rust().awaiting_prefetch);
+        assert!(controller.busy());
+        assert!(!controller.refreshing());
+        assert!(!controller.awaiting_prefetch);
         drop(gate);
-        wait_until(&mut controller, |c| !*c.needs_poll());
-        assert!(!*controller.busy());
-        assert!(!*controller.refreshing());
+        wait_until(&mut controller, |c| !c.needs_poll());
+        assert!(!controller.busy());
+        assert!(!controller.refreshing());
     }
 }
 
 #[test]
 fn closing_during_a_preload_leaves_the_cancelled_search_busy_until_it_stops() {
-    let mut controller = ffi::create_synthetic_controller(fixture_engine);
-    let mut controller = controller.pin_mut();
-    controller
-        .as_mut()
-        .load("Search".into(), "abc".into(), "".into(), false, false);
+    let mut controller = Controller::synthetic(fixture_engine);
+    controller.load("Search", "abc", "", false, false);
     open_preloading_installed(&mut controller);
-    controller.as_mut().set_window_open(false);
-    assert!(*controller.busy());
-    assert!(!controller.rust().awaiting_prefetch);
-    wait_until(&mut controller, |c| !*c.needs_poll());
-    assert!(!*controller.busy());
+    controller.set_window_open(false);
+    assert!(controller.busy());
+    assert!(!controller.awaiting_prefetch);
+    wait_until(&mut controller, |c| !c.needs_poll());
+    assert!(!controller.busy());
 }
 
 #[test]
 fn a_reply_from_another_section_does_not_finish_the_visible_preload() {
     let mut controller = idle_controller();
-    let mut controller = controller.pin_mut();
-    let rust = controller.as_mut().rust_mut();
+    let rust = &mut controller;
     rust.active_view = "Updates".into();
     rust.awaiting_prefetch = true;
     rust.prefetch_worker = Some(fake_prefetch(
@@ -18705,13 +17602,13 @@ fn a_reply_from_another_section_does_not_finish_the_visible_preload() {
         vec![],
         false,
     ));
-    controller.as_mut().set_busy(true);
-    wait_until(&mut controller, |c| c.rust().prefetch_worker.is_none());
-    assert!(controller.rust().awaiting_prefetch);
-    assert!(controller.rust().worker.is_none());
-    assert!(*controller.busy());
-    controller.as_mut().set_window_open(false);
-    assert!(!*controller.busy());
+    controller.set_busy(true);
+    wait_until(&mut controller, |c| c.prefetch_worker.is_none());
+    assert!(controller.awaiting_prefetch);
+    assert!(controller.worker.is_none());
+    assert!(controller.busy());
+    controller.set_window_open(false);
+    assert!(!controller.busy());
 }
 
 #[test]
@@ -18719,14 +17616,13 @@ fn switching_sections_keeps_a_check_queued_behind_a_cancelled_search() {
     for cached in [false, true] {
         let temp = pkgdeck_tools::Temp::new();
         let store = ActivityStore::at(temp.0.join("activity.json"));
-        let mut controller = ffi::create_synthetic_controller(fixture_engine);
-        let mut controller = controller.pin_mut();
+        let mut controller = Controller::synthetic(fixture_engine);
         let (search, gate) = held_worker(Job::Load("Search".into(), "abc".into()), vec![]);
         let sources = vec!["apt".into()];
         let mut updates = cached_view("old update");
         updates.updates_view = true;
         updates.expired = true;
-        let rust = controller.as_mut().rust_mut();
+        let rust = &mut controller;
         rust.activity_store = Some(store.clone());
         rust.source_filter = sources.clone();
         rust.worker = Some(search);
@@ -18738,38 +17634,34 @@ fn switching_sections_keeps_a_check_queued_behind_a_cancelled_search() {
                 cached_view("old installation"),
             );
         }
-        controller
-            .as_mut()
-            .load("Updates".into(), "".into(), "apt".into(), false, false);
-        assert!(*controller.refreshing());
-        assert!(!*controller.busy());
-        controller.as_mut().check_for_updates("apt".into());
-        controller.as_mut().check_for_updates("apt".into());
-        assert_eq!(controller.rust().confirmed_queue.len(), 1);
-        assert!(controller.rust().queued.is_none());
-        controller
-            .as_mut()
-            .load("Installed".into(), "".into(), "apt".into(), false, false);
-        assert_eq!(controller.rust().active_view, "Installed");
+        controller.load("Updates", "", "apt", false, false);
+        assert!(controller.refreshing());
+        assert!(!controller.busy());
+        controller.check_for_updates("apt");
+        controller.check_for_updates("apt");
+        assert_eq!(controller.confirmed_queue.len(), 1);
+        assert!(controller.queued.is_none());
+        controller.load("Installed", "", "apt", false, false);
+        assert_eq!(controller.active_view, "Installed");
         let waiting = controller.checking_updates();
-        let busy = *controller.busy();
+        let busy = controller.busy();
         drop(gate);
         wait_until(
             &mut controller,
-            |c| !matches!(c.rust().worker.as_ref().map(|w| &w.job), Some(Job::Load(view, _)) if view == "Search"),
+            |c| !matches!(c.worker.as_ref().map(|w| &w.job), Some(Job::Load(view, _)) if view == "Search"),
         );
         assert!(
             matches!(
-                controller.rust().worker.as_ref().map(|w| &w.job),
+                controller.worker.as_ref().map(|w| &w.job),
                 Some(Job::CheckUpdates { sources: selected, .. }) if selected == &sources
             ),
             "navigation lost the explicit check (cached: {cached})"
         );
         assert!(waiting && busy);
-        wait_until(&mut controller, |c| !*c.needs_poll());
-        assert_eq!(controller.rust().active_view, "Installed");
-        assert!(controller.rows().as_str().contains("synthetic"));
-        assert!(!*controller.busy());
+        wait_until(&mut controller, |c| !c.needs_poll());
+        assert_eq!(controller.active_view, "Installed");
+        assert!(controller.rows().contains("synthetic"));
+        assert!(!controller.busy());
         assert!(store.entries().expect("activity").is_empty());
     }
 }
@@ -18782,64 +17674,49 @@ fn explicit_check_replaces_the_snapshot_the_updates_page_reopens() {
         ("npm,apt", "npm,apt"),
         (all.as_str(), all.as_str()),
     ] {
-        let mut app = ffi::create_synthetic_controller(fixture_engine);
-        let mut c = app.pin_mut();
+        let mut c = Controller::synthetic(fixture_engine);
         let sources = filter
             .split_terminator(',')
             .map(str::to_owned)
             .collect::<Vec<_>>();
-        c.as_mut()
-            .set_source_catalog(encoded(json!([{"source":"npm","available":false}])));
+        c.set_source_catalog(encoded(json!([{"source":"npm","available":false}])));
         let mut old = cached_view("previous update");
         old.updates_view = true;
-        c.as_mut()
-            .rust_mut()
-            .view_cache
+        c.view_cache
             .insert(cache_key("Updates", "", &sources, false), old);
-        c.as_mut()
-            .load("Updates".into(), "".into(), filter.into(), false, false);
-        assert!(c.rows().as_str().contains("previous update"));
-        c.as_mut().check_for_updates(requested.into());
-        assert_eq!(c.rust().source_filter, sources);
+        c.load("Updates", "", filter.into(), false, false);
+        assert!(c.rows().contains("previous update"));
+        c.check_for_updates(requested.into());
+        assert_eq!(c.source_filter, sources);
         settle(&mut c);
         let checked = c.rows().to_string();
         assert!(checked.contains("synthetic"), "{checked}");
-        c.as_mut()
-            .load("Search".into(), "".into(), filter.into(), false, false);
-        c.as_mut()
-            .load("Updates".into(), "".into(), filter.into(), false, false);
-        assert_eq!(c.rows().as_str(), checked, "filter {filter:?}");
-        assert!(!*c.busy());
-        assert!(!*c.refreshing());
-        assert_eq!(c.rust().source_filter, sources);
+        c.load("Search", "", filter.into(), false, false);
+        c.load("Updates", "", filter.into(), false, false);
+        assert_eq!(c.rows(), checked, "filter {filter:?}");
+        assert!(!c.busy());
+        assert!(!c.refreshing());
+        assert_eq!(c.source_filter, sources);
     }
 }
 
 #[test]
 fn explicit_check_also_satisfies_the_same_page_requested_during_the_check() {
     for (after, sudo) in [("apt", false), ("npm", false), ("apt", true)] {
-        let mut app = ffi::create_synthetic_controller(fixture_engine);
-        let mut c = app.pin_mut();
-        c.as_mut()
-            .load("Updates".into(), "".into(), "apt".into(), false, false);
+        let mut c = Controller::synthetic(fixture_engine);
+        c.load("Updates", "", "apt", false, false);
         settle(&mut c);
-        c.as_mut().check_for_updates("apt".into());
+        c.check_for_updates("apt");
         assert!(c.checking_updates());
-        c.as_mut()
-            .load("Installed".into(), "".into(), "".into(), false, false);
-        c.as_mut()
-            .load("Updates".into(), "".into(), after.into(), sudo, false);
+        c.load("Installed", "", "", false, false);
+        c.load("Updates", "", after.into(), sudo, false);
         wait_until(&mut c, |c| !c.checking_updates());
         let same = after == "apt" && !sudo;
-        assert_eq!(
-            c.rust().worker.is_none(),
-            same,
-            "filter {after}, sudo {sudo}"
-        );
-        assert_eq!(!*c.busy(), same);
-        assert_eq!(c.rust().source_filter, [after]);
+        assert_eq!(c.worker.is_none(), same, "filter {after}, sudo {sudo}");
+        assert_eq!(!c.busy(), same);
+        assert_eq!(c.source_filter, [after]);
         if same {
-            assert!(c.rows().as_str().contains("synthetic"));
+            assert!(c.rows().contains("synthetic"));
         }
         settle(&mut c);
     }
@@ -18847,44 +17724,40 @@ fn explicit_check_also_satisfies_the_same_page_requested_during_the_check() {
 
 #[test]
 fn explicit_check_satisfies_a_read_postponed_behind_a_background_write() {
-    let mut app = ffi::create_synthetic_controller(fixture_engine);
-    let mut c = app.pin_mut();
+    let mut c = Controller::synthetic(fixture_engine);
     let (writer, gate) = held_worker(Job::RetryCleans(vec![]), vec![]);
-    c.as_mut().rust_mut().worker = Some(writer);
-    c.as_mut().rust_mut().background = true;
-    c.as_mut()
-        .load("Updates".into(), "".into(), "".into(), false, false);
-    assert!(c.rust().deferred_load.is_some());
-    c.as_mut()
-        .check_for_updates(pkgdeck_core::backends::BACKEND_IDS.join(",").into());
+    c.worker = Some(writer);
+    c.background = true;
+    c.load("Updates", "", "", false, false);
+    assert!(c.deferred_load.is_some());
+    c.check_for_updates(&pkgdeck_core::backends::BACKEND_IDS.join(","));
     assert!(c.checking_updates());
     drop(gate);
     wait_until(&mut c, |c| !c.checking_updates());
-    assert!(c.rust().worker.is_none(), "started another page read");
-    assert!(c.rows().as_str().contains("synthetic"));
+    assert!(c.worker.is_none(), "started another page read");
+    assert!(c.rows().contains("synthetic"));
 }
 
 #[test]
 fn explicit_check_cancelled_while_queued_stops_reporting_loading() {
-    let mut app = ffi::create_synthetic_controller(fixture_engine);
-    let mut c = app.pin_mut();
+    let mut c = Controller::synthetic(fixture_engine);
     let (reader, gate) = held_worker(Job::Load("Search".into(), "abc".into()), vec![]);
-    c.as_mut().rust_mut().worker = Some(reader);
-    c.as_mut().rust_mut().background = true;
-    c.as_mut().check_for_updates("apt".into());
+    c.worker = Some(reader);
+    c.background = true;
+    c.check_for_updates("apt");
     assert!(c.checking_updates());
-    c.as_mut().cancel();
+    c.cancel();
     drop(gate);
     settle(&mut c);
-    let report: Value = serde_json::from_str(c.report_state().as_str()).expect("report");
+    let report: Value = serde_json::from_str(c.report_state()).expect("report");
     assert_eq!(report["phase"], "cancelled");
-    assert!(!*c.busy());
+    assert!(!c.busy());
 }
 
 #[test]
 fn the_same_sources_use_separate_snapshots_for_each_authorization_mode() {
     static MODES: std::sync::Mutex<Vec<bool>> = std::sync::Mutex::new(Vec::new());
-    let mut controller = ffi::create_synthetic_controller(|sources, _, mode, _| {
+    let controller = Controller::synthetic(|sources, _, mode, _| {
         assert_eq!(sources, &["apt"]);
         MODES
             .lock()
@@ -18892,12 +17765,11 @@ fn the_same_sources_use_separate_snapshots_for_each_authorization_mode() {
             .push(matches!(mode, Authorization::SudoNonInteractive));
         Ok(Engine::default())
     });
-    let mut ctl = controller.pin_mut();
+    let mut ctl = controller;
     // Keep speculative section preloads out of the engine call count.
-    ctl.as_mut().set_window_open(false);
+    ctl.set_window_open(false);
     for (elevated, expected) in [(false, 1), (true, 2), (false, 2)] {
-        ctl.as_mut()
-            .load("Installed".into(), "".into(), "apt".into(), elevated, false);
+        ctl.load("Installed", "", "apt", elevated, false);
         settle(&mut ctl);
         assert_eq!(MODES.lock().expect("modes").len(), expected);
     }
@@ -18906,128 +17778,96 @@ fn the_same_sources_use_separate_snapshots_for_each_authorization_mode() {
 
 #[test]
 fn explicit_check_that_finishes_on_installed_keeps_the_new_snapshot_for_updates() {
-    let mut app = ffi::create_synthetic_controller(fixture_engine);
-    let mut c = app.pin_mut();
+    let mut c = Controller::synthetic(fixture_engine);
     let mut old = cached_view("previous update");
     old.updates_view = true;
-    c.as_mut()
-        .rust_mut()
-        .view_cache
+    c.view_cache
         .insert(cache_key("Updates", "", &["apt".into()], false), old);
-    c.as_mut()
-        .load("Updates".into(), "".into(), "apt".into(), false, false);
-    c.as_mut().check_for_updates("apt".into());
-    c.as_mut()
-        .load("Installed".into(), "".into(), "apt".into(), false, false);
+    c.load("Updates", "", "apt", false, false);
+    c.check_for_updates("apt");
+    c.load("Installed", "", "apt", false, false);
     settle(&mut c);
-    assert_eq!(c.rust().active_view, "Installed");
+    assert_eq!(c.active_view, "Installed");
     let updates = cache_key("Updates", "", &["apt".into()], false);
-    assert!(c.rust().view_cache.get(&updates).is_none());
-    assert!(c.rust().prefetched.contains_key(&updates));
-    c.as_mut()
-        .load("Updates".into(), "".into(), "apt".into(), false, false);
-    assert!(c.rows().as_str().contains("synthetic"));
-    assert!(!*c.busy());
-    assert!(!*c.refreshing());
+    assert!(c.view_cache.get(&updates).is_none());
+    assert!(c.prefetched.contains_key(&updates));
+    c.load("Updates", "", "apt", false, false);
+    assert!(c.rows().contains("synthetic"));
+    assert!(!c.busy());
+    assert!(!c.refreshing());
 }
 
 #[test]
 fn explicit_check_finishing_in_the_tray_keeps_no_hidden_preloads() {
-    let mut app = ffi::create_synthetic_controller(fixture_engine);
-    let mut c = app.pin_mut();
-    c.as_mut().check_for_updates("apt".into());
-    c.as_mut()
-        .load("Installed".into(), "".into(), "apt".into(), false, false);
-    c.as_mut().set_window_open(false);
+    let mut c = Controller::synthetic(fixture_engine);
+    c.check_for_updates("apt");
+    c.load("Installed", "", "apt", false, false);
+    c.set_window_open(false);
     settle(&mut c);
-    assert!(c.rust().prefetched.is_empty());
+    assert!(c.prefetched.is_empty());
     assert!(!c.checking_updates());
 }
 
 #[test]
 fn cancelling_an_explicit_check_does_not_cancel_another_sections_report() {
     for queued in [false, true] {
-        let mut app = ffi::create_synthetic_controller(fixture_engine);
-        let mut c = app.pin_mut();
+        let mut c = Controller::synthetic(fixture_engine);
         let gate = queued.then(|| {
             let (reader, gate) = held_worker(Job::Load("Search".into(), "abc".into()), vec![]);
-            c.as_mut().rust_mut().worker = Some(reader);
-            c.as_mut().rust_mut().background = true;
+            c.worker = Some(reader);
+            c.background = true;
             gate
         });
-        c.as_mut().check_for_updates("apt".into());
+        c.check_for_updates("apt");
         assert!(c.checking_updates());
-        c.as_mut()
-            .load("Installed".into(), "".into(), "apt".into(), false, false);
-        c.as_mut().cancel();
+        c.load("Installed", "", "apt", false, false);
+        c.cancel();
         drop(gate);
         settle(&mut c);
-        assert_eq!(c.rust().active_view, "Installed");
-        assert!(!c.report_state().as_str().contains("cancelled"));
+        assert_eq!(c.active_view, "Installed");
+        assert!(!c.report_state().contains("cancelled"));
     }
 }
 
 #[test]
 fn a_completed_explicit_check_survives_other_sections_with_different_filters() {
-    let mut app = ffi::create_synthetic_controller(fixture_engine);
-    let mut c = app.pin_mut();
-    c.as_mut().load(
-        "Updates".into(),
-        "".into(),
-        "apt,flatpak".into(),
-        false,
-        false,
-    );
+    let mut c = Controller::synthetic(fixture_engine);
+    c.load("Updates", "", "apt,flatpak", false, false);
     settle(&mut c);
-    c.as_mut().check_for_updates("apt,flatpak".into());
-    c.as_mut()
-        .load("Clean".into(), "".into(), "".into(), false, false);
+    c.check_for_updates("apt,flatpak");
+    c.load("Clean", "", "", false, false);
     settle(&mut c);
-    assert_eq!(c.rust().active_view, "Clean");
+    assert_eq!(c.active_view, "Clean");
     let speculative = cache_key("Installed", "", &[], false);
-    c.as_mut().rust_mut().prefetched.insert(
+    c.prefetched.insert(
         speculative.clone(),
         (Instant::now(), Payload::Packages(PackageReport::default())),
     );
-    c.as_mut()
-        .load("Installed".into(), "".into(), "npm".into(), false, false);
-    assert!(!c.rust().prefetched.contains_key(&speculative));
+    c.load("Installed", "", "npm", false, false);
+    assert!(!c.prefetched.contains_key(&speculative));
     settle(&mut c);
-    assert_eq!(c.rust().source_filter, ["npm"]);
-    c.as_mut().load(
-        "Updates".into(),
-        "".into(),
-        "apt,flatpak".into(),
-        false,
-        false,
-    );
-    assert!(
-        c.rows().as_str().contains("synthetic"),
-        "lost the checked rows"
-    );
-    assert!(!*c.busy());
-    assert!(!*c.refreshing());
-    assert_eq!(c.rust().source_filter, ["apt", "flatpak"]);
+    assert_eq!(c.source_filter, ["npm"]);
+    c.load("Updates", "", "apt,flatpak", false, false);
+    assert!(c.rows().contains("synthetic"), "lost the checked rows");
+    assert!(!c.busy());
+    assert!(!c.refreshing());
+    assert_eq!(c.source_filter, ["apt", "flatpak"]);
     assert_eq!(c.successful_sources(), ["fixture"]);
 }
 
 #[test]
 fn forcing_a_read_discards_the_completed_check_even_on_another_page() {
-    let mut app = ffi::create_synthetic_controller(fixture_engine);
-    let mut c = app.pin_mut();
-    c.as_mut().check_for_updates("apt".into());
-    c.as_mut()
-        .load("Clean".into(), "".into(), "".into(), false, false);
+    let mut c = Controller::synthetic(fixture_engine);
+    c.check_for_updates("apt");
+    c.load("Clean", "", "", false, false);
     settle(&mut c);
     let key = cache_key("Updates", "", &["apt".into()], false);
-    assert!(c.rust().prefetched.contains_key(&key));
-    c.as_mut()
-        .load("Installed".into(), "".into(), "npm".into(), false, true);
-    assert!(!c.rust().prefetched.contains_key(&key));
+    assert!(c.prefetched.contains_key(&key));
+    c.load("Installed", "", "npm", false, true);
+    assert!(!c.prefetched.contains_key(&key));
     settle(&mut c);
-    c.as_mut()
-        .load("Updates".into(), "".into(), "apt".into(), false, false);
-    assert!(*c.busy());
+    c.load("Updates", "", "apt", false, false);
+    assert!(c.busy());
     settle(&mut c);
 }
 
@@ -19260,18 +18100,16 @@ fn clean_streams_completed_sources_before_slower_ones_finish() {
     }
     let (tx, rx) = std::sync::mpsc::channel();
     *RELEASE.lock().unwrap() = Some(rx);
-    let mut app = ffi::create_synthetic_controller(gated_clean_engine);
-    let mut c = app.pin_mut();
-    c.as_mut()
-        .load("Clean".into(), "".into(), "".into(), false, false);
+    let mut c = Controller::synthetic(gated_clean_engine);
+    c.load("Clean", "", "", false, false);
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        c.as_mut().poll();
-        let rows: Vec<serde_json::Value> = serde_json::from_str(c.rows().as_str()).unwrap();
+        c.poll();
+        let rows: Vec<serde_json::Value> = serde_json::from_str(c.rows()).unwrap();
         if !rows.is_empty() {
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0]["source"], "apt");
-            assert!(*c.busy(), "slow source is still running");
+            assert!(c.busy(), "slow source is still running");
             break;
         }
         assert!(
@@ -19282,22 +18120,21 @@ fn clean_streams_completed_sources_before_slower_ones_finish() {
     }
     tx.send(()).unwrap();
     settle(&mut c);
-    let rows: Vec<serde_json::Value> = serde_json::from_str(c.rows().as_str()).unwrap();
+    let rows: Vec<serde_json::Value> = serde_json::from_str(c.rows()).unwrap();
     assert_eq!(rows.len(), 2);
 
     // Refreshing Clean with rows already on screen holds partials so the
     // existing list doesn't shrink while slower sources are still running.
     let (tx2, rx2) = std::sync::mpsc::channel();
     *RELEASE.lock().unwrap() = Some(rx2);
-    c.as_mut()
-        .load("Clean".into(), "".into(), "".into(), false, true);
+    c.load("Clean", "", "", false, true);
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        c.as_mut().poll();
+        c.poll();
         // Once apt has answered, asked no longer contains "apt", while the
         // held partial isn't pushed onto controller rows until the reload finishes.
-        if !c.rust().asked.iter().any(|s| s == "apt") && *c.busy() {
-            let rows: Vec<serde_json::Value> = serde_json::from_str(c.rows().as_str()).unwrap();
+        if !c.asked.iter().any(|s| s == "apt") && c.busy() {
+            let rows: Vec<serde_json::Value> = serde_json::from_str(c.rows()).unwrap();
             assert_eq!(rows.len(), 0, "refresh holds partials until done");
             break;
         }
@@ -19309,6 +18146,6 @@ fn clean_streams_completed_sources_before_slower_ones_finish() {
     }
     tx2.send(()).unwrap();
     settle(&mut c);
-    let rows: Vec<serde_json::Value> = serde_json::from_str(c.rows().as_str()).unwrap();
+    let rows: Vec<serde_json::Value> = serde_json::from_str(c.rows()).unwrap();
     assert_eq!(rows.len(), 2);
 }
