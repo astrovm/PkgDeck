@@ -424,8 +424,8 @@ impl Controller {
         // The MacPorts-only entry of earlier versions covers too little to
         // keep showing as on; turning it on again replaces it.
         #[cfg(target_os = "macos")]
-        let approval = if approval.to_string() == "sudoers:macports" {
-            String::new()
+        let approval = if approval == "sudoers:macports" {
+            ""
         } else {
             approval
         };

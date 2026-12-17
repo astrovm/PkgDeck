@@ -791,7 +791,7 @@ impl Controller {
     /// Whether the saved approval still covers the helper this app would
     /// start, so an unattended update can't stop at a password prompt.
     fn approval_current(&self) -> bool {
-        let saved = self.system_approval.to_string();
+        let saved = self.system_approval.as_str();
         if saved.is_empty() {
             return false;
         }
@@ -801,7 +801,7 @@ impl Controller {
         }
         #[cfg(not(target_os = "macos"))]
         {
-            (self.natives.approval_probe)(&(self.natives.host)()).as_ref() == Some(&saved)
+            (self.natives.approval_probe)(&(self.natives.host)()).as_deref() == Some(saved)
         }
     }
     /// An accepted change owns the next turn even if a cancelled read is
