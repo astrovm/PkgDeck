@@ -398,17 +398,21 @@ pub(super) fn undo_action(operation: &Operation) -> Option<&'static str> {
             if !pkgdeck_core::backends::never_installs(&id.backend)
                 && !pkgdeck_core::backends::inventory_only(&id.backend)
                 && id.backend != "appimage"
-                && !id.reference.as_deref().is_some_and(|reference| {
-                    ["local-deb:", "artifact:", "flatpakref:"]
-                        .iter()
-                        .any(|prefix| reference.starts_with(prefix))
-                }) =>
+                && !is_local_reference(id) =>
         {
             Some("install")
         }
         _ => None,
     }
 }
+fn is_local_reference(id: &PackageId) -> bool {
+    id.reference.as_deref().is_some_and(|reference| {
+        ["local-deb:", "artifact:", "flatpakref:"]
+            .iter()
+            .any(|prefix| reference.starts_with(prefix))
+    })
+}
+
 pub(super) fn adds_flatpak_remote(id: &PackageId) -> bool {
     id.reference
         .as_deref()
@@ -791,7 +795,7 @@ pub(super) fn checked_upgrades(packages: &[Package], identities: &str) -> Vec<Op
 }
 /// The resolved outcome of an Upgrade-selected request: the operations to
 /// queue plus the exact confirmation and status text to show. Pure so the
-/// resolution rules stay covered without a Qt object.
+/// resolution rules stay covered without a full controller.
 pub(super) struct CheckedPlan {
     pub(super) operations: Vec<Operation>,
     pub(super) confirmation: String,
@@ -1055,12 +1059,9 @@ pub(super) fn confirmation_preview(
     // Installing or updating one app needs no second look. Anything that
     // removes, changes more than that app, or moves files is reviewed.
     let mut review = !matches!(operation, Operation::Install(_) | Operation::Upgrade(_));
-    if let Some(package) = packages.iter().find(|package| match operation {
-        Operation::Install(id) | Operation::Remove(id) | Operation::Upgrade(id) => {
-            package.id == *id
-        }
-        _ => false,
-    }) {
+    if let Some(package) =
+        package_target(operation).and_then(|id| packages.iter().find(|package| package.id == *id))
+    {
         if let Some(word) = replacing_action(operation, package) {
             title = word.to_owned();
             lines[0] = lines[0].replacen("Install", word, 1);
@@ -1125,12 +1126,7 @@ pub(super) fn confirmation_preview(
             }
             icon.clone_from(&package.icon);
         }
-        if (package.id.backend == "appimage"
-            || package.id.reference.as_deref().is_some_and(|value| {
-                value.starts_with("local-deb:")
-                    || value.starts_with("flatpakref:")
-                    || value.starts_with("artifact:")
-            }))
+        if (package.id.backend == "appimage" || is_local_reference(&package.id))
             && matches!(operation, Operation::Install(_))
         {
             lines.push(package.summary.clone());
@@ -1148,10 +1144,7 @@ pub(super) fn confirmation_preview(
     if let Operation::Refresh { backend } = operation {
         title = format!("Refresh {}", source_display_name(backend));
     }
-    if !matches!(
-        operation,
-        Operation::Install(_) | Operation::Remove(_) | Operation::Upgrade(_)
-    ) {
+    if package_target(operation).is_none() {
         summary[0] = title.clone();
     }
     // What follows the name, source and version is worth saying on an app
@@ -1176,12 +1169,7 @@ pub(super) fn confirmation_preview(
     }
     let mut other_changes = Vec::new();
     if let Some(plan) = plan {
-        let requested_name = match operation {
-            Operation::Install(id) | Operation::Remove(id) | Operation::Upgrade(id) => {
-                Some(id.name.as_str())
-            }
-            _ => None,
-        };
+        let requested_name = package_target(operation).map(|id| id.name.as_str());
         let requested_action = match operation {
             Operation::Install(_) => Some(PlannedAction::Install),
             Operation::Remove(_) => Some(PlannedAction::Remove),
@@ -1288,11 +1276,7 @@ pub(super) fn confirmation_preview(
         if !impact.is_empty() {
             lines.push(impact.join(", "));
         }
-    } else if matches!(
-        operation,
-        Operation::Install(_) | Operation::Remove(_) | Operation::Upgrade(_)
-    ) && operation.backend() != "appimage"
-    {
+    } else if package_target(operation).is_some() && operation.backend() != "appimage" {
         // AppImages carry everything they need.
         summary.push("Other changes may be required.".into());
     }
@@ -1454,7 +1438,7 @@ impl PreparedRows {
     pub(super) fn new(packages: &[Package]) -> Box<Self> {
         Box::new(Self {
             packages: packages.to_vec(),
-            json: serde_json::to_string(&package_rows(packages)).expect("serializable rows"),
+            json: encoded(package_rows(packages)),
         })
     }
 }
@@ -1491,9 +1475,7 @@ impl RowsCache {
             .rev()
             .find(|kept| kept.packages == packages)
             .map(|kept| kept.json.clone())
-            .unwrap_or_else(|| {
-                serde_json::to_string(&package_rows(packages)).expect("serializable rows")
-            })
+            .unwrap_or_else(|| encoded(package_rows(packages)))
     }
 }
 /// `rows`, an encoded array, with `more` rows appended.
@@ -1501,7 +1483,7 @@ pub(super) fn append_rows(mut rows: String, more: &[Value]) -> String {
     if more.is_empty() {
         return rows;
     }
-    let more = serde_json::to_string(more).expect("serializable rows");
+    let more = encoded(more);
     rows.pop();
     if rows.len() > 1 {
         rows.push(',');

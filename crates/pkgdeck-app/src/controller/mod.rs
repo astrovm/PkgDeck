@@ -745,15 +745,7 @@ impl Controller {
             .is_some_and(|worker| matches!(worker.job, Job::Load(..) | Job::Details(_)))
             && self.confirmed_queue.is_empty()
             && self.validated_confirmed.is_none()
-            && !matches!(
-                self.queued,
-                Some(
-                    Job::PlanOperation(..)
-                        | Job::PlanAdoption(..)
-                        | Job::PlanAdoptAll(..)
-                        | Job::PlanUpgrade(..)
-                )
-            )
+            && !self.queued.as_ref().is_some_and(Job::is_user_plan)
     }
     fn outstanding(&self) -> bool {
         let held = self.pending.is_some() || !self.confirmed_queue.is_empty();
@@ -960,7 +952,7 @@ impl Controller {
         self.set_reading(reading);
     }
     fn start_confirmed(&mut self, entry: Confirmed) {
-        if let (Some(store), Some(id)) = (self.activity_store.clone(), entry.activity_id) {
+        if let (Some(store), Some(id)) = (&self.activity_store, entry.activity_id) {
             let _ = store.state(id, State::Running);
         }
         self.active_activity_id = entry.activity_id;
@@ -1051,7 +1043,7 @@ impl Controller {
         self.start(plan);
     }
     fn fail_revalidation(&mut self, entry: Confirmed) {
-        if let (Some(store), Some(id)) = (self.activity_store.clone(), entry.activity_id) {
+        if let (Some(store), Some(id)) = (&self.activity_store, entry.activity_id) {
             let outcomes = entry
                 .job
                 .operations()
@@ -1083,7 +1075,7 @@ impl Controller {
                     self.set_phase("cancelled");
                 }
             }
-            if let (Some(store), Some(id)) = (self.activity_store.clone(), entry.activity_id) {
+            if let (Some(store), Some(id)) = (&self.activity_store, entry.activity_id) {
                 let outcomes = entry
                     .job
                     .operations()
@@ -1263,57 +1255,52 @@ impl Controller {
                         return;
                     }
                 }
-                match &mut reply {
-                    // Rows are made here, off the window's thread.
+                // Rows are made here, off the window's thread.
+                let prepared_report: Option<&mut PackageReport> = match &mut reply {
                     Reply::Partial(report) | Reply::Done(Ok(Payload::Packages(report))) => {
-                        for package in &mut report.packages {
-                            crate::metadata::enrich_cached(package);
-                        }
-                        let _ = sender.send(Reply::Rows(PreparedRows::new(&report.packages)));
+                        Some(report)
                     }
-                    Reply::Done(Ok(Payload::CheckedUpdates(report, _))) => {
-                        for package in &mut report.packages {
-                            crate::metadata::enrich_cached(package);
-                        }
-                        let _ = sender.send(Reply::Rows(PreparedRows::new(&report.packages)));
+                    Reply::Done(Ok(Payload::CheckedUpdates(report, _))) => Some(report),
+                    _ => None,
+                };
+                if let Some(report) = prepared_report {
+                    for package in &mut report.packages {
+                        crate::metadata::enrich_cached(package);
                     }
-                    Reply::Done(Ok(
-                        Payload::RetryPackages(_, report) | Payload::RetryFailedUpdates(_, report),
-                    )) => {
-                        for package in &mut report.packages {
-                            crate::metadata::enrich_cached(package);
-                        }
+                    let _ = sender.send(Reply::Rows(PreparedRows::new(&report.packages)));
+                } else if let Reply::Done(Ok(
+                    Payload::RetryPackages(_, report) | Payload::RetryFailedUpdates(_, report),
+                )) = &mut reply
+                {
+                    for package in &mut report.packages {
+                        crate::metadata::enrich_cached(package);
                     }
-                    Reply::Done(Ok(Payload::Details(details))) => {
-                        crate::metadata::enrich(&mut details.package, natives.metadata);
-                        let _ = sender.send(Reply::DetailsPreview(details.clone()));
-                        crate::metadata::details(&mut details.package, &token, natives.metadata)
-                    }
-                    _ => {}
+                } else if let Reply::Done(Ok(Payload::Details(details))) = &mut reply {
+                    crate::metadata::enrich(&mut details.package, natives.metadata);
+                    let _ = sender.send(Reply::DetailsPreview(details.clone()));
+                    crate::metadata::details(&mut details.package, &token, natives.metadata);
                 }
                 let _ = sender.send(reply);
             };
             let root = std::path::Path::new(natives.root);
-            if let Job::Repositories(action) = &job {
+            if matches!(&job, Job::Repositories(_) | Job::ImportRepository(_)) {
                 let transport = pkgdeck_core::backends::NativeTransport {
                     host: (natives.host)(),
                     authorization,
                 };
-                let result = action
-                    .as_ref()
-                    .map(|action| repositories::apply(&transport, action, &token))
-                    .transpose()
-                    .map(|_| Payload::Repositories(repositories::list(&transport, root, &token)));
-                send(Reply::Done(result));
-                return;
-            }
-            if let Job::ImportRepository(import) = &job {
-                let transport = pkgdeck_core::backends::NativeTransport {
-                    host: (natives.host)(),
-                    authorization,
+                let applied = match &job {
+                    Job::Repositories(action) => action
+                        .as_ref()
+                        .map(|action| repositories::apply(&transport, action, &token))
+                        .transpose()
+                        .map(|_| ()),
+                    Job::ImportRepository(import) => {
+                        repository_input::apply(import, authorization, &token)
+                    }
+                    _ => unreachable!(),
                 };
-                let result = repository_input::apply(import, authorization, &token)
-                    .map(|_| Payload::Repositories(repositories::list(&transport, root, &token)));
+                let result = applied
+                    .map(|()| Payload::Repositories(repositories::list(&transport, root, &token)));
                 send(Reply::Done(result));
                 return;
             }
@@ -1636,9 +1623,7 @@ impl Controller {
                 self.needs_password.remember(&needed, &waiting);
             }
             if let Job::AutoUpgrade(operations, _) = &job {
-                if let Some(Reply::Done(Ok(Payload::Batch(ran)))) =
-                    replies.iter().find(|reply| matches!(reply, Reply::Done(_)))
-                {
+                if let Some(Ok(Payload::Batch(ran))) = done {
                     let count = |outcome: Outcome| ran.outcomes().filter(|o| *o == outcome).count();
                     self.set_auto_update_result(encoded(json!({
                         "updated": count(Outcome::Finished),
@@ -1650,18 +1635,15 @@ impl Controller {
             }
             // A source that just refreshed was checked successfully, even
             // before any page has listed it.
-            let finished: Vec<Operation> = match replies
-                .iter()
-                .find(|reply| matches!(reply, Reply::Done(_)))
-            {
-                Some(Reply::Done(Ok(Payload::Batch(ran) | Payload::CheckedUpdates(_, ran)))) => job
+            let finished: Vec<Operation> = match done {
+                Some(Ok(Payload::Batch(ran) | Payload::CheckedUpdates(_, ran))) => job
                     .operations()
                     .into_iter()
                     .zip(ran.outcomes())
                     .filter(|(_, outcome)| *outcome == Outcome::Finished)
                     .map(|(operation, _)| operation)
                     .collect(),
-                Some(Reply::Done(Ok(_))) => job.operations(),
+                Some(Ok(_)) => job.operations(),
                 _ => vec![],
             };
             let refreshed: Vec<String> = finished
@@ -1683,9 +1665,7 @@ impl Controller {
             // this one restarts.
             if job.writes()
                 && self.self_update.is_empty()
-                && replies
-                    .iter()
-                    .any(|reply| matches!(reply, Reply::Done(Ok(_))))
+                && matches!(done, Some(Ok(_)))
                 && self
                     .install
                     .as_ref()
@@ -1778,17 +1758,12 @@ impl Controller {
                                 self.set_notice(encoded(notice));
                             }
                         }
+                        let repreview = repreview_changed_plan(&job, &result, &self.packages);
                         if job.writes() {
                             self.mark_opened_installed(&job, &result);
                             // A changed plan is not a failure: the new plan
                             // opens for review right after this.
-                            let mut notice = if repreview_changed_plan(
-                                &job,
-                                &result,
-                                &self.packages,
-                            )
-                            .is_some()
-                            {
+                            let mut notice = if repreview.is_some() {
                                 json!({"kind": "info", "title": "The planned changes are different now. Review them again."})
                             } else {
                                 let names = self.job_names(&job);
@@ -1847,7 +1822,7 @@ impl Controller {
                             let activity = self.active_activity_id.take();
                             self.wait_for_builds(&job, &ended, activity);
                             if let Some(id) = activity {
-                                if let Some(store) = self.activity_store.clone() {
+                                if let Some(store) = &self.activity_store {
                                     let _ = store.finish(id, ended);
                                 }
                                 self.refresh_activity();
@@ -1855,7 +1830,7 @@ impl Controller {
                         }
                         // A reviewed native plan can change between review and write.
                         // Stop the write, compute the new plan, and ask again.
-                        if let Some(next) = repreview_changed_plan(&job, &result, &self.packages) {
+                        if let Some(next) = repreview {
                             self.queued = Some(next);
                         }
                         // Snapshot terminal view reports for instant
@@ -1865,24 +1840,14 @@ impl Controller {
                             Job::Load(view, query) | Job::RetrySource(view, query, _)
                                 if !matches!(self.queued, Some(Job::Load(..))) =>
                             {
-                                Some(cache_key(
-                                    view,
-                                    query,
-                                    &self.source_filter.clone(),
-                                    self.sudo,
-                                ))
+                                Some(cache_key(view, query, &self.source_filter, self.sudo))
                             }
                             // Update all retried failed sources; the merged
                             // report is the current Updates section.
                             Job::RetryFailedUpdates(_) | Job::RefreshSources(_)
                                 if !matches!(self.queued, Some(Job::Load(..))) =>
                             {
-                                Some(cache_key(
-                                    "Updates",
-                                    "",
-                                    &self.source_filter.clone(),
-                                    self.sudo,
-                                ))
+                                Some(cache_key("Updates", "", &self.source_filter, self.sudo))
                             }
                             _ => None,
                         };
@@ -1991,15 +1956,7 @@ impl Controller {
             } else if let Some(entry) = self.confirmed_queue.pop_front() {
                 self.queued = queued;
                 self.validate_confirmed(entry);
-            } else if matches!(
-                &queued,
-                Some(
-                    Job::PlanOperation(..)
-                        | Job::PlanAdoption(..)
-                        | Job::PlanAdoptAll(..)
-                        | Job::PlanUpgrade(..)
-                )
-            ) {
+            } else if queued.as_ref().is_some_and(Job::is_user_plan) {
                 self.start(queued.expect("review job"));
             } else if let Some(job) = self.deferred_load.take() {
                 self.start(job);

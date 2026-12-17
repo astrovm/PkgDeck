@@ -444,8 +444,7 @@ impl App {
             last_poll: now,
         };
         app.apply_settings();
-        let saved = app.settings.last_background_state.clone();
-        app.background = model::parse(&saved);
+        app.background = model::parse(&app.settings.last_background_state);
         app.ctl
             .restore_system_approval(&app.settings.system_approval);
         app.ctl
@@ -545,7 +544,7 @@ impl App {
     /// reacts to what changed. Returns how soon it wants to run again.
     pub fn tick(&mut self, now: Instant) -> Duration {
         for event in self.platform.events() {
-            self.platform_event(event);
+            self.handle(event);
         }
         let polling = self.busy || self.ctl.needs_poll();
         let since_poll = now.duration_since(self.last_poll);
@@ -666,10 +665,6 @@ impl App {
     }
 
     pub fn handle(&mut self, event: Event) {
-        self.platform_event(event);
-    }
-
-    fn platform_event(&mut self, event: Event) {
         // A queued Open or notification cannot undo an explicit Quit.
         if self.shutting_down() {
             return;
@@ -800,8 +795,8 @@ impl App {
             self.details_loaded = Instant::now();
         }
         if has("opened") {
-            let text = self.ctl.opened().to_string();
-            self.opened = (!text.is_empty()).then(|| model::parse(&text));
+            let text = self.ctl.opened();
+            self.opened = (!text.is_empty()).then(|| model::parse(text));
             if self.opened.is_some() {
                 self.opening = false;
                 self.app_info_for = None;
@@ -985,35 +980,32 @@ impl App {
         let mut state: Value =
             serde_json::from_str(self.ctl.background_state()).unwrap_or_default();
         // A new run hasn't checked yet, so what it last saw is in the app.
-        state["failures"] = self
-            .background
-            .failures
-            .iter()
-            .map(|f| serde_json::json!({"source": f.source, "kind": f.kind}))
-            .collect();
+        state["failures"] = self.background_failures_json().into();
         state["available"] = count.into();
         state["last_check"] = checked_at.into();
         state["notify"] = false.into();
         self.ctl.set_background_state(state.to_string());
     }
 
+    fn background_failures_json(&self) -> Vec<Value> {
+        self.background
+            .failures
+            .iter()
+            .map(|f| serde_json::json!({"source": f.source, "kind": f.kind}))
+            .collect()
+    }
+
     fn background_changed(&mut self) {
-        let text = self.ctl.background_state().to_string();
+        let text = self.ctl.background_state();
         if text == "{}" || text.is_empty() {
             return;
         }
-        self.background = model::parse(&text);
+        self.background = model::parse(text);
         if let Some(last) = self.background.last_check {
-            let failures: Vec<Value> = self
-                .background
-                .failures
-                .iter()
-                .map(|f| serde_json::json!({"source": f.source, "kind": f.kind}))
-                .collect();
             self.settings.last_background_state = serde_json::json!({
                 "last_check": last,
                 "available": self.background.available,
-                "failures": failures,
+                "failures": self.background_failures_json(),
                 "notify": false,
             })
             .to_string();
@@ -1250,11 +1242,11 @@ impl App {
             .filter(|row| row.is_package())
             .filter(|row| {
                 self.snapshot.get(&row.identity()).is_some_and(|before| {
-                    *before
+                    (before.0.as_deref(), before.1.as_deref(), before.2.as_str())
                         != (
-                            row.installed.clone(),
-                            row.candidate.clone(),
-                            row.update.clone(),
+                            row.installed.as_deref(),
+                            row.candidate.as_deref(),
+                            row.update.as_str(),
                         )
                 })
             })
@@ -1663,9 +1655,9 @@ impl App {
     fn parse_rows(&mut self) -> Vec<Row> {
         const KEPT: usize = 4;
         let text = self.ctl.rows();
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        std::hash::Hash::hash(text, &mut hasher);
-        let key = std::hash::Hasher::finish(&hasher);
+        let mut hasher = DefaultHasher::new();
+        text.hash(&mut hasher);
+        let key = hasher.finish();
         if let Some(at) = self.parsed.iter().position(|(seen, _)| *seen == key) {
             let entry = self.parsed.remove(at);
             let rows = entry.1.clone();

@@ -103,6 +103,15 @@ impl Job {
             _ => vec![],
         }
     }
+    pub(super) fn is_user_plan(&self) -> bool {
+        matches!(
+            self,
+            Self::PlanOperation(..)
+                | Self::PlanAdoption(..)
+                | Self::PlanAdoptAll(..)
+                | Self::PlanUpgrade(..)
+        )
+    }
 }
 /// How each change in a batch ended, kept as data so the summary, the
 /// notice, failed rows and Retry all read the same facts.

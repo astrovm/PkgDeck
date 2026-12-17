@@ -1391,22 +1391,28 @@ pub fn waiting_text(until: u64) -> String {
 
 /// The version column's text.
 pub fn version_text(row: &Row) -> String {
-    let known = |value: &Option<String>| value.clone().filter(|v| !v.is_empty());
     match row.kind.as_str() {
         "cleanup" => match row.bytes.filter(|bytes| *bytes > 0) {
             Some(bytes) => size(bytes),
             None => cleanup_type(&row.cleanup_kind).into(),
         },
         "failure" => "Failed".into(),
-        _ if row.has_update() => match (known(&row.installed), known(&row.candidate)) {
+        _ if row.has_update() => match (
+            known_version(row.installed.as_deref()),
+            known_version(row.candidate.as_deref()),
+        ) {
             (Some(old), Some(new)) if old == new => format!("{new} (new build)"),
             (Some(old), Some(new)) => format!("{new} from {old}"),
-            (_, Some(new)) => new,
-            (Some(old), None) => old,
+            (_, Some(new)) => new.into(),
+            (Some(old), None) => old.into(),
             _ => "Unknown".into(),
         },
-        _ if row.is_installed() => known(&row.installed).unwrap_or_else(|| "Unknown".into()),
-        _ => known(&row.candidate).unwrap_or_else(|| "Unknown".into()),
+        _ if row.is_installed() => known_version(row.installed.as_deref())
+            .unwrap_or("Unknown")
+            .into(),
+        _ => known_version(row.candidate.as_deref())
+            .unwrap_or("Unknown")
+            .into(),
     }
 }
 

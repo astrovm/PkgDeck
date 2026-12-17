@@ -546,10 +546,9 @@ impl Controller {
                 let superseded = matches!(self.queued, Some(Job::Load(..)));
                 // Provider metadata may improve a name after opening details.
                 // Preserve inventory state and only update presentation fields.
-                let rows = self.rows().to_string();
                 if !superseded {
                     if let Some(rows) =
-                        update_detail_name(&mut self.packages, &rows, &details.package)
+                        update_detail_name(&mut self.packages, &self.rows, &details.package)
                     {
                         self.set_rows(encoded(rows));
                         // Patch the name in cached sections instead of dropping
@@ -557,7 +556,7 @@ impl Controller {
                         for (_, cached) in &mut self.view_cache.entries {
                             if let Some(rows) = update_detail_name(
                                 &mut cached.packages,
-                                &cached.rows.to_string(),
+                                &cached.rows,
                                 &details.package,
                             ) {
                                 cached.rows = encoded(rows);
