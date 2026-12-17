@@ -1741,6 +1741,55 @@ impl App {
         self.items_stale = true;
     }
 
+    /// Clear text, duplicate, and per-page source filters consistently.
+    pub fn clear_filters(&mut self) {
+        self.filter.clear();
+        self.ui.picker_duplicates = false;
+        self.duplicates_only = false;
+        if self.page_sources.remove(&self.page).is_some() {
+            self.reload(false, false);
+        }
+        self.invalidate();
+    }
+
+    /// Whether a change is currently running on the given row.
+    pub fn is_row_running(&self, identity: &str, source: &str) -> bool {
+        self.writing
+            && (self.active_rows.contains(identity)
+                || self.progress.for_row(identity, source).is_some())
+    }
+
+    pub fn check_sources(&mut self) {
+        self.ctl.check_sources();
+        self.react();
+    }
+
+    pub fn retry_change(&mut self) {
+        self.ctl.retry_change();
+        self.react();
+    }
+
+    pub fn dismiss_notice(&mut self) {
+        self.ctl.dismiss_notice();
+        self.react();
+    }
+
+    pub fn dismiss_failure(&mut self) {
+        self.ctl.dismiss_failure();
+        self.react();
+        self.ui.notice_output = false;
+    }
+
+    pub fn cancel_queued(&mut self) {
+        self.ctl.cancel_queued();
+        self.react();
+    }
+
+    pub fn load_repositories(&mut self) {
+        self.ctl.load_repositories();
+        self.react();
+    }
+
     pub fn invalidate(&mut self) {
         self.items_stale = true;
         self.installed_order.take();

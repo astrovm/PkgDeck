@@ -510,8 +510,7 @@ fn rows_read_again_keep_the_details_already_shown() {
     idle(&mut app);
     app.ctl.set_status("details shown");
     // The same rows arrive again, one with a new summary.
-    let mut rows: Vec<serde_json::Value> =
-        serde_json::from_str(&app.ctl.rows().to_string()).unwrap();
+    let mut rows: Vec<serde_json::Value> = serde_json::from_str(app.ctl.rows()).unwrap();
     rows[1]["summary"] = json!("htop, read again");
     app.ctl.set_rows(serde_json::Value::Array(rows).to_string());
     app.react();

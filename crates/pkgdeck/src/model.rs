@@ -289,7 +289,7 @@ pub fn identity_of_row_value(value: &Value) -> String {
 }
 
 fn identity_of(value: &Value) -> String {
-    // Empty remotes and references count as none, as they do in the QML.
+    // Empty remotes and references normalize to null so matching stays consistent.
     let mut value = value.clone();
     for index in [3, 5] {
         if value.get(index).and_then(Value::as_str) == Some("") {
@@ -979,8 +979,6 @@ impl Confirmation {
     pub fn has_details(&self) -> bool {
         !self.items.is_empty() || !self.details.trim().is_empty()
     }
-}
-impl Confirmation {
     /// The apply button's word: "Install", "Remove", "Update"…
     pub fn verb(&self) -> String {
         self.action
@@ -1207,7 +1205,11 @@ pub fn foreign_apt_architecture(architecture: &str, machine: &str) -> bool {
 /// A scope as people read it: "~/.cargo" for a folder in their home, and
 /// "User" for their own account rather than its number.
 pub fn friendly_scope(label: &str, home: Option<&str>, uid: u32) -> String {
-    if label == format!("User {uid}") {
+    if label
+        .strip_prefix("User ")
+        .and_then(|s| s.parse::<u32>().ok())
+        == Some(uid)
+    {
         return "User".into();
     }
     match home.filter(|home| home.len() > 1) {
@@ -2163,21 +2165,17 @@ pub fn checked_ago(epoch: i64, now: i64) -> String {
     let seconds = (now - epoch).max(0);
     match seconds {
         0..60 => "Checked just now".into(),
-        60..3600 => {
-            plural(seconds / 60, "minute").map_or_else(String::new, |t| format!("Checked {t} ago"))
-        }
-        3600..86400 => {
-            plural(seconds / 3600, "hour").map_or_else(String::new, |t| format!("Checked {t} ago"))
-        }
+        60..3600 => format!("Checked {} ago", plural(seconds / 60, "minute")),
+        3600..86400 => format!("Checked {} ago", plural(seconds / 3600, "hour")),
         _ => format!("Checked {}", short_datetime(epoch)),
     }
 }
 
-fn plural(count: i64, noun: &str) -> Option<String> {
-    Some(match count {
+fn plural(count: i64, noun: &str) -> String {
+    match count {
         1 => format!("1 {noun}"),
         count => format!("{count} {noun}s"),
-    })
+    }
 }
 
 /// The counts on the Updates page, including releases still held back.
@@ -2185,7 +2183,7 @@ pub fn updates_heading(total: usize, waiting: usize, kept_back: usize) -> String
     let ready = total - waiting - kept_back;
     let mut parts = Vec::new();
     if ready > 0 || total == 0 {
-        parts.extend(plural(ready as i64, "update"));
+        parts.push(plural(ready as i64, "update"));
     }
     if waiting > 0 {
         parts.push(format!("{waiting} waiting"));

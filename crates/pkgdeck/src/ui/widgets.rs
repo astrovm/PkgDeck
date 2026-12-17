@@ -34,6 +34,14 @@ pub fn unit(value: f32) -> Rems {
     rems(value / 16.)
 }
 
+pub(super) fn toggled(on: bool) -> Toggled {
+    if on {
+        Toggled::True
+    } else {
+        Toggled::False
+    }
+}
+
 /// Keep the focus ring out of layout for controls with fixed geometry.
 pub(super) fn focus_ring(ink: Hsla, width: f32) -> Vec<gpui::BoxShadow> {
     vec![gpui::BoxShadow::new(px(0.), px(0.), ink)
@@ -350,8 +358,13 @@ impl Window {
             .line_height(unit(18.))
     }
 
-    /// Use the surrounding control's ink even on desktops with coloured toolbar icons.
-    pub(super) fn symbol(&self, name: &str, size: f32, ink: Hsla) -> Div {
+    fn draw_symbol(
+        &self,
+        name: &str,
+        size: f32,
+        ink: Hsla,
+        style: Option<crate::settings::Style>,
+    ) -> Div {
         let size = size * self.scale;
         if name == "spinner" && !self.app.reduce_motion() {
             return div()
@@ -359,55 +372,59 @@ impl Window {
                 .flex_none()
                 .child(
                     div().with_animation("spin", repeating(1100), move |_, turn| {
-                        theme::icon_at("spinner", size, ink, None, turn)
+                        theme::icon_at("spinner", size, ink, style, turn)
                     }),
                 );
         }
-        theme::icon_at(name, size, ink, None, 0.)
+        match style {
+            Some(style) => theme::icon(name, size, ink, style).flex_shrink_0(),
+            None => theme::icon_at(name, size, ink, None, 0.),
+        }
+    }
+
+    /// Use the surrounding control's ink even on desktops with coloured toolbar icons.
+    pub(super) fn symbol(&self, name: &str, size: f32, ink: Hsla) -> Div {
+        self.draw_symbol(name, size, ink, None)
+    }
+
+    fn sweep_segment(
+        &self,
+        id: &'static str,
+        period_ms: u64,
+        width: f32,
+        rest_left: f32,
+        fill: Div,
+    ) -> gpui::AnyElement {
+        let segment = fill.relative().w(relative(width));
+        if self.app.reduce_motion() {
+            return segment.left(relative(rest_left)).into_any_element();
+        }
+        let travel = 1.0 + width;
+        segment
+            .with_animation(id, repeating(period_ms), move |d, phase| {
+                let t = (phase + 0.35).fract();
+                let eased = t * t * (3. - 2. * t);
+                d.left(relative(travel * eased - width))
+            })
+            .into_any_element()
     }
 
     /// Slim indeterminate progress hairline for loading/refreshing list panels.
     pub(super) fn loading_bar(&self, id: impl Into<ElementId>) -> gpui::Stateful<Div> {
         let p = self.skin.palette;
-        let track = div()
+        let fill = div().h_full().rounded_full().bg(p.accent);
+        div()
             .id(id)
             .h(unit(2.5))
             .w_full()
             .flex_shrink_0()
             .overflow_hidden()
-            .bg(p.accent.opacity(0.14));
-        let fill = div()
-            .h_full()
-            .rounded_full()
-            .bg(p.accent)
-            .relative()
-            .w(relative(0.32));
-        if self.app.reduce_motion() {
-            return track.child(fill.left(relative(0.34)));
-        }
-        track.child(
-            fill.with_animation("list-sweep", repeating(1200), |d, phase| {
-                let t = (phase + 0.35).fract();
-                let eased = t * t * (3. - 2. * t);
-                d.left(relative(1.32 * eased - 0.32))
-            }),
-        )
+            .bg(p.accent.opacity(0.14))
+            .child(self.sweep_segment("list-sweep", 1200, 0.32, 0.34, fill))
     }
 
     pub(super) fn icon(&self, name: &str, size: f32, color: Hsla) -> Div {
-        let size = size * self.scale;
-        let style = self.skin.scheme.style;
-        if name == "spinner" && !self.app.reduce_motion() {
-            return div()
-                .size(gpui::px(size))
-                .flex_none()
-                .child(
-                    div().with_animation("spin", repeating(1100), move |_, turn| {
-                        theme::icon_at("spinner", size, color, Some(style), turn)
-                    }),
-                );
-        }
-        theme::icon(name, size, color, style).flex_shrink_0()
+        self.draw_symbol(name, size, color, Some(self.skin.scheme.style))
     }
 
     /// Keep the progress value, animation and screen reader description
@@ -438,17 +455,7 @@ impl Window {
             return track.child(fill.w(relative(n.clamp(0., 1.))));
         }
         // Start in view, including when a system preference freezes animations.
-        let segment = fill.relative().w(relative(0.3));
-        if self.app.reduce_motion() {
-            return track.child(segment.left(relative(0.35)));
-        }
-        track.child(
-            segment.with_animation("sweep", repeating(1250), |d, phase| {
-                let t = (phase + 0.35).fract();
-                let eased = t * t * (3. - 2. * t);
-                d.left(relative(1.3 * eased - 0.3))
-            }),
-        )
+        track.child(self.sweep_segment("sweep", 1250, 0.3, 0.35, fill))
     }
 
     pub(super) fn checkbox(
@@ -467,11 +474,7 @@ impl Window {
             .debug_selector(|| text.to_string())
             .role(Role::CheckBox)
             .aria_label(text)
-            .aria_toggled(if checked {
-                Toggled::True
-            } else {
-                Toggled::False
-            })
+            .aria_toggled(toggled(checked))
             .flex_shrink_0()
             .size(unit(32.))
             .justify_center()

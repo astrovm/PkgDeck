@@ -42,10 +42,7 @@ impl Window {
                             Button::new("Cancel queued")
                                 .for_job(app, "cancel-queued")
                                 .compact(true)
-                                .show(self, cx, |app| {
-                                    app.ctl.cancel_queued();
-                                    app.react();
-                                }),
+                                .show(self, cx, App::cancel_queued),
                         )
                     })
                     .child(
@@ -108,10 +105,7 @@ impl Window {
                     .compact(true)
                     .icon("refresh")
                     .enabled(!app.busy)
-                    .show(self, cx, |app| {
-                        app.ctl.retry_change();
-                        app.react();
-                    }),
+                    .show(self, cx, App::retry_change),
             );
         }
         if !failure.output.is_empty() {
@@ -132,8 +126,7 @@ impl Window {
             self,
             cx,
             |app| {
-                app.ctl.dismiss_failure();
-                app.react();
+                app.dismiss_failure();
                 app.ui.notice_output = false;
             },
         ));

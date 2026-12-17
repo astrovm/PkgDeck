@@ -776,11 +776,7 @@ impl Window {
                                 }
                             })
                             .role(Role::RadioButton)
-                            .aria_toggled(if selected {
-                                gpui::Toggled::True
-                            } else {
-                                gpui::Toggled::False
-                            })
+                            .aria_toggled(super::widgets::toggled(selected))
                             .w(unit(72.))
                             .flex_shrink_1(),
                     );
@@ -818,11 +814,8 @@ impl Window {
             );
         }
         let identity = row.identity();
-        if app.writing
-            && !app.progress.label.is_empty()
-            && (origin.opened()
-                || app.active_rows.contains(&identity)
-                || app.progress.for_row(&identity, &row.source).is_some())
+        if !app.progress.label.is_empty()
+            && ((app.writing && origin.opened()) || app.is_row_running(&identity, &row.source))
         {
             sections.push(self.progress_card(cx));
         }
