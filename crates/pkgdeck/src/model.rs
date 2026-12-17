@@ -185,61 +185,41 @@ impl Row {
             key: self.cleanup_key.clone(),
         }
     }
+    fn with_identity<R>(&self, f: impl FnOnce(&str) -> R) -> R {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hasher = DefaultHasher::new();
+        let cleanup = self.batch_cleanable() && !self.cleanup_key.is_empty();
+        cleanup.hash(&mut hasher);
+        if cleanup {
+            self.source.hash(&mut hasher);
+            self.cleanup_key.hash(&mut hasher);
+        } else {
+            self.package_identity().hash(&mut hasher);
+        }
+        let key = hasher.finish();
+        let mut guard = self.cached_identity.0.lock().expect("identity cache");
+        if let Some((cached_key, cached)) = guard.as_ref() {
+            if *cached_key == key {
+                return f(cached);
+            }
+        }
+        let value = if cleanup {
+            cleanup_row_key(&self.source, &self.cleanup_key)
+        } else {
+            serde_json::to_string(&self.package_identity()).unwrap_or_default()
+        };
+        let result = f(&value);
+        *guard = Some((key, value));
+        result
+    }
     /// Cleanup titles can repeat across projects. Use the controller's task
     /// key for selection, progress, review and failed changes alike.
     pub fn identity(&self) -> String {
-        use std::hash::{DefaultHasher, Hash, Hasher};
-        let mut hasher = DefaultHasher::new();
-        let cleanup = self.batch_cleanable() && !self.cleanup_key.is_empty();
-        cleanup.hash(&mut hasher);
-        if cleanup {
-            self.source.hash(&mut hasher);
-            self.cleanup_key.hash(&mut hasher);
-        } else {
-            self.package_identity().hash(&mut hasher);
-        }
-        let key = hasher.finish();
-        let mut guard = self.cached_identity.0.lock().expect("identity cache");
-        if let Some((cached_key, cached)) = guard.as_ref() {
-            if *cached_key == key {
-                return cached.clone();
-            }
-        }
-        let value = if cleanup {
-            cleanup_row_key(&self.source, &self.cleanup_key)
-        } else {
-            serde_json::to_string(&self.package_identity()).unwrap_or_default()
-        };
-        *guard = Some((key, value.clone()));
-        value
+        self.with_identity(str::to_owned)
     }
     /// Compare against `other` without cloning the cached identity string.
     pub fn has_identity(&self, other: &str) -> bool {
-        use std::hash::{DefaultHasher, Hash, Hasher};
-        let mut hasher = DefaultHasher::new();
-        let cleanup = self.batch_cleanable() && !self.cleanup_key.is_empty();
-        cleanup.hash(&mut hasher);
-        if cleanup {
-            self.source.hash(&mut hasher);
-            self.cleanup_key.hash(&mut hasher);
-        } else {
-            self.package_identity().hash(&mut hasher);
-        }
-        let key = hasher.finish();
-        let mut guard = self.cached_identity.0.lock().expect("identity cache");
-        if let Some((cached_key, cached)) = guard.as_ref() {
-            if *cached_key == key {
-                return cached == other;
-            }
-        }
-        let value = if cleanup {
-            cleanup_row_key(&self.source, &self.cleanup_key)
-        } else {
-            serde_json::to_string(&self.package_identity()).unwrap_or_default()
-        };
-        let matches = value == other;
-        *guard = Some((key, value));
-        matches
+        self.with_identity(|id| id == other)
     }
     /// Batch controls hash the same fields as `identity` without building
     /// a JSON string for every package.

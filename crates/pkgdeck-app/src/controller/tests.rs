@@ -19084,6 +19084,14 @@ fn failure_remediation_and_missing_tool_filtering_cover_common_errors() {
         1,
         "error: rustup could not choose a version of cargo to run",
     );
+    let rustup_entry = failure_entry(
+        &BackendFailure {
+            backend: "rustup".into(),
+            error: rustup_err.clone(),
+        },
+        false,
+    );
+    assert_eq!(rustup_entry["command"], "rustup default stable");
     assert_eq!(
         remediation(&rustup_err, Some("rustup"))
             .unwrap()
@@ -19103,6 +19111,26 @@ fn failure_remediation_and_missing_tool_filtering_cover_common_errors() {
         .unwrap()
         .hint
         .contains("PATH"));
+
+    let generic_1 = failed(1, "unexpected non-matching error");
+    assert!(remediation(&generic_1, Some("npm")).is_none());
+
+    let brew_offline = failed(
+        1,
+        "Error: Failed to download https://formulae.brew.sh/api/formula.jws.json!",
+    );
+    assert_eq!(failure_kind_for(&brew_offline, Some("homebrew")), "offline");
+
+    let stdout_offline =
+        EngineError::Execution(ExecutionError::Failed(pkgdeck_core::process::Completion {
+            code: Some(1),
+            signal: None,
+            stdout: b"Temporary failure in name resolution\n".to_vec(),
+            stderr: vec![],
+            truncated: false,
+            cancellation_deferred: false,
+        }));
+    assert_eq!(failure_kind_for(&stdout_offline, Some("npm")), "offline");
 
     let offline_err = failed(1, "curl: (6) Could not resolve host: registry.npmjs.org");
     assert_eq!(failure_kind_for(&offline_err, Some("npm")), "offline");
@@ -19155,4 +19183,132 @@ fn failure_remediation_and_missing_tool_filtering_cover_common_errors() {
     assert_eq!(failures.len(), 2);
     assert_eq!(failures[0].backend, "docker");
     assert_eq!(failures[1].backend, "pnpm");
+}
+
+#[test]
+fn clean_streams_completed_sources_before_slower_ones_finish() {
+    static RELEASE: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>> =
+        std::sync::Mutex::new(None);
+    struct GatedClean {
+        id: &'static str,
+        item: CleanupItem,
+        wait: bool,
+    }
+    impl Backend for GatedClean {
+        fn id(&self) -> &str {
+            self.id
+        }
+        fn capabilities(&self) -> &[Capability] {
+            &[Capability::Clean]
+        }
+        fn detect(&mut self, _: &Cancellation) -> Result<Availability, EngineError> {
+            Ok(Availability::Available)
+        }
+        fn cleanup(&mut self, _: &Cancellation) -> Result<Vec<CleanupItem>, EngineError> {
+            if self.wait {
+                if let Some(rx) = RELEASE.lock().unwrap().take() {
+                    let _ = rx.recv();
+                }
+            }
+            Ok(vec![self.item.clone()])
+        }
+    }
+    fn gated_clean_engine(
+        _: &[String],
+        _: bool,
+        _: pkgdeck_core::host::Authorization,
+        _: &Cancellation,
+    ) -> Result<Engine, EngineError> {
+        let mut engine = Engine::default();
+        engine
+            .register(GatedClean {
+                id: "apt",
+                item: CleanupItem {
+                    id: CleanupId {
+                        backend: "apt".into(),
+                        key: "unused-apt".into(),
+                    },
+                    kind: CleanupKind::Unused,
+                    title: "APT unused".into(),
+                    summary: "Unused packages".into(),
+                    preview: "apt autoremove".into(),
+                    bytes: Some(1024),
+                    restorable: false,
+                },
+                wait: false,
+            })
+            .unwrap();
+        engine
+            .register(GatedClean {
+                id: "flatpak",
+                item: CleanupItem {
+                    id: CleanupId {
+                        backend: "flatpak".into(),
+                        key: "unused-flatpak".into(),
+                    },
+                    kind: CleanupKind::Unused,
+                    title: "Unused runtimes".into(),
+                    summary: "Old runtimes".into(),
+                    preview: "flatpak uninstall --unused".into(),
+                    bytes: Some(2048),
+                    restorable: false,
+                },
+                wait: true,
+            })
+            .unwrap();
+        Ok(engine)
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    *RELEASE.lock().unwrap() = Some(rx);
+    let mut app = ffi::create_synthetic_controller(gated_clean_engine);
+    let mut c = app.pin_mut();
+    c.as_mut()
+        .load("Clean".into(), "".into(), "".into(), false, false);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        c.as_mut().poll();
+        let rows: Vec<serde_json::Value> = serde_json::from_str(c.rows().as_str()).unwrap();
+        if !rows.is_empty() {
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0]["source"], "apt");
+            assert!(*c.busy(), "slow source is still running");
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for streamed Clean row"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+    tx.send(()).unwrap();
+    settle(&mut c);
+    let rows: Vec<serde_json::Value> = serde_json::from_str(c.rows().as_str()).unwrap();
+    assert_eq!(rows.len(), 2);
+
+    // Refreshing Clean with rows already on screen holds partials so the
+    // existing list doesn't shrink while slower sources are still running.
+    let (tx2, rx2) = std::sync::mpsc::channel();
+    *RELEASE.lock().unwrap() = Some(rx2);
+    c.as_mut()
+        .load("Clean".into(), "".into(), "".into(), false, true);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        c.as_mut().poll();
+        // Once apt has answered, asked no longer contains "apt", while the
+        // held partial isn't pushed onto controller rows until the reload finishes.
+        if !c.rust().asked.iter().any(|s| s == "apt") && *c.busy() {
+            let rows: Vec<serde_json::Value> = serde_json::from_str(c.rows().as_str()).unwrap();
+            assert_eq!(rows.len(), 0, "refresh holds partials until done");
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for held Clean partial"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+    tx2.send(()).unwrap();
+    settle(&mut c);
+    let rows: Vec<serde_json::Value> = serde_json::from_str(c.rows().as_str()).unwrap();
+    assert_eq!(rows.len(), 2);
 }

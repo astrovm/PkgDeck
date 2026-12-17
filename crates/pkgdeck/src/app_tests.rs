@@ -3956,6 +3956,14 @@ fn merged_read_failures_preserve_hint_command_and_output() {
             command: Some("pnpm setup".into()),
             output: Some("ERR_PNPM_GLOBAL_BIN_DIR_NOT_IN_PATH".into()),
         },
+        Failure {
+            source: "pnpm".into(),
+            kind: "failed".into(),
+            detail: Some("Third error".into()),
+            hint: Some("Later hint".into()),
+            command: Some("later command".into()),
+            output: Some("later output".into()),
+        },
     ];
     let failures = app.read_failures();
     assert_eq!(failures.len(), 1);

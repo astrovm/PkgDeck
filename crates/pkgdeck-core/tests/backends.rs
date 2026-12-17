@@ -4332,12 +4332,13 @@ fn bun_checks_the_registry_for_newer_versions() {
     assert_eq!(find("odd").update, UpdateAvailability::Current);
     // From git, so npm's package of the same name is another one.
     assert_eq!(find("forked").update, UpdateAvailability::Current);
-    let views: Vec<Vec<String>> = fixture
+    let mut views: Vec<Vec<String>> = fixture
         .calls()
         .into_iter()
         .filter(|(exe, args, _)| exe == "bun" && args.first().map(String::as_str) == Some("pm"))
         .map(|(_, args, _)| args)
         .collect();
+    views.sort();
     assert_eq!(views.len(), 3);
     assert_eq!(
         views[0],

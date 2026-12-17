@@ -1163,53 +1163,43 @@ impl Engine {
             let mut report = CleanupReport::default();
             let mut stash = Vec::new();
             let mut learned = Vec::new();
-            while let Ok(first) = rx.recv() {
-                let mut batch = vec![first];
-                if report.items.len() > 50 {
-                    batch.extend(rx.try_iter());
+            while let Ok((id, backend, noted, result)) = rx.recv() {
+                let missing = Self::silent(
+                    optional.contains(&id),
+                    noted.as_ref(),
+                    result.as_ref().err(),
+                );
+                learned.push((id.clone(), noted));
+                stash.push((id.clone(), backend));
+                if missing {
+                    continue;
                 }
-                let mut changed = false;
-                for (id, backend, noted, result) in batch {
-                    let missing = Self::silent(
-                        optional.contains(&id),
-                        noted.as_ref(),
-                        result.as_ref().err(),
-                    );
-                    learned.push((id.clone(), noted));
-                    stash.push((id.clone(), backend));
-                    if missing {
-                        continue;
+                let mut seen = BTreeSet::new();
+                match result {
+                    Ok(partial)
+                        if partial.failures.iter().all(|failure| failure.backend == id)
+                            && partial.items.iter().all(|item| {
+                                item.id.backend == id
+                                    && !item.id.key.is_empty()
+                                    && !item.title.trim().is_empty()
+                                    && seen.insert(item.id.clone())
+                            }) =>
+                    {
+                        report.items.extend(partial.items);
+                        report.failures.extend(partial.failures);
                     }
-                    changed = true;
-                    let mut seen = BTreeSet::new();
-                    match result {
-                        Ok(partial)
-                            if partial.failures.iter().all(|failure| failure.backend == id)
-                                && partial.items.iter().all(|item| {
-                                    item.id.backend == id
-                                        && !item.id.key.is_empty()
-                                        && !item.title.trim().is_empty()
-                                        && seen.insert(item.id.clone())
-                                }) =>
-                        {
-                            report.items.extend(partial.items);
-                            report.failures.extend(partial.failures);
-                        }
-                        Ok(_) => report.failures.push(BackendFailure {
-                            backend: id.clone(),
-                            error: EngineError::InvalidResponse {
-                                backend: id,
-                                reason: "foreign, duplicate, or incomplete cleanup item".into(),
-                            },
-                        }),
-                        Err(error) => report.failures.push(BackendFailure { backend: id, error }),
-                    }
+                    Ok(_) => report.failures.push(BackendFailure {
+                        backend: id.clone(),
+                        error: EngineError::InvalidResponse {
+                            backend: id,
+                            reason: "foreign, duplicate, or incomplete cleanup item".into(),
+                        },
+                    }),
+                    Err(error) => report.failures.push(BackendFailure { backend: id, error }),
                 }
-                if changed {
-                    report.items.sort_by(|a, b| a.id.cmp(&b.id));
-                    report.failures.sort_by(|a, b| a.backend.cmp(&b.backend));
-                    emit(report.clone());
-                }
+                report.items.sort_by(|a, b| a.id.cmp(&b.id));
+                report.failures.sort_by(|a, b| a.backend.cmp(&b.backend));
+                emit(report.clone());
             }
             (report, stash, learned)
         });
@@ -1380,55 +1370,42 @@ impl Engine {
             let mut accumulated = PackageReport::default();
             let mut stash = Vec::new();
             let mut learned = Vec::new();
-            while let Ok(first) = rx.recv() {
-                let mut batch = vec![first];
-                // Once a large inventory (such as APT) is already in the report,
-                // coalesce any other ready completions before re-sorting and
-                // cloning thousands of packages.
-                if accumulated.packages.len() > 200 {
-                    batch.extend(rx.try_iter());
+            while let Ok((id, backend, noted, result)) = rx.recv() {
+                // A missing optional source answers nothing at all, even
+                // when cancelled before detection could tell.
+                let missing = Self::silent(
+                    optional.contains(&id),
+                    noted.as_ref(),
+                    result.as_ref().err(),
+                );
+                learned.push((id.clone(), noted));
+                stash.push((id.clone(), backend));
+                if missing {
+                    continue;
                 }
-                let mut changed = false;
-                for (id, backend, noted, result) in batch {
-                    // A missing optional source answers nothing at all, even
-                    // when cancelled before detection could tell.
-                    let missing = Self::silent(
-                        optional.contains(&id),
-                        noted.as_ref(),
-                        result.as_ref().err(),
-                    );
-                    learned.push((id.clone(), noted));
-                    stash.push((id.clone(), backend));
-                    if missing {
-                        continue;
-                    }
-                    changed = true;
-                    match result {
-                        Ok((packages, errors)) => {
-                            accumulated.packages.extend(packages);
-                            if errors.is_empty() {
-                                accumulated.successful_sources.push(id.clone());
-                            }
-                            accumulated.failures.extend(errors.into_iter().map(|error| {
-                                BackendFailure {
-                                    backend: id.clone(),
-                                    error,
-                                }
-                            }));
+                match result {
+                    Ok((packages, errors)) => {
+                        accumulated.packages.extend(packages);
+                        if errors.is_empty() {
+                            accumulated.successful_sources.push(id.clone());
                         }
-                        Err(error) => accumulated
-                            .failures
-                            .push(BackendFailure { backend: id, error }),
+                        accumulated.failures.extend(errors.into_iter().map(|error| {
+                            BackendFailure {
+                                backend: id.clone(),
+                                error,
+                            }
+                        }));
                     }
-                }
-                if changed {
-                    accumulated.packages.sort_by(|a, b| a.id.cmp(&b.id));
-                    accumulated.successful_sources.sort();
-                    accumulated
+                    Err(error) => accumulated
                         .failures
-                        .sort_by(|a, b| a.backend.cmp(&b.backend));
-                    emit(accumulated.clone());
+                        .push(BackendFailure { backend: id, error }),
                 }
+                accumulated.packages.sort_by(|a, b| a.id.cmp(&b.id));
+                accumulated.successful_sources.sort();
+                accumulated
+                    .failures
+                    .sort_by(|a, b| a.backend.cmp(&b.backend));
+                emit(accumulated.clone());
             }
             (accumulated, stash, learned)
         });
@@ -4122,24 +4099,19 @@ mod read_again_tests {
     #[test]
     fn missing_command_exit_127_is_not_retried() {
         let calls = AtomicUsize::new(0);
-        let result: Result<(), EngineError> = read_again_once_with(
-            &Cancellation::default(),
-            || {
-                calls.fetch_add(1, Ordering::SeqCst);
-                Err(EngineError::Execution(ExecutionError::Failed(
-                    crate::process::Completion {
-                        code: Some(127),
-                        signal: None,
-                        stdout: vec![],
-                        stderr: b"env: node: No such file or directory\n".to_vec(),
-                        truncated: false,
-                        cancellation_deferred: false,
-                    },
-                )))
-            },
-            std::time::Instant::now,
-            |_| panic!("exit 127 must not sleep to retry"),
-        );
+        let result: Result<(), EngineError> = read_again_once(&Cancellation::default(), || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Err(EngineError::Execution(ExecutionError::Failed(
+                crate::process::Completion {
+                    code: Some(127),
+                    signal: None,
+                    stdout: vec![],
+                    stderr: b"env: node: No such file or directory\n".to_vec(),
+                    truncated: false,
+                    cancellation_deferred: false,
+                },
+            )))
+        });
         assert!(result.is_err());
         assert_eq!(calls.load(Ordering::SeqCst), 1);
     }

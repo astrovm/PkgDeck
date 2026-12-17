@@ -846,36 +846,38 @@ impl<T: Transport> SystemManager<T> {
             }
         }
     }
-    fn query(
-        &self,
-        installed: bool,
-        query: &str,
-        cancel: &Cancellation,
-    ) -> Result<Vec<Package>, EngineError> {
+    fn search_term<'a>(&self, query: &'a str) -> Result<(bool, &'a str), EngineError> {
         // Several words ("balena etcher") can't go to the manager as one
         // name: ask for the longest word, then keep what matches them all.
+        if self.valid_name(query) {
+            return Ok((false, query));
+        }
         let words: Vec<&str> = query
             .split(SEARCH_SEPARATORS)
             .filter(|word| !word.is_empty())
             .collect();
-        let narrowed = !installed && !self.valid_name(query);
-        let term = if narrowed {
-            // Text that starts like an option is never a search.
-            if query.starts_with('-')
-                || words.is_empty()
-                || !words.iter().all(|word| self.valid_name(word))
-            {
-                return Err(invalid(self.kind.id(), "invalid package query"));
-            }
-            words
-                .iter()
-                .max_by_key(|word| word.len())
-                .copied()
-                .unwrap_or(query)
-        } else {
-            query
-        };
-        let mut packages = self.query_term(installed, term, cancel)?;
+        // Text that starts like an option is never a search.
+        if query.starts_with('-')
+            || words.is_empty()
+            || !words.iter().all(|word| self.valid_name(word))
+        {
+            return Err(invalid(self.kind.id(), "invalid package query"));
+        }
+        let term = words
+            .iter()
+            .max_by_key(|word| word.len())
+            .copied()
+            .unwrap_or(query);
+        Ok((true, term))
+    }
+    fn query_search(
+        &self,
+        query: &str,
+        narrowed: bool,
+        term: &str,
+        cancel: &Cancellation,
+    ) -> Result<Vec<Package>, EngineError> {
+        let mut packages = self.query_term(false, term, cancel)?;
         if narrowed {
             packages.retain(|package| {
                 search_matches(&format!("{} {}", package.id.name, package.summary), query)
@@ -1153,7 +1155,7 @@ impl<T: Transport> Backend for SystemManager<T> {
             .ok_or(EngineError::NotFound)
     }
     fn detect(&mut self, cancel: &Cancellation) -> Result<Availability, EngineError> {
-        match self.query(true, "", cancel) {
+        match self.query_term(true, "", cancel) {
             Ok(_) => Ok(Availability::Available),
             Err(EngineError::Execution(ExecutionError::Disabled(reason))) => {
                 Ok(Availability::Unavailable(reason))
@@ -1163,20 +1165,14 @@ impl<T: Transport> Backend for SystemManager<T> {
     }
     fn search(&mut self, query: &str, cancel: &Cancellation) -> Result<Vec<Package>, EngineError> {
         let query = query.trim();
-        let words: Vec<_> = query.split_whitespace().collect();
-        if query.starts_with('-')
-            || words.is_empty()
-            || !words.iter().all(|word| self.valid_name(word))
-        {
-            return Err(invalid(self.kind.id(), "invalid package query"));
-        }
+        let (narrowed, term) = self.search_term(query)?;
         if matches!(self.kind, ManagerKind::Pacman) {
             // Its search rows already carry the installed version.
-            return self.query(false, query, cancel);
+            return self.query_search(query, narrowed, term, cancel);
         }
         let (packages, installed) = std::thread::scope(|scope| {
-            let installed = scope.spawn(|| self.query(true, "", cancel));
-            let packages = self.query(false, query, cancel);
+            let installed = scope.spawn(|| self.query_term(true, "", cancel));
+            let packages = self.query_search(query, narrowed, term, cancel);
             (
                 packages,
                 installed.join().expect("system installed query panicked"),
@@ -1211,7 +1207,7 @@ impl<T: Transport> Backend for SystemManager<T> {
     fn installed(&mut self, cancel: &Cancellation) -> Result<Vec<Package>, EngineError> {
         let (packages, updates) = std::thread::scope(|scope| {
             let updates = scope.spawn(|| self.updates(cancel));
-            let packages = self.query(true, "", cancel);
+            let packages = self.query_term(true, "", cancel);
             (packages, updates.join().expect("system updates panicked"))
         });
         let mut packages = packages?;

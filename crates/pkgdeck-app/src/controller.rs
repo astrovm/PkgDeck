@@ -8645,11 +8645,6 @@ impl ffi::PackageController {
                             self.as_mut().apply(Ok(Payload::Packages(report)));
                         }
                     }
-                    Reply::CleanupPartial(report) => {
-                        if !self.rust().hold_partials {
-                            self.as_mut().apply(Ok(Payload::Cleanup(report)));
-                        }
-                    }
                     Reply::DetailsPreview(details) => {
                         self.as_mut().rust_mut().details_preview = true;
                         self.as_mut().apply(Ok(Payload::Details(details)));
@@ -8856,7 +8851,8 @@ impl ffi::PackageController {
                             }
                         }
                     }
-                    Reply::Progress(_)
+                    Reply::CleanupPartial(_)
+                    | Reply::Progress(_)
                     | Reply::ProgressEvent(_)
                     | Reply::Output(_)
                     | Reply::FailureOutput(_)
@@ -8930,9 +8926,7 @@ impl ffi::PackageController {
                         }
                     }
                     Reply::CleanupPartial(report) => {
-                        if !self.rust().hold_partials {
-                            self.as_mut().apply(Ok(Payload::Cleanup(report)));
-                        }
+                        self.as_mut().apply(Ok(Payload::Cleanup(report)));
                     }
                     Reply::DetailsPreview(details) => {
                         self.as_mut().rust_mut().details_preview = true;

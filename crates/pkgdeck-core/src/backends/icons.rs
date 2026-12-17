@@ -63,9 +63,7 @@ fn apt_desktop_cached(
         return std::collections::BTreeMap::new();
     }
     let mut watches = vec![Watch::file(info_dir)];
-    if let Some(status) = info_dir.parent().map(|dir| dir.join("status")) {
-        watches.push(Watch::file(status));
-    }
+    watches.extend(info_dir.parent().map(|dir| Watch::file(dir.join("status"))));
     let encoded = crate::cache::read_through(
         store,
         "dpkg-desktop",

@@ -1751,19 +1751,19 @@ impl Host {
         // is reachable on PATH too.
         if matches!(executable, "npm" | "pnpm") && host.resolve("node")?.is_none() {
             if let Some(node) = host.user_install("node")? {
-                if let Some(dir) = node.parent() {
-                    host.to_mut().add_to_path(dir, false);
-                }
+                let dir = node.parent().expect("a found install has a folder");
+                host.to_mut().add_to_path(dir, false);
             }
         }
         // pnpm 11+ refuses global commands when its configured global bin
         // directory exists on disk but is missing from a desktop app's PATH.
         if executable == "pnpm" {
-            for dir in host.pnpm_home_candidates() {
-                if self.filesystem_path(&dir).is_dir() {
-                    host.to_mut().add_to_path(&dir, false);
-                    break;
-                }
+            if let Some(dir) = host
+                .pnpm_home_candidates()
+                .into_iter()
+                .find(|dir| self.filesystem_path(dir).is_dir())
+            {
+                host.to_mut().add_to_path(&dir, false);
             }
         }
         let command = host.command(&path, args)?;
@@ -3835,6 +3835,16 @@ mod boundary_tests {
                 split_fnm.display(),
                 pnpm_home.display()
             )
+        );
+        // When no PNPM_HOME directory exists on disk, PATH keeps only bin and node.
+        let bare_home = root.join("bare-home");
+        let bare_host = self::host(Runtime::Native, &[("HOME", &bare_home), ("PATH", &bin)]);
+        let result = bare_host
+            .dev_tool("pnpm", "pnpm", &[], &Cancellation::default(), false)
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(result.stdout).unwrap(),
+            bin.to_str().unwrap()
         );
         // Adding an already-present dir is a no-op (both first and last).
         let mut dedup = split_host.clone();
