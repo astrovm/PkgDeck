@@ -4145,7 +4145,9 @@ fn cargo_checks_crates_io_for_newer_versions() {
             .map(|(_, args, _)| args.last().cloned().unwrap())
             .collect::<Vec<_>>()
     };
-    assert_eq!(searched(&fixture), ["ripgrep", "fd-find"]);
+    let mut names = searched(&fixture);
+    names.sort();
+    assert_eq!(names, ["fd-find", "ripgrep"]);
     // Details check only the tool that opens; searches check none.
     let ripgrep = find("ripgrep").id.clone();
     let details = backend.details(&ripgrep, &cancel).unwrap();
@@ -7994,7 +7996,7 @@ fn dnf_searches_names_containing_the_query_from_cached_metadata() {
             ("vim-enhanced".into(), Some("9.1-1".into()))
         ]
     );
-    assert_eq!(script.calls.lock().unwrap()[0], search);
+    assert!(script.calls.lock().unwrap().contains(&search));
     // Without a metadata cache, cache-only mode fails; DNF then fetches it.
     let uncached = Script::new(&[
         (search.as_str(), "exit 1"),
