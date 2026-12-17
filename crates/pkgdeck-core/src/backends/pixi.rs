@@ -1209,4 +1209,18 @@ dependencies = { yq = "*" }
         ));
         std::fs::remove_dir_all(home).unwrap();
     }
+
+    #[test]
+    fn pixi_home_falls_back_to_home_directory() {
+        struct HomeOnly;
+        impl Transport for HomeOnly {
+            fn env(&self, name: &str) -> Option<OsString> {
+                (name == "HOME").then(|| "/tmp/pixi-user".into())
+            }
+        }
+        assert_eq!(
+            Pixi::new(HomeOnly).home(),
+            Some(PathBuf::from("/tmp/pixi-user/.pixi"))
+        );
+    }
 }

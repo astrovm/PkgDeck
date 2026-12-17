@@ -1349,10 +1349,10 @@ fn native_plists_must_be_small_regular_files() {
     let notes = "x".repeat(8192);
     let plist = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
-        <plist version="1.0"><dict>
-        <key>CFBundleIdentifier</key><string>com.example.Boundary</string>
-        <key>ReleaseNotes</key><string>{notes}</string>
-        </dict></plist>"#
+            <plist version="1.0"><dict>
+            <key>CFBundleIdentifier</key><string>com.example.Boundary</string>
+            <key>ReleaseNotes</key><string>{notes}</string>
+            </dict></plist>"#
     );
     let mut plist = plist.into_bytes();
     // Valid XML can have whitespace after its root element.

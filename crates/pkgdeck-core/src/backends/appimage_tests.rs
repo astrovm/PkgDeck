@@ -1134,22 +1134,22 @@ dir='{}'
 out=''; headers=''; known=''; url=''
 while [ $# -gt 0 ]; do
   case "$1" in
---output) shift; out="$1" ;;
---dump-header) shift; headers="$1" ;;
---header) shift; case "$1" in If-None-Match:*) known="${{1#If-None-Match: }}" ;; esac ;;
---max-filesize|--connect-timeout|--max-time|--proto|--proto-redir|--max-redirs|--write-out) shift ;;
---*) ;;
-*) url="$1" ;;
+    --output) shift; out="$1" ;;
+    --dump-header) shift; headers="$1" ;;
+    --header) shift; case "$1" in If-None-Match:*) known="${{1#If-None-Match: }}" ;; esac ;;
+    --max-filesize|--connect-timeout|--max-time|--proto|--proto-redir|--max-redirs|--write-out) shift ;;
+    --*) ;;
+    *) url="$1" ;;
   esac
   shift
 done
 echo "$url $known" >> "$dir/calls"
 case "$url" in
   https://api.github.com/*)
-status=$(cat "$dir/status")
-if [ -n "$known" ] && [ "$known" = "$(cat "$dir/etag")" ]; then status=304; : > "$out"; else cat "$dir/releases.json" > "$out"; fi
-printf 'HTTP/2 %s\r\nETag: %s\r\n\r\n' "$status" "$(cat "$dir/etag")" > "$headers"
-printf '%s' "$status" ;;
+    status=$(cat "$dir/status")
+    if [ -n "$known" ] && [ "$known" = "$(cat "$dir/etag")" ]; then status=304; : > "$out"; else cat "$dir/releases.json" > "$out"; fi
+    printf 'HTTP/2 %s\r\nETag: %s\r\n\r\n' "$status" "$(cat "$dir/etag")" > "$headers"
+    printf '%s' "$status" ;;
   *.yml) [ -f "$dir/feed" ] || exit 22; cat "$dir/feed" ;;
   *) [ -f "$dir/download" ] || exit 22; cat "$dir/download" > "$out" ;;
 esac

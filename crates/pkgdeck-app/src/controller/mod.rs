@@ -1283,21 +1283,22 @@ impl Controller {
                 let _ = sender.send(reply);
             };
             let root = std::path::Path::new(natives.root);
-            if matches!(&job, Job::Repositories(_) | Job::ImportRepository(_)) {
+            let repo_job = match &job {
+                Job::Repositories(action) => Some(Ok(action.as_ref())),
+                Job::ImportRepository(import) => Some(Err(import)),
+                _ => None,
+            };
+            if let Some(repo_job) = repo_job {
                 let transport = pkgdeck_core::backends::NativeTransport {
                     host: (natives.host)(),
                     authorization,
                 };
-                let applied = match &job {
-                    Job::Repositories(action) => action
-                        .as_ref()
+                let applied = match repo_job {
+                    Ok(action) => action
                         .map(|action| repositories::apply(&transport, action, &token))
                         .transpose()
                         .map(|_| ()),
-                    Job::ImportRepository(import) => {
-                        repository_input::apply(import, authorization, &token)
-                    }
-                    _ => unreachable!(),
+                    Err(import) => repository_input::apply(import, authorization, &token),
                 };
                 let result = applied
                     .map(|()| Payload::Repositories(repositories::list(&transport, root, &token)));

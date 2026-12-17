@@ -1371,6 +1371,27 @@ mod tests {
     }
 
     #[test]
+    fn cask_detect_reports_unavailable_when_brew_is_disabled() {
+        struct MissingBrew;
+        impl Transport for MissingBrew {
+            fn brew(
+                &self,
+                _: &[OsString],
+                _: &Cancellation,
+                _: bool,
+            ) -> Result<Completion, ExecutionError> {
+                Err(ExecutionError::Disabled("brew not found".into()))
+            }
+        }
+        assert_eq!(
+            HomebrewCask::new(MissingBrew)
+                .detect(&Cancellation::default())
+                .unwrap(),
+            Availability::Unavailable("brew not found".into())
+        );
+    }
+
+    #[test]
     fn output_that_is_not_text_is_invalid() {
         let cancel = Cancellation::default();
         assert!(Homebrew::new(Brew(|_| b"\xff")).detect(&cancel).is_err());

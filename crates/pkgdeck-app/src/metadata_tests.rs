@@ -180,17 +180,17 @@ fn metadata_prefers_the_plain_document_only_if_both_copies_exist() {
 }
 
 const APP: &str = r#"<component type="desktop-application">
-  <id>org.example.Player</id><launchable type="desktop-id">player.desktop</launchable>
-  <pkgname>player-bin</pkgname><name xml:lang="es">Reproductor</name><name>Example Player</name>
-  <description><p>A <em>friendly</em> player.</p><p xml:lang="es">Traducción</p><p>Second paragraph.</p></description>
-  <url type="homepage">https://example.invalid/player</url>
-  <developer_name>Example Studio</developer_name><project_license>MIT</project_license>
-  <screenshots>
-    <screenshot><caption>Library</caption><image type="thumbnail">https://example.invalid/thumb.png</image><image type="source">https://example.invalid/player.png</image></screenshot>
-    <screenshot><image>https://example.invalid/player.png</image></screenshot>
-    <screenshot><image>file:///etc/passwd</image></screenshot>
-  </screenshots>
-</component>"#;
+      <id>org.example.Player</id><launchable type="desktop-id">player.desktop</launchable>
+      <pkgname>player-bin</pkgname><name xml:lang="es">Reproductor</name><name>Example Player</name>
+      <description><p>A <em>friendly</em> player.</p><p xml:lang="es">Traducción</p><p>Second paragraph.</p></description>
+      <url type="homepage">https://example.invalid/player</url>
+      <developer_name>Example Studio</developer_name><project_license>MIT</project_license>
+      <screenshots>
+        <screenshot><caption>Library</caption><image type="thumbnail">https://example.invalid/thumb.png</image><image type="source">https://example.invalid/player.png</image></screenshot>
+        <screenshot><image>https://example.invalid/player.png</image></screenshot>
+        <screenshot><image>file:///etc/passwd</image></screenshot>
+      </screenshots>
+    </component>"#;
 fn package(backend: &str, name: &str) -> Package {
     Package {
         id: PackageId {
@@ -262,15 +262,15 @@ fn appstream_uses_only_desktop_aliases_the_homepage_and_real_list_items() {
     let mut catalog = Catalog::default();
     catalog.xml(
         r#"<components><component type="desktop-application">
-        <id>org.example.Editor</id><name>Editor</name>
-        <launchable type="service">org.example.Editor.Service</launchable>
-        <launchable type="desktop-id">org.example.Editor.Alias.desktop</launchable>
-        <url type="help">https://example.invalid/help</url>
-        <url type="homepage">https://example.invalid/editor</url>
-        <description><p>Write<br/>notes</p><ol>
-            <li>Start a note</li><p>Not a list item</p><li>Save it</li>
-        </ol></description>
-    </component></components>"#,
+            <id>org.example.Editor</id><name>Editor</name>
+            <launchable type="service">org.example.Editor.Service</launchable>
+            <launchable type="desktop-id">org.example.Editor.Alias.desktop</launchable>
+            <url type="help">https://example.invalid/help</url>
+            <url type="homepage">https://example.invalid/editor</url>
+            <description><p>Write<br/>notes</p><ol>
+                <li>Start a note</li><p>Not a list item</p><li>Save it</li>
+            </ol></description>
+        </component></components>"#,
     );
     assert!(catalog
         .find(&package("flatpak", "org.example.Editor.Service"))
@@ -358,7 +358,7 @@ ProjectLicense: GPL-3.0-only
 Url: {homepage: 'https://example.invalid/editor'}
 Screenshots:
   - source-image: {url: 'https://example.invalid/editor.png'}
-caption: {en: Editing}
+    caption: {en: Editing}
   - source-image: {url: 'http://example.invalid/insecure.png'}
   - caption: No image
 ---

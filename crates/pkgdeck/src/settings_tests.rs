@@ -47,7 +47,7 @@ fn the_qt_ini_file_carries_over() {
 fn the_mac_preferences_carry_over() {
     let values = parse_plist_json(
         r#"{"Browser.appearance":1,"Browser.autoUpdate":true,"Browser.checkInterval":0,
-            "Browser.searchHint":"Searches 17 sources as you type.","Other":1}"#,
+                "Browser.searchHint":"Searches 17 sources as you type.","Other":1}"#,
     );
     let settings = from_qt(&values);
     assert_eq!(settings.appearance, Appearance::Dark);

@@ -7,73 +7,73 @@ use std::sync::{Arc, Mutex};
 /// unrelated container.
 const PODMAN: &str = r#"[
   {
-"Command": ["toolbox", "--log-level", "debug", "init-container"],
-"CreatedAt": "8 seconds ago",
-"Id": "1b418630ab8e0776d39dab117fe3f214c27e0c774d70c2a698c510a1b0068b55",
-"Image": "registry.fedoraproject.org/fedora-toolbox:43",
-"Labels": {
-  "com.github.containers.toolbox": "true",
-  "name": "fedora-toolbox",
-  "org.opencontainers.image.version": "43",
-  "version": "43"
-},
-"Mounts": ["/etc/profile.d/toolbox.sh", "/run/host", "/home/dev", "/usr/bin/toolbox"],
-"Names": ["fedora-toolbox-43"],
-"State": "running",
-"Status": "Up 3 minutes",
-"Created": 1790569975
+    "Command": ["toolbox", "--log-level", "debug", "init-container"],
+    "CreatedAt": "8 seconds ago",
+    "Id": "1b418630ab8e0776d39dab117fe3f214c27e0c774d70c2a698c510a1b0068b55",
+    "Image": "registry.fedoraproject.org/fedora-toolbox:43",
+    "Labels": {
+      "com.github.containers.toolbox": "true",
+      "name": "fedora-toolbox",
+      "org.opencontainers.image.version": "43",
+      "version": "43"
+    },
+    "Mounts": ["/etc/profile.d/toolbox.sh", "/run/host", "/home/dev", "/usr/bin/toolbox"],
+    "Names": ["fedora-toolbox-43"],
+    "State": "running",
+    "Status": "Up 3 minutes",
+    "Created": 1790569975
   },
   {
-"Id": "d03cf38f6ad72c1d9b0d0a6e2b7f1f5e8f3f6c1b1c9e5c4c1f6f1a6b0c2d3e4f",
-"Image": "registry.fedoraproject.org/fedora-toolbox:43",
-"Labels": {
-  "com.github.containers.toolbox": "true",
-  "distrobox.unshare_groups": "0",
-  "manager": "distrobox",
-  "org.opencontainers.image.version": "43"
-},
-"Mounts": ["/tmp", "/usr/bin/entrypoint", "/usr/bin/distrobox-host-exec", "/usr/bin/distrobox-export"],
-"Names": ["dbx-fedora"],
-"State": "created",
-"Status": "Created",
-"Created": 1790569990
+    "Id": "d03cf38f6ad72c1d9b0d0a6e2b7f1f5e8f3f6c1b1c9e5c4c1f6f1a6b0c2d3e4f",
+    "Image": "registry.fedoraproject.org/fedora-toolbox:43",
+    "Labels": {
+      "com.github.containers.toolbox": "true",
+      "distrobox.unshare_groups": "0",
+      "manager": "distrobox",
+      "org.opencontainers.image.version": "43"
+    },
+    "Mounts": ["/tmp", "/usr/bin/entrypoint", "/usr/bin/distrobox-host-exec", "/usr/bin/distrobox-export"],
+    "Names": ["dbx-fedora"],
+    "State": "created",
+    "Status": "Created",
+    "Created": 1790569990
   },
   {
-"Id": "0c0ffee0c0ffee0c0ffee0c0ffee0c0ffee0c0ffee0c0ffee0c0ffee0c0ffee0c",
-"Image": "registry.fedoraproject.org/fedora-toolbox:42",
-"Labels": {"com.github.containers.toolbox": "true"},
-"Mounts": ["/usr/bin/entrypoint", "/usr/bin/distrobox-export"],
-"Names": ["old-distrobox"],
-"State": "exited",
-"Status": "Exited (0) 2 days ago",
-"Created": 1790000000
+    "Id": "0c0ffee0c0ffee0c0ffee0c0ffee0c0ffee0c0ffee0c0ffee0c0ffee0c0ffee0c",
+    "Image": "registry.fedoraproject.org/fedora-toolbox:42",
+    "Labels": {"com.github.containers.toolbox": "true"},
+    "Mounts": ["/usr/bin/entrypoint", "/usr/bin/distrobox-export"],
+    "Names": ["old-distrobox"],
+    "State": "exited",
+    "Status": "Exited (0) 2 days ago",
+    "Created": 1790000000
   },
   {
-"Id": "2fa79b20b732aa11bb22cc33dd44ee55ff66007788990011223344556677889a",
-"Image": "docker.io/library/alpine:3.22",
-"Labels": {"distrobox.unshare_groups": "0", "manager": "distrobox"},
-"Mounts": ["/usr/bin/entrypoint"],
-"Names": ["alpine-box"],
-"State": "running",
-"Status": "Up About a minute",
-"Created": 1790570000
+    "Id": "2fa79b20b732aa11bb22cc33dd44ee55ff66007788990011223344556677889a",
+    "Image": "docker.io/library/alpine:3.22",
+    "Labels": {"distrobox.unshare_groups": "0", "manager": "distrobox"},
+    "Mounts": ["/usr/bin/entrypoint"],
+    "Names": ["alpine-box"],
+    "State": "running",
+    "Status": "Up About a minute",
+    "Created": 1790570000
   },
   {
-"Id": "99aa88bb77cc66dd55ee44ff3300112233445566778899aabbccddeeff001122",
-"Image": "docker.io/library/nginx:latest",
-"Labels": null,
-"Mounts": [],
-"Names": ["web"],
-"State": "running",
-"Status": "Up 1 hour",
-"Created": 1790570001
+    "Id": "99aa88bb77cc66dd55ee44ff3300112233445566778899aabbccddeeff001122",
+    "Image": "docker.io/library/nginx:latest",
+    "Labels": null,
+    "Mounts": [],
+    "Names": ["web"],
+    "State": "running",
+    "Status": "Up 1 hour",
+    "Created": 1790570001
   },
   {
-"Id": "legacy",
-"Image": "registry.fedoraproject.org/fedora-toolbox:30",
-"Labels": {"com.github.debarshiray.toolbox": "true"},
-"Names": ["--help"],
-"State": "exited"
+    "Id": "legacy",
+    "Image": "registry.fedoraproject.org/fedora-toolbox:30",
+    "Labels": {"com.github.debarshiray.toolbox": "true"},
+    "Names": ["--help"],
+    "State": "exited"
   }
 ]"#;
 
@@ -911,7 +911,7 @@ fn failed_listings_are_errors_not_empty_lists() {
 #[test]
 fn a_container_without_a_status_shows_its_state() {
     let podman = r#"[{"Id":"1b418630ab8e0776","Image":"registry.fedoraproject.org/fedora-toolbox:43",
-        "Labels":{"com.github.containers.toolbox":"true"},"Names":["plain"],"State":"exited","Status":""}]"#;
+            "Labels":{"com.github.containers.toolbox":"true"},"Names":["plain"],"State":"exited","Status":""}]"#;
     let mut toolbox = DevContainers::toolbox(Fake {
         podman: Some(done(podman, 0)),
         ..fake()
