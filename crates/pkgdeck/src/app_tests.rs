@@ -3,7 +3,7 @@
 //! change, without running a package manager.
 
 use super::*;
-use pkgdeck_app::controller::ffi::create_synthetic_controller;
+use pkgdeck_app::controller::Controller;
 use pkgdeck_core::engine::Engine;
 use serde_json::json;
 
@@ -22,7 +22,7 @@ fn app_with(launch: Launch) -> App {
     platform.record_notifications();
     platform.record_links();
     App::with_controller(
-        create_synthetic_controller(empty),
+        Controller::synthetic(empty),
         settings,
         store,
         platform,
@@ -48,7 +48,7 @@ fn row(name: &str, extra: Value) -> Value {
 
 /// Sets the controller's rows as a load would, and reacts.
 fn rows(app: &mut App, rows: Value) {
-    app.c().set_rows(rows.to_string().into());
+    app.ctl.set_rows(rows.to_string());
     app.react();
     app.refresh_items();
 }
@@ -98,10 +98,8 @@ fn pages_keep_their_own_choice_of_sources() {
 fn refresh_the_page_refresh_checks_updates_once_and_retains_rows_until_it_finishes() {
     let mut app = app();
     app.page = Page::Updates;
-    app.c().set_source_catalog(
-        json!([{"source":"npm", "available":true, "capabilities":["installed"]}])
-            .to_string()
-            .into(),
+    app.ctl.set_source_catalog(
+        json!([{"source":"npm", "available":true, "capabilities":["installed"]}]).to_string(),
     );
     app.react();
     rows(
@@ -121,9 +119,9 @@ fn refresh_the_page_refresh_checks_updates_once_and_retains_rows_until_it_finish
     assert!(app.checking_updates);
     // Completion owns its report; it must not start the generic post-write
     // reload that would erase a failed index refresh from that report.
-    app.c().set_writing(false);
-    app.c().set_busy(false);
-    app.c().set_report_state(r#"{"phase":"partial","failures":[{"source":"npm","kind":"failed","detail":"Network unavailable"}]}"#.into());
+    app.ctl.set_writing(false);
+    app.ctl.set_busy(false);
+    app.ctl.set_report_state(r#"{"phase":"partial","failures":[{"source":"npm","kind":"failed","detail":"Network unavailable"}]}"#);
     app.react();
     assert!(!app.checking_updates);
     assert!(!app.post_write_reload);
@@ -147,14 +145,14 @@ fn refresh_page_refresh_respects_busy_confirmations_and_pages_without_lists() {
     app.page = Page::Installed;
     app.busy = true;
     app.refresh_page();
-    assert!(!*app.ctl.busy());
+    assert!(!app.ctl.busy());
     app.busy = false;
-    app.c().set_confirmation("Review".into());
+    app.ctl.set_confirmation("Review");
     app.react();
     app.refresh_page();
     assert!(!app.busy);
     app.confirmation = None;
-    app.c().set_confirmation("".into());
+    app.ctl.set_confirmation("");
     app.react();
     app.refresh_page();
     assert!(app.busy);
@@ -172,15 +170,14 @@ fn a_failed_row_says_why_until_the_controller_forgets_it() {
             {"kind": "cleanup", "name": "b worktrees", "source": "projects", "cleanup_key": "worktrees:/b"},
         ]),
     );
-    app.c().set_failed_rows(
+    app.ctl.set_failed_rows(
         json!([{"target": {"source": "projects", "cleanup_key": "worktrees:/a"}, "reason": "b is busy"}])
-            .to_string()
-            .into(),
+            .to_string(),
     );
     app.react();
     assert_eq!(app.row_failure(&app.rows[0]), Some("b is busy"));
     assert_eq!(app.row_failure(&app.rows[1]), None);
-    app.c().set_failed_rows("[]".into());
+    app.ctl.set_failed_rows("[]");
     app.react();
     assert_eq!(app.row_failure(&app.rows[0]), None);
 }
@@ -198,7 +195,7 @@ fn another_section_never_shows_the_rows_of_the_one_left() {
         rows(&mut app, json!([row("a", json!({})), row("b", json!({}))]));
         assert_eq!(app.shown_rows().len(), 2);
         // Something still loads, so the new section waits for its rows.
-        app.c().set_busy(true);
+        app.ctl.set_busy(true);
         app.react();
         if to == Page::Search {
             app.query = "a".into();
@@ -228,7 +225,7 @@ fn rows_stay_on_screen_while_the_same_list_reloads() {
     assert_eq!(app.items.len(), 2);
     // A reload starts: the old rows stay until new ones cover them.
     app.retained = Some(app.rows.clone());
-    app.c().set_busy(true);
+    app.ctl.set_busy(true);
     rows(&mut app, json!([]));
     assert_eq!(
         app.shown_rows().len(),
@@ -243,7 +240,7 @@ fn rows_stay_on_screen_while_the_same_list_reloads() {
     app.propose("remove");
     app.hovered_row(Some(0));
     app.tick(Instant::now() + Duration::from_secs(1));
-    app.c().set_busy(false);
+    app.ctl.set_busy(false);
     app.react();
     assert!(app.retained.is_none());
     assert_eq!(app.items.len(), 1);
@@ -258,12 +255,12 @@ fn rows_stay_on_screen_while_the_same_list_reloads() {
     rows(&mut app, json!([row("c", json!({}))]));
     assert!(app.retained.is_none(), "an idle reload of fewer rows");
     // While busy, a list at least as long as the old one replaces it.
-    app.c().set_busy(true);
+    app.ctl.set_busy(true);
     app.react();
     app.retained = Some(app.rows.clone());
     rows(&mut app, json!([row("a", json!({})), row("b", json!({}))]));
     assert!(app.retained.is_none(), "a busy reload of more rows");
-    app.c().set_busy(false);
+    app.ctl.set_busy(false);
     app.react();
     // A search narrows retained rows by what's typed.
     app.page = Page::Search;
@@ -279,11 +276,11 @@ fn changes_flash_the_rows_they_touched() {
     let mut app = app();
     app.page = Page::Installed;
     rows(&mut app, json!([row("a", json!({})), row("b", json!({}))]));
-    app.c().set_writing(true);
+    app.ctl.set_writing(true);
     app.react();
     assert_eq!(app.snapshot.len(), 2);
-    app.c().set_busy(true);
-    app.c().set_writing(false);
+    app.ctl.set_busy(true);
+    app.ctl.set_writing(false);
     app.react();
     assert!(app.post_write_reload);
     rows(
@@ -296,7 +293,7 @@ fn changes_flash_the_rows_they_touched() {
         "only the row that changed flashes"
     );
     assert_eq!(app.snapshot.len(), 2, "kept until the job ends");
-    app.c().set_busy(false);
+    app.ctl.set_busy(false);
     app.react();
     assert!(
         !app.post_write_reload,
@@ -312,11 +309,11 @@ fn changes_flash_the_rows_they_touched() {
 /// Runs a write and ends it with `batch` as its result. The job is still
 /// busy when the write ends, as it is until the reload it starts finishes.
 fn end_batch(app: &mut App, batch: Value) {
-    app.c().set_busy(true);
-    app.c().set_writing(true);
+    app.ctl.set_busy(true);
+    app.ctl.set_writing(true);
     app.react();
-    app.c().set_batch_finished(batch.to_string().into());
-    app.c().set_writing(false);
+    app.ctl.set_batch_finished(batch.to_string());
+    app.ctl.set_writing(false);
     app.react();
 }
 
@@ -334,7 +331,7 @@ fn finished_rows_stay_done_until_the_reload_confirms() {
     assert!(!app.done_rows.contains(&b), "an unfinished row is not");
     assert!(!app.post_write_reload, "a refresh replaces the full reload");
     // The reload confirms the rows, so the marks go.
-    app.c().set_busy(false);
+    app.ctl.set_busy(false);
     app.react();
     assert!(app.done_rows.is_empty());
 }
@@ -368,12 +365,12 @@ fn a_post_write_reload_waits_until_the_next_confirmation_closes() {
     let mut app = app();
     app.page = Page::Updates;
     app.post_write_reload = true;
-    app.c().set_confirmation("Review APT upgrade".into());
+    app.ctl.set_confirmation("Review APT upgrade");
     app.react();
     assert!(app.confirmation.is_some());
     assert!(app.post_write_reload);
 
-    app.c().set_confirmation("".into());
+    app.ctl.set_confirmation("");
     app.react();
     assert!(app.confirmation.is_none());
     assert!(!app.post_write_reload);
@@ -390,7 +387,7 @@ fn navigation_keeps_a_visible_package_confirmation_until_it_is_answered() {
     app.choose(0, true);
     let page = app.page_key().unwrap();
     app.review_on = ReviewOn::Page(page.clone());
-    app.c().set_confirmation("Update Tool?".into());
+    app.ctl.set_confirmation("Update Tool?");
     app.react();
     assert!(app.review_on_page);
 
@@ -435,17 +432,17 @@ fn other_pages_reload_instead_of_refreshing_sources() {
 fn a_close_while_busy_waits_for_the_job() {
     let mut app = app();
     app.settings.background_mode = false;
-    app.c().set_busy(true);
+    app.ctl.set_busy(true);
     app.react();
     assert!(!app.close_requested());
     assert!(app.close_pending);
-    app.c().set_busy(true);
+    app.ctl.set_busy(true);
     app.react();
-    app.c().set_busy(false);
+    app.ctl.set_busy(false);
     app.react();
     assert_eq!(app.window_request, WindowRequest::Quit);
     let mut app = self::app();
-    app.c().set_busy(true);
+    app.ctl.set_busy(true);
     app.react();
     app.quit();
     assert!(app.close_pending && app.force_quit);
@@ -453,19 +450,19 @@ fn a_close_while_busy_waits_for_the_job() {
     let mut app = self::app();
     app.page = Page::Installed;
     app.settings.background_mode = false;
-    app.c().set_busy(true);
-    app.c().set_writing(true);
+    app.ctl.set_busy(true);
+    app.ctl.set_writing(true);
     app.react();
     assert!(app.can_act() && app.can_propose());
     assert!(!app.close_requested());
     assert!(!app.can_act() && !app.can_propose());
-    app.c().set_writing(false);
+    app.ctl.set_writing(false);
     app.react();
     assert!(!app.post_write_reload);
     // Only the job's end closes the window.
     assert!(app.close_pending);
     assert_eq!(app.window_request, WindowRequest::None);
-    app.c().set_busy(false);
+    app.ctl.set_busy(false);
     app.react();
     assert!(!app.close_pending);
     assert_eq!(app.window_request, WindowRequest::Quit);
@@ -482,12 +479,12 @@ fn reads_show_who_they_wait_for_after_a_moment() {
     .expect("a catalog");
     // Nix is not in the catalog: it doesn't run on this platform.
     app.pending = vec!["apt".into(), "snap".into(), "nix".into()];
-    app.c().set_busy(true);
+    app.ctl.set_busy(true);
     app.react();
     assert!(app.waiting_for().is_empty());
     app.read_started = Some(Instant::now() - Duration::from_secs(1));
     assert_eq!(app.waiting_for(), ["APT"]);
-    app.c().set_writing(true);
+    app.ctl.set_writing(true);
     app.react();
     assert!(app.waiting_for().is_empty());
 }
@@ -498,7 +495,7 @@ fn notices_become_toasts_banners_and_undo() {
     app.page = Page::Installed;
     rows(&mut app, json!([row("a", json!({}))]));
     let target = json!({"source": "apt", "name": "a", "architecture": "x86_64", "scope": "system"});
-    app.c().set_notice(json!({"kind": "success", "title": "Removed A", "undo": true, "undo_action": "install", "target": target}).to_string().into());
+    app.ctl.set_notice(json!({"kind": "success", "title": "Removed A", "undo": true, "undo_action": "install", "target": target}).to_string());
     app.react();
     let toast = app.toast.clone().unwrap();
     assert_eq!(
@@ -509,27 +506,18 @@ fn notices_become_toasts_banners_and_undo() {
     assert!(app.toast.is_none());
     assert!(app.active_rows.contains(&app.rows[0].identity()));
     // Info is a toast too; it expires and dismisses its notice.
-    app.c().set_notice(
-        json!({"kind": "info", "title": "Nothing to do"})
-            .to_string()
-            .into(),
-    );
+    app.ctl
+        .set_notice(json!({"kind": "info", "title": "Nothing to do"}).to_string());
     app.react();
     assert_eq!(app.toast.as_ref().unwrap().tone, Tone::Accent);
     app.tick(Instant::now() + Duration::from_secs(6));
     assert!(app.toast.is_none());
     assert!(app.notice.is_empty());
     // A failure is a calm toast whose Details opens Activity, which keeps it.
-    app.c().set_failure(
-        json!({"kind": "error", "title": "Failed", "retry": true})
-            .to_string()
-            .into(),
-    );
-    app.c().set_notice(
-        json!({"kind": "error", "title": "Failed"})
-            .to_string()
-            .into(),
-    );
+    app.ctl
+        .set_failure(json!({"kind": "error", "title": "Failed", "retry": true}).to_string());
+    app.ctl
+        .set_notice(json!({"kind": "error", "title": "Failed"}).to_string());
     app.react();
     let toast = app.toast.clone().unwrap();
     assert_eq!(
@@ -546,23 +534,17 @@ fn notices_become_toasts_banners_and_undo() {
     assert!(app.toast.is_none() && app.notice.is_empty());
     assert_eq!(app.failure.title, "Failed");
     // Seen with Activity open, it raises no dot.
-    app.c().set_failure(
-        json!({"kind": "error", "title": "Again"})
-            .to_string()
-            .into(),
-    );
+    app.ctl
+        .set_failure(json!({"kind": "error", "title": "Again"}).to_string());
     app.react();
     assert!(!app.failure_unseen);
     app.toggle_activity();
-    app.c().set_failure("{}".into());
+    app.ctl.set_failure("{}");
     app.react();
     assert!(app.failure.is_empty() && !app.failure_unseen);
     // Only what needs the person now is a banner, and only on its page.
-    app.c().set_notice(
-        json!({"kind": "error", "title": "Denied", "urgent": true})
-            .to_string()
-            .into(),
-    );
+    app.ctl
+        .set_notice(json!({"kind": "error", "title": "Denied", "urgent": true}).to_string());
     app.react();
     assert!(app.toast.is_none());
     assert_eq!(app.notice_page, Page::Installed);
@@ -575,15 +557,15 @@ fn notices_become_toasts_banners_and_undo() {
         lasts: Duration::from_secs(5),
         from_notice: true,
     });
-    app.c().set_notice("{}".into());
+    app.ctl.set_notice("{}");
     app.react();
     assert!(app.toast.is_none());
     // Undo of a row that's gone, or of a notice without a target, does nothing.
-    app.c().set_notice(json!({"kind": "success", "title": "x", "undo": true, "undo_action": "remove", "target": {"source": "apt", "name": "gone"}}).to_string().into());
+    app.ctl.set_notice(json!({"kind": "success", "title": "x", "undo": true, "undo_action": "remove", "target": {"source": "apt", "name": "gone"}}).to_string());
     app.react();
     app.toast_action(ToastAction::Undo);
-    app.c()
-        .set_notice(json!({"kind": "success", "title": "x"}).to_string().into());
+    app.ctl
+        .set_notice(json!({"kind": "success", "title": "x"}).to_string());
     app.react();
     app.toast_action(ToastAction::Undo);
 }
@@ -591,7 +573,7 @@ fn notices_become_toasts_banners_and_undo() {
 #[test]
 fn self_updates_restart_now_or_ask() {
     let mut app = app();
-    app.c().set_self_update("manual".into());
+    app.ctl.set_self_update("manual");
     app.react();
     assert_eq!(
         app.restart_toast.as_ref().unwrap().action,
@@ -600,21 +582,21 @@ fn self_updates_restart_now_or_ask() {
     app.toast_action(ToastAction::Restart);
     assert!(app.restart_toast.is_none());
     // An unknown kind does nothing.
-    app.c().set_self_update("later".into());
+    app.ctl.set_self_update("later");
     app.react();
     // Automatic: after five seconds, later while a change runs.
     let before = Instant::now();
-    app.c().set_self_update("automatic".into());
+    app.ctl.set_self_update("automatic");
     app.react();
     let at = app.restart_at.unwrap();
     assert!(
         (before + Duration::from_secs(5)..=Instant::now() + Duration::from_secs(5)).contains(&at)
     );
-    app.c().set_writing(true);
+    app.ctl.set_writing(true);
     app.react();
     app.tick(at + Duration::from_millis(10));
     assert!(app.restart_at.unwrap() > at);
-    app.c().set_writing(false);
+    app.ctl.set_writing(false);
     app.react();
     app.tick(app.restart_at.unwrap() + Duration::from_millis(10));
     assert!(app.restart_at.is_none());
@@ -635,12 +617,9 @@ fn self_updates_restart_now_or_ask() {
 fn updating_pkgdeck_shows_one_toast() {
     let finish = |kind: &str| {
         let mut app = app();
-        app.c().set_notice(
-            json!({"kind": kind, "title": "Update PkgDeck"})
-                .to_string()
-                .into(),
-        );
-        app.c().set_self_update("manual".into());
+        app.ctl
+            .set_notice(json!({"kind": kind, "title": "Update PkgDeck"}).to_string());
+        app.ctl.set_self_update("manual");
         app.react();
         app
     };
@@ -738,17 +717,14 @@ fn automatic_cleaning_is_remembered_and_told_once() {
     let mut app = app();
     app.settings.auto_clean = true;
     app.apply_settings();
-    assert!(app.c().auto_clean());
+    assert!(app.ctl.auto_clean());
     let cleaned = |at: u64, cleaned: Value| {
         json!({"available": 0, "cleaned_at": at, "cleaned": cleaned}).to_string()
     };
-    app.c().set_background_state(
-        cleaned(
-            500,
-            json!({"tasks": 2, "failed": 0, "bytes": 4_200_000_000u64}),
-        )
-        .into(),
-    );
+    app.ctl.set_background_state(cleaned(
+        500,
+        json!({"tasks": 2, "failed": 0, "bytes": 4_200_000_000u64}),
+    ));
     app.react();
     assert_eq!(app.settings.auto_cleaned_at, 500);
     assert_eq!(
@@ -757,15 +733,15 @@ fn automatic_cleaning_is_remembered_and_told_once() {
     );
     // The same run seen again, a later check without it, and a run that
     // found nothing say nothing more.
-    app.c()
-        .set_background_state(cleaned(500, json!({"tasks": 2, "failed": 0, "bytes": 1})).into());
+    app.ctl
+        .set_background_state(cleaned(500, json!({"tasks": 2, "failed": 0, "bytes": 1})));
     app.react();
-    app.c()
-        .set_background_state(json!({"available": 0}).to_string().into());
+    app.ctl
+        .set_background_state(json!({"available": 0}).to_string());
     app.react();
     assert_eq!(app.settings.auto_cleaned_at, 500);
-    app.c()
-        .set_background_state(cleaned(900, json!({"tasks": 0})).into());
+    app.ctl
+        .set_background_state(cleaned(900, json!({"tasks": 0})));
     app.react();
     assert_eq!(app.settings.auto_cleaned_at, 900);
     assert_eq!(app.platform.recorded().len(), 1);
@@ -774,24 +750,21 @@ fn automatic_cleaning_is_remembered_and_told_once() {
 #[test]
 fn background_state_saves_badges_and_notifies() {
     let mut app = app();
-    app.c().set_background_state("".into());
+    app.ctl.set_background_state("");
     app.react();
     assert_eq!(app.background, BackgroundState::default());
-    app.c().set_background_state(json!({"last_check": 100, "available": 2, "failures": [{"source": "snap", "kind": "unavailable"}], "notify": true}).to_string().into());
+    app.ctl.set_background_state(json!({"last_check": 100, "available": 2, "failures": [{"source": "snap", "kind": "unavailable"}], "notify": true}).to_string());
     app.react();
     assert_eq!(app.background.available, 2);
     let saved: Value = serde_json::from_str(&app.settings.last_background_state).unwrap();
     assert_eq!(saved["failures"][0]["source"], "snap");
     assert_eq!(saved["notify"], false);
-    app.c()
-        .set_background_state(json!({"available": 1, "notify": true}).to_string().into());
+    app.ctl
+        .set_background_state(json!({"available": 1, "notify": true}).to_string());
     app.react();
     assert_eq!(app.background.available, 1);
-    app.c().set_auto_update_result(
-        json!({"updated": 1, "failed": 0, "total": 1})
-            .to_string()
-            .into(),
-    );
+    app.ctl
+        .set_auto_update_result(json!({"updated": 1, "failed": 0, "total": 1}).to_string());
     app.react();
     assert_eq!(
         app.platform.recorded(),
@@ -811,13 +784,12 @@ fn background_state_saves_badges_and_notifies() {
         ]
     );
     // Nothing installed: no notification.
-    app.c()
-        .set_auto_update_result(json!({"total": 0}).to_string().into());
+    app.ctl
+        .set_auto_update_result(json!({"total": 0}).to_string());
     app.react();
     assert_eq!(app.platform.recorded().len(), 3);
-    app.c().set_notification_history("{\"notified\":{}}".into());
-    app.c()
-        .set_system_approval("sudoers:automatic-updates".into());
+    app.ctl.set_notification_history("{\"notified\":{}}");
+    app.ctl.set_system_approval("sudoers:automatic-updates");
     app.react();
     assert_eq!(app.settings.notification_history, "{\"notified\":{}}");
     assert_eq!(app.settings.system_approval, "sudoers:automatic-updates");
@@ -826,26 +798,22 @@ fn background_state_saves_badges_and_notifies() {
 #[test]
 fn only_background_mode_notifies_and_an_empty_state_keeps_the_last() {
     let mut app = app();
-    app.c()
-        .set_background_state(json!({"available": 2}).to_string().into());
+    app.ctl
+        .set_background_state(json!({"available": 2}).to_string());
     app.react();
     // An empty state from the controller leaves what is known.
-    app.c().set_background_state("{}".into());
+    app.ctl.set_background_state("{}");
     app.react();
     assert_eq!(app.background.available, 2);
     app.settings.background_mode = false;
-    app.c().set_background_state(
+    app.ctl.set_background_state(
         json!({"available": 3, "notify": true, "cleaned_at": 7, "cleaned": {"tasks": 1, "bytes": 10}})
-            .to_string()
-            .into(),
+            .to_string(),
     );
     app.react();
     assert_eq!(app.background.available, 3);
-    app.c().set_auto_update_result(
-        json!({"updated": 1, "failed": 0, "total": 1})
-            .to_string()
-            .into(),
-    );
+    app.ctl
+        .set_auto_update_result(json!({"updated": 1, "failed": 0, "total": 1}).to_string());
     app.react();
     assert!(app.platform.recorded().is_empty());
 }
@@ -856,21 +824,16 @@ fn an_open_review_is_asked_again_only_for_new_text() {
     // A new quick review while the dialog shows the last one runs alone.
     app.confirm_open = true;
     app.quick_change = true;
-    app.c().set_confirmation_data(
-        json!({"action": "Install", "review": false})
-            .to_string()
-            .into(),
-    );
-    app.c().set_confirmation("Install C?".into());
+    app.ctl
+        .set_confirmation_data(json!({"action": "Install", "review": false}).to_string());
+    app.ctl.set_confirmation("Install C?");
     app.react();
     assert_eq!(app.auto_confirm.as_deref(), Some("Install C?"));
     // New data for the review the dialog shows stays in the dialog.
     app.auto_confirm = None;
     app.quick_change = true;
-    app.c().set_confirmation_data(
-        json!({"action": "Install", "review": false, "notes": ["n"]})
-            .to_string()
-            .into(),
+    app.ctl.set_confirmation_data(
+        json!({"action": "Install", "review": false, "notes": ["n"]}).to_string(),
     );
     app.react();
     assert!(app.confirm_open);
@@ -885,17 +848,14 @@ fn confirmations_show_on_the_page_in_a_dialog_or_run_alone() {
     app.choose(0, true);
     let identity = app.selected.clone().unwrap();
     app.review_on = ReviewOn::Page(identity.clone());
-    app.c()
-        .set_confirmation_data(json!({"action": "Remove A"}).to_string().into());
-    app.c().set_confirmation("Remove A?".into());
+    app.ctl
+        .set_confirmation_data(json!({"action": "Remove A"}).to_string());
+    app.ctl.set_confirmation("Remove A?");
     app.react();
     assert!(app.review_on_page && !app.confirm_open);
     // New data for the same review keeps where it shows.
-    app.c().set_confirmation_data(
-        json!({"action": "Remove A", "notes": ["n"]})
-            .to_string()
-            .into(),
-    );
+    app.ctl
+        .set_confirmation_data(json!({"action": "Remove A", "notes": ["n"]}).to_string());
     app.react();
     assert_eq!(app.confirmation.as_ref().unwrap().notes, ["n"]);
     // Choosing another row turns the review down.
@@ -904,34 +864,28 @@ fn confirmations_show_on_the_page_in_a_dialog_or_run_alone() {
     assert!(!app.review_on_page);
     // A Flatpak reference asks in the dialog.
     app.review_on = ReviewOn::Page(app.selected.clone().unwrap());
-    app.c().set_confirmation("".into());
+    app.ctl.set_confirmation("");
     app.react();
-    app.c().set_confirmation_data(
-        json!({"action": "Install", "flatpak_scope": "user"})
-            .to_string()
-            .into(),
-    );
-    app.c().set_confirmation("Install?".into());
+    app.ctl
+        .set_confirmation_data(json!({"action": "Install", "flatpak_scope": "user"}).to_string());
+    app.ctl.set_confirmation("Install?");
     app.react();
     assert!(app.confirm_open);
     app.confirm(false);
     // A quick change that only touches the asked app runs on its own.
     app.quick_change = true;
-    app.c().set_confirmation("".into());
+    app.ctl.set_confirmation("");
     app.react();
-    app.c().set_confirmation_data(
-        json!({"action": "Install", "review": false})
-            .to_string()
-            .into(),
-    );
-    app.c().set_confirmation("Install B?".into());
+    app.ctl
+        .set_confirmation_data(json!({"action": "Install", "review": false}).to_string());
+    app.ctl.set_confirmation("Install B?");
     app.react();
     assert_eq!(app.auto_confirm.as_deref(), Some("Install B?"));
     app.tick(Instant::now());
     assert!(app.auto_confirm.is_none());
     // A review that changed in the meantime isn't confirmed blindly.
     app.auto_confirm = Some("old".into());
-    app.c().set_confirmation("new".into());
+    app.ctl.set_confirmation("new");
     app.react();
     app.tick(Instant::now());
     // Leaving a page with its review open turns it down.
@@ -947,23 +901,23 @@ fn confirmations_show_on_the_page_in_a_dialog_or_run_alone() {
 fn opened_files_get_a_page_and_its_main_action() {
     let mut app = app();
     app.opening = true;
-    app.c().set_opened(json!({"package": row("tool", json!({"installed": null, "candidate": "1"})), "action": "Install", "description": "d"}).to_string().into());
+    app.ctl.set_opened(json!({"package": row("tool", json!({"installed": null, "candidate": "1"})), "action": "Install", "description": "d"}).to_string());
     app.react();
     assert!(!app.opening);
     assert_eq!(app.page_key().as_deref(), Some("opened"));
     assert_eq!(app.opened.as_ref().unwrap().action, "Install");
     app.run_page_action();
     assert_eq!(app.review_on, ReviewOn::Page("opened".into()));
-    app.c().set_busy(true);
+    app.ctl.set_busy(true);
     app.react();
     app.quick_change = false;
     app.run_page_action();
-    app.c().set_busy(false);
+    app.ctl.set_busy(false);
     app.react();
     app.review_on_page = true;
     app.close_page();
     assert!(app.opened.is_none());
-    app.c().set_opened("".into());
+    app.ctl.set_opened("");
     app.react();
     assert!(app.opened.is_none());
 }
@@ -972,7 +926,7 @@ fn opened_files_get_a_page_and_its_main_action() {
 fn going_to_another_page_leaves_an_opened_file() {
     for page in [Page::Updates, Page::Search] {
         let mut app = app();
-        app.c().set_opened(json!({"package": row("tool", json!({"installed": null, "candidate": "1"})), "action": "Install", "description": "d"}).to_string().into());
+        app.ctl.set_opened(json!({"package": row("tool", json!({"installed": null, "candidate": "1"})), "action": "Install", "description": "d"}).to_string());
         app.react();
         assert!(app.opened.is_some());
         app.open_page(page);
@@ -1005,11 +959,11 @@ fn flatpak_copies_switch_scope_and_reselect_when_one_goes() {
     assert_eq!(app.scope_choices.len(), 1);
     // Out of range, nothing selected, or busy: nothing happens.
     app.choose_scope(5);
-    app.c().set_busy(true);
+    app.ctl.set_busy(true);
     app.react();
     app.choose_scope(0);
     assert_eq!(app.selected.as_deref(), Some(second.as_str()), "busy");
-    app.c().set_busy(false);
+    app.ctl.set_busy(false);
     app.react();
     let chosen = app.selected.clone();
     app.selected = None;
@@ -1072,7 +1026,7 @@ fn selections_survive_reloads_or_clear() {
     assert!(app.selected.is_none());
     // A row still there asks for its details again when they're empty.
     app.choose(0, true);
-    app.c().set_details("{}".into());
+    app.ctl.set_details("{}");
     app.react();
     app.restore_selection();
     assert!(app.selected.is_some());
@@ -1109,14 +1063,14 @@ fn row_actions_need_a_row_an_action_and_a_free_controller() {
             row("t", json!({"source": "appimage", "adopt_with": "appimage"}))
         ]),
     );
-    app.c().set_busy(true);
+    app.ctl.set_busy(true);
     app.react();
     app.run_row_action(0);
     assert!(app.active_rows.is_empty(), "no change while a read runs");
     app.choose(1, false);
     app.run_adopt();
     assert!(app.active_rows.is_empty(), "no adoption while a read runs");
-    app.c().set_busy(false);
+    app.ctl.set_busy(false);
     app.react();
     app.run_adopt();
     assert!(!app.active_rows.is_empty());
@@ -1209,7 +1163,7 @@ fn failures_come_from_the_report_or_failure_rows() {
     assert_eq!(failures[0].source, "apt");
     assert_eq!(failures[0].detail.as_deref(), Some("apt is broken"));
     assert_eq!(app.failure_reason("apt"), "apt is broken");
-    app.c().set_report_state(json!({"phase": "partial", "failures": [{"source": "apt", "kind": "failed", "detail": "d"}, {"source": "apt", "kind": "cancelled"}]}).to_string().into());
+    app.ctl.set_report_state(json!({"phase": "partial", "failures": [{"source": "apt", "kind": "failed", "detail": "d"}, {"source": "apt", "kind": "cancelled"}]}).to_string());
     app.react();
     assert_eq!(app.read_failures().len(), 1);
     app.rows.clear();
@@ -1226,13 +1180,13 @@ fn failure_rows_follow_fresh_results_while_the_old_list_is_retained() {
     rows(&mut app, json!([package, package, package]));
     assert!(app.read_failures().is_empty());
     app.retained = Some(app.rows.clone());
-    app.c().set_busy(true);
+    app.ctl.set_busy(true);
     rows(&mut app, json!([package, failure]));
     assert_eq!(app.items.len(), 3);
     assert_eq!(app.read_failures()[0].detail.as_deref(), Some("offline"));
     rows(&mut app, json!([failure, package]));
     assert_eq!(app.read_failures()[0].source, "apt");
-    app.c().set_busy(false);
+    app.ctl.set_busy(false);
     rows(&mut app, json!([package, package]));
     assert!(app.read_failures().is_empty());
 }
@@ -1243,7 +1197,7 @@ fn a_source_that_failed_more_than_once_is_one_entry_with_each_reason() {
     app.page = Page::Updates;
     let failure =
         |detail: Option<&str>| json!({"source": "apt", "kind": "failed", "detail": detail});
-    app.c().set_report_state(
+    app.ctl.set_report_state(
         json!({"phase": "partial", "failures": [
             failure(Some("one remote is off")),
             failure(None),
@@ -1251,8 +1205,7 @@ fn a_source_that_failed_more_than_once_is_one_entry_with_each_reason() {
             failure(Some("one remote is off")),
             {"source": "snap", "kind": "failed", "detail": "snap is broken"},
         ]})
-        .to_string()
-        .into(),
+        .to_string(),
     );
     app.react();
     let failures = app.read_failures();
@@ -1264,10 +1217,9 @@ fn a_source_that_failed_more_than_once_is_one_entry_with_each_reason() {
     );
     assert_eq!(failures[1].detail.as_deref(), Some("snap is broken"));
     // A first failure with no reason takes the next one's.
-    app.c().set_report_state(
+    app.ctl.set_report_state(
         json!({"phase": "partial", "failures": [failure(None), failure(Some("late reason"))]})
-            .to_string()
-            .into(),
+            .to_string(),
     );
     app.react();
     assert_eq!(
@@ -1332,7 +1284,7 @@ fn activity_is_read_once_the_window_shows_and_is_ready_when_the_drawer_opens() {
     let mut platform = Platform::start(|| {});
     platform.record_notifications();
     let mut app = App::with_controller(
-        pkgdeck_app::controller::ffi::create_synthetic_controller_with_activity(empty, path),
+        pkgdeck_app::controller::Controller::synthetic_with_activity(empty, path),
         settings,
         store,
         platform,
@@ -1361,12 +1313,11 @@ fn activity_is_read_once_the_window_shows_and_is_ready_when_the_drawer_opens() {
 #[test]
 fn activity_and_repositories_are_read() {
     let mut app = app();
-    app.c()
-        .set_activity(json!([{"id": 3, "state": "queued"}]).to_string().into());
-    app.c().set_repositories(
+    app.ctl
+        .set_activity(json!([{"id": 3, "state": "queued"}]).to_string());
+    app.ctl.set_repositories(
         json!({"repositories": [{"backend": "flatpak", "name": "flathub", "enabled": true}]})
-            .to_string()
-            .into(),
+            .to_string(),
     );
     app.react();
     assert_eq!(app.queued_count(), 1);
@@ -1377,9 +1328,9 @@ fn activity_and_repositories_are_read() {
 fn writes_off_a_list_page_dont_reload() {
     let mut app = app();
     app.page = Page::Settings;
-    app.c().set_writing(true);
+    app.ctl.set_writing(true);
     app.react();
-    app.c().set_writing(false);
+    app.ctl.set_writing(false);
     app.react();
     assert!(!app.post_write_reload);
 }
@@ -1450,15 +1401,13 @@ fn quiet_paths_do_nothing() {
     let mut app = app();
     app.page = Page::Installed;
     // The writing flag changed back before anyone looked.
-    app.c().set_writing(true);
-    app.c().set_writing(false);
+    app.ctl.set_writing(true);
+    app.ctl.set_writing(false);
     app.react();
     assert!(!app.post_write_reload);
     // A background check that found nothing new doesn't notify.
-    app.c().set_background_state(
-        json!({"last_check": 1, "available": 0, "notify": false})
-            .to_string()
-            .into(),
+    app.ctl.set_background_state(
+        json!({"last_check": 1, "available": 0, "notify": false}).to_string(),
     );
     app.react();
     assert!(app.platform.recorded().is_empty());
@@ -1475,7 +1424,7 @@ fn quiet_paths_do_nothing() {
     app.hide_toast();
     // Rows a change didn't know about don't flash.
     rows(&mut app, json!([row("a", json!({}))]));
-    app.c().set_writing(true);
+    app.ctl.set_writing(true);
     app.react();
     rows(
         &mut app,
@@ -1483,7 +1432,7 @@ fn quiet_paths_do_nothing() {
     );
     assert!(app.flashes.is_empty());
     // Opening while busy keeps showing "Opening…".
-    app.c().set_busy(true);
+    app.ctl.set_busy(true);
     app.react();
     app.open_input("/nonexistent/pkgdeck/x.deb");
     assert!(app.opening);
@@ -1500,14 +1449,14 @@ fn a_reload_that_ends_empty_clears_the_list() {
         );
         // A forced reload keeps the rows on screen while it reads.
         app.retained = Some(app.rows.clone());
-        app.c().set_busy(true);
-        app.c().set_rows("[]".into());
+        app.ctl.set_busy(true);
+        app.ctl.set_rows("[]");
         app.react();
         assert_eq!(app.rows.len(), 1);
         // Nothing arrives after that: the rows are already empty.
-        app.c()
-            .set_report_state(json!({"phase": phase}).to_string().into());
-        app.c().set_busy(false);
+        app.ctl
+            .set_report_state(json!({"phase": phase}).to_string());
+        app.ctl.set_busy(false);
         app.react();
         app
     };
@@ -1526,20 +1475,18 @@ fn a_reload_that_ends_empty_clears_the_list() {
 fn a_finished_updates_list_keeps_what_is_waiting() {
     let mut app = app();
     app.page = Page::Updates;
-    app.c()
-        .set_report_state(json!({"phase":"complete"}).to_string().into());
-    app.c().set_background_state(
+    app.ctl
+        .set_report_state(json!({"phase":"complete"}).to_string());
+    app.ctl.set_background_state(
         json!({"last_check": 100, "available": 3, "failures": [{"source": "snap", "kind": "unavailable"}],
                "notify": false, "manual": 1, "waiting": "battery", "driver_in_use": true})
-        .to_string()
-        .into(),
+        .to_string(),
     );
     app.react();
-    app.c()
-        .set_rows(json!([row("a", json!({}))]).to_string().into());
+    app.ctl.set_rows(json!([row("a", json!({}))]).to_string());
     app.react();
     assert_eq!(app.background.available, 0);
-    let state: Value = serde_json::from_str(app.ctl.background_state().as_str()).unwrap();
+    let state: Value = serde_json::from_str(app.ctl.background_state()).unwrap();
     assert_eq!(state["waiting"], "battery");
     assert_eq!(state["driver_in_use"], true);
     assert_eq!(state["manual"], 1);
@@ -1657,7 +1604,7 @@ fn a_partial_update_cannot_use_positions_from_retained_rows() {
     app.unchecked.insert(app.rows[0].identity());
     assert_eq!(app.updates_to_run(), 1);
     app.retained = Some(app.rows.clone());
-    app.c().set_busy(true);
+    app.ctl.set_busy(true);
     rows(&mut app, json!([row("new", json!({"update":"available"}))]));
     assert_eq!(app.items.len(), 2);
     assert_eq!(app.rows.len(), 1);
@@ -1672,8 +1619,8 @@ fn what_is_still_waiting_stays_out_of_the_count_and_update_all() {
     let far = u64::MAX / 2;
     let mut app = app();
     app.page = Page::Updates;
-    app.c()
-        .set_report_state(json!({"phase":"complete"}).to_string().into());
+    app.ctl
+        .set_report_state(json!({"phase":"complete"}).to_string());
     let ready = row("a", json!({"candidate": "2", "update": "available"}));
     let waiting = row(
         "b",
@@ -1719,8 +1666,8 @@ fn what_is_still_waiting_stays_out_of_the_count_and_update_all() {
     // With only that left, Update all has nothing to run and starts nothing.
     let mut app = self::app();
     app.page = Page::Updates;
-    app.c()
-        .set_report_state(json!({"phase":"complete"}).to_string().into());
+    app.ctl
+        .set_report_state(json!({"phase":"complete"}).to_string());
     rows(&mut app, json!([waiting]));
     assert_eq!(app.background.available, 0);
     assert_eq!(app.updates_to_run(), 0);
@@ -1731,10 +1678,8 @@ fn what_is_still_waiting_stays_out_of_the_count_and_update_all() {
 #[test]
 fn a_finished_updates_list_sets_the_badge() {
     let mut app = app();
-    app.c().set_background_state(
-        json!({"last_check": 100, "available": 1, "failures": [], "notify": false})
-            .to_string()
-            .into(),
+    app.ctl.set_background_state(
+        json!({"last_check": 100, "available": 1, "failures": [], "notify": false}).to_string(),
     );
     app.react();
     let updates = json!([
@@ -1744,22 +1689,22 @@ fn a_finished_updates_list_sets_the_badge() {
     ]);
     // Another page's rows leave it alone.
     app.page = Page::Installed;
-    app.c().set_rows(updates.to_string().into());
+    app.ctl.set_rows(updates.to_string());
     app.react();
     assert_eq!(app.background.available, 1);
     // A snapshot still reloading doesn't count yet.
     app.page = Page::Updates;
-    app.c().set_refreshing(true);
-    app.c().set_rows(json!([updates[0]]).to_string().into());
+    app.ctl.set_refreshing(true);
+    app.ctl.set_rows(json!([updates[0]]).to_string());
     app.react();
     assert_eq!(app.background.available, 1);
-    app.c().set_refreshing(false);
+    app.ctl.set_refreshing(false);
     app.react();
     assert_eq!(app.background.available, 1);
     // The finished list does, quietly.
-    app.c()
-        .set_report_state(json!({"phase":"complete"}).to_string().into());
-    app.c().set_rows(updates.to_string().into());
+    app.ctl
+        .set_report_state(json!({"phase":"complete"}).to_string());
+    app.ctl.set_rows(updates.to_string());
     app.react();
     assert_eq!(app.background.available, 2);
     assert!(!app.background.notify);
@@ -1769,7 +1714,7 @@ fn a_finished_updates_list_sets_the_badge() {
     // A list narrowed to some sources is only part of the count.
     app.page_sources
         .insert(Page::Updates, ["apt".to_owned()].into_iter().collect());
-    app.c().set_rows(json!([updates[0]]).to_string().into());
+    app.ctl.set_rows(json!([updates[0]]).to_string());
     app.react();
     assert_eq!(app.background.available, 2);
 }
@@ -1786,7 +1731,7 @@ fn big_row_lists_come_back_the_same_from_memory() {
         .to_string()
     };
     let show = |app: &mut App, text: &str| {
-        app.c().set_rows(text.into());
+        app.ctl.set_rows(text);
         app.react();
         app.rows[0].name.clone()
     };
@@ -1809,7 +1754,7 @@ fn big_row_lists_come_back_the_same_from_memory() {
 fn the_window_sleeps_until_something_is_due() {
     let mut app = app();
     let now = Instant::now();
-    app.c().set_needs_poll(false);
+    app.ctl.set_needs_poll(false);
     app.last_poll = now;
     app.next_check = now + Duration::from_secs(60);
     assert_eq!(app.tick(now), SLEEP);
@@ -1832,18 +1777,18 @@ fn the_window_sleeps_until_something_is_due() {
     app.toast = None;
     app.restart_at = None;
     app.next_check = now + Duration::from_secs(60);
-    app.c().set_needs_poll(true);
+    app.ctl.set_needs_poll(true);
     app.last_poll = now;
     let soon = now + Duration::from_millis(10);
     let wait = app.tick(soon);
     assert_eq!(app.last_poll, soon);
     // Still reading, and nothing is due: it looks again in a second in case
     // a worker stops without a reply.
-    assert!(*app.ctl.needs_poll());
+    assert!(app.ctl.needs_poll());
     assert_eq!(wait, Duration::from_secs(1));
     // While a change runs, its output is read in batches: a poll too soon
     // after the last waits for its turn.
-    app.c().set_busy(true);
+    app.ctl.set_busy(true);
     app.react();
     let sooner = soon + Duration::from_millis(10);
     assert_eq!(app.tick(sooner), POLL_BUSY - Duration::from_millis(10));
@@ -1861,7 +1806,7 @@ fn wait_for_new_releases_is_saved_where_pkd_reads_it() {
     let open = || {
         let (store, settings) = Store::open(Some(dir.clone()), None);
         App::with_controller(
-            create_synthetic_controller(empty),
+            Controller::synthetic(empty),
             settings,
             store,
             Platform::start(|| {}),
@@ -1910,7 +1855,7 @@ fn settings_wait_for_a_drag_to_end_before_they_are_written() {
     let _ = std::fs::remove_dir_all(&dir);
     let (store, settings) = Store::open(Some(dir.clone()), None);
     let mut app = App::with_controller(
-        create_synthetic_controller(empty),
+        Controller::synthetic(empty),
         settings,
         store,
         Platform::start(|| {}),
@@ -1932,13 +1877,13 @@ fn sources_can_be_checked_again() {
     let mut app = app();
     // The first check, from the start, ends first.
     let deadline = Instant::now() + Duration::from_secs(20);
-    while *app.ctl.needs_poll() && Instant::now() < deadline {
+    while app.ctl.needs_poll() && Instant::now() < deadline {
         app.tick(Instant::now() + Duration::from_secs(2));
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(!*app.ctl.needs_poll());
-    app.c().recheck_sources();
-    assert!(*app.ctl.needs_poll());
+    assert!(!app.ctl.needs_poll());
+    app.ctl.recheck_sources();
+    assert!(app.ctl.needs_poll());
 }
 
 fn idle_tray_app() -> App {
@@ -1947,7 +1892,7 @@ fn idle_tray_app() -> App {
         ..Launch::default()
     });
     app.platform.record_notifications();
-    app.c().set_window_open(false);
+    app.ctl.set_window_open(false);
     // The first check of the sources, from the start, runs even then.
     assert!(!app.idle());
     let deadline = Instant::now() + Duration::from_secs(20);
@@ -1971,12 +1916,12 @@ fn the_tray_is_idle_only_with_nothing_running_or_waiting() {
     app.restart_at = Some(Instant::now());
     assert!(!app.idle());
     app.restart_at = None;
-    app.c().set_needs_poll(true);
+    app.ctl.set_needs_poll(true);
     assert!(!app.idle());
-    app.c().set_needs_poll(false);
-    app.c().set_confirmation("{\"title\":\"Remove?\"}".into());
+    app.ctl.set_needs_poll(false);
+    app.ctl.set_confirmation("{\"title\":\"Remove?\"}");
     assert!(!app.idle());
-    app.c().set_confirmation(QString::default());
+    app.ctl.set_confirmation(String::new());
     assert!(app.idle());
 }
 
@@ -2055,7 +2000,7 @@ fn select_all_never_checks_a_task_that_deletes_data() {
         {"kind":"cleanup", "name":"deps", "source":"apt", "cleanup_key":"deps", "cleanup_kind":"orphan_dependencies", "cleanup_opt_in":true},
         {"kind":"cleanup", "name":"sccache", "source":"dev-caches", "cleanup_key":"sccache", "cleanup_kind":"package_cache"}
     ]);
-    app.c().set_rows(rows.to_string().into());
+    app.ctl.set_rows(rows.to_string());
     app.react();
     app.refresh_items();
     let row = |index: usize| serde_json::from_value::<Row>(rows[index].clone()).unwrap();
@@ -2117,7 +2062,7 @@ fn select_all_and_none_touch_every_row_off_clean_and_only_tasks_on_it() {
         {"kind":"package", "name":"tool", "source":"apt"},
         {"kind":"package", "name":"other", "source":"apt"}
     ]);
-    app.c().set_rows(rows.to_string().into());
+    app.ctl.set_rows(rows.to_string());
     app.react();
     app.refresh_items();
     let row = |index: usize| serde_json::from_value::<Row>(rows[index].clone()).unwrap();
@@ -2142,7 +2087,7 @@ fn clean_selected_reviews_only_the_checked_batch_tasks() {
         {"kind":"cleanup", "name":"two", "source":"dev-caches", "cleanup_key":"two", "cleanup_kind":"package_cache"},
         {"kind":"cleanup", "name":"vol", "source":"docker", "cleanup_key":"vol", "cleanup_kind":"data", "cleanup_opt_in":true}
     ]);
-    app.c().set_rows(rows.to_string().into());
+    app.ctl.set_rows(rows.to_string());
     app.react();
     app.refresh_items();
     let two: Row = serde_json::from_value(rows[1].clone()).unwrap();
@@ -2169,7 +2114,7 @@ fn clean_selected_reviews_only_the_checked_batch_tasks() {
     // Nothing checked: nothing to review.
     let mut app = self::app();
     app.page = Page::Clean;
-    app.c().set_rows(json!([rows[2]]).to_string().into());
+    app.ctl.set_rows(json!([rows[2]]).to_string());
     app.react();
     app.refresh_items();
     app.clean_selected();
@@ -2231,7 +2176,7 @@ fn refresh_failure_survives_the_real_worker_completion() {
     settings.source_list = "flatpak".into();
     settings.background_mode = false;
     let mut app = App::with_controller(
-        create_synthetic_controller(failing_engine),
+        Controller::synthetic(failing_engine),
         settings,
         store,
         Platform::start(|| {}),
@@ -2301,11 +2246,8 @@ fn refresh_checks_block_changes_and_other_work_keeps_its_existing_rules() {
 fn checks_tell_about_what_automatic_updates_leave_or_say_nothing() {
     let mut app = app();
     // An automatic run installs 3 and leaves 2 for you.
-    app.c().set_background_state(
-        json!({"available": 5, "notify": true, "manual": 2})
-            .to_string()
-            .into(),
-    );
+    app.ctl
+        .set_background_state(json!({"available": 5, "notify": true, "manual": 2}).to_string());
     app.react();
     assert_eq!(
         app.platform.recorded(),
@@ -2317,8 +2259,8 @@ fn checks_tell_about_what_automatic_updates_leave_or_say_nothing() {
     // Do nothing: the badge still counts, and nothing pops up.
     app.settings
         .set_found_updates(crate::settings::FoundUpdates::Nothing);
-    app.c()
-        .set_background_state(json!({"available": 3, "notify": true}).to_string().into());
+    app.ctl
+        .set_background_state(json!({"available": 3, "notify": true}).to_string());
     app.react();
     assert_eq!(app.background.available, 3);
     assert_eq!(app.platform.recorded().len(), 1);
@@ -2351,7 +2293,7 @@ fn the_last_flatpak_link_scope_is_saved_and_starts_the_next_link() {
     let _ = std::fs::remove_dir_all(&dir);
     let (store, settings) = Store::open(Some(dir.clone()), None);
     let mut app = App::with_controller(
-        create_synthetic_controller(empty),
+        Controller::synthetic(empty),
         settings,
         store,
         Platform::start(|| {}),
@@ -2365,7 +2307,7 @@ fn the_last_flatpak_link_scope_is_saved_and_starts_the_next_link() {
     let (store, settings) = Store::open(Some(dir.clone()), None);
     assert!(settings.opened_flatpaks_for_system);
     let mut again = App::with_controller(
-        create_synthetic_controller(empty),
+        Controller::synthetic(empty),
         settings,
         store,
         Platform::start(|| {}),
@@ -2386,7 +2328,7 @@ fn settings_tell_the_controller_which_sources_to_leave_for_you() {
     app.settings.set_installs_automatically("apt", false);
     // Waiting for the charger and a free connection starts on.
     app.apply_settings();
-    assert!(app.c().auto_update());
+    assert!(app.ctl.auto_update());
     assert_eq!(app.ctl.manual_sources(), ["apt"]);
     assert_eq!(
         app.ctl.waits(),
@@ -2491,7 +2433,7 @@ fn every_section_shows_its_own_rows_after_leaving_one_mid_reload() {
         if app.retained.is_some() || wrong.borrow().contains_key(case) {
             return;
         }
-        let held: Vec<Row> = model::parse(app.ctl.rows().as_str());
+        let held: Vec<Row> = model::parse(app.ctl.rows());
         let not_updates = app
             .items
             .iter()
@@ -2516,13 +2458,13 @@ fn every_section_shows_its_own_rows_after_leaving_one_mid_reload() {
                 settings.source_list = "flatpak".into();
                 settings.background_mode = false;
                 let mut app = App::with_controller(
-                    create_synthetic_controller(slow_source::engine),
+                    Controller::synthetic(slow_source::engine),
                     settings,
                     store,
                     Platform::start(|| {}),
                     Launch::default(),
                 );
-                app.c().set_window_open(true);
+                app.ctl.set_window_open(true);
                 let run = |app: &mut App, check: &dyn Fn(&App)| {
                     let until = Instant::now() + Duration::from_secs(10);
                     loop {
@@ -2579,7 +2521,7 @@ fn row_buttons_on_kept_rows_wait_for_the_reload() {
     app.choose(1, false);
     // A reload streams fewer rows than the list it keeps on screen.
     app.retained = Some(app.rows.clone());
-    app.c().set_busy(true);
+    app.ctl.set_busy(true);
     app.react();
     rows(&mut app, json!([row("a", json!({}))]));
     assert_eq!(app.items.len(), 2);
@@ -2597,7 +2539,7 @@ fn a_section_drops_rows_it_holds_for_another_one() {
     rows(&mut app, json!([row("a", json!({})), row("b", json!({}))]));
     // A reload keeps them on screen while the controller has none.
     app.retained = Some(app.rows.clone());
-    app.c().set_busy(true);
+    app.ctl.set_busy(true);
     app.react();
     rows(&mut app, json!([]));
     assert_eq!(app.rows.len(), 2);
@@ -2762,12 +2704,12 @@ fn the_tray_restarts_once_after_continuous_idle_time() {
     // Even when the old deadline has passed, a new review blocks restart.
     let old = Instant::now() - SETTLE;
     tray.idle_since = Some(old);
-    app.c().set_confirmation("Review the update".into());
+    app.ctl.set_confirmation("Review the update");
     assert_eq!(step(&mut app, &mut tray), period);
     assert!(app.confirm_open && !tray.was_idle);
     assert_eq!(tray.idle_since, None);
     assert!(tray.fresh_due);
-    app.c().set_confirmation(QString::default());
+    app.ctl.set_confirmation(String::new());
     let resumed = Instant::now();
     assert_eq!(step(&mut app, &mut tray), period);
     assert!(tray.was_idle && !app.confirm_open);
@@ -2918,11 +2860,8 @@ fn a_tray_with_nothing_due_never_starts_fresh() {
 fn update_notices_need_background_mode() {
     let mut app = app();
     app.settings.background_mode = false;
-    app.c().set_auto_update_result(
-        json!({"updated": 2, "failed": 0, "total": 2})
-            .to_string()
-            .into(),
-    );
+    app.ctl
+        .set_auto_update_result(json!({"updated": 2, "failed": 0, "total": 2}).to_string());
     app.react();
     assert!(app.platform.recorded().is_empty());
 }
@@ -2930,7 +2869,7 @@ fn update_notices_need_background_mode() {
 #[test]
 fn the_request_to_restart_stays_for_a_day() {
     let mut app = app();
-    app.c().set_self_update("manual".into());
+    app.ctl.set_self_update("manual");
     app.react();
     let shown = app.restart_toast.as_ref().expect("asks to restart").shown;
     app.tick(shown + Duration::from_secs(23 * 60 * 60));
@@ -2953,17 +2892,14 @@ fn a_new_plan_that_must_choose_where_it_installs_asks_in_the_dialog() {
     rows(&mut app, json!([row("a", json!({}))]));
     app.choose(0, true);
     app.review_on = ReviewOn::Page(app.selected.clone().unwrap());
-    app.c()
-        .set_confirmation_data(json!({"action": "Remove A"}).to_string().into());
-    app.c().set_confirmation("Remove A?".into());
+    app.ctl
+        .set_confirmation_data(json!({"action": "Remove A"}).to_string());
+    app.ctl.set_confirmation("Remove A?");
     app.react();
     assert!(app.review_on_page && !app.confirm_open);
-    app.c().set_confirmation_data(
-        json!({"action": "Install", "flatpak_scope": "user"})
-            .to_string()
-            .into(),
-    );
-    app.c().set_confirmation("Install A?".into());
+    app.ctl
+        .set_confirmation_data(json!({"action": "Install", "flatpak_scope": "user"}).to_string());
+    app.ctl.set_confirmation("Install A?");
     app.react();
     assert!(app.confirm_open);
 }
@@ -2981,11 +2917,8 @@ fn turning_a_review_down_lets_its_rows_go() {
 #[test]
 fn hiding_a_toast_dismisses_only_the_notice_it_came_from() {
     let mut app = app();
-    app.c().set_notice(
-        json!({"kind": "info", "title": "Nothing to do"})
-            .to_string()
-            .into(),
-    );
+    app.ctl
+        .set_notice(json!({"kind": "info", "title": "Nothing to do"}).to_string());
     app.react();
     assert!(app.toast.as_ref().is_some_and(|toast| toast.from_notice));
     app.toast = Some(Toast {
@@ -3149,12 +3082,10 @@ fn the_tray_icon_follows_the_accent() {
 fn updates_are_not_checked_again_while_a_review_waits() {
     let mut app = app();
     app.page = Page::Updates;
-    app.c().set_source_catalog(
-        json!([{"source":"npm", "available":true, "capabilities":["installed"]}])
-            .to_string()
-            .into(),
+    app.ctl.set_source_catalog(
+        json!([{"source":"npm", "available":true, "capabilities":["installed"]}]).to_string(),
     );
-    app.c().set_confirmation("Review npm upgrade".into());
+    app.ctl.set_confirmation("Review npm upgrade");
     app.react();
     assert!(app.confirmation.is_some());
     app.refresh_page();
@@ -3166,7 +3097,7 @@ fn updates_are_not_checked_again_while_a_review_waits() {
 fn disabling_background_checks_does_not_leave_an_expired_wakeup() {
     let mut app = app();
     app.settings.background_mode = false;
-    app.c().set_needs_poll(false);
+    app.ctl.set_needs_poll(false);
     let now = Instant::now();
     app.next_check = now;
     assert_eq!(app.tick(now), SLEEP);
@@ -3191,7 +3122,7 @@ fn quit_wins_over_later_tray_commands_in_the_same_batch() {
 
 #[test]
 fn tray_quit_cancels_the_queue_and_polls_the_running_write_to_completion() {
-    use pkgdeck_app::controller::ffi::create_synthetic_controller_with_activity;
+    use pkgdeck_app::controller::Controller;
     use pkgdeck_core::{
         activity::{History, State},
         fake::Fake,
@@ -3234,14 +3165,14 @@ fn tray_quit_cancels_the_queue_and_polls_the_running_write_to_completion() {
     settings.source_list = "flatpak".into();
     settings.tray_icon = crate::settings::TrayIcon::Never;
     let mut app = App::with_controller(
-        create_synthetic_controller_with_activity(engine, path),
+        Controller::synthetic_with_activity(engine, path),
         settings,
         store,
         Platform::start(|| {}),
         Launch::default(),
     );
     app.platform.record_notifications();
-    app.c().set_window_open(false);
+    app.ctl.set_window_open(false);
     app.open_page(Page::Installed);
     let deadline = Instant::now() + Duration::from_secs(10);
     while !app.idle() {
@@ -3249,7 +3180,7 @@ fn tray_quit_cancels_the_queue_and_polls_the_running_write_to_completion() {
             Instant::now() < deadline,
             "installed packages never arrived"
         );
-        app.c().poll();
+        app.ctl.poll();
         app.react();
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -3258,8 +3189,8 @@ fn tray_quit_cancels_the_queue_and_polls_the_running_write_to_completion() {
     // No poll between confirmations. Even a fast worker still owns the
     // first change until the controller processes its final reply.
     for index in [0, 1] {
-        app.c().propose("remove".into(), index);
-        app.c().confirm(true);
+        app.ctl.propose("remove", index);
+        app.ctl.confirm(true);
         app.react();
     }
     assert!(app.busy && app.writing);
@@ -3271,7 +3202,7 @@ fn tray_quit_cancels_the_queue_and_polls_the_running_write_to_completion() {
     app.handle(Event::Quit);
     assert_eq!(app.window_request, WindowRequest::None);
     assert!(app.force_quit && app.close_pending);
-    assert!(app.ctl.status().as_str().starts_with("Cancelling"));
+    assert!(app.ctl.status().starts_with("Cancelling"));
     let entries = history.entries().expect("cancelled queue");
     assert_eq!(entries[0].state, State::Running);
     assert_eq!(entries[1].state, State::Cancelled);
@@ -3302,7 +3233,7 @@ fn tray_quit_cancels_a_read_and_ignores_commands_until_it_finishes() {
     assert!(app.busy && app.reading && !app.writing);
     app.handle(Event::Open);
     app.handle(Event::Quit);
-    assert!(app.ctl.status().as_str().starts_with("Cancelling"));
+    assert!(app.ctl.status().starts_with("Cancelling"));
     for event in [
         Event::Open,
         Event::Toggle,
@@ -3333,7 +3264,7 @@ fn tray_quit_cancels_a_read_and_ignores_commands_until_it_finishes() {
 #[test]
 fn tray_quit_waits_for_a_background_write_without_a_busy_transition() {
     let mut app = idle_tray_app();
-    app.c().set_writing(true);
+    app.ctl.set_writing(true);
     app.react();
     assert!(app.writing && !app.busy);
     app.handle(Event::Quit);
@@ -3341,8 +3272,8 @@ fn tray_quit_waits_for_a_background_write_without_a_busy_transition() {
     assert!(app
         .tray_step(&mut tray, |_| panic!("unexpected restart"))
         .is_ok());
-    app.c().set_writing(false);
-    app.c().set_notification_history("final history".into());
+    app.ctl.set_writing(false);
+    app.ctl.set_notification_history("final history");
     assert_eq!(
         app.tray_step(&mut tray, |_| panic!("unexpected restart")),
         Err(TrayExit::Quit)
@@ -3355,11 +3286,11 @@ fn tray_quit_cancels_a_quiet_read_even_when_the_window_is_not_busy() {
     let mut app = idle_tray_app();
     app.open_page(Page::Installed);
     // A quiet reload has a reader behind cached rows without a busy indicator.
-    app.c().set_busy(false);
+    app.ctl.set_busy(false);
     app.react();
     assert!(app.reading && !app.busy);
     app.handle(Event::Quit);
-    assert!(app.ctl.status().as_str().starts_with("Cancelling"));
+    assert!(app.ctl.status().starts_with("Cancelling"));
     assert_eq!(app.window_request, WindowRequest::None);
     let deadline = Instant::now() + Duration::from_secs(10);
     while app.window_request == WindowRequest::None {
@@ -3374,15 +3305,15 @@ fn tray_quit_cancels_a_quiet_read_even_when_the_window_is_not_busy() {
 #[test]
 fn shutdown_waits_for_an_approval_already_requested_without_a_package_job() {
     let mut app = app();
-    app.c().allow_system_updates(true);
-    assert!(*app.ctl.needs_poll());
+    app.ctl.allow_system_updates(true);
+    assert!(app.ctl.needs_poll());
     app.quit();
     assert!(app.close_pending && app.force_quit);
     assert_eq!(app.window_request, WindowRequest::None);
     let deadline = Instant::now() + Duration::from_secs(5);
     while app.window_request != WindowRequest::Quit {
         assert!(Instant::now() < deadline, "quit did not settle");
-        app.c().poll();
+        app.ctl.poll();
         app.react();
         std::thread::yield_now();
     }
@@ -3396,7 +3327,7 @@ fn shutdown_waits_for_an_approval_already_requested_without_a_package_job() {
 fn closing_polls_a_busy_job_at_the_deadline_and_stops_after_quit() {
     let mut app = app();
     app.settings.background_mode = false;
-    app.c().set_busy(true);
+    app.ctl.set_busy(true);
     app.react();
     assert!(!app.close_requested());
     app.handle(Event::Open);
@@ -3409,12 +3340,12 @@ fn closing_polls_a_busy_job_at_the_deadline_and_stops_after_quit() {
     app.tick(due);
     assert_eq!(app.last_poll, due);
 
-    app.c().set_busy(false);
+    app.ctl.set_busy(false);
     app.react();
     assert_eq!(app.window_request, WindowRequest::Quit);
     app.handle(Event::Open);
     assert_eq!(app.window_request, WindowRequest::Quit);
-    app.c().set_needs_poll(true);
+    app.ctl.set_needs_poll(true);
     app.tick(due + POLL_BUSY);
     assert_eq!(app.last_poll, due);
 }
@@ -3422,22 +3353,22 @@ fn closing_polls_a_busy_job_at_the_deadline_and_stops_after_quit() {
 #[test]
 fn a_quiet_read_or_write_replaces_the_cancel_target_even_within_one_poll() {
     let mut app = app();
-    app.c().set_reading(true);
+    app.ctl.set_reading(true);
     app.react();
     let read = app.ui.job_id;
     // The old job ends and another starts before the window reacts.
-    app.c().set_reading(false);
-    app.c().set_reading(true);
+    app.ctl.set_reading(false);
+    app.ctl.set_reading(true);
     app.react();
     assert!(app.reading && !app.busy);
     assert_ne!(app.ui.job_id, read);
 
-    app.c().set_reading(false);
-    app.c().set_writing(true);
+    app.ctl.set_reading(false);
+    app.ctl.set_writing(true);
     app.react();
     let write = app.ui.job_id;
-    app.c().set_writing(false);
-    app.c().set_writing(true);
+    app.ctl.set_writing(false);
+    app.ctl.set_writing(true);
     app.react();
     assert!(app.writing && !app.busy);
     assert_ne!(app.ui.job_id, write);
@@ -3446,14 +3377,14 @@ fn a_quiet_read_or_write_replaces_the_cancel_target_even_within_one_poll() {
 #[test]
 fn progress_keeps_the_cancel_target_until_the_activity_changes() {
     let mut app = app();
-    app.c().set_writing(true);
-    app.c().set_progress(r#"{"activity_id":7,"done":1}"#.into());
+    app.ctl.set_writing(true);
+    app.ctl.set_progress(r#"{"activity_id":7,"done":1}"#);
     app.react();
     let job = app.ui.job_id;
-    app.c().set_progress(r#"{"activity_id":7,"done":2}"#.into());
+    app.ctl.set_progress(r#"{"activity_id":7,"done":2}"#);
     app.react();
     assert_eq!(app.ui.job_id, job);
-    app.c().set_progress(r#"{"activity_id":8,"done":0}"#.into());
+    app.ctl.set_progress(r#"{"activity_id":8,"done":0}"#);
     app.react();
     assert_ne!(app.ui.job_id, job);
 }
@@ -3468,7 +3399,7 @@ fn filtering_cancels_a_row_review_only_when_the_row_disappears() {
     );
     app.choose(0, true);
     app.propose("remove");
-    app.c().set_confirmation("Remove GIMP?".into());
+    app.ctl.set_confirmation("Remove GIMP?");
     app.react();
     assert!(app.review_on_page);
     assert!(!app.can_propose());
@@ -3495,15 +3426,12 @@ fn a_file_preview_blocks_list_proposals_and_keeps_its_review_when_filtered() {
     app.page = Page::Installed;
     rows(&mut app, json!([row("htop", json!({}))]));
     let package = row("archive", json!({"installed": null, "candidate": "1"}));
-    app.c().set_opened(
-        json!({"package": package, "action": "Install"})
-            .to_string()
-            .into(),
-    );
+    app.ctl
+        .set_opened(json!({"package": package, "action": "Install"}).to_string());
     app.react();
     assert!(!app.can_propose());
     app.run_page_action();
-    app.c().set_confirmation("Install archive?".into());
+    app.ctl.set_confirmation("Install archive?");
     app.react();
     assert!(app.review_on_page);
 
@@ -3530,15 +3458,15 @@ fn updating_checked_packages_waits_for_the_check_and_stops_at_shutdown() {
     let skipped = app.rows[0].clone();
     app.set_row_checked(&skipped, false);
     assert_eq!(app.updates_to_run(), 1);
-    app.c().set_busy(true);
-    app.c().set_writing(true);
+    app.ctl.set_busy(true);
+    app.ctl.set_writing(true);
     app.checking_updates = true;
     app.react();
     app.upgrade_updates();
     assert!(app.active_rows.is_empty());
 
-    app.c().set_writing(false);
-    app.c().set_busy(false);
+    app.ctl.set_writing(false);
+    app.ctl.set_busy(false);
     app.react();
     app.upgrade_updates();
     assert_eq!(app.active_rows, HashSet::from([app.rows[1].identity()]));
@@ -3606,28 +3534,25 @@ fn quitting_before_the_next_tick_saves_the_last_release_wait_without_rechecking(
 #[test]
 fn an_unfinished_updates_load_keeps_the_saved_badge_and_check_time() {
     let mut app = app();
-    app.c().set_background_state(
-        json!({"last_check": 100, "available": 4, "failures": [], "notify": false})
-            .to_string()
-            .into(),
+    app.ctl.set_background_state(
+        json!({"last_check": 100, "available": 4, "failures": [], "notify": false}).to_string(),
     );
     app.react();
     app.page = Page::Updates;
     for phase in ["", "loading", "stale", "cancelled"] {
-        app.c().set_busy(true);
-        app.c()
-            .set_report_state(json!({"phase":phase}).to_string().into());
+        app.ctl.set_busy(true);
+        app.ctl.set_report_state(json!({"phase":phase}).to_string());
         app.react();
-        app.c().set_busy(false);
+        app.ctl.set_busy(false);
         app.react();
         assert_eq!(app.background.available, 4, "{phase}");
         assert_eq!(app.background.last_check, Some(100), "{phase}");
     }
-    app.c().set_busy(true);
+    app.ctl.set_busy(true);
     app.react();
-    app.c()
-        .set_report_state(json!({"phase":"complete"}).to_string().into());
-    app.c().set_busy(false);
+    app.ctl
+        .set_report_state(json!({"phase":"complete"}).to_string());
+    app.ctl.set_busy(false);
     app.react();
     assert_eq!(app.background.available, 0);
 }
@@ -3636,15 +3561,13 @@ fn an_unfinished_updates_load_keeps_the_saved_badge_and_check_time() {
 fn failed_and_incomplete_sources_cannot_replace_a_full_update_count() {
     for phase in ["failed", "partial", "cached", "unsupported"] {
         let mut app = app();
-        app.c().set_background_state(
-            json!({"last_check":100,"available":4,"failures":[],"notify":false})
-                .to_string()
-                .into(),
+        app.ctl.set_background_state(
+            json!({"last_check":100,"available":4,"failures":[],"notify":false}).to_string(),
         );
         app.react();
         let saved = app.settings.last_background_state.clone();
         app.page = Page::Updates;
-        app.c().set_busy(true);
+        app.ctl.set_busy(true);
         app.react();
         let mut report = json!({"phase":phase,"checked_at":200});
         if phase != "unsupported" {
@@ -3652,14 +3575,12 @@ fn failed_and_incomplete_sources_cannot_replace_a_full_update_count() {
         }
         if matches!(phase, "partial" | "cached") {
             report["successful_sources"] = json!(["apt"]);
-            app.c().set_rows(
-                json!([row("a", json!({"candidate":"2","update":"available"}))])
-                    .to_string()
-                    .into(),
+            app.ctl.set_rows(
+                json!([row("a", json!({"candidate":"2","update":"available"}))]).to_string(),
             );
         }
-        app.c().set_report_state(report.to_string().into());
-        app.c().set_busy(false);
+        app.ctl.set_report_state(report.to_string());
+        app.ctl.set_busy(false);
         app.react();
         assert_eq!(app.background.available, 4, "{phase}");
         assert_eq!(app.background.last_check, Some(100), "{phase}");
@@ -3672,10 +3593,8 @@ fn a_first_cached_update_check_uses_the_original_read_time() {
     let mut app = app();
     assert_eq!(app.background.last_check, None);
     app.page = Page::Updates;
-    app.c().set_report_state(
-        json!({"phase":"cached","checked_at":200,"successful_sources":["apt"]})
-            .to_string()
-            .into(),
+    app.ctl.set_report_state(
+        json!({"phase":"cached","checked_at":200,"successful_sources":["apt"]}).to_string(),
     );
     rows(
         &mut app,
@@ -3695,18 +3614,13 @@ fn an_update_snapshot_counts_only_when_newer_and_keeps_its_read_time() {
         (Some(101), 1, 101),
     ] {
         let mut app = app();
-        app.c().set_background_state(
-            json!({"last_check":100,"available":4,"failures":[],"notify":false})
-                .to_string()
-                .into(),
+        app.ctl.set_background_state(
+            json!({"last_check":100,"available":4,"failures":[],"notify":false}).to_string(),
         );
         app.react();
         app.page = Page::Updates;
-        app.c().set_report_state(
-            json!({"phase":"cached","checked_at":read})
-                .to_string()
-                .into(),
-        );
+        app.ctl
+            .set_report_state(json!({"phase":"cached","checked_at":read}).to_string());
         rows(
             &mut app,
             json!([row("a", json!({"candidate":"2","update":"available"}))]),

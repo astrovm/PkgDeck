@@ -334,14 +334,17 @@ impl<T: Transport> Apt<T> {
         )?;
         parse_apt_upgrade_plan(&output)
     }
+    fn attach_icon(&mut self, home: Option<&std::path::Path>, package: &mut Package) {
+        if let Some(desktop) = self.desktop_entries().get(&package.id.name).cloned() {
+            package.icon = desktop_icon(home, &desktop);
+        }
+    }
     fn installed_metadata(&mut self, packages: Vec<PackageDetails>) -> Vec<Package> {
         let home = self.transport.env("HOME").map(PathBuf::from);
         packages
             .into_iter()
             .map(|mut d| {
-                if let Some(desktop) = self.desktop_entries().get(&d.package.id.name).cloned() {
-                    d.package.icon = desktop_icon(home.as_deref(), &desktop);
-                }
+                self.attach_icon(home.as_deref(), &mut d.package);
                 d.package.component_ids = self
                     .component_map()
                     .get(&d.package.id.name)
@@ -383,7 +386,7 @@ impl<T: Transport> Apt<T> {
         } else {
             self.transport.apt_query(mode, query, arch, cancel)
         }?;
-        serde_json::from_slice(&bytes("apt", result)?).map_err(|e| invalid("apt", e))
+        json("apt", result)
     }
     fn target(&self, id: &PackageId) -> Result<String, EngineError> {
         if id.backend != "apt" || id.scope != Scope::System {
@@ -454,13 +457,11 @@ impl<T: Transport> Backend for Apt<T> {
     fn search(&mut self, query: &str, cancel: &Cancellation) -> Result<Vec<Package>, EngineError> {
         let mut found = self.query("search", query, "", cancel)?;
         self.verify_upgrade_candidates(&mut found, cancel)?;
+        let home = self.transport.env("HOME").map(PathBuf::from);
         Ok(found
             .into_iter()
             .map(|mut d| {
-                let home = self.transport.env("HOME").map(PathBuf::from);
-                if let Some(desktop) = self.desktop_entries().get(&d.package.id.name).cloned() {
-                    d.package.icon = desktop_icon(home.as_deref(), &desktop);
-                }
+                self.attach_icon(home.as_deref(), &mut d.package);
                 d.package
             })
             .collect())
@@ -483,9 +484,7 @@ impl<T: Transport> Backend for Apt<T> {
             .iter()
             .map(|d| {
                 let mut package = d.package.clone();
-                if let Some(desktop) = self.desktop_entries().get(&package.id.name).cloned() {
-                    package.icon = desktop_icon(home.as_deref(), &desktop);
-                }
+                self.attach_icon(home.as_deref(), &mut package);
                 package
             })
             .collect();
@@ -527,9 +526,7 @@ impl<T: Transport> Backend for Apt<T> {
         };
         if details.package.installed_version.is_some() {
             let home = self.transport.env("HOME").map(PathBuf::from);
-            if let Some(desktop) = self.desktop_entries().get(&id.name).cloned() {
-                details.package.icon = desktop_icon(home.as_deref(), &desktop);
-            }
+            self.attach_icon(home.as_deref(), &mut details.package);
             details.package.component_ids = self
                 .component_map()
                 .get(&id.name)

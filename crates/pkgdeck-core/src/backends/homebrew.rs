@@ -24,6 +24,51 @@ pub struct HomebrewCask<T = NativeTransport> {
     icon: fn(&std::path::Path, &Cancellation) -> Option<PathBuf>,
 }
 
+fn brew_call(
+    transport: &(impl Transport + ?Sized),
+    args: &[&str],
+    cancel: &Cancellation,
+    write: bool,
+) -> Result<Completion, EngineError> {
+    Ok(transport.brew(&os_args(args), cancel, write)?)
+}
+
+fn detect_brew_prefix(
+    transport: &(impl Transport + ?Sized),
+    backend: &str,
+    cancel: &Cancellation,
+) -> Result<Result<PathBuf, Availability>, EngineError> {
+    match transport.brew(&["--prefix".into()], cancel, false) {
+        Ok(result) => {
+            let value = utf8(backend, result)?;
+            let path = PathBuf::from(value.trim());
+            if !path.is_absolute() {
+                return Err(invalid(backend, "prefix must be absolute"));
+            }
+            Ok(Ok(path))
+        }
+        Err(ExecutionError::Disabled(reason)) => Ok(Err(Availability::Unavailable(reason))),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn brew_target<'a>(
+    backend: &str,
+    prefix: Option<&PathBuf>,
+    valid_name: fn(&str) -> bool,
+    reason: &str,
+    id: &'a PackageId,
+) -> Result<&'a str, EngineError> {
+    if id.backend != backend
+        || id.architecture != std::env::consts::ARCH
+        || !valid_name(&id.name)
+        || prefix.is_none_or(|p| id.scope != (Scope::Environment { path: p.clone() }))
+    {
+        return Err(invalid(backend, reason));
+    }
+    Ok(&id.name)
+}
+
 /// One `brew update` at a time across checks. Callers that share a token
 /// already share one fetch; this only keeps a second check, or an explicit
 /// refresh, from taking Homebrew's git lock at the same moment. The next
@@ -495,15 +540,10 @@ impl<T: Transport> Homebrew<T> {
         cancel: &Cancellation,
         write: bool,
     ) -> Result<Completion, EngineError> {
-        Ok(self.transport.brew(
-            &args.iter().map(OsString::from).collect::<Vec<_>>(),
-            cancel,
-            write,
-        )?)
+        brew_call(&self.transport, args, cancel, write)
     }
     fn parse(&self, result: Completion) -> Result<Vec<PackageDetails>, EngineError> {
-        let report: FormulaReport = serde_json::from_slice(&bytes("homebrew", result)?)
-            .map_err(|e| invalid("homebrew", e))?;
+        let report: FormulaReport = json("homebrew", result)?;
         let prefix = self
             .prefix
             .as_ref()
@@ -568,20 +608,13 @@ impl<T: Transport> Homebrew<T> {
             .collect()
     }
     fn target<'a>(&self, id: &'a PackageId) -> Result<&'a str, EngineError> {
-        if id.backend != "homebrew"
-            || id.architecture != std::env::consts::ARCH
-            || !formula_name(&id.name)
-            || self
-                .prefix
-                .as_ref()
-                .is_none_or(|p| id.scope != (Scope::Environment { path: p.clone() }))
-        {
-            return Err(invalid(
-                "homebrew",
-                "foreign identity or invalid formula name",
-            ));
-        }
-        Ok(&id.name)
+        brew_target(
+            "homebrew",
+            self.prefix.as_ref(),
+            formula_name,
+            "foreign identity or invalid formula name",
+            id,
+        )
     }
 }
 impl<T: Transport> Backend for Homebrew<T> {
@@ -635,21 +668,16 @@ impl<T: Transport> Backend for Homebrew<T> {
         CLEAN_CAPABILITIES
     }
     fn detect(&mut self, cancel: &Cancellation) -> Result<Availability, EngineError> {
-        let result = self.transport.brew(&["--prefix".into()], cancel, false);
-        if let Ok(result) = &result {
-            let value = String::from_utf8(bytes("homebrew", result.clone())?)
-                .map_err(|e| invalid("homebrew", e))?;
-            let path = PathBuf::from(value.trim());
-            if !path.is_absolute() {
-                return Err(invalid("homebrew", "prefix must be absolute"));
+        match detect_brew_prefix(&self.transport, "homebrew", cancel)? {
+            Ok(path) => {
+                self.prefix = Some(path);
+                Ok(Availability::Available)
             }
-            self.prefix = Some(path);
+            Err(unavailable) => Ok(unavailable),
         }
-        availability(result)
     }
     fn search(&mut self, query: &str, cancel: &Cancellation) -> Result<Vec<Package>, EngineError> {
-        let data = bytes("homebrew", self.call(&["formulae"], cancel, false)?)?;
-        let names = String::from_utf8(data).map_err(|e| invalid("homebrew", e))?;
+        let names = utf8("homebrew", self.call(&["formulae"], cancel, false)?)?;
         let matches: Vec<_> = names.lines().filter(|n| search_matches(n, query)).collect();
         if matches.iter().any(|n| !formula_name(n)) {
             return Err(invalid("homebrew", "invalid formula name"));
@@ -798,11 +826,7 @@ impl<T: Transport> HomebrewCask<T> {
         cancel: &Cancellation,
         write: bool,
     ) -> Result<Completion, EngineError> {
-        Ok(self.transport.brew(
-            &args.iter().map(OsString::from).collect::<Vec<_>>(),
-            cancel,
-            write,
-        )?)
+        brew_call(&self.transport, args, cancel, write)
     }
     /// The icon of the app an installed cask put in an Applications folder.
     fn cask_icon(&self, cask: &Cask, cancel: &Cancellation) -> Option<PathBuf> {
@@ -823,8 +847,7 @@ impl<T: Transport> HomebrewCask<T> {
         installable_only: bool,
         cancel: &Cancellation,
     ) -> Result<Vec<PackageDetails>, EngineError> {
-        let report: CaskReport = serde_json::from_slice(&bytes("homebrew-cask", result)?)
-            .map_err(|e| invalid("homebrew-cask", e))?;
+        let report: CaskReport = json("homebrew-cask", result)?;
         let prefix = self
             .prefix
             .as_ref()
@@ -884,20 +907,13 @@ impl<T: Transport> HomebrewCask<T> {
             .collect()
     }
     fn target<'a>(&self, id: &'a PackageId) -> Result<&'a str, EngineError> {
-        if id.backend != "homebrew-cask"
-            || id.architecture != std::env::consts::ARCH
-            || !cask_token(&id.name)
-            || self
-                .prefix
-                .as_ref()
-                .is_none_or(|p| id.scope != (Scope::Environment { path: p.clone() }))
-        {
-            return Err(invalid(
-                "homebrew-cask",
-                "foreign identity or invalid cask token",
-            ));
-        }
-        Ok(&id.name)
+        brew_target(
+            "homebrew-cask",
+            self.prefix.as_ref(),
+            cask_token,
+            "foreign identity or invalid cask token",
+            id,
+        )
     }
 }
 /// What `brew upgrade` said about `token` before going on to the next cask:
@@ -971,11 +987,10 @@ impl<T: Transport> HomebrewCask<T> {
         let Some(io) = &self.adoption else {
             return Ok(None);
         };
-        let info: serde_json::Value = serde_json::from_slice(&bytes(
+        let info: serde_json::Value = json(
             "homebrew-cask",
             self.call(&["info", "--json=v2", "--cask", "--", token], cancel, false)?,
-        )?)
-        .map_err(|e| invalid("homebrew-cask", e))?;
+        )?;
         adopt::plan(io.as_ref(), &info["casks"][0], cancel)
     }
 }
@@ -1031,29 +1046,23 @@ impl<T: Transport> Backend for HomebrewCask<T> {
         CAPABILITIES
     }
     fn detect(&mut self, cancel: &Cancellation) -> Result<Availability, EngineError> {
-        let result = self.transport.brew(&["--prefix".into()], cancel, false);
-        if let Ok(result) = &result {
-            let value = String::from_utf8(bytes("homebrew-cask", result.clone())?)
-                .map_err(|e| invalid("homebrew-cask", e))?;
-            let path = PathBuf::from(value.trim());
-            if !path.is_absolute() {
-                return Err(invalid("homebrew-cask", "prefix must be absolute"));
-            }
-            self.prefix = Some(path);
-            if !cfg!(target_os = "macos") {
-                let version = bytes("homebrew-cask", self.call(&["--version"], cancel, false)?)?;
-                if !linux_casks_supported(&String::from_utf8_lossy(&version)) {
-                    return Ok(Availability::Unavailable(
-                        "Homebrew Casks on Linux need Homebrew 6.0 or later".into(),
-                    ));
-                }
+        let path = match detect_brew_prefix(&self.transport, "homebrew-cask", cancel)? {
+            Ok(path) => path,
+            Err(unavailable) => return Ok(unavailable),
+        };
+        self.prefix = Some(path);
+        if !cfg!(target_os = "macos") {
+            let version = bytes("homebrew-cask", self.call(&["--version"], cancel, false)?)?;
+            if !linux_casks_supported(&String::from_utf8_lossy(&version)) {
+                return Ok(Availability::Unavailable(
+                    "Homebrew Casks on Linux need Homebrew 6.0 or later".into(),
+                ));
             }
         }
-        availability(result)
+        Ok(Availability::Available)
     }
     fn search(&mut self, query: &str, cancel: &Cancellation) -> Result<Vec<Package>, EngineError> {
-        let data = bytes("homebrew-cask", self.call(&["casks"], cancel, false)?)?;
-        let names = String::from_utf8(data).map_err(|e| invalid("homebrew-cask", e))?;
+        let names = utf8("homebrew-cask", self.call(&["casks"], cancel, false)?)?;
         let matches: Vec<_> = names
             .lines()
             .filter(|n| !n.trim().is_empty() && search_matches(n, query))
@@ -1359,6 +1368,27 @@ mod tests {
         fn env(&self, name: &str) -> Option<OsString> {
             (name == "HOME").then(|| self.home.clone().into_os_string())
         }
+    }
+
+    #[test]
+    fn cask_detect_reports_unavailable_when_brew_is_disabled() {
+        struct MissingBrew;
+        impl Transport for MissingBrew {
+            fn brew(
+                &self,
+                _: &[OsString],
+                _: &Cancellation,
+                _: bool,
+            ) -> Result<Completion, ExecutionError> {
+                Err(ExecutionError::Disabled("brew not found".into()))
+            }
+        }
+        assert_eq!(
+            HomebrewCask::new(MissingBrew)
+                .detect(&Cancellation::default())
+                .unwrap(),
+            Availability::Unavailable("brew not found".into())
+        );
     }
 
     #[test]

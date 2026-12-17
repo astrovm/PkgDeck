@@ -33,7 +33,7 @@ fn app() -> App {
     let (store, mut settings) = Store::open(None, None);
     settings.appearance = Appearance::Dark;
     let mut app = App::with_controller(
-        pkgdeck_app::controller::ffi::create_synthetic_controller(|_, _, _, _| {
+        pkgdeck_app::controller::Controller::synthetic(|_, _, _, _| {
             Ok(pkgdeck_core::engine::Engine::default())
         }),
         settings,

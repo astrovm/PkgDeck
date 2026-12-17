@@ -1,5 +1,4 @@
-//! PkgDeck's icons, the same line drawings as the Qt app's DeckIcon.qml:
-//! polylines on a 24×24 grid, stroked in one colour.
+//! PkgDeck's icons: polylines on a 24×24 grid, stroked in one colour.
 
 /// The strokes of the icon called `name`, as `[x0, y0, x1, y1, …]`.
 pub fn strokes(name: &str) -> &'static [&'static [f32]] {

@@ -6,7 +6,7 @@ use crate::{
     model::{self, Page},
 };
 use gpui::{
-    div, list, prelude::*, px, ClipboardItem, Div, FontWeight, Hsla, MouseButton, Role, Toggled,
+    div, list, prelude::*, px, ClipboardItem, Div, FontWeight, Hsla, MouseButton, Role,
     Window as NativeWindow,
 };
 use serde_json::json;
@@ -49,8 +49,7 @@ fn reason(app: &App, failure: &model::Failure) -> String {
 }
 
 pub fn open_picker(app: &mut App) {
-    app.c().check_sources();
-    app.react();
+    app.check_sources();
     app.ui.picker_search.clear();
     app.ui.picker_duplicates = app.duplicates_only;
     app.ui.picker_focus = true;
@@ -465,11 +464,7 @@ impl Window {
                         }
                     })
                     .role(Role::RadioButton)
-                    .aria_toggled(if active {
-                        Toggled::True
-                    } else {
-                        Toggled::False
-                    }),
+                    .aria_toggled(toggled(active)),
             );
         }
         choices
@@ -579,6 +574,21 @@ impl Window {
         (body, Some(buttons))
     }
 
+    fn mono_block(
+        &self,
+        id: impl Into<gpui::SharedString>,
+        text: &str,
+        size: f32,
+        window: &mut NativeWindow,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        super::text::selectable(id, text.trim().to_owned(), self.skin, window, cx)
+            .focus_target()
+            .text_color(self.skin.palette.muted)
+            .text_size(unit(size))
+            .font_family("monospace")
+    }
+
     fn confirmation_line(
         &self,
         line: &Line,
@@ -600,19 +610,8 @@ impl Window {
                 );
             }
             Line::Text => {
-                outer = outer.child(
-                    super::text::selectable(
-                        "confirm-details",
-                        data.details.trim().to_owned(),
-                        self.skin,
-                        window,
-                        cx,
-                    )
-                    .focus_target()
-                    .text_color(p.muted)
-                    .text_size(unit(13.))
-                    .font_family("monospace"),
-                )
+                outer =
+                    outer.child(self.mono_block("confirm-details", &data.details, 13., window, cx))
             }
             Line::Item(index) => {
                 let item = data.items.get(*index)?;
@@ -651,19 +650,13 @@ impl Window {
                     outer = outer.child(self.muted(item.note.clone()));
                 }
                 if !item.preview.trim().is_empty() {
-                    outer = outer.child(
-                        super::text::selectable(
-                            format!("confirm-preview-{index}"),
-                            item.preview.trim().to_owned(),
-                            self.skin,
-                            window,
-                            cx,
-                        )
-                        .focus_target()
-                        .text_color(p.muted)
-                        .text_size(unit(13.))
-                        .font_family("monospace"),
-                    );
+                    outer = outer.child(self.mono_block(
+                        format!("confirm-preview-{index}"),
+                        &item.preview,
+                        13.,
+                        window,
+                        cx,
+                    ));
                 }
             }
         }
@@ -737,10 +730,7 @@ impl Window {
                 .icon_only(true)
                 .icon("refresh")
                 .enabled(!app.busy)
-                .show(self, cx, |app| {
-                    app.c().load_repositories();
-                    app.react();
-                }),
+                .show(self, cx, App::load_repositories),
         );
         let wide = self.width > 690.;
         let mut grid = column().gap(unit(8.));
@@ -1064,19 +1054,13 @@ impl Window {
                             .rounded(self.skin.round(8.))
                             .bg(p.canvas)
                             .p(unit(8.))
-                            .child(
-                                super::text::selectable(
-                                    format!("check-output-{index}"),
-                                    output.trim().to_owned(),
-                                    self.skin,
-                                    window,
-                                    cx,
-                                )
-                                .focus_target()
-                                .text_color(p.muted)
-                                .text_size(unit(12.))
-                                .font_family("monospace"),
-                            ),
+                            .child(self.mono_block(
+                                format!("check-output-{index}"),
+                                output,
+                                12.,
+                                window,
+                                cx,
+                            )),
                     );
                 }
             }
@@ -1259,11 +1243,7 @@ impl Window {
             .debug_selector(|| name.to_owned())
             .role(Role::CheckBox)
             .aria_label(name.to_owned())
-            .aria_toggled(if checked {
-                Toggled::True
-            } else {
-                Toggled::False
-            })
+            .aria_toggled(toggled(checked))
             .h(unit(34.))
             .gap(unit(9.))
             .px(unit(7.))

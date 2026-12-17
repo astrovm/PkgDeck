@@ -42,12 +42,7 @@ impl Steam {
 
     /// Where Steam keeps itself: the usual install, Flatpak's and Snap's.
     fn roots(&self) -> Vec<PathBuf> {
-        let Some(home) = self
-            .host
-            .var("HOME")
-            .map(PathBuf::from)
-            .filter(|home| home.is_absolute())
-        else {
+        let Some(home) = self.host.abs_var("HOME") else {
             return vec![];
         };
         let candidates = if cfg!(target_os = "macos") {

@@ -205,8 +205,10 @@ fn inspect_with_access(
                             package.installed_version.is_some()
                                 && package.id.backend == manager
                                 && (package.id.name == native_name
-                                    || format!("{}:{}", package.id.name, package.id.architecture)
-                                        == native_name)
+                                    || native_name
+                                        .strip_prefix(&package.id.name)
+                                        .and_then(|rest| rest.strip_prefix(':'))
+                                        == Some(package.id.architecture.as_str()))
                         })
                         .map(|package| package.id.clone())
                         .collect::<Vec<_>>();
@@ -260,11 +262,7 @@ impl Layout {
         if host.runtime != Runtime::Native {
             return Self::default();
         }
-        let var = |name: &str| {
-            host.var(name)
-                .map(PathBuf::from)
-                .filter(|path| path.is_absolute())
-        };
+        let var = |name: &str| host.abs_var(name);
         let home = var("HOME");
         let data = var("XDG_DATA_HOME").or_else(|| home.as_ref().map(|h| h.join(".local/share")));
         let mut roots = vec![];

@@ -119,13 +119,12 @@ fn installing_from_file_starts_with_a_fresh_link_and_closes_list_controls_on_pre
     assert!(!f.button_enabled("Install from file…"));
     f.change_app(|app| {
         app.writing = false;
-        app.c().set_opened(
+        app.ctl.set_opened(
             json!({
                 "package":{"kind":"package","source":"apt","name":"alpha","candidate":"1"},
                 "action":"Install","description":"Package preview"
             })
-            .to_string()
-            .into(),
+            .to_string(),
         );
         app.react();
     });
@@ -209,13 +208,12 @@ fn duplicate_and_source_filters_share_the_caption_and_clear_together() {
 #[test]
 fn urgent_notices_show_output_only_on_request_and_dismiss_it_with_the_notice() {
     let mut app = app(Page::Installed, json!([]));
-    app.c().set_notice(
+    app.ctl.set_notice(
         json!({
             "title":"Upgrade stopped","kind":"warning","urgent":true,
             "detail":"Check the mirror","output":"E: mirror unavailable","retry":true
         })
-        .to_string()
-        .into(),
+        .to_string(),
     );
     app.react();
     let mut f = Fixture::new(app, WIDE);
@@ -252,12 +250,11 @@ fn urgent_notices_use_their_severity_for_the_banner() {
         .expect("palette");
     for (kind, ink) in [("error", p.danger), ("warning", p.warning)] {
         f.change_app(|app| {
-            app.c().set_notice(
+            app.ctl.set_notice(
                 json!({
                     "title":"Check the mirror", "kind":kind, "urgent":true
                 })
-                .to_string()
-                .into(),
+                .to_string(),
             );
             app.react();
         });
@@ -281,8 +278,8 @@ fn urgent_notices_use_their_severity_for_the_banner() {
 #[test]
 fn a_minimal_urgent_notice_is_scoped_to_its_page() {
     let mut app = app(Page::Updates, json!([]));
-    app.c()
-        .set_notice(r#"{"title":"Disk full","kind":"error","urgent":true}"#.into());
+    app.ctl
+        .set_notice(r#"{"title":"Disk full","kind":"error","urgent":true}"#);
     app.react();
     let mut f = Fixture::new(app, WIDE);
     assert!(f.aria("Label", "Disk full").is_some());
@@ -592,8 +589,8 @@ fn toast_cards_center_over_the_content_and_paint_the_status_symbol_in_its_own_in
 #[test]
 fn hover_holds_only_its_own_toast_and_closing_a_notice_leaves_restart_available() {
     let mut app = app(Page::Installed, json!([]));
-    app.c()
-        .set_notice(r#"{"kind":"success","title":"Installed alpha"}"#.into());
+    app.ctl
+        .set_notice(r#"{"kind":"success","title":"Installed alpha"}"#);
     app.react();
     let now = Instant::now();
     app.restart_toast = Some(Toast {
@@ -663,9 +660,9 @@ fn cancelling_a_filtered_update_check_keeps_the_filter_and_offers_a_retry() {
     );
     // Deliver the terminal report without polling the synthetic worker.
     f.change_app(|app| {
-        app.c().set_report_state(r#"{"phase":"cancelled"}"#.into());
-        app.c().set_writing(false);
-        app.c().set_busy(false);
+        app.ctl.set_report_state(r#"{"phase":"cancelled"}"#);
+        app.ctl.set_writing(false);
+        app.ctl.set_busy(false);
         app.react();
     });
     assert!(f.aria("Label", "Loading stopped").is_some());
@@ -688,11 +685,10 @@ fn undo_targets_the_exact_installed_copy_or_stops_if_it_disappeared() {
     for available in [true, false] {
         let target = copy("i386");
         let mut app = app(Page::Installed, json!([copy("amd64"), target]));
-        app.c().set_notice(
+        app.ctl.set_notice(
             json!({"kind":"success","title":"Installed editor","undo":true,
                    "undo_action":"remove","target":target})
-            .to_string()
-            .into(),
+            .to_string(),
         );
         app.react();
         let expected = if available {
@@ -703,7 +699,7 @@ fn undo_targets_the_exact_installed_copy_or_stops_if_it_disappeared() {
         let mut f = Fixture::new(app, WIDE);
         if !available {
             f.change_app(|app| {
-                app.c().set_rows(json!([copy("amd64")]).to_string().into());
+                app.ctl.set_rows(json!([copy("amd64")]).to_string());
                 app.react();
             });
         }
@@ -720,15 +716,14 @@ fn undo_targets_the_exact_installed_copy_or_stops_if_it_disappeared() {
 #[test]
 fn the_source_warning_opens_one_diagnostic_per_source_and_preserves_each_reason() {
     let mut app = updates();
-    app.c().set_report_state(
+    app.ctl.set_report_state(
         json!({"phase":"partial","successful_sources":["apt"],"failures":[
             {"source":"flatpak","kind":"failed","detail":"First remote offline"},
             {"source":"flatpak","kind":"failed","detail":"Second remote offline"},
             {"source":"flatpak","kind":"failed","detail":"First remote offline"},
             {"source":"appimage","kind":"cancelled"}
         ]})
-        .to_string()
-        .into(),
+        .to_string(),
     );
     app.react();
     let mut f = Fixture::new(app, WIDE);
@@ -746,8 +741,8 @@ fn the_source_warning_opens_one_diagnostic_per_source_and_preserves_each_reason(
 fn failure_details_open_activity_and_clear_the_unseen_indicator() {
     let mut app = updates();
     let failure = json!({"kind":"error","title":"Update failed","detail":"Archive is corrupt"});
-    app.c().set_notice(failure.to_string().into());
-    app.c().set_failure(failure.to_string().into());
+    app.ctl.set_notice(failure.to_string());
+    app.ctl.set_failure(failure.to_string());
     app.react();
     let mut f = Fixture::new(app, WIDE);
     assert!(f.aria("Status", "Change failed").is_some());
@@ -770,7 +765,7 @@ fn replace_while_pressed(f: &mut Fixture, label: &'static str, next: Value, repa
     );
     f.root
         .update(&mut f.cx, |view, _, _| {
-            view.app.c().set_notice(next.to_string().into());
+            view.app.ctl.set_notice(next.to_string());
             view.app.react();
         })
         .expect("replace the notice before release");
@@ -798,7 +793,7 @@ fn stale_undo(repaint: bool) {
         })
     };
     let mut app = app(Page::Installed, json!([copy("amd64"), copy("i386")]));
-    app.c().set_notice(installed("amd64").to_string().into());
+    app.ctl.set_notice(installed("amd64").to_string());
     app.react();
     let mut f = Fixture::new(app, WIDE);
     replace_while_pressed(&mut f, "Undo", installed("i386"), repaint);
@@ -833,7 +828,7 @@ fn dismiss_and_details_belong_to_the_notice_that_was_pressed() {
     };
     for button in ["Dismiss", "Show details"] {
         let mut app = app(Page::Installed, json!([]));
-        app.c().set_notice(warning("first").to_string().into());
+        app.ctl.set_notice(warning("first").to_string());
         app.react();
         let mut f = Fixture::new(app, WIDE);
         replace_while_pressed(&mut f, button, warning("second"), false);
@@ -844,7 +839,7 @@ fn dismiss_and_details_belong_to_the_notice_that_was_pressed() {
         f.click("Show details");
         assert!(f.cx.debug_bounds("second").is_some());
         f.change_app(|app| {
-            app.c().set_notice(warning("third").to_string().into());
+            app.ctl.set_notice(warning("third").to_string());
             app.react();
         });
         assert!(f.cx.debug_bounds("third").is_none());
@@ -854,26 +849,24 @@ fn dismiss_and_details_belong_to_the_notice_that_was_pressed() {
 #[test]
 fn an_urgent_notice_replaces_the_old_toast_and_its_undo() {
     let mut app = app(Page::Installed, json!([]));
-    app.c().set_notice(
+    app.ctl.set_notice(
         json!({
             "kind":"success", "title":"Installed editor", "undo":true,
             "undo_action":"remove", "target":{"kind":"package", "source":"apt", "name":"editor"}
         })
-        .to_string()
-        .into(),
+        .to_string(),
     );
     app.react();
     let mut f = Fixture::new(app, WIDE);
     assert!(f.button_enabled("Undo"));
     assert!(f.aria("Button", "Dismiss").is_none());
     f.change_app(|app| {
-        app.c().set_notice(
+        app.ctl.set_notice(
             json!({
                 "kind":"error", "title":"Change needs attention", "urgent":true,
                 "detail":"Access denied"
             })
-            .to_string()
-            .into(),
+            .to_string(),
         );
         app.react();
     });
@@ -886,13 +879,12 @@ fn an_urgent_notice_replaces_the_old_toast_and_its_undo() {
 fn undo_waits_for_the_active_review_even_when_the_press_started_earlier() {
     let row = json!({"kind":"package","name":"editor","installed":"1","source":"apt","architecture":"amd64","scope":"system"});
     let mut app = app(Page::Installed, json!([row]));
-    app.c().set_notice(
+    app.ctl.set_notice(
         json!({
             "kind":"success","title":"Installed editor","undo":true,
             "undo_action":"remove","target":row
         })
-        .to_string()
-        .into(),
+        .to_string(),
     );
     app.react();
     let mut f = Fixture::new(app, WIDE);
@@ -903,9 +895,9 @@ fn undo_waits_for_the_active_review_even_when_the_press_started_earlier() {
     f.root
         .update(&mut f.cx, |view, _, _| {
             view.app
-                .c()
-                .set_confirmation_data(json!({"action":"Remove editor?"}).to_string().into());
-            view.app.c().set_confirmation("Remove editor?".into());
+                .ctl
+                .set_confirmation_data(json!({"action":"Remove editor?"}).to_string());
+            view.app.ctl.set_confirmation("Remove editor?");
             view.app.react();
             assert!(view.app.review_on_page);
         })
@@ -1021,7 +1013,7 @@ fn check_batch_press(heading: bool) {
                         let app = &mut view.app;
                         if replacement {
                             let previous = app.rows[1].identity();
-                            app.c().set_rows(rows("i386").to_string().into());
+                            app.ctl.set_rows(rows("i386").to_string());
                             app.react();
                             assert_ne!(app.rows[1].identity(), previous);
                         } else {
@@ -1073,12 +1065,11 @@ fn selecting_none_on_updates_never_switches_to_clean_or_selects_all() {
                     let app = &mut view.app;
                     if switch_page {
                         app.page = Page::Clean;
-                        app.c().set_rows(
+                        app.ctl.set_rows(
                             json!([
                                 {"kind":"cleanup","name":"cache","cleanup_key":"apt","source":"apt"}
                             ])
-                            .to_string()
-                            .into(),
+                            .to_string(),
                         );
                         app.react();
                         app.invalidate();
@@ -1165,12 +1156,10 @@ fn toggle_twice_with_the_keyboard(initial: &str, toggled: &str) {
 fn closing_during_a_quiet_read_prevents_refresh_and_retry() {
     let mut app = app(Page::Search, json!([]));
     app.open_page(Page::Installed);
-    app.c().set_notice(
-        json!({"kind":"error","urgent":true,"title":"Update failed","retry":true})
-            .to_string()
-            .into(),
+    app.ctl.set_notice(
+        json!({"kind":"error","urgent":true,"title":"Update failed","retry":true}).to_string(),
     );
-    app.c().set_busy(false);
+    app.ctl.set_busy(false);
     app.react();
     let mut f = Fixture::new(app, WIDE);
     assert!(f.button_enabled("Retry"));
@@ -1186,15 +1175,14 @@ fn closing_during_a_quiet_read_prevents_refresh_and_retry() {
 fn quitting_between_press_and_release_does_not_propose_undo() {
     let row = json!({"kind":"package","name":"editor","installed":"1","source":"apt"});
     let mut app = app(Page::Installed, json!([row]));
-    app.c().set_notice(
+    app.ctl.set_notice(
         json!({
             "kind":"success","title":"Installed editor","undo":true,
             "undo_action":"remove","target":row
         })
-        .to_string()
-        .into(),
+        .to_string(),
     );
-    app.c().set_busy(true);
+    app.ctl.set_busy(true);
     app.react();
     let mut f = Fixture::new(app, WIDE);
     let position = f.control("Undo").center();

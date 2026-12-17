@@ -705,8 +705,8 @@ impl Window {
                 };
                 button.for_package(self, cx, move |app| {
                     app.launch_error = match raw {
-                        Some(raw) => app.c().launch_app(raw as i32).to_string(),
-                        None => app.c().launch_opened().to_string(),
+                        Some(raw) => app.ctl.launch_app(raw as i32).to_string(),
+                        None => app.ctl.launch_opened().to_string(),
                     };
                 })
             }
@@ -776,11 +776,7 @@ impl Window {
                                 }
                             })
                             .role(Role::RadioButton)
-                            .aria_toggled(if selected {
-                                gpui::Toggled::True
-                            } else {
-                                gpui::Toggled::False
-                            })
+                            .aria_toggled(super::widgets::toggled(selected))
                             .w(unit(72.))
                             .flex_shrink_1(),
                     );
@@ -818,11 +814,8 @@ impl Window {
             );
         }
         let identity = row.identity();
-        if app.writing
-            && !app.progress.label.is_empty()
-            && (origin.opened()
-                || app.active_rows.contains(&identity)
-                || app.progress.for_row(&identity, &row.source).is_some())
+        if !app.progress.label.is_empty()
+            && ((app.writing && origin.opened()) || app.is_row_running(&identity, &row.source))
         {
             sections.push(self.progress_card(cx));
         }

@@ -64,7 +64,7 @@ impl Window {
                 cx,
                 |app, on| {
                     app.settings.auto_clean_worktrees = on;
-                    app.c().set_auto_clean_worktrees(on);
+                    app.ctl.set_auto_clean_worktrees(on);
                 },
             ));
         if self.app.settings.auto_clean || self.app.settings.auto_clean_worktrees {

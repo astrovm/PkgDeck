@@ -12,7 +12,7 @@ use gpui::{
     px, size, Bounds, Hsla, Modifiers, Pixels, ScaledPixels, TestAppContext, VisualTestContext,
     WindowHandle,
 };
-use pkgdeck_app::controller::ffi::create_synthetic_controller;
+use pkgdeck_app::controller::Controller;
 use serde_json::{json, Value};
 
 pub(super) fn app_with(page: Page, style: Style, appearance: Appearance, rows: Value) -> App {
@@ -21,7 +21,7 @@ pub(super) fn app_with(page: Page, style: Style, appearance: Appearance, rows: V
     platform.record_notifications();
     platform.record_links();
     let mut app = App::with_controller(
-        create_synthetic_controller(|_, _, _, _| Ok(pkgdeck_core::engine::Engine::default())),
+        Controller::synthetic(|_, _, _, _| Ok(pkgdeck_core::engine::Engine::default())),
         settings,
         store,
         platform,
@@ -32,9 +32,9 @@ pub(super) fn app_with(page: Page, style: Style, appearance: Appearance, rows: V
     app.settings.style = style;
     app.settings.appearance = appearance;
     app.page = page;
-    app.c()
-        .set_report_state(json!({"phase":"complete"}).to_string().into());
-    app.c().set_rows(rows.to_string().into());
+    app.ctl
+        .set_report_state(json!({"phase":"complete"}).to_string());
+    app.ctl.set_rows(rows.to_string());
     app.react();
     app.page = page;
     app.invalidate();

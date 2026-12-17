@@ -6,7 +6,7 @@
 //! checkout; plain listings compare with what was last fetched and never use
 //! the network. Updating fast-forwards to the upstream branch, so local
 //! commits or edits stop it instead of being merged or lost.
-use super::{bytes, invalid, NativeTransport, Transport};
+use super::{availability, bytes, invalid, transport_path, NativeTransport, Transport};
 use crate::{engine::*, package::*, process::*};
 use std::{
     ffi::OsString,
@@ -81,10 +81,7 @@ impl<T: Transport> OhMyZsh<T> {
     }
 
     fn absolute(&self, name: &str) -> Option<PathBuf> {
-        self.transport
-            .env(name)
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
+        transport_path(&self.transport, name)
     }
     /// `$ZSH`, or `~/.oh-my-zsh` where the installer puts it.
     fn root(&self) -> Option<PathBuf> {
@@ -262,15 +259,10 @@ impl<T: Transport> Backend for OhMyZsh<T> {
                 root.display()
             )));
         }
-        match self
-            .transport
-            .dev_tool("git", &["--version".into()], cancel, false)
-        {
-            Ok(_) => Ok(Availability::Available),
-            Err(ExecutionError::Disabled(reason)) => Ok(Availability::Unavailable(reason)),
-            Err(ExecutionError::Cancelled) => Err(EngineError::Cancelled),
-            Err(error) => Err(error.into()),
-        }
+        availability(
+            self.transport
+                .dev_tool("git", &["--version".into()], cancel, false),
+        )
     }
     fn may_have(&self, name: &str) -> bool {
         kind_of(name).is_some()

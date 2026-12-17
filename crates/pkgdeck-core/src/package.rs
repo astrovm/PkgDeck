@@ -473,13 +473,12 @@ fn backends_sharing(
     }
     backends.into_iter().collect()
 }
-/// Best-match-first ordering for search results, shared by the terminal
-/// frontends (the GUI ranks in QML for live keystrokes; same rule, see
-/// Browser.qml relevanceScore): exact name, name prefix, name substring,
-/// summary prefix, summary substring, then the rest. Display names and
-/// Flatpak app-id suffixes count as exact matches. Unverifiable offers
-/// (no version either way) sink below verified rows, and name/source
-/// ties break deterministically. Display-only: engine order is untouched.
+/// Best-match-first ordering for search results, shared by the CLI and
+/// GUI frontends: exact name, name prefix, name substring, summary prefix,
+/// summary substring, then the rest. Display names and Flatpak app-id
+/// suffixes count as exact matches. Unverifiable offers (no version either
+/// way) sink below verified rows, and name/source ties break
+/// deterministically. Display-only: engine order is untouched.
 pub fn rank_search_matches(packages: &mut [Package], query: &str) {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
@@ -518,7 +517,6 @@ pub fn is_rebuild(installed: Option<&str>, candidate: Option<&str>) -> bool {
 }
 fn score(package: &Package, query: &str) -> u8 {
     let name = package.id.name.to_lowercase();
-    let summary = package.summary.to_lowercase();
     if name == query
         || package.display_name.to_lowercase() == query
         || (package.id.backend == "flatpak" && name.rsplit('.').next() == Some(query))
@@ -528,12 +526,15 @@ fn score(package: &Package, query: &str) -> u8 {
         1
     } else if name.contains(query) {
         2
-    } else if summary.starts_with(query) {
-        3
-    } else if summary.contains(query) {
-        4
     } else {
-        5
+        let summary = package.summary.to_lowercase();
+        if summary.starts_with(query) {
+            3
+        } else if summary.contains(query) {
+            4
+        } else {
+            5
+        }
     }
 }
 /// Sorted backend ids, other than `id`'s own backend, with an installed
@@ -587,6 +588,15 @@ fn same_app_group_keys_with(
         .filter(|(_, backends)| backends.len() > 1)
         .map(|(key, _)| (key.clone(), key.clone()))
         .collect();
+    let package_keys: Vec<Vec<String>> = packages
+        .iter()
+        .map(|package| {
+            app_keys(&package.component_ids, &package.homepages)
+                .into_iter()
+                .filter(|key| labels.contains_key(key))
+                .collect()
+        })
+        .collect();
     // A package carrying both a component id and a homepage joins those
     // namespaces. Propagate the smallest key until transitive links settle.
     // A minimum can travel at least one link per pass. No path has as
@@ -594,17 +604,13 @@ fn same_app_group_keys_with(
     for pass in 0..labels.len() {
         on_pass(pass);
         let mut changed = false;
-        for package in packages {
-            let keys: Vec<_> = app_keys(&package.component_ids, &package.homepages)
-                .into_iter()
-                .filter(|key| labels.contains_key(key))
-                .collect();
+        for keys in &package_keys {
             let Some(label) = keys.iter().filter_map(|key| labels.get(key)).min().cloned() else {
                 continue;
             };
             for key in keys {
-                if labels.get(&key).is_some_and(|current| current > &label) {
-                    labels.insert(key, label.clone());
+                if labels.get(key).is_some_and(|current| current > &label) {
+                    labels.insert(key.clone(), label.clone());
                     changed = true;
                 }
             }
@@ -615,12 +621,10 @@ fn same_app_group_keys_with(
     }
     packages
         .iter()
-        .map(|package| {
+        .zip(package_keys)
+        .map(|(package, keys)| {
             package.installed_version.as_ref()?;
-            app_keys(&package.component_ids, &package.homepages)
-                .into_iter()
-                .filter_map(|key| labels.get(&key).cloned())
-                .min()
+            keys.iter().filter_map(|key| labels.get(key).cloned()).min()
         })
         .collect()
 }

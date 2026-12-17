@@ -95,10 +95,7 @@ pub(super) fn meaningful_line(output: &str) -> Option<String> {
         }
     }
     // Well-known messages people hit often, said plainly.
-    if line.contains("rustup could not choose a version")
-        || line.contains("no default toolchain")
-        || line.contains("no default is configured")
-    {
+    if missing_rustup_toolchain(line) {
         return Some("rustup has no default toolchain".into());
     }
     // Cargo builds a dependency's C bindings while installing. Say which
@@ -202,25 +199,40 @@ pub(super) fn skipped_app_entry(error: &EngineError) -> Option<(&str, &str)> {
         .or_else(|| reason.strip_prefix("skipped entry "))?
         .rsplit_once(": ")
 }
-/// A cask script ran sudo and got no password: the dialog was cancelled,
-/// the run was automatic, or this build has no dialog to show.
-pub(super) fn cask_needed_password(error: &EngineError, backend: Option<&str>) -> bool {
+fn missing_rustup_toolchain(text: &str) -> bool {
+    text.contains("rustup could not choose a version")
+        || text.contains("no default toolchain")
+        || text.contains("no default is configured")
+}
+
+fn pnpm_setup_remediation() -> Remediation {
+    Remediation {
+        hint: "Configure pnpm's global bin directory in a terminal, then retry.".into(),
+        command: Some("pnpm setup".into()),
+    }
+}
+
+fn homebrew_stderr_contains(error: &EngineError, backend: Option<&str>, needle: &str) -> bool {
     matches!(
         error,
         EngineError::Execution(pkgdeck_core::process::ExecutionError::Failed(result))
             if matches!(backend, Some("homebrew" | "homebrew-cask"))
-                && String::from_utf8_lossy(&result.stderr).contains("/usr/bin/sudo")
+                && String::from_utf8_lossy(&result.stderr).contains(needle)
     )
+}
+
+/// A cask script ran sudo and got no password: the dialog was cancelled,
+/// the run was automatic, or this build has no dialog to show.
+pub(super) fn cask_needed_password(error: &EngineError, backend: Option<&str>) -> bool {
+    homebrew_stderr_contains(error, backend, "/usr/bin/sudo")
 }
 /// `brew update` couldn't fetch Homebrew's package data, so the problem is the
 /// connection or Homebrew's server, not the tool or the packages.
 fn homebrew_unreachable(error: &EngineError, backend: Option<&str>) -> bool {
-    matches!(
+    homebrew_stderr_contains(
         error,
-        EngineError::Execution(pkgdeck_core::process::ExecutionError::Failed(result))
-            if matches!(backend, Some("homebrew" | "homebrew-cask"))
-                && String::from_utf8_lossy(&result.stderr)
-                    .contains("Failed to download https://formulae.brew.sh/")
+        backend,
+        "Failed to download https://formulae.brew.sh/",
     )
 }
 const HOMEBREW_UNREACHABLE: &str =
@@ -381,10 +393,7 @@ pub(super) fn remediation(error: &EngineError, backend: Option<&str>) -> Option<
             if reason.contains("pnpm setup")
                 || reason.contains("ERR_PNPM_GLOBAL_BIN_DIR_NOT_IN_PATH") =>
         {
-            Some(Remediation {
-                hint: "Configure pnpm's global bin directory in a terminal, then retry.".into(),
-                command: Some("pnpm setup".into()),
-            })
+            Some(pnpm_setup_remediation())
         }
         EngineError::Execution(E::Failed(result)) => {
             let stderr = String::from_utf8_lossy(&result.stderr);
@@ -401,15 +410,9 @@ pub(super) fn remediation(error: &EngineError, backend: Option<&str>) -> Option<
                 return Some(Remediation { hint, command: None });
             }
             if combined.contains("ERR_PNPM_GLOBAL_BIN_DIR_NOT_IN_PATH") {
-                return Some(Remediation {
-                    hint: "Configure pnpm's global bin directory in a terminal, then retry.".into(),
-                    command: Some("pnpm setup".into()),
-                });
+                return Some(pnpm_setup_remediation());
             }
-            if combined.contains("rustup could not choose a version")
-                || combined.contains("no default toolchain")
-                || combined.contains("no default is configured")
-            {
+            if missing_rustup_toolchain(&combined) {
                 return Some(Remediation {
                     hint: "Set a default Rust toolchain in a terminal, then retry.".into(),
                     command: Some("rustup default stable".into()),

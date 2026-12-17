@@ -41,11 +41,7 @@ fn dir_with(source: &str, var: impl Fn(&str) -> Option<OsString>, root: bool) ->
     if root {
         return None;
     }
-    let base = var("XDG_CACHE_HOME")
-        .filter(|p| Path::new(p).is_absolute())
-        .map(PathBuf::from)
-        .or_else(|| var("HOME").map(|home| PathBuf::from(home).join(".cache")))?;
-    Some(base.join("pkgdeck/indexes").join(source))
+    crate::cache::user_folder(var).map(|dir| dir.join("indexes").join(source))
 }
 
 /// A copy ready for a refresh. Only one check fills it at a time: APT's

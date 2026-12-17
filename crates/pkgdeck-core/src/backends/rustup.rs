@@ -3,7 +3,7 @@
 //! Each installed toolchain is a row: channels (stable, beta, nightly) update
 //! within the channel, and pinned versions never do. Toolchain updates pass
 //! `--no-self-update`; rustup's own update is a separate row.
-use super::{bytes, invalid, NativeTransport, Transport};
+use super::{availability, bytes, invalid, outcome, NativeTransport, Transport};
 use crate::{engine::*, package::*, process::*};
 use std::{
     collections::BTreeMap,
@@ -386,15 +386,10 @@ impl<T: Transport> Backend for Rustup<T> {
         CAPABILITIES
     }
     fn detect(&mut self, cancel: &Cancellation) -> Result<Availability, EngineError> {
-        match self
-            .transport
-            .dev_tool(ID, &["--version".into()], cancel, false)
-        {
-            Ok(_) => Ok(Availability::Available),
-            Err(ExecutionError::Disabled(reason)) => Ok(Availability::Unavailable(reason)),
-            Err(ExecutionError::Cancelled) => Err(EngineError::Cancelled),
-            Err(error) => Err(error.into()),
-        }
+        availability(
+            self.transport
+                .dev_tool(ID, &["--version".into()], cancel, false),
+        )
     }
     fn may_have(&self, name: &str) -> bool {
         valid_name(name)
@@ -488,12 +483,7 @@ impl<T: Transport> Backend for Rustup<T> {
             let name = id.key.trim_start_matches("toolchain:");
             progress(Progress::Message(format!("Uninstalling {}…", plan.title)));
             let args = ["toolchain", "uninstall", "--", name].map(OsString::from);
-            let completion = self.transport.dev_tool(ID, &args, cancel, true)?;
-            let deferred = completion.cancellation_deferred;
-            bytes(ID, completion)?;
-            return Ok(OperationOutcome {
-                cancellation_deferred: deferred,
-            });
+            return outcome(ID, self.transport.dev_tool(ID, &args, cancel, true)?);
         }
         let (id, args): (&PackageId, Vec<&str>) = match operation {
             Operation::Upgrade(id) if id.name == SELF => (id, vec!["self", "update"]),

@@ -104,7 +104,7 @@ impl DurationSetting {
             Self::Interval => {
                 let minutes = i32::try_from(value).unwrap_or(i32::MAX);
                 app.settings.check_interval = minutes;
-                app.c().set_check_interval(minutes);
+                app.ctl.set_check_interval(minutes);
             }
             Self::Release => {
                 let mut wait = app.release_wait.clone();

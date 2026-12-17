@@ -9,7 +9,7 @@
 //! update's preview links the PKGBUILD's change history to review before
 //! confirming.
 //! These packages are not listed under Pacman, so each appears once.
-use super::{bytes, invalid, NativeTransport, Transport};
+use super::{bytes, engine_availability, invalid, NativeTransport, Transport};
 use crate::{engine::*, host::Authorization, package::*, process::*};
 use serde::Deserialize;
 use std::{cmp::Ordering, collections::BTreeMap, ffi::OsString};
@@ -393,13 +393,7 @@ impl<T: Transport> Backend for Aur<T> {
     }
     #[cfg(target_os = "linux")]
     fn detect(&mut self, cancel: &Cancellation) -> Result<Availability, EngineError> {
-        match self.pacman(&["-Qmq"], cancel) {
-            Ok(_) => Ok(Availability::Available),
-            Err(EngineError::Execution(ExecutionError::Disabled(reason))) => {
-                Ok(Availability::Unavailable(reason))
-            }
-            Err(error) => Err(error),
-        }
+        engine_availability(self.pacman(&["-Qmq"], cancel))
     }
     fn query_errors(&self) -> Vec<EngineError> {
         self.errors.clone()

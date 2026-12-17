@@ -59,7 +59,7 @@ exclude_re = [
     # goes to restart_app alone, so it can't be seen either.
     '^crates/pkgdeck/src/app\.rs:\d+:\d+: (replace App::restart with \(\)|delete ! in App::restart)$',
     # These fixture functions already return the proposed replacement.
-    '^crates/pkgdeck-app/src/controller\.rs:.*replace (?:no_driver|synthetic_natives::no_catalog) -> .* with Default::default\(\)$',
+    '^crates/pkgdeck-app/src/controller/mod\.rs:.*replace (?:no_driver|synthetic_natives::no_catalog) -> .* with Default::default\(\)$',
     # Fixture transport defaults already return these literal values. Keep
     # the native overrides and every other replacement in scope.
     '^crates/pkgdeck-core/src/backends/mod\.rs:.*replace Transport::packagekit_refresh -> Result<bool, ExecutionError> with Ok\(false\)$',
@@ -136,7 +136,7 @@ exclude_re = [
     # guard comes from locking the mutex, not one of these constructors.
     '^crates/pkgdeck-core/src/portal\.rs:.*replace Bus::state -> std::sync::MutexGuard<.*> with MutexGuard::(?:from\(Default::default\(\)\)|from_iter\(\[Default::default\(\)\]\)|new\((?:Default::default\(\))?\))$',
     # The two hex digits set disjoint halves of the byte. OR and XOR agree.
-    '^crates/pkgdeck-app/src/controller\.rs:.*replace \| with \^ in local_input_path$',
+    '^crates/pkgdeck-app/src/controller/execute\.rs:.*replace \| with \^ in local_input_path$',
     '^crates/pkgdeck/src/backdrop\.rs:.*replace \| with \^ in file_path$',
     # Authors and Downloads are distinct header names. They cannot start at
     # the same column, so allowing equality does not change parsed offers.
@@ -177,13 +177,6 @@ exclude_re = [
     # Only a release build compiles this self_runner, and tests build debug,
     # where the self_runner above it is compiled and tested instead.
     '^crates/pkgdeck-core/src/batch\.rs:1015:5: replace self_runner -> Option<\(PathBuf, bool\)> with Some\(\(Default::default\(\), (?:true|false)\)\)$',
-    # These read the real process: its effective user and the Flatpak
-    # session portal. Tests run as a normal user outside Flatpak, so no test
-    # can tell them from the replacements. refuse_root_as and
-    # flatpak_host_environment_from hold the logic, and tests drive them with
-    # both answers and with a fake portal.
-    '^crates/pkgdeck-core/src/host\.rs:.*replace refuse_root -> Result<\(\), ExecutionError> with Ok\(\(\)\)$',
-    '^crates/pkgdeck-core/src/host\.rs:.*replace flatpak_host_environment -> Option<BTreeMap<OsString, OsString>> with ',
     # The owner execute bit is known to be clear here. OR and XOR set it and
     # preserve all other permission bits.
     '^crates/pkgdeck-core/src/backends/appimage\.rs:.*replace \| with \^ in AppImage::run_command$',

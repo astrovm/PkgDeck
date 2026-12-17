@@ -119,15 +119,28 @@ pub fn inspect(path: &Path, cancel: &Cancellation) -> Result<Package, EngineErro
 pub fn inspect_details(path: &Path, cancel: &Cancellation) -> Result<PackageDetails, EngineError> {
     inspect_with(path, cancel, &Host::current())
 }
+fn validate_deb_path(path: &Path) -> Result<(), EngineError> {
+    if !path.is_absolute() || path.extension().is_none_or(|ext| ext != "deb") {
+        return Err(invalid("expected an absolute .deb path"));
+    }
+    Ok(())
+}
 fn inspect_with(
     path: &Path,
     cancel: &Cancellation,
     host: &Host,
 ) -> Result<PackageDetails, EngineError> {
-    if !path.is_absolute() || path.extension().is_none_or(|ext| ext != "deb") {
-        return Err(invalid("expected an absolute .deb path"));
-    }
+    validate_deb_path(path)?;
     let hash = digest(path, cancel)?;
+    inspect_with_hash(path, hash, cancel, host)
+}
+fn inspect_with_hash(
+    path: &Path,
+    hash: String,
+    cancel: &Cancellation,
+    host: &Host,
+) -> Result<PackageDetails, EngineError> {
+    validate_deb_path(path)?;
     let executable = host
         .resolve("dpkg-deb")?
         .ok_or_else(|| invalid("dpkg-deb is unavailable"))?;
@@ -224,10 +237,11 @@ fn reviewed_with<'a>(
         .split_once(':')
         .ok_or_else(|| invalid("invalid local archive reference"))?;
     let path = PathBuf::from(path);
-    if digest(&path, cancel)? != expected {
+    let actual = digest(&path, cancel)?;
+    if actual != expected {
         return Err(invalid("Debian archive changed since preview"));
     }
-    let current = inspect_with(&path, cancel, host)?.package;
+    let current = inspect_with_hash(&path, actual, cancel, host)?.package;
     if current.id != *id {
         return Err(invalid("Debian package identity changed since preview"));
     }

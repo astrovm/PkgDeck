@@ -447,75 +447,7 @@ impl Window {
                 )));
         }
         if (app.busy && !app.writing) || app.refreshing {
-            let reduce = app.reduce_motion();
-            let round = self.skin.round(8.);
-            let line = palette.line;
-            let status = self
-                .loading_bar("loading")
-                .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .role(Role::Status)
-                .aria_label(busy_word(app));
-            return column()
-                .relative()
-                .size_full()
-                .overflow_hidden()
-                .child(status)
-                .children((0..(self.height / 50.).ceil() as usize).map(move |i| {
-                    let placeholder = move |alpha: f32| {
-                        row()
-                            .flex_shrink_0()
-                            .h(unit(60.))
-                            .gap(unit(14.))
-                            .px(unit(14.))
-                            .child(
-                                div()
-                                    .size(unit(36.))
-                                    .rounded(round)
-                                    .bg(line.opacity(0.6 * alpha)),
-                            )
-                            .child(
-                                column()
-                                    .gap(unit(6.))
-                                    .flex_1()
-                                    .child(
-                                        div()
-                                            .h(unit(10.))
-                                            .rounded_full()
-                                            .w(gpui::relative(0.32 + 0.05 * (i % 3) as f32))
-                                            .bg(line.opacity(alpha)),
-                                    )
-                                    .child(
-                                        div()
-                                            .h(unit(8.))
-                                            .rounded_full()
-                                            .w(gpui::relative(0.23))
-                                            .bg(line.opacity(0.68 * alpha)),
-                                    ),
-                            )
-                    };
-                    if reduce {
-                        placeholder(1.).into_any_element()
-                    } else {
-                        let offset = (i as f32 * 0.11).fract();
-                        div()
-                            .flex_shrink_0()
-                            .h(unit(60.))
-                            .with_animation(
-                                ("loading-row", i),
-                                repeating(1400),
-                                move |container, phase| {
-                                    let t = (phase - offset).rem_euclid(1.0);
-                                    let wave = (t * std::f32::consts::TAU).sin();
-                                    let alpha = 0.68 + 0.32 * wave;
-                                    container.child(placeholder(alpha))
-                                },
-                            )
-                            .into_any_element()
-                    }
-                }));
+            return self.empty_skeleton();
         }
         let failures = app.read_failures();
         let phase = app.report.phase.clone();
@@ -637,17 +569,83 @@ impl Window {
                     .icon(icon)
                     .show(self, cx, move |app| match action {
                         EmptyAction::Details => app.ui.checks_open = true,
-                        EmptyAction::ClearFilters => {
-                            app.filter.clear();
-                            app.duplicates_only = false;
-                            if app.page_sources.remove(&app.page).is_some() {
-                                app.reload(false, false);
-                            }
-                            app.invalidate();
-                        }
+                        EmptyAction::ClearFilters => app.clear_filters(),
                     }),
             )
         })
+    }
+
+    fn empty_skeleton(&self) -> Div {
+        let app = &self.app;
+        let reduce = app.reduce_motion();
+        let round = self.skin.round(8.);
+        let line = self.skin.palette.line;
+        let status = self
+            .loading_bar("loading")
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .role(Role::Status)
+            .aria_label(busy_word(app));
+        column()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .child(status)
+            .children((0..(self.height / 50.).ceil() as usize).map(move |i| {
+                let placeholder = move |alpha: f32| {
+                    row()
+                        .flex_shrink_0()
+                        .h(unit(60.))
+                        .gap(unit(14.))
+                        .px(unit(14.))
+                        .child(
+                            div()
+                                .size(unit(36.))
+                                .rounded(round)
+                                .bg(line.opacity(0.6 * alpha)),
+                        )
+                        .child(
+                            column()
+                                .gap(unit(6.))
+                                .flex_1()
+                                .child(
+                                    div()
+                                        .h(unit(10.))
+                                        .rounded_full()
+                                        .w(gpui::relative(0.32 + 0.05 * (i % 3) as f32))
+                                        .bg(line.opacity(alpha)),
+                                )
+                                .child(
+                                    div()
+                                        .h(unit(8.))
+                                        .rounded_full()
+                                        .w(gpui::relative(0.23))
+                                        .bg(line.opacity(0.68 * alpha)),
+                                ),
+                        )
+                };
+                if reduce {
+                    placeholder(1.).into_any_element()
+                } else {
+                    let offset = (i as f32 * 0.11).fract();
+                    div()
+                        .flex_shrink_0()
+                        .h(unit(60.))
+                        .with_animation(
+                            ("loading-row", i),
+                            repeating(1400),
+                            move |container, phase| {
+                                let t = (phase - offset).rem_euclid(1.0);
+                                let wave = (t * std::f32::consts::TAU).sin();
+                                let alpha = 0.68 + 0.32 * wave;
+                                container.child(placeholder(alpha))
+                            },
+                        )
+                        .into_any_element()
+                }
+            }))
     }
 
     pub(super) fn package_list(
@@ -882,7 +880,7 @@ impl Window {
         let line = model::source_line(package, item.variants.len() > 1);
         let selected =
             app.selected.as_ref() == Some(&identity) && app.selected_index() == Some(index);
-        let running = row_running(app, &identity, &package.source);
+        let running = app.is_row_running(&identity, &package.source);
         let batch = batch_mark(
             app.writing,
             &app.progress,
@@ -1182,13 +1180,13 @@ impl Window {
                             return;
                         }
                         let row = &app.rows[app.items[index].raw];
-                        if !can_pull(row, app.page) || row_running(app, &id, &row.source) {
+                        if !can_pull(row, app.page) || app.is_row_running(&id, &row.source) {
                             return;
                         }
                         app.review_on = crate::app::ReviewOn::Dialog;
                         app.active_rows.insert(id.clone());
                         let raw = app.items[index].raw;
-                        app.c().propose("upgrade".into(), raw as i32);
+                        app.ctl.propose("upgrade", raw as i32);
                         app.react();
                     }),
             );
@@ -1231,7 +1229,7 @@ impl Window {
                     }
                     // The old listener can also run before the next repaint.
                     let row = &app.rows[app.items[index].raw];
-                    if row_running(app, &identity, &row.source) != running {
+                    if app.is_row_running(&identity, &row.source) != running {
                         return;
                     }
                     if running {
@@ -1277,11 +1275,6 @@ impl Window {
             )
             .into_any_element()
     }
-}
-
-fn row_running(app: &App, identity: &str, source: &str) -> bool {
-    app.writing
-        && (app.active_rows.contains(identity) || app.progress.for_row(identity, source).is_some())
 }
 
 fn can_pull(row: &Row, page: Page) -> bool {

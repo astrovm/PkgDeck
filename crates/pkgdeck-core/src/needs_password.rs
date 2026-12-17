@@ -19,7 +19,7 @@ impl NeedsPassword {
     /// Kept next to the activity history.
     pub fn default_store() -> Self {
         crate::activity::default_path()
-            .and_then(|path| Some(path.parent()?.join("needs-password.json")))
+            .map(|path| path.with_file_name("needs-password.json"))
             .map_or_else(Self::default, |path| Self::at(&path))
     }
     pub fn at(path: &Path) -> Self {
@@ -64,17 +64,10 @@ impl NeedsPassword {
         }
     }
     fn save(&self) {
-        let Some(path) = &self.path else { return };
-        if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
-        let written = serde_json::to_vec(&self.casks)
-            .ok()
-            .is_some_and(|bytes| fs::write(&temporary, bytes).is_ok());
-        if written {
-            let _ = fs::rename(&temporary, path);
-        }
+        let (Some(path), Ok(bytes)) = (&self.path, serde_json::to_vec(&self.casks)) else {
+            return;
+        };
+        let _ = crate::release_wait::replace(path, &bytes);
     }
 }
 

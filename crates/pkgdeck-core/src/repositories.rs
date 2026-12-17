@@ -564,15 +564,16 @@ fn list_selected_with_paths(
                         .unwrap_or("")
                         .trim()
                 };
-                if field("URIs:").is_empty() {
+                let uris = field("URIs:");
+                if uris.is_empty() {
                     continue;
                 }
                 let suites: Vec<&str> = field("Suites:").split_whitespace().collect();
                 report.repositories.push(Repository {
                     backend: "apt".into(),
                     name: format!("{}:{index}", file.display()),
-                    title: apt_title(field("URIs:").split_whitespace(), &suites),
-                    url: field("URIs:").into(),
+                    title: apt_title(uris.split_whitespace(), &suites),
+                    url: uris.into(),
                     scope: Scope::System,
                     enabled: field("Enabled:") != "no",
                     priority: None,

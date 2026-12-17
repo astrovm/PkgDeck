@@ -520,7 +520,6 @@ impl<T: Transport> Backend for DotnetTools<T> {
             Err(ExecutionError::Failed(_)) => Ok(Availability::Unavailable(
                 ".NET SDK not found; global tools need the SDK, not only the runtime".into(),
             )),
-            Err(ExecutionError::Cancelled) => Err(EngineError::Cancelled),
             Err(error) => Err(error.into()),
         }
     }

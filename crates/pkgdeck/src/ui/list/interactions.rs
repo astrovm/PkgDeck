@@ -1004,12 +1004,11 @@ fn refresh_during_install_press(redraw: bool) {
     f.root
         .update(&mut f.cx, |view, _, _| {
             // A refresh now reports this same package as installed.
-            view.app.c().set_rows(
+            view.app.ctl.set_rows(
                 json!([
                     {"kind":"package","name":"alpha","source":"apt","candidate":"2","installed":"2"}
                 ])
-                .to_string()
-                .into(),
+                .to_string(),
             );
             view.app.react();
         })
@@ -1145,9 +1144,8 @@ fn a_group_heading_takes_space_only_while_both_sources_are_visible() {
 #[test]
 fn unsupported_sources_do_not_report_success_or_offer_failure_details() {
     let mut app = app(Page::Updates, json!([]));
-    app.c().set_report_state(
-        r#"{"phase":"unsupported","failures":[],"successful_sources":[]}"#.into(),
-    );
+    app.ctl
+        .set_report_state(r#"{"phase":"unsupported","failures":[],"successful_sources":[]}"#);
     app.react();
     let mut f = Fixture::new(app, WIDE);
     assert!(f.aria("Label", "None of your sources work here").is_some());
@@ -1181,9 +1179,9 @@ fn start_update(app: &mut App) {
         "targets":[{"source":row.source, "name":row.name, "scope":row.scope,
                     "architecture":row.architecture, "reference":row.reference, "remote":row.remote}]
     });
-    app.c().set_busy(true);
-    app.c().set_writing(true);
-    app.c().set_progress(progress.to_string().into());
+    app.ctl.set_busy(true);
+    app.ctl.set_writing(true);
+    app.ctl.set_progress(progress.to_string());
     app.react();
 }
 
@@ -1314,13 +1312,13 @@ fn releasing_cancel_after_the_update_finishes_leaves_the_new_search_running() {
             .root
             .update(&mut f.cx, |view, _, _| {
                 let app = &mut view.app;
-                app.c().set_writing(false);
-                app.c().set_busy(false);
-                app.c().set_progress("{}".into());
+                app.ctl.set_writing(false);
+                app.ctl.set_busy(false);
+                app.ctl.set_progress("{}");
                 app.react();
                 // The automatic reload has already streamed the updated package
                 // back to the same position, but GPUI still has the old listener.
-                app.c().set_rows(result("2").to_string().into());
+                app.ctl.set_rows(result("2").to_string());
                 app.react();
                 assert!(app.reading);
                 assert!(app.retained.is_none());
@@ -1360,7 +1358,7 @@ fn a_checkbox_press_does_not_follow_a_replacement_architecture() {
         f.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
         f.root
             .update(&mut f.cx, |view, _, _| {
-                view.app.c().set_rows(update("i386").to_string().into());
+                view.app.ctl.set_rows(update("i386").to_string());
                 view.app.react();
             })
             .expect("replace the package under the pointer");

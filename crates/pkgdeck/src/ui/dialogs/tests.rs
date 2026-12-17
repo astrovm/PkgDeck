@@ -304,8 +304,8 @@ fn only_a_valid_focused_link_submits_on_enter_and_preview_uses_the_same_validati
 
 fn review(data: Value) -> App {
     let mut app = app(Page::Installed);
-    app.c().set_confirmation_data(data.to_string().into());
-    app.c().set_confirmation("Review changes".into());
+    app.ctl.set_confirmation_data(data.to_string());
+    app.ctl.set_confirmation("Review changes");
     app.react();
     app.active_rows.insert("selected".into());
     assert!(app.confirm_open);
@@ -635,8 +635,8 @@ fn repository_actions_follow_limits_permissions_and_the_busy_state() {
     assert!(!highest.enabled("Raise priority") && highest.enabled("Lower priority"));
     change(&mut f, |app| {
         app.repositories.repositories[0].priority = Some(42);
-        app.c().set_status("Refreshing test sources".into());
-        app.c().set_busy(true);
+        app.ctl.set_status("Refreshing test sources");
+        app.ctl.set_busy(true);
         app.react();
     });
     let busy = frame(&mut f);
@@ -653,7 +653,7 @@ fn repository_actions_follow_limits_permissions_and_the_busy_state() {
         assert!(!busy.enabled(name), "{name}");
     }
     change(&mut f, |app| {
-        app.c().set_busy(false);
+        app.ctl.set_busy(false);
         app.react();
         app.repositories.repositories[0].scope = "system".into();
     });
@@ -762,10 +762,8 @@ fn diagnostics_use_the_visible_page_and_repeat_the_source_for_each_line() {
         detail: Some(String::new()),
         ..Default::default()
     });
-    app.c().set_rows(
-        json!([{"kind":"failure", "source":"flatpak", "summary":"No cached index"}])
-            .to_string()
-            .into(),
+    app.ctl.set_rows(
+        json!([{"kind":"failure", "source":"flatpak", "summary":"No cached index"}]).to_string(),
     );
     app.react();
     let mut f = Fixture::new(app, SIZE);
@@ -870,10 +868,10 @@ fn picker(page: Page) -> App {
 #[test]
 fn duplicates_filter_only_rebuilds_the_loaded_rows_and_survives_reopening() {
     let mut app = picker(Page::Installed);
-    app.c().set_rows(json!([
+    app.ctl.set_rows(json!([
         {"kind":"package","source":"apt","name":"unique","installed":"1"},
         {"kind":"package","source":"flatpak","name":"duplicate","installed":"2","same_app_from":["apt"]}
-    ]).to_string().into());
+    ]).to_string());
     app.react();
     let mut f = Fixture::new(app, SIZE);
     assert_eq!(read(&f, |app| app.items.len()), 2);
@@ -902,7 +900,7 @@ fn duplicates_filter_only_rebuilds_the_loaded_rows_and_survives_reopening() {
         assert!(!app.busy);
     });
     change(&mut f, |app| {
-        app.c().set_rows("[]".into());
+        app.ctl.set_rows("[]");
         app.react();
     });
     assert!(!frame(&mut f).text("Only duplicates"));
@@ -1019,7 +1017,7 @@ fn picker_search_distinguishes_unavailable_unsupported_and_disabled_sources() {
 fn activity(entries: Value) -> App {
     let mut app = app(Page::Installed);
     app.drawer_open = true;
-    app.c().set_activity(entries.to_string().into());
+    app.ctl.set_activity(entries.to_string());
     app.react();
     app
 }
@@ -1069,9 +1067,7 @@ fn newest_entry_comes_first_and_each_header_expands_only_its_own_details() {
         .is_some_and(|v| v.starts_with("Finished ") && v.ends_with("took 1 min 0 s"))));
     // Deliver the controller's next history revision. The click must
     // consume it through App::react even without a native activity store.
-    release_after(&mut f, "Cancel queued", |app| {
-        app.c().set_activity("[]".into())
-    });
+    release_after(&mut f, "Cancel queued", |app| app.ctl.set_activity("[]"));
     assert_eq!(read(&f, App::queued_count), 0);
     assert!(frame(&mut f).text("Nothing has run yet"));
     assert_eq!(read(&f, Dialog::current), Some(Dialog::Activity));
@@ -1082,7 +1078,7 @@ fn newest_entry_comes_first_and_each_header_expands_only_its_own_details() {
 #[test]
 fn a_failure_without_history_can_be_inspected_then_dismissed() {
     let mut app = activity(json!([]));
-    app.c().set_failure(json!({"kind":"error","title":"Test failed","detail":"No space","output":"Device full","retry":true}).to_string().into());
+    app.ctl.set_failure(json!({"kind":"error","title":"Test failed","detail":"No space","output":"Device full","retry":true}).to_string());
     app.react();
     let mut f = Fixture::new(app, SIZE);
     let closed = frame(&mut f);
@@ -1092,7 +1088,7 @@ fn a_failure_without_history_can_be_inspected_then_dismissed() {
     assert!(closed.enabled("Retry"));
     // A synthetic failure has no native retry job. Publish the transition
     // to busy and check that the listener consumes it on release.
-    release_after(&mut f, "Retry", |app| app.c().set_busy(true));
+    release_after(&mut f, "Retry", |app| app.ctl.set_busy(true));
     assert!(read(&f, |app| app.busy));
     assert!(!frame(&mut f).enabled("Retry"));
     click(&mut f, "Show output");
@@ -1414,11 +1410,9 @@ fn additional_offscreen_rows_extend_both_scroll_ranges_at_the_selected_text_size
         let before = list.max_offset_for_scrollbar().y;
         change(&mut f, |app| {
             if confirm {
-                app.c()
-                    .set_confirmation_data(changes(80).to_string().into());
+                app.ctl.set_confirmation_data(changes(80).to_string());
             } else {
-                app.c()
-                    .set_activity(Value::Array(jobs(80)).to_string().into());
+                app.ctl.set_activity(Value::Array(jobs(80)).to_string());
             }
             app.react();
         });
@@ -1456,7 +1450,7 @@ fn repository_controls_stay_distinct_across_the_first_two_pairs() {
 fn the_picker_hides_duplicates_for_unique_packages_and_dims_only_unavailable_choices() {
     let mut app = picker(Page::Installed);
     let rows = json!([{"kind":"package","source":"apt","name":"tool","installed":"1"}]);
-    app.c().set_rows(rows.to_string().into());
+    app.ctl.set_rows(rows.to_string());
     app.react();
     app.enabled.remove("flatpak");
     let mut f = Fixture::new(app, SIZE);
@@ -1510,15 +1504,15 @@ fn drawer_cancel_accepts_progress_but_rejects_a_replacement_write_or_queue() {
             {"id":id,"state":"running","labels":["Installing"]}
         ]);
         let progress = json!({"activity_id":id,"transferred":bytes,"transfer_total":100});
-        app.c().set_activity(history.to_string().into());
-        app.c().set_progress(progress.to_string().into());
+        app.ctl.set_activity(history.to_string());
+        app.ctl.set_progress(progress.to_string());
         app.react();
     };
     let cases = [(9, 1, 10, false), (8, 2, 10, false), (8, 1, 20, true)];
     for redraw in [false, true] {
         for (id, queued, bytes, cancel) in cases {
             let mut app = activity(json!([]));
-            app.c().set_writing(true);
+            app.ctl.set_writing(true);
             publish(&mut app, 8, 1, 10);
             // App::cancel clears this even without a native worker.
             app.opening = true;

@@ -90,7 +90,7 @@ fn background_checks_off_also_stop_starting_at_login() {
     let file = folder.0.join("pkgdeck.desktop");
     std::fs::write(&file, "[Desktop Entry]\n").expect("test fixture");
     let mut on = app();
-    on.c().use_autostart_path(file.clone());
+    on.ctl.use_autostart_path(file.clone());
     on.settings.background_mode = true;
     on.settings.autostart = true;
     assert!(set_background(&mut on, false));
@@ -202,7 +202,7 @@ fn start_at_login_requires_background_checks_and_a_successful_write() {
     ] {
         app.settings.background_mode = background;
         app.settings.autostart = false;
-        app.c().use_autostart_path(path.clone());
+        app.ctl.use_autostart_path(path.clone());
         policies::set_login(&mut app, true);
         assert_eq!(app.settings.autostart, works, "{path:?}");
         assert_eq!(path.exists(), works);
@@ -324,8 +324,7 @@ fn settings_window(
         app.settings.setup_asked = true;
         app.settings.auto_update = true;
         app.settings.system_approval = "fixture".into();
-        app.c()
-            .set_approval_error("Couldn't skip the password".into());
+        app.ctl.set_approval_error("Couldn't skip the password");
         Window::new(app, cx)
     });
     cx.simulate_accessibility_activation();

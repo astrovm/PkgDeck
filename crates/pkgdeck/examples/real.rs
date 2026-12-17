@@ -81,7 +81,7 @@ fn main() {
         ..Settings::default()
     };
     let app = App::with_controller(
-        pkgdeck_app::controller::ffi::create_controller(),
+        pkgdeck_app::controller::Controller::new(),
         settings,
         store,
         Platform::start(|| {}),

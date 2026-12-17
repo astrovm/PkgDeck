@@ -355,7 +355,6 @@ impl<T: Transport> Backend for Conda<T> {
                     return Ok(Availability::Available);
                 }
                 Err(ExecutionError::Disabled(_)) => continue,
-                Err(ExecutionError::Cancelled) => return Err(EngineError::Cancelled),
                 Err(error) => return Err(error.into()),
             }
         }

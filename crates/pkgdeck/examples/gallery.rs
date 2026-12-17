@@ -23,7 +23,7 @@ use support::Renderer;
 fn sample_app() -> App {
     let (store, settings) = Store::open(None, None);
     let mut app = App::with_controller(
-        pkgdeck_app::controller::ffi::create_synthetic_controller(|_, _, _, _| {
+        pkgdeck_app::controller::Controller::synthetic(|_, _, _, _| {
             Ok(pkgdeck_core::engine::Engine::default())
         }),
         settings,
@@ -926,7 +926,7 @@ fn main() {
     // Only what needs the person now is a banner.
     gallery.render("notice-urgent", [1000.0, 420.0], true, |app| {
         offline(app, Page::Updates);
-        app.c().set_notice(json!({"kind": "error", "title": "Firmware didn't update", "detail": "Your password wasn't accepted. Try again and enter it when asked.", "retry": true, "urgent": true}).to_string().into());
+        app.ctl.set_notice(json!({"kind": "error", "title": "Firmware didn't update", "detail": "Your password wasn't accepted. Try again and enter it when asked.", "retry": true, "urgent": true}).to_string());
         app.react();
     });
     // Anything else: a calm toast, the reason on its row, a dot on Activity.
@@ -939,9 +939,9 @@ fn main() {
         clean_rows(app);
         offline(app, Page::Clean);
         let (failure, rows) = failed();
-        app.c().set_failed_rows(rows.to_string().into());
-        app.c().set_failure(failure.to_string().into());
-        app.c().set_notice(failure.to_string().into());
+        app.ctl.set_failed_rows(rows.to_string());
+        app.ctl.set_failure(failure.to_string());
+        app.ctl.set_notice(failure.to_string());
         app.react();
         if let Some(toast) = &mut app.toast {
             toast.lasts = std::time::Duration::from_secs(60);
@@ -951,8 +951,8 @@ fn main() {
         clean_rows(app);
         offline(app, Page::Clean);
         let (failure, rows) = failed();
-        app.c().set_failed_rows(rows.to_string().into());
-        app.c().set_failure(failure.to_string().into());
+        app.ctl.set_failed_rows(rows.to_string());
+        app.ctl.set_failure(failure.to_string());
         app.react();
         app.drawer_open = true;
         app.ui.notice_output = true;
@@ -981,10 +981,9 @@ fn main() {
         app.ui.settings_tab = pkgdeck::ui::SettingsTab::Updates;
         app.settings.background_mode = true;
         app.settings.auto_update = true;
-        app.c().set_background_state(
+        app.ctl.set_background_state(
             json!({"last_check": model::now() - 600, "available": 3, "notify": false, "waiting": "build", "waiting_for": ["APT", "Cargo"]})
-                .to_string()
-                .into(),
+                .to_string(),
         );
         app.react();
     });

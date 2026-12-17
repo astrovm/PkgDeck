@@ -63,22 +63,38 @@ fn selected_backend(kind: Kind, host: &Host) -> Result<&'static str, EngineError
         Kind::AppImage => "appimage",
     })
 }
+const ARCH_SUFFIXES: &[&str] = &[
+    ".pkg.tar.zst",
+    ".pkg.tar.xz",
+    ".pkg.tar.gz",
+    ".pkg.tar.bz2",
+    ".pkg.tar.lz4",
+];
+
+fn strip_query(source: &str) -> &str {
+    source.split(['?', '#']).next().unwrap_or(source)
+}
+
+fn source_file_name<'a>(source: &'a str, fallback: &'a str) -> &'a str {
+    strip_query(source).rsplit('/').next().unwrap_or(fallback)
+}
+
+fn colon_field<'a>(text: &'a str, name: &str) -> &'a str {
+    text.lines()
+        .find_map(|line| {
+            line.split_once(':')
+                .and_then(|(key, value)| (key.trim() == name).then_some(value.trim()))
+        })
+        .unwrap_or("")
+}
+
 pub fn kind(source: &str) -> Option<Kind> {
-    let name = source.split(['?', '#']).next().unwrap_or(source);
+    let name = strip_query(source);
     if name.ends_with(".deb") {
         Some(Kind::Deb)
     } else if name.ends_with(".rpm") {
         Some(Kind::Rpm)
-    } else if [
-        ".pkg.tar.zst",
-        ".pkg.tar.xz",
-        ".pkg.tar.gz",
-        ".pkg.tar.bz2",
-        ".pkg.tar.lz4",
-    ]
-    .iter()
-    .any(|suffix| name.ends_with(suffix))
-    {
+    } else if ARCH_SUFFIXES.iter().any(|suffix| name.ends_with(suffix)) {
         Some(Kind::Arch)
     } else if name.ends_with(".flatpak") {
         Some(Kind::Flatpak)
@@ -250,22 +266,12 @@ fn materialize(
     host: &Host,
 ) -> Result<Staged, EngineError> {
     let suffix = if kind == Kind::Arch {
-        [
-            ".pkg.tar.zst",
-            ".pkg.tar.xz",
-            ".pkg.tar.gz",
-            ".pkg.tar.bz2",
-            ".pkg.tar.lz4",
-        ]
-        .into_iter()
-        .find(|suffix| {
-            source
-                .split(['?', '#'])
-                .next()
-                .unwrap_or(source)
-                .ends_with(suffix)
-        })
-        .unwrap_or(kind.suffix())
+        let stripped = strip_query(source);
+        ARCH_SUFFIXES
+            .iter()
+            .copied()
+            .find(|suffix| stripped.ends_with(suffix))
+            .unwrap_or(kind.suffix())
     } else {
         kind.suffix()
     };
@@ -386,6 +392,22 @@ fn inspect_staged(
     host: &Host,
 ) -> Result<Package, EngineError> {
     let digest = hash(&staged.path, cancel)?;
+    let assertion_hash = staged
+        .assertion()
+        .map(|path| hash(path, cancel))
+        .transpose()?
+        .unwrap_or_default();
+    inspect_staged_with_hashes(staged, source, kind, digest, assertion_hash, cancel, host)
+}
+fn inspect_staged_with_hashes(
+    staged: &Staged,
+    source: &str,
+    kind: Kind,
+    digest: String,
+    assertion_hash: String,
+    cancel: &Cancellation,
+    host: &Host,
+) -> Result<Package, EngineError> {
     let (name, version, arch, summary) = match kind {
         Kind::Deb => {
             let package = crate::local_deb::inspect(&staged.path, cancel)?;
@@ -427,19 +449,11 @@ fn inspect_staged(
                 cancel,
                 host,
             )?;
-            let field = |name: &str| {
-                text.lines()
-                    .find_map(|line| {
-                        line.split_once(':')
-                            .and_then(|(key, value)| (key.trim() == name).then_some(value.trim()))
-                    })
-                    .unwrap_or("")
-            };
             let (name, version, arch, summary) = (
-                field("Name"),
-                field("Version"),
-                field("Architecture"),
-                field("Description"),
+                colon_field(&text, "Name"),
+                colon_field(&text, "Version"),
+                colon_field(&text, "Architecture"),
+                colon_field(&text, "Description"),
             );
             if name.is_empty() || version.is_empty() || arch.is_empty() {
                 return Err(invalid("Arch package identity is incomplete"));
@@ -453,16 +467,8 @@ fn inspect_staged(
                 cancel,
                 host,
             )?;
-            let field = |name: &str| {
-                text.lines()
-                    .find_map(|line| {
-                        line.split_once(':')
-                            .and_then(|(key, value)| (key.trim() == name).then_some(value.trim()))
-                    })
-                    .unwrap_or("")
-            };
-            let name = field("name");
-            let version = field("version");
+            let name = colon_field(&text, "name");
+            let version = colon_field(&text, "version");
             if name.is_empty() {
                 return Err(invalid("Snap package identity is incomplete"));
             }
@@ -472,19 +478,12 @@ fn inspect_staged(
                 std::env::consts::ARCH.into(),
                 format!(
                     "{}\nMatching assertion provided; Snap verifies it during install",
-                    field("summary")
+                    colon_field(&text, "summary")
                 ),
             )
         }
         Kind::Flatpak | Kind::AppImage => {
-            let name = source
-                .split(['?', '#'])
-                .next()
-                .unwrap_or(source)
-                .rsplit('/')
-                .next()
-                .unwrap_or("Package")
-                .to_owned();
+            let name = source_file_name(source, "Package").to_owned();
             if kind == Kind::AppImage {
                 use crate::engine::Backend;
                 let package = crate::backends::AppImage::native()
@@ -509,19 +508,7 @@ fn inspect_staged(
             }
         }
     };
-    let assertion_hash = staged
-        .assertion()
-        .map(|path| hash(path, cancel))
-        .transpose()?
-        .unwrap_or_default();
-    let display_name = source
-        .split(['?', '#'])
-        .next()
-        .unwrap_or(source)
-        .rsplit('/')
-        .next()
-        .unwrap_or(&name)
-        .to_owned();
+    let display_name = source_file_name(source, &name).to_owned();
     let scope = if kind == Kind::AppImage {
         crate::backends::AppImage::native().import_scope()
     } else if kind == Kind::Flatpak {
@@ -580,17 +567,24 @@ fn stage_with_host(
         return Err(invalid("invalid package reference"));
     }
     let staged = materialize(source, kind, cancel, host)?;
-    if hash(&staged.path, cancel)? != expected
-        || staged
-            .assertion()
-            .map(|p| hash(p, cancel))
-            .transpose()?
-            .unwrap_or_default()
-            != assertion_expected
-    {
+    let actual = hash(&staged.path, cancel)?;
+    let assertion_actual = staged
+        .assertion()
+        .map(|p| hash(p, cancel))
+        .transpose()?
+        .unwrap_or_default();
+    if actual != expected || assertion_actual != assertion_expected {
         return Err(invalid("package file changed since preview"));
     }
-    let mut current = inspect_staged(&staged, source, kind, cancel, host)?;
+    let mut current = inspect_staged_with_hashes(
+        &staged,
+        source,
+        kind,
+        actual,
+        assertion_actual,
+        cancel,
+        host,
+    )?;
     if kind == Kind::Flatpak {
         // The file doesn't say where it installs: the person chose, or an
         // installed copy decided.

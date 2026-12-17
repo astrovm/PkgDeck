@@ -17,7 +17,7 @@ pub(super) struct AiTool {
 
 // Cline is left out: a malicious 2.3.0 was published to npm in February 2026,
 // and these offers install `latest` without a reviewed version.
-pub(super) const AI_TOOLS: &[AiTool] = &[
+const AI_TOOLS: &[AiTool] = &[
     AiTool {
         product: "Claude Code",
         terms: &["claude", "anthropic"],

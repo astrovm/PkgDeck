@@ -932,18 +932,12 @@ impl<T: Transport + Sync> Backend for Flatpak<T> {
         CLEAN_CAPABILITIES
     }
     fn detect(&mut self, cancel: &Cancellation) -> Result<Availability, EngineError> {
-        match self.call(
+        engine_availability(self.call(
             &["--user", "remotes", "--columns=name"],
             cancel,
             false,
             false,
-        ) {
-            Ok(_) => Ok(Availability::Available),
-            Err(EngineError::Execution(ExecutionError::Disabled(reason))) => {
-                Ok(Availability::Unavailable(reason))
-            }
-            Err(e) => Err(e),
-        }
+        ))
     }
     fn query_errors(&self) -> Vec<EngineError> {
         self.skipped.clone()

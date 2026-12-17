@@ -174,8 +174,7 @@ impl Window {
                     .tooltip("Install from a file or link")
                     .enabled(!app.writing)
                     .show(self, cx, |app| {
-                        app.c().check_sources();
-                        app.react();
+                        app.check_sources();
                         app.ui.open_link.clear();
                         app.ui.open_dialog = true;
                     }),
@@ -394,10 +393,7 @@ impl Window {
                         d.child(Button::new("Retry").compact(true).icon("refresh").show(
                             self,
                             cx,
-                            notice_action(Some(id), |app| {
-                                app.c().retry_change();
-                                app.react();
-                            }),
+                            notice_action(Some(id), App::retry_change),
                         ))
                     })
                     .child(
@@ -406,14 +402,7 @@ impl Window {
                             .icon_only(true)
                             .compact(true)
                             .plain(true)
-                            .show(
-                                self,
-                                cx,
-                                notice_action(Some(id), |app| {
-                                    app.c().dismiss_notice();
-                                    app.react();
-                                }),
-                            ),
+                            .show(self, cx, notice_action(Some(id), App::dismiss_notice)),
                     ),
             );
         if !notice.detail.is_empty() {

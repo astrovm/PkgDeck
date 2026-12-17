@@ -83,6 +83,14 @@ pub struct Completion {
 }
 
 impl Completion {
+    /// Returns `Ok(self)` when the program exited with code 0, or `ExecutionError::Failed`.
+    pub(crate) fn require_zero(self) -> Result<Self, ExecutionError> {
+        if self.code == Some(0) {
+            Ok(self)
+        } else {
+            Err(ExecutionError::Failed(self))
+        }
+    }
     /// How the command ended, as the end of a plain sentence: "exited with
     /// code 1: error: …" or "was stopped by signal 9". The reason is the
     /// first meaningful stderr line; the full output stays in the value.

@@ -217,7 +217,7 @@ impl Window {
         cx: &mut Context<Self>,
     ) {
         self.app.window_visible = true;
-        self.app.c().set_window_open(true);
+        self.app.ctl.set_window_open(true);
         self.app.ui.started = false;
         self.media = Some(WebLoader::new(media));
         self.local_pictures
@@ -259,7 +259,7 @@ impl Window {
     fn detach(&mut self, window: &mut NativeWindow) {
         self.remember_window(window);
         self.app.window_visible = false;
-        self.app.c().set_window_open(false);
+        self.app.ctl.set_window_open(false);
         self.app.dragging = false;
         self.drag = None;
         self.appearance = None;

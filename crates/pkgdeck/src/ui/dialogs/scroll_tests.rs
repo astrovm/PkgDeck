@@ -294,9 +294,9 @@ fn failure_and_notice_outputs_scroll_at_the_selected_text_size() {
         app.drawer_open = drawer;
         let data = json!({"kind":"error","title":"Failed","urgent":true,"output":LOG});
         if drawer {
-            app.c().set_failure(data.to_string().into());
+            app.ctl.set_failure(data.to_string());
         } else {
-            app.c().set_notice(data.to_string().into());
+            app.ctl.set_notice(data.to_string());
         }
         app.react();
         let mut f = Fixture::new(app, SIZE);

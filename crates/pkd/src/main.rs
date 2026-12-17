@@ -34,16 +34,11 @@ fn doctor_with(
     out: &mut dyn std::io::Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
     use pkgdeck_core::process::{Cancellation, ExecutionError, Limits};
-    let paint = |code: &str, text: &str| {
-        if color {
-            format!("\x1b[{code}m{text}\x1b[0m")
-        } else {
-            text.to_string()
-        }
-    };
+    use std::fmt::Write as _;
+    let paint = presentation::Paint(color);
     let runtime = format!("{:?}", host.runtime).to_lowercase();
     // Shown even when the machine can't be read, as the reason why.
-    writeln!(out, "{}  {runtime}", paint("2", "Runtime     "))?;
+    writeln!(out, "{}  {runtime}", paint.dim("Runtime     "))?;
     let mut text = String::new();
     let cancel = Cancellation::default();
     let result = host.read(uname, &["-m".into()], Limits::default(), &cancel)?;
@@ -51,9 +46,10 @@ fn doctor_with(
         return Err(ExecutionError::Failed(result).into());
     }
     let architecture = String::from_utf8_lossy(&result.stdout);
-    text += &format!(
-        "{}  {}\n\n",
-        paint("2", "Architecture"),
+    let _ = writeln!(
+        text,
+        "{}  {}\n",
+        paint.dim("Architecture"),
         architecture.trim()
     );
     let width = pkgdeck_core::host::BACKENDS
@@ -63,14 +59,20 @@ fn doctor_with(
         .unwrap_or(0);
     let mut found = 0;
     for (name, executable) in pkgdeck_core::host::BACKENDS {
-        text += &match host.find(executable)? {
+        match host.find(executable)? {
             Some(path) => {
                 found += 1;
-                let path = paint("2", &path.display().to_string());
-                format!("{} {name:width$}  {path}\n", paint("32", "✓"))
+                let path = paint.dim(&path.display().to_string());
+                let _ = writeln!(text, "{} {name:width$}  {path}", paint.green("✓"));
             }
-            None => format!("{}\n", paint("2", &format!("- {name:width$}  not found"))),
-        };
+            None => {
+                let _ = writeln!(
+                    text,
+                    "{}",
+                    paint.dim(&format!("- {name:width$}  not found"))
+                );
+            }
+        }
     }
     let summary = format!(
         "{found} package managers found. PkgDeck uses every one it finds. \
@@ -78,7 +80,7 @@ fn doctor_with(
          `pkd sources` also lists sources without a command here, such as \
          installed apps and standalone tools."
     );
-    text += &format!("\n{}\n", paint("2", &summary));
+    let _ = writeln!(text, "\n{}", paint.dim(&summary));
     out.write_all(text.as_bytes())?;
     Ok(())
 }

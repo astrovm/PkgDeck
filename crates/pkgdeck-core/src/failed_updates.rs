@@ -34,7 +34,7 @@ impl FailedUpdates {
     /// Kept next to the activity history.
     pub fn default_store() -> Self {
         crate::activity::default_path()
-            .and_then(|path| Some(path.parent()?.join("failed-updates.json")))
+            .map(|path| path.with_file_name("failed-updates.json"))
             .map_or_else(Self::default, |path| Self::at(&path))
     }
     pub fn at(path: &Path) -> Self {
@@ -100,17 +100,10 @@ impl FailedUpdates {
         }
     }
     fn save(&self) {
-        let Some(path) = &self.path else { return };
-        if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
-        let written = serde_json::to_vec(&self.updates)
-            .ok()
-            .is_some_and(|bytes| fs::write(&temporary, bytes).is_ok());
-        if written {
-            let _ = fs::rename(&temporary, path);
-        }
+        let (Some(path), Ok(bytes)) = (&self.path, serde_json::to_vec(&self.updates)) else {
+            return;
+        };
+        let _ = crate::release_wait::replace(path, &bytes);
     }
 }
 

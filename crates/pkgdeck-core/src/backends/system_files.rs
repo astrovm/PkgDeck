@@ -118,8 +118,7 @@ impl<T: Transport> SystemFiles<T> {
             Err(ExecutionError::Failed(_)) => return Ok(None),
             Err(error) => return Err(error.into()),
         };
-        let blocks = String::from_utf8(bytes("system-files", listed)?)
-            .map_err(|error| invalid("system-files", error))?
+        let blocks = utf8("system-files", listed)?
             .lines()
             .map(|line| line.trim().parse::<u64>())
             .collect::<Result<Vec<_>, _>>()
@@ -203,10 +202,7 @@ impl<T: Transport> Backend for SystemFiles<T> {
         let result = self
             .transport
             .system_manager(program, &args, cancel, true)?;
-        bytes("system-files", result.clone())?;
-        Ok(OperationOutcome {
-            cancellation_deferred: result.cancellation_deferred,
-        })
+        outcome("system-files", result)
     }
 }
 
