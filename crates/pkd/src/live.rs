@@ -190,14 +190,15 @@ fn draw_with(
     } else {
         ("", "", "")
     };
+    use std::fmt::Write as _;
     let mut line = format!("\r{spin}{}{reset} {label}", FRAMES[frame]);
     let mut columns = 2 + display_width(&label);
     if !detail.is_empty() {
-        line.push_str(&format!("{dim}  {detail}{reset}"));
+        let _ = write!(line, "{dim}  {detail}{reset}");
         columns += 2 + display_width(&detail);
     }
     if !timer.is_empty() {
-        line.push_str(&format!("{dim}{timer}{reset}"));
+        let _ = write!(line, "{dim}{timer}{reset}");
         columns += timer.len();
     }
     line.push_str(&" ".repeat(state.drawn.saturating_sub(columns)));

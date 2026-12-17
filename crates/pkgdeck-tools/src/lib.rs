@@ -125,58 +125,67 @@ fn state(dir: &Path) -> Value {
     serde_json::from_slice(&raw).unwrap()
 }
 
+fn read_json(path: &Path) -> Option<Value> {
+    fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+}
+
 fn update_count(settings: &Path) -> Option<u64> {
-    let window: Value = serde_json::from_slice(&fs::read(settings).ok()?).ok()?;
+    let window = read_json(settings)?;
     let badge: Value = serde_json::from_str(window["lastBackgroundState"].as_str()?).ok()?;
     badge["available"].as_u64()
+}
+
+/// `/proc/<pid>` folders for live (non-zombie) children of `pid`.
+fn live_children(pid: u32) -> Option<Vec<PathBuf>> {
+    let parent = pid.to_string();
+    let children = fs::read_dir("/proc")
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let dir = entry.path();
+            if !entry
+                .file_name()
+                .to_string_lossy()
+                .bytes()
+                .all(|b| b.is_ascii_digit())
+            {
+                return None;
+            }
+            let stat = fs::read_to_string(dir.join("stat")).ok()?;
+            let mut fields = stat.rsplit_once(')')?.1.split_whitespace();
+            let state = fields.next()?;
+            let ppid = fields.next()?;
+            (ppid == parent && state != "Z").then_some(dir)
+        })
+        .collect();
+    Some(children)
 }
 
 /// CPU ticks used by `pid`, or `None` while one of its child processes is
 /// still running. Linux-only, like the rest of the desktop driver.
 fn settled_cpu(pid: u32) -> Option<u64> {
-    let stat = |pid: &str| fs::read_to_string(format!("/proc/{pid}/stat")).ok();
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     // Fields after the parenthesised command name: state, ppid, ..., utime, stime.
-    let fields = |stat: &str| -> Vec<String> {
-        stat.rsplit_once(')')
-            .map(|(_, rest)| rest.split_whitespace().map(String::from).collect())
-            .unwrap_or_default()
-    };
-    let own = fields(&stat(&pid.to_string())?);
+    let own: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
     let ticks = own.get(11)?.parse::<u64>().ok()? + own.get(12)?.parse::<u64>().ok()?;
-    let parent = pid.to_string();
-    for entry in fs::read_dir("/proc").ok()?.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !name.bytes().all(|b| b.is_ascii_digit()) {
-            continue;
-        }
-        let Some(child) = stat(&name) else { continue };
-        let child = fields(&child);
-        if child.get(1) == Some(&parent) && child.first().map(String::as_str) != Some("Z") {
-            return None;
-        }
+    if !live_children(pid)?.is_empty() {
+        return None;
     }
     Some(ticks)
 }
 /// The command lines of `pid`'s running child processes.
 fn helpers(pid: u32) -> Vec<String> {
-    let Ok(entries) = fs::read_dir("/proc") else {
-        return vec![];
-    };
-    entries
-        .flatten()
-        .filter_map(|entry| {
-            let dir = entry.path();
-            let stat = fs::read_to_string(dir.join("stat")).ok()?;
-            let fields: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
-            (fields.get(1) == Some(&pid.to_string().as_str()) && fields.first() != Some(&"Z"))
-                .then(|| fs::read(dir.join("cmdline")).ok())
-                .flatten()
-                .map(|line| {
-                    String::from_utf8_lossy(&line)
-                        .replace('\0', " ")
-                        .trim()
-                        .to_owned()
-                })
+    live_children(pid)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|dir| fs::read(dir.join("cmdline")).ok())
+        .map(|line| {
+            String::from_utf8_lossy(&line)
+                .replace('\0', " ")
+                .trim()
+                .to_owned()
         })
         .collect()
 }
@@ -272,17 +281,7 @@ impl Desktop {
         ));
         until(
             || {
-                assert!(
-                    self.process
-                        .as_mut()
-                        .unwrap()
-                        .0
-                        .try_wait()
-                        .unwrap()
-                        .is_none(),
-                    "{}",
-                    self.logs()
-                );
+                self.assert_running();
                 let out = self
                     .xcommand()
                     .args(["search", "--onlyvisible", "--name", "^PkgDeck"])
@@ -314,6 +313,19 @@ impl Desktop {
             20,
         );
         self.idle();
+    }
+    fn assert_running(&mut self) {
+        assert!(
+            self.process
+                .as_mut()
+                .unwrap()
+                .0
+                .try_wait()
+                .unwrap()
+                .is_none(),
+            "{}",
+            self.logs()
+        );
     }
     /// The app's output, then whether it exited and which helpers it is
     /// running, so a failure says what the app was doing.
@@ -370,17 +382,7 @@ impl Desktop {
                 break;
             }
         }
-        assert!(
-            self.process
-                .as_mut()
-                .unwrap()
-                .0
-                .try_wait()
-                .unwrap()
-                .is_none(),
-            "{}",
-            self.logs()
-        );
+        self.assert_running();
     }
     pub fn key(&mut self, key: &str) {
         self.xdo(&["key", "--clearmodifiers", key]);
@@ -410,9 +412,8 @@ impl Desktop {
     pub fn write(&mut self, op: &str, name: &str) {
         let history = self.dir.0.join("pkgdeck/activity.json");
         let entries = || -> Vec<Value> {
-            fs::read(&history)
-                .ok()
-                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            read_json(&history)
+                .and_then(|value| value.as_array().cloned())
                 .unwrap_or_default()
         };
         let previous = entries()
@@ -510,7 +511,6 @@ impl Desktop {
             self.logs()
         );
         assert!(!self.logs().contains("panicked"), "{}", self.logs());
-        let _ = &mut self.server;
     }
 }
 /// The latest change under `dir`, folders included: a folder changes when
@@ -538,12 +538,7 @@ pub fn gui_lifecycle(args: &[String]) {
     // the fixture's tap to 2.0. Let it land first so it cannot race the
     // install below or the query count.
     until(
-        || {
-            fs::read(dir.0.join("state.json"))
-                .ok()
-                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-                .is_some_and(|current| current["candidate"] == "2.0")
-        },
+        || read_json(&dir.0.join("state.json")).is_some_and(|c| c["candidate"] == "2.0"),
         30,
     );
     gui.search("fixture");
@@ -561,13 +556,10 @@ pub fn gui_lifecycle(args: &[String]) {
         );
         until(
             || {
-                fs::read(dir.0.join("state.json"))
-                    .ok()
-                    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-                    .is_some_and(|current| {
-                        current["installed"] == installed
-                            && (op != "refresh" || current["candidate"] == "2.0")
-                    })
+                read_json(&dir.0.join("state.json")).is_some_and(|current| {
+                    current["installed"] == installed
+                        && (op != "refresh" || current["candidate"] == "2.0")
+                })
             },
             15,
         );
@@ -647,12 +639,7 @@ pub fn gui_lifecycle(args: &[String]) {
         if mode == "query-fails" {
             assert!(!history.exists(), "no updates were available");
         } else {
-            let entries = || {
-                fs::read(&history)
-                    .ok()
-                    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-                    .unwrap_or_default()
-            };
+            let entries = || read_json(&history).unwrap_or_default();
             until(|| entries()[0]["finished_at"].is_number(), 10);
             let entries = entries();
             assert_eq!(entries.as_array().map(Vec::len), Some(1), "{entries}");
@@ -788,9 +775,8 @@ mod tests {
 
     #[test]
     fn a_refreshed_copy_counts_as_a_change_even_with_old_file_dates() {
-        let root =
-            std::env::temp_dir().join(format!("pkgdeck-tools-indexes-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+        let dir = Temp::new();
+        let root = dir.0.join("indexes");
         assert_eq!(newest_change(&root, 3), None);
         let lists = root.join("apt/lists");
         fs::create_dir_all(&lists).unwrap();
@@ -801,6 +787,5 @@ mod tests {
         fs::write(&list, "").unwrap();
         at(&list, 100);
         assert!(newest_change(&root, 3).unwrap() > before);
-        fs::remove_dir_all(root).unwrap();
     }
 }
