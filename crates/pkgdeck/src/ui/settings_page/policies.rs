@@ -507,10 +507,15 @@ impl Window {
             .gap(unit(6.))
             .when(self.app.catalog.is_empty(), |d| {
                 d.child(
-                    self.muted("Looking for package managers…")
-                        .id("checking-sources")
-                        .role(Role::Status)
-                        .aria_label("Looking for package managers…"),
+                    row()
+                        .gap(unit(8.))
+                        .child(self.icon("spinner", 14., self.skin.palette.accent))
+                        .child(
+                            self.muted("Looking for package managers…")
+                                .id("checking-sources")
+                                .role(Role::Status)
+                                .aria_label("Looking for package managers…"),
+                        ),
                 )
             });
         for entry in shown_sources(&self.app.catalog) {

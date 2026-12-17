@@ -712,8 +712,16 @@ impl<T: Transport> Backend for Homebrew<T> {
             let output = output.trim();
             Ok((!output.is_empty()).then(|| output.to_owned()))
         }
+        let (autoremove, cleanup) = std::thread::scope(|scope| {
+            let cleanup = scope.spawn(|| self.call(&["cleanup", "--dry-run"], cancel, false));
+            let autoremove = self.call(&["autoremove", "--dry-run"], cancel, false);
+            (
+                autoremove,
+                cleanup.join().expect("brew cleanup preview panicked"),
+            )
+        });
         let mut items = Vec::new();
-        if let Some(preview) = plan(self.call(&["autoremove", "--dry-run"], cancel, false)?)? {
+        if let Some(preview) = plan(autoremove?)? {
             items.push(CleanupItem {
                 id: CleanupId {
                     backend: "homebrew".into(),
@@ -727,7 +735,7 @@ impl<T: Transport> Backend for Homebrew<T> {
                 restorable: false,
             });
         }
-        if let Some(preview) = plan(self.call(&["cleanup", "--dry-run"], cancel, false)?)? {
+        if let Some(preview) = plan(cleanup?)? {
             items.push(CleanupItem {
                 id: CleanupId {
                     backend: "homebrew".into(),
@@ -1307,8 +1315,8 @@ mod tests {
     use super::*;
 
     /// Answers every `brew` command with what `answer` prints for it.
-    struct Brew<F: Fn(&str) -> &'static [u8] + Send>(F);
-    impl<F: Fn(&str) -> &'static [u8] + Send> Transport for Brew<F> {
+    struct Brew<F: Fn(&str) -> &'static [u8] + Send + Sync>(F);
+    impl<F: Fn(&str) -> &'static [u8] + Send + Sync> Transport for Brew<F> {
         fn brew(
             &self,
             args: &[OsString],

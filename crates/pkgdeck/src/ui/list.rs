@@ -447,46 +447,74 @@ impl Window {
                 )));
         }
         if (app.busy && !app.writing) || app.refreshing {
+            let reduce = app.reduce_motion();
+            let round = self.skin.round(8.);
+            let line = palette.line;
+            let status = self
+                .loading_bar("loading")
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .role(Role::Status)
+                .aria_label(busy_word(app));
             return column()
+                .relative()
                 .size_full()
                 .overflow_hidden()
-                .child(
-                    div()
-                        .id("loading")
-                        .role(Role::Status)
-                        .aria_label(busy_word(app)),
-                )
-                .children((0..(self.height / 50.).ceil() as usize).map(|i| {
-                    row()
-                        .flex_shrink_0()
-                        .h(unit(60.))
-                        .gap(unit(14.))
-                        .px(unit(14.))
-                        .child(
-                            div()
-                                .size(unit(36.))
-                                .rounded(self.skin.round(8.))
-                                .bg(palette.line.opacity(0.6)),
-                        )
-                        .child(
-                            column()
-                                .gap(unit(6.))
-                                .flex_1()
-                                .child(
-                                    div()
-                                        .h(unit(10.))
-                                        .rounded_full()
-                                        .w(gpui::relative(0.32 + 0.05 * (i % 3) as f32))
-                                        .bg(palette.line),
-                                )
-                                .child(
-                                    div()
-                                        .h(unit(8.))
-                                        .rounded_full()
-                                        .w(gpui::relative(0.23))
-                                        .bg(palette.line.opacity(0.68)),
-                                ),
-                        )
+                .child(status)
+                .children((0..(self.height / 50.).ceil() as usize).map(move |i| {
+                    let placeholder = move |alpha: f32| {
+                        row()
+                            .flex_shrink_0()
+                            .h(unit(60.))
+                            .gap(unit(14.))
+                            .px(unit(14.))
+                            .child(
+                                div()
+                                    .size(unit(36.))
+                                    .rounded(round)
+                                    .bg(line.opacity(0.6 * alpha)),
+                            )
+                            .child(
+                                column()
+                                    .gap(unit(6.))
+                                    .flex_1()
+                                    .child(
+                                        div()
+                                            .h(unit(10.))
+                                            .rounded_full()
+                                            .w(gpui::relative(0.32 + 0.05 * (i % 3) as f32))
+                                            .bg(line.opacity(alpha)),
+                                    )
+                                    .child(
+                                        div()
+                                            .h(unit(8.))
+                                            .rounded_full()
+                                            .w(gpui::relative(0.23))
+                                            .bg(line.opacity(0.68 * alpha)),
+                                    ),
+                            )
+                    };
+                    if reduce {
+                        placeholder(1.).into_any_element()
+                    } else {
+                        let offset = (i as f32 * 0.11).fract();
+                        div()
+                            .flex_shrink_0()
+                            .h(unit(60.))
+                            .with_animation(
+                                ("loading-row", i),
+                                repeating(1400),
+                                move |container, phase| {
+                                    let t = (phase - offset).rem_euclid(1.0);
+                                    let wave = (t * std::f32::consts::TAU).sin();
+                                    let alpha = 0.68 + 0.32 * wave;
+                                    container.child(placeholder(alpha))
+                                },
+                            )
+                            .into_any_element()
+                    }
                 }));
         }
         let failures = app.read_failures();
@@ -743,7 +771,29 @@ impl Window {
         } else {
             render(None).into_any_element()
         };
-        panel.child(self.scrolling_list(self.list.clone(), rows, height, window, cx))
+        let refreshing = (self.app.busy && !self.app.writing) || self.app.refreshing;
+        let retaining = self.app.retained.is_some();
+        let list_body = self
+            .scrolling_list(self.list.clone(), rows, height, window, cx)
+            .when(retaining, |d| d.opacity(0.72));
+        let mut container = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(list_body);
+        if refreshing {
+            container = container.child(
+                self.loading_bar("list-refresh-bar")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0(),
+            );
+        }
+        panel.child(container)
     }
 
     fn package_icon(&self, package: &Row, batch: Option<RowState>) -> Div {
@@ -1142,6 +1192,9 @@ impl Window {
                         app.react();
                     }),
             );
+        }
+        if running && (batch.is_none() || !cols.icon) {
+            actions = actions.child(self.icon("spinner", 14., p.accent));
         }
         if let Some(action) = action {
             let tip = if running {

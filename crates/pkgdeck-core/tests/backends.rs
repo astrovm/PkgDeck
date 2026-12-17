@@ -8029,5 +8029,6 @@ fn dnf_searches_names_containing_the_query_from_cached_metadata() {
         Dnf::dnf(Missing(calls.clone())).search("vim", &cancel),
         Err(EngineError::Execution(ExecutionError::Disabled(_)))
     ));
-    assert_eq!(*calls.lock().unwrap(), 1);
+    // Search and installed run concurrently; neither is retried when DNF is missing.
+    assert_eq!(*calls.lock().unwrap(), 2);
 }

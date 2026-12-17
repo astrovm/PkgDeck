@@ -45,11 +45,41 @@ pub(super) fn flatpak_icon(export_roots: &[PathBuf], app_id: &str) -> Option<Pat
 }
 
 /// Map installed Debian packages to their first desktop entry by scanning
-/// the dpkg file lists once per query. File names are `<package>.list` or
-/// `<package>:<arch>.list`; only GUI applications resolve.
+/// the dpkg file lists. Kept in the user's cache while `info_dir` (and
+/// dpkg's status file beside it) are unchanged so loads avoid reading
+/// thousands of `.list` files on every run.
 pub(super) fn apt_desktop_map(
     info_dir: &std::path::Path,
 ) -> std::collections::BTreeMap<String, PathBuf> {
+    apt_desktop_cached(crate::cache::Store::user().as_ref(), info_dir)
+}
+
+fn apt_desktop_cached(
+    store: Option<&crate::cache::Store>,
+    info_dir: &std::path::Path,
+) -> std::collections::BTreeMap<String, PathBuf> {
+    use crate::cache::Watch;
+    if !info_dir.is_dir() {
+        return std::collections::BTreeMap::new();
+    }
+    let mut watches = vec![Watch::file(info_dir)];
+    if let Some(status) = info_dir.parent().map(|dir| dir.join("status")) {
+        watches.push(Watch::file(status));
+    }
+    let encoded = crate::cache::read_through(
+        store,
+        "dpkg-desktop",
+        "entries",
+        &[&info_dir.to_string_lossy()],
+        &watches,
+        &[],
+        || serde_json::to_vec(&apt_desktop_scan(info_dir)),
+    )
+    .unwrap_or_default();
+    serde_json::from_slice(&encoded).unwrap_or_default()
+}
+
+fn apt_desktop_scan(info_dir: &std::path::Path) -> std::collections::BTreeMap<String, PathBuf> {
     let mut map = std::collections::BTreeMap::new();
     let entries = std::fs::read_dir(info_dir).into_iter().flatten().flatten();
     for entry in entries {
@@ -283,6 +313,31 @@ mod tests {
         });
         assert!(map.is_empty());
         assert_eq!(listed, [yaml.join(&name)]);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn apt_desktop_map_caches_scanned_entries_and_handles_missing_dirs() {
+        let base =
+            std::env::temp_dir().join(format!("pkgdeck-dpkg-desktop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let info = base.join("info");
+        assert!(apt_desktop_cached(None, &info).is_empty());
+        std::fs::create_dir_all(&info).unwrap();
+        std::fs::write(base.join("status"), "Package: demo\n").unwrap();
+        std::fs::write(
+            info.join("demo:amd64.list"),
+            "/usr/bin/demo\n/usr/share/applications/demo.desktop\n",
+        )
+        .unwrap();
+        let store = crate::cache::Store::new(base.join("cache"));
+        let first = apt_desktop_cached(Some(&store), &info);
+        let second = apt_desktop_cached(Some(&store), &info);
+        assert_eq!(
+            first.get("demo").map(PathBuf::as_path),
+            Some(std::path::Path::new("/usr/share/applications/demo.desktop"))
+        );
+        assert_eq!(first, second);
         std::fs::remove_dir_all(&base).unwrap();
     }
 }

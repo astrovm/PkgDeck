@@ -34,8 +34,13 @@ impl<T: Transport> Firmware<T> {
         Ok(value)
     }
     fn inventory(&self, cancel: &Cancellation) -> Result<Vec<PackageDetails>, EngineError> {
-        let devices = self.query("get-devices", cancel)?;
-        let updates = self.query("get-updates", cancel)?;
+        let (devices, updates) = std::thread::scope(|scope| {
+            let updates = scope.spawn(|| self.query("get-updates", cancel));
+            let devices = self.query("get-devices", cancel);
+            (devices, updates.join().expect("fwupd get-updates panicked"))
+        });
+        let devices = devices?;
+        let updates = updates?;
         let devices = devices["Devices"]
             .as_array()
             .ok_or_else(|| invalid("fwupd", "missing Devices"))?;
@@ -263,7 +268,7 @@ impl<T: Transport> Backend for Firmware<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
+    use std::sync::atomic::{AtomicU32, Ordering};
 
     /// Answers fwupdmgr with fixed device and update lists; writes print
     /// nothing.
@@ -330,7 +335,7 @@ mod tests {
     struct FirmwareReply {
         status: i32,
         as_error: bool,
-        calls: Cell<u32>,
+        calls: AtomicU32,
     }
 
     impl Transport for FirmwareReply {
@@ -341,7 +346,7 @@ mod tests {
             _: &Cancellation,
             write: bool,
         ) -> Result<Completion, ExecutionError> {
-            self.calls.set(self.calls.get() + 1);
+            self.calls.fetch_add(1, Ordering::Relaxed);
             assert_eq!(tool, "fwupdmgr");
             assert!(!write);
             assert_eq!(args.first().and_then(|arg| arg.to_str()), Some("--json"));
@@ -368,24 +373,24 @@ mod tests {
             let mut backend = Firmware::new(FirmwareReply {
                 status: 2,
                 as_error,
-                calls: Cell::new(0),
+                calls: AtomicU32::new(0),
             });
             assert!(backend
                 .installed(&cancel)
                 .expect("fwupdmgr found no devices")
                 .is_empty());
-            assert_eq!(backend.transport.calls.get(), 2);
+            assert_eq!(backend.transport.calls.load(Ordering::Relaxed), 2);
         }
         let mut backend = Firmware::new(FirmwareReply {
             status: 1,
             as_error: true,
-            calls: Cell::new(0),
+            calls: AtomicU32::new(0),
         });
         assert!(matches!(
             backend.installed(&cancel),
             Err(EngineError::Execution(ExecutionError::Failed(result))) if result.code == Some(1)
         ));
-        assert_eq!(backend.transport.calls.get(), 1);
+        assert_eq!(backend.transport.calls.load(Ordering::Relaxed), 2);
     }
 
     #[test]
@@ -393,7 +398,7 @@ mod tests {
         let mut backend = Firmware::new(FirmwareReply {
             status: 2,
             as_error: false,
-            calls: Cell::new(0),
+            calls: AtomicU32::new(0),
         });
         let cancel = Cancellation::default();
         let id = |source: &str, device: String| PackageId {
@@ -420,6 +425,6 @@ mod tests {
                 Err(EngineError::Unsupported { .. })
             ));
         }
-        assert_eq!(backend.transport.calls.get(), 0);
+        assert_eq!(backend.transport.calls.load(Ordering::Relaxed), 0);
     }
 }

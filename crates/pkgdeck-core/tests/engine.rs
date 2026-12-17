@@ -815,11 +815,19 @@ fn best_effort_batches_keep_successes_and_emit_terminal_failure_events() {
     let finished: Vec<_> = events
         .iter()
         .filter_map(|e| match e {
-            Event::Finished { result, .. } => Some(result.clone()),
+            Event::Finished { operation, result } => Some((operation.clone(), result.clone())),
             _ => None,
         })
         .collect();
-    assert_eq!(finished, results);
+    assert_eq!(finished.len(), results.len());
+    for (operation, result) in operations.iter().zip(&results) {
+        assert!(
+            finished
+                .iter()
+                .any(|(op, res)| op == operation && res == result),
+            "missing terminal event for {operation:?}"
+        );
+    }
     assert_eq!(engine.installed(&Cancellation::default()).packages.len(), 1);
 }
 

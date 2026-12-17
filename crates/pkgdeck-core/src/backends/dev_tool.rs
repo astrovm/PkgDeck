@@ -959,7 +959,7 @@ impl<T: Transport> DevTool<T> {
     ) -> Result<Vec<PackageDetails>, EngineError> {
         let id = self.kind.id();
         let text = self.cargo_list(cancel)?;
-        let mut details = Vec::new();
+        let mut entries = Vec::new();
         for line in text.lines() {
             if line.is_empty() || line.starts_with([' ', '\t']) {
                 continue;
@@ -967,22 +967,31 @@ impl<T: Transport> DevTool<T> {
             let Some((name, version, crates_io)) = Self::cargo_header(line) else {
                 return Err(invalid(id, "invalid cargo metadata"));
             };
-            // Git and path installs have no registry version to compare.
-            let candidate = if updates.covers(name) && crates_io {
-                self.newer_version(home, name, version, cancel)?
-            } else {
-                None
-            };
-            details.push(self.detail(
-                home,
-                name.into(),
-                "Cargo-installed command-line tool".into(),
-                None,
-                version.into(),
-                candidate,
-            )?);
+            entries.push((name, version, crates_io));
         }
-        Ok(details)
+        // Git and path installs have no registry version to compare; look up
+        // crates.io binaries concurrently to avoid N sequential round-trips.
+        let candidates = parallel_map(&entries, 6, cancel, |&(name, version, crates_io)| {
+            if updates.covers(name) && crates_io {
+                self.newer_version(home, name, version, cancel)
+            } else {
+                Ok(None)
+            }
+        })?;
+        entries
+            .into_iter()
+            .zip(candidates)
+            .map(|((name, version, _), candidate)| {
+                self.detail(
+                    home,
+                    name.into(),
+                    "Cargo-installed command-line tool".into(),
+                    None,
+                    version.into(),
+                    candidate,
+                )
+            })
+            .collect()
     }
     fn javascript_outdated<R: serde::de::DeserializeOwned>(
         &self,
@@ -1031,8 +1040,14 @@ impl<T: Transport> DevTool<T> {
         for_upgrade: Option<Updates<'_>>,
         cancel: &Cancellation,
     ) -> Result<Vec<PackageDetails>, EngineError> {
-        let installed = self.npm_installed(cancel)?;
-        let outdated = self.javascript_outdated::<NpmOutdated>(for_upgrade, cancel)?;
+        let (installed, outdated) = std::thread::scope(|scope| {
+            let outdated =
+                scope.spawn(|| self.javascript_outdated::<NpmOutdated>(for_upgrade, cancel));
+            let installed = self.npm_installed(cancel);
+            (installed, outdated.join().expect("npm outdated panicked"))
+        });
+        let installed = installed?;
+        let outdated = outdated?;
         installed
             .into_iter()
             .filter(|(name, _)| for_upgrade.is_none_or(|updates| updates.covers(name)))
@@ -1070,8 +1085,14 @@ impl<T: Transport> DevTool<T> {
         for_upgrade: Option<Updates<'_>>,
         cancel: &Cancellation,
     ) -> Result<Vec<PackageDetails>, EngineError> {
-        let roots = self.pnpm_roots(cancel)?;
-        let outdated = self.javascript_outdated::<PnpmOutdated>(for_upgrade, cancel)?;
+        let (roots, outdated) = std::thread::scope(|scope| {
+            let outdated =
+                scope.spawn(|| self.javascript_outdated::<PnpmOutdated>(for_upgrade, cancel));
+            let roots = self.pnpm_roots(cancel);
+            (roots, outdated.join().expect("pnpm outdated panicked"))
+        });
+        let roots = roots?;
+        let outdated = outdated?;
         let mut details = Vec::new();
         for root in roots {
             for (name, entry) in root.dependencies {
@@ -1149,20 +1170,23 @@ impl<T: Transport> DevTool<T> {
             .filter(|name| self.kind.valid_name(name))
             .filter_map(|name| self.bun_package(home, &modules.join(name)))
             .collect();
-        for detail in &mut details {
-            let package = &mut detail.package;
+        let updates_found = parallel_map(&details, 6, cancel, |detail| {
+            let package = &detail.package;
             // A tool from git, a folder or a link has no registry version.
             let from_registry = manifest
                 .dependencies
                 .get(&package.id.name)
                 .is_some_and(registry_spec);
             if !updates.covers(&package.id.name) || !from_registry {
-                continue;
+                return Ok(None);
             }
             let installed = package.installed_version.as_deref().unwrap_or_default();
-            if let Some(newer) = self.newer_version(home, &package.id.name, installed, cancel)? {
-                package.candidate_version = Some(newer);
-                package.update = UpdateAvailability::Available;
+            self.newer_version(home, &package.id.name, installed, cancel)
+        })?;
+        for (detail, newer) in details.iter_mut().zip(updates_found) {
+            if let Some(newer) = newer {
+                detail.package.candidate_version = Some(newer);
+                detail.package.update = UpdateAvailability::Available;
             }
         }
         Ok(details)
@@ -1215,17 +1239,21 @@ impl<T: Transport> DevTool<T> {
         cancel: &Cancellation,
     ) -> Result<Vec<PackageDetails>, EngineError> {
         let id = self.kind.id();
-        let output = bytes(
-            id,
-            self.pip_call(home, &["list", "--format=json"], cancel, false)?,
-        )?;
+        let (list_res, outdated_res) = std::thread::scope(|scope| {
+            let outdated = scope.spawn(|| {
+                self.pip_call(
+                    home,
+                    &["list", "--outdated", "--format=json"],
+                    cancel,
+                    false,
+                )
+            });
+            let list = self.pip_call(home, &["list", "--format=json"], cancel, false);
+            (list, outdated.join().expect("pip outdated panicked"))
+        });
+        let output = bytes(id, list_res?)?;
         let entries: Vec<PipEntry> = serde_json::from_slice(&output).map_err(|e| invalid(id, e))?;
-        let outdated: std::collections::BTreeMap<String, String> = match self.pip_call(
-            home,
-            &["list", "--outdated", "--format=json"],
-            cancel,
-            false,
-        ) {
+        let outdated: std::collections::BTreeMap<String, String> = match outdated_res {
             Ok(result) => serde_json::from_slice(&bytes(id, result)?)
                 .map(|entries: Vec<PipOutdated>| {
                     entries
@@ -1315,18 +1343,30 @@ impl<T: Transport> DevTool<T> {
                 .collect();
         }
         let project = |name: &str| name.to_ascii_lowercase().replace(['_', '.'], "-");
-        venvs
-            .iter()
-            .filter_map(|(venv, tool)| {
-                let main = &tool.metadata.main_package.package;
-                let args = ["runpip", venv, "list", "--outdated", "--format=json"];
-                let entries: Vec<PipOutdated> = serde_json::from_slice(&read(&args)?).ok()?;
-                let entry = entries
-                    .into_iter()
-                    .find(|entry| project(&entry.name) == project(main))?;
-                Some((main.clone(), entry.latest_version))
-            })
-            .collect()
+        let items: Vec<_> = venvs.iter().collect();
+        parallel_map(&items, 6, cancel, |&(venv, tool)| {
+            let main = &tool.metadata.main_package.package;
+            let args = [
+                "runpip",
+                venv.as_str(),
+                "list",
+                "--outdated",
+                "--format=json",
+            ];
+            let found = read(&args)
+                .and_then(|output| serde_json::from_slice::<Vec<PipOutdated>>(&output).ok())
+                .and_then(|entries| {
+                    entries
+                        .into_iter()
+                        .find(|entry| project(&entry.name) == project(main))
+                        .map(|entry| (main.clone(), entry.latest_version))
+                });
+            Ok(found)
+        })
+        .unwrap_or_default()
+        .into_iter()
+        .flatten()
+        .collect()
     }
     /// Parse one `uv tool list [--outdated]` line: `name vversion` with an
     /// optional `[latest: version]` suffix. Executable continuation lines
@@ -1576,18 +1616,25 @@ impl<T: Transport> DevTool<T> {
         cancel: &Cancellation,
     ) -> Result<Vec<PackageDetails>, EngineError> {
         let id = self.kind.id();
-        let output = bytes(id, self.call(&["ls", "--global", "--json"], cancel, false)?)?;
+        let (list_res, outdated_res) = std::thread::scope(|scope| {
+            let outdated = if check_updates {
+                Some(scope.spawn(|| self.call(&["outdated", "--json"], cancel, false)))
+            } else {
+                None
+            };
+            let list = self.call(&["ls", "--global", "--json"], cancel, false);
+            let outdated = outdated.map(|handle| handle.join().expect("mise outdated panicked"));
+            (list, outdated)
+        });
+        let output = bytes(id, list_res?)?;
         let tools: std::collections::BTreeMap<String, Vec<MiseInstall>> =
             serde_json::from_slice(&output).map_err(|e| invalid(id, e))?;
-        let outdated: std::collections::BTreeMap<String, MiseOutdated> = if !check_updates {
-            std::collections::BTreeMap::new()
-        } else {
-            match self.call(&["outdated", "--json"], cancel, false) {
-                Ok(result) => serde_json::from_slice(&bytes(id, result)?).unwrap_or_default(),
-                // A cancelled check must not report every tool as current.
-                Err(ExecutionError::Cancelled) => return Err(EngineError::Cancelled),
-                Err(_) => std::collections::BTreeMap::new(),
-            }
+        let outdated: std::collections::BTreeMap<String, MiseOutdated> = match outdated_res {
+            None => std::collections::BTreeMap::new(),
+            Some(Ok(result)) => serde_json::from_slice(&bytes(id, result)?).unwrap_or_default(),
+            // A cancelled check must not report every tool as current.
+            Some(Err(ExecutionError::Cancelled)) => return Err(EngineError::Cancelled),
+            Some(Err(_)) => std::collections::BTreeMap::new(),
         };
         tools
             .into_iter()

@@ -19030,3 +19030,129 @@ fn forcing_a_read_discards_the_completed_check_even_on_another_page() {
     assert!(*c.busy());
     settle(&mut c);
 }
+
+#[test]
+fn failure_remediation_and_missing_tool_filtering_cover_common_errors() {
+    let failed = |code: i32, stderr: &str| {
+        EngineError::Execution(ExecutionError::Failed(pkgdeck_core::process::Completion {
+            code: Some(code),
+            signal: None,
+            stdout: vec![],
+            stderr: stderr.as_bytes().to_vec(),
+            truncated: false,
+            cancellation_deferred: false,
+        }))
+    };
+    let node_err = failed(127, "env: node: No such file or directory\n");
+    let node_entry = failure_entry(
+        &BackendFailure {
+            backend: "pnpm".into(),
+            error: node_err.clone(),
+        },
+        false,
+    );
+    assert_eq!(node_entry["kind"], "failed");
+    assert!(node_entry["hint"].as_str().unwrap().contains("Node.js"));
+    assert!(node_entry["output"]
+        .as_str()
+        .unwrap()
+        .contains("env: node:"));
+
+    let py_err = failed(127, "env: python3: No such file or directory\n");
+    assert!(remediation(&py_err, Some("pipx"))
+        .unwrap()
+        .hint
+        .contains("Python 3"));
+
+    let pnpm_setup = EngineError::Unavailable {
+        backend: "pnpm".into(),
+        reason: "pnpm's global bin directory isn't in PATH. Run `pnpm setup`".into(),
+    };
+    let guide = remediation(&pnpm_setup, Some("pnpm")).unwrap();
+    assert_eq!(guide.command.as_deref(), Some("pnpm setup"));
+
+    let pnpm_failed = failed(1, "ERR_PNPM_GLOBAL_BIN_DIR_NOT_IN_PATH");
+    assert_eq!(
+        remediation(&pnpm_failed, Some("pnpm"))
+            .unwrap()
+            .command
+            .as_deref(),
+        Some("pnpm setup")
+    );
+
+    let rustup_err = failed(
+        1,
+        "error: rustup could not choose a version of cargo to run",
+    );
+    assert_eq!(
+        remediation(&rustup_err, Some("rustup"))
+            .unwrap()
+            .command
+            .as_deref(),
+        Some("rustup default stable")
+    );
+
+    let openssl_err = failed(1, "Could not find directory of OpenSSL installation");
+    assert!(remediation(&openssl_err, Some("cargo"))
+        .unwrap()
+        .hint
+        .contains("OpenSSL"));
+
+    let generic_127 = failed(127, "some-missing-binary: not found");
+    assert!(remediation(&generic_127, Some("npm"))
+        .unwrap()
+        .hint
+        .contains("PATH"));
+
+    let offline_err = failed(1, "curl: (6) Could not resolve host: registry.npmjs.org");
+    assert_eq!(failure_kind_for(&offline_err, Some("npm")), "offline");
+    assert!(remediation(&offline_err, Some("npm"))
+        .unwrap()
+        .hint
+        .contains("internet connection"));
+
+    let unreachable = EngineError::Execution(ExecutionError::Unreachable("repo".into()));
+    assert_eq!(failure_kind_for(&unreachable, Some("apt")), "offline");
+
+    let timeout = EngineError::Execution(ExecutionError::TimedOut);
+    assert_eq!(failure_kind_for(&timeout, Some("apt")), "timeout");
+    assert!(remediation(&timeout, Some("apt")).is_some());
+
+    let lock = EngineError::Execution(ExecutionError::LockBusy);
+    assert!(remediation(&lock, Some("apt")).is_some());
+
+    let auth = EngineError::Execution(ExecutionError::AuthorizationDenied);
+    assert!(remediation(&auth, Some("apt")).is_some());
+
+    assert!(remediation(&EngineError::NotFound, Some("apt")).is_none());
+
+    // Multi-source reads drop uninstalled missing-tool Unavailable errors,
+    // while single-source reads and broken-install errors are preserved.
+    let mut failures = vec![
+        BackendFailure {
+            backend: "dnf".into(),
+            error: EngineError::Unavailable {
+                backend: "dnf".into(),
+                reason: "dnf not found".into(),
+            },
+        },
+        BackendFailure {
+            backend: "docker".into(),
+            error: EngineError::Unavailable {
+                backend: "docker".into(),
+                reason: "Docker is installed but unavailable: daemon stopped".into(),
+            },
+        },
+        BackendFailure {
+            backend: "pnpm".into(),
+            error: node_err,
+        },
+    ];
+    let mut single = failures.clone();
+    drop_missing_tool_failures(&mut single, false);
+    assert_eq!(single.len(), 3);
+    drop_missing_tool_failures(&mut failures, true);
+    assert_eq!(failures.len(), 2);
+    assert_eq!(failures[0].backend, "docker");
+    assert_eq!(failures[1].backend, "pnpm");
+}

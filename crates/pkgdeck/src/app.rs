@@ -1417,20 +1417,42 @@ impl App {
         }
     }
 
+    /// Whether a source should be queried when narrowing multi-source views.
+    /// Once discovery has populated the catalog, uninstalled and wrong-OS
+    /// sources are omitted so turning off one broken manager never floods the
+    /// view with Unavailable errors from managers that aren't installed.
+    fn queryable_in_catalog(&self, id: &str) -> bool {
+        self.catalog.is_empty()
+            || self
+                .catalog
+                .iter()
+                .find(|entry| entry.source == id)
+                .is_some_and(|entry| entry.available || entry.check_failed)
+    }
+
     fn sources_csv(&self, page: Page) -> String {
         if (page == Page::Clean || self.enabled.is_empty())
             && !self.page_sources.contains_key(&page)
         {
             return String::new();
         }
+        let explicit_page_filter = self.page_sources.contains_key(&page);
         let sources = self.effective_sources(page);
         let mut list: Vec<String> = all_sources(&self.catalog)
             .into_iter()
             .filter(|id| sources.contains(id))
-            .filter(|id| page != Page::Clean || self.usable(id, Page::Clean))
+            .filter(|id| {
+                if page == Page::Clean {
+                    self.usable(id, Page::Clean)
+                } else if !explicit_page_filter {
+                    self.queryable_in_catalog(id)
+                } else {
+                    true
+                }
+            })
             .collect();
         list.dedup();
-        if list.is_empty() && page == Page::Clean {
+        if list.is_empty() && (page == Page::Clean || !self.catalog.is_empty()) {
             pkgdeck_core::backends::NO_BACKENDS.into()
         } else {
             list.join(",")
@@ -1541,11 +1563,16 @@ impl App {
     }
 
     pub fn check_updates(&mut self, force: bool) {
-        let sources = all_sources(&self.catalog)
-            .into_iter()
-            .filter(|id| self.enabled_sources().contains(id))
-            .collect::<Vec<_>>()
-            .join(",");
+        let sources = if self.enabled.is_empty() {
+            String::new()
+        } else {
+            let enabled = self.enabled_sources();
+            all_sources(&self.catalog)
+                .into_iter()
+                .filter(|id| enabled.contains(id) && self.queryable_in_catalog(id))
+                .collect::<Vec<_>>()
+                .join(",")
+        };
         let enabled = self.settings.background_mode;
         self.c()
             .check_updates(sources.into(), enabled, false, false, force);
@@ -1802,7 +1829,7 @@ impl App {
             self.items
                 .get(index)
                 .and_then(|item| rows.get(item.raw))
-                .is_some_and(|row| row.identity() == *identity)
+                .is_some_and(|row| row.has_identity(identity))
         };
         let last = self.selected_hint.get();
         if is_selected(last) {
@@ -1817,9 +1844,8 @@ impl App {
         let package = serde_json::from_str::<[Value; 6]>(identity).ok();
         let name = package.as_ref().and_then(|id| id[1].as_str());
         let Some(index) = self.items.iter().position(|item| {
-            rows.get(item.raw).is_some_and(|row| {
-                name.is_none_or(|n| row.name == n) && row.identity() == *identity
-            })
+            rows.get(item.raw)
+                .is_some_and(|row| name.is_none_or(|n| row.name == n) && row.has_identity(identity))
         }) else {
             self.hidden_selection.get_or_init(|| identity.clone());
             return None;
@@ -2415,6 +2441,7 @@ impl App {
                     source: row.source.clone(),
                     kind: row.failure_kind.clone(),
                     detail: Some(row.summary.clone()),
+                    ..Default::default()
                 })
                 .collect()
         } else {
@@ -2436,6 +2463,15 @@ impl App {
                 }
                 (known @ None, detail) => *known = detail,
                 _ => {}
+            }
+            if entry.hint.is_none() {
+                entry.hint = failure.hint;
+            }
+            if entry.command.is_none() {
+                entry.command = failure.command;
+            }
+            if entry.output.is_none() {
+                entry.output = failure.output;
             }
         }
         merged

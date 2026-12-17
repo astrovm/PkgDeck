@@ -596,22 +596,15 @@ impl Response {
 
 /// Which package managers can't run at the same time: those that share a
 /// lock share a lane, and a lane runs one change at a time, in order.
-/// Managers this doesn't name share one lane, as every change did before.
-pub fn lane(operation: &Operation) -> &'static str {
+/// Every independent manager gets its own lane so multi-source batches run
+/// concurrently.
+pub fn lane(operation: &Operation) -> &str {
     match operation.backend() {
-        "apt" => "apt",
-        "flatpak" => "flatpak",
-        "snap" => "snap",
         // AUR helpers build, then install through pacman.
         "pacman" | "aur" => "pacman",
-        "dnf" => "dnf",
-        "zypper" => "zypper",
-        "apk" => "apk",
-        "xbps" => "xbps",
         // One Homebrew lock covers formulae and casks.
         "homebrew" | "homebrew-cask" => "homebrew",
-        "nix" => "nix",
-        _ => "",
+        other => other,
     }
 }
 
@@ -1355,18 +1348,18 @@ impl<
 }
 /// What the runner has let start, so each command runs once, in order in
 /// its lane, and one at a time there.
-struct Approved {
+struct Approved<'a> {
     next: Vec<usize>,
     /// The last operation each lane started, while it's running.
-    lanes: std::collections::BTreeMap<&'static str, (usize, bool)>,
+    lanes: std::collections::BTreeMap<&'a str, (usize, bool)>,
     /// Why a command couldn't run; no more start after one.
     failed: Option<ExecutionError>,
 }
-impl Approved {
+impl<'a> Approved<'a> {
     fn start(
         &mut self,
         commands: &[Vec<ProtectedCommand>],
-        key: &'static str,
+        key: &'a str,
         operation: usize,
         command: usize,
     ) -> bool {
@@ -3645,9 +3638,9 @@ done"#,
                 vec![0..2, 4..5],
                 vec![2..3, 10..11],
                 vec![3..4, 5..6],
-                // Every manager without a lane of its own shares one.
-                vec![6..7, 8..9],
+                std::iter::once(6..7).collect(),
                 vec![7..8, 9..10],
+                std::iter::once(8..9).collect(),
             ]
         );
         for backend in ["snap", "dnf", "zypper", "apk", "xbps", "nix"] {

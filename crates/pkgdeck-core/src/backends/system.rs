@@ -1162,12 +1162,28 @@ impl<T: Transport> Backend for SystemManager<T> {
         }
     }
     fn search(&mut self, query: &str, cancel: &Cancellation) -> Result<Vec<Package>, EngineError> {
-        let mut packages = self.query(false, query, cancel)?;
+        let query = query.trim();
+        let words: Vec<_> = query.split_whitespace().collect();
+        if query.starts_with('-')
+            || words.is_empty()
+            || !words.iter().all(|word| self.valid_name(word))
+        {
+            return Err(invalid(self.kind.id(), "invalid package query"));
+        }
         if matches!(self.kind, ManagerKind::Pacman) {
             // Its search rows already carry the installed version.
-            return Ok(packages);
+            return self.query(false, query, cancel);
         }
-        let installed = self.query(true, "", cancel)?;
+        let (packages, installed) = std::thread::scope(|scope| {
+            let installed = scope.spawn(|| self.query(true, "", cancel));
+            let packages = self.query(false, query, cancel);
+            (
+                packages,
+                installed.join().expect("system installed query panicked"),
+            )
+        });
+        let mut packages = packages?;
+        let installed = installed?;
         let versions: std::collections::BTreeMap<_, _> = installed
             .iter()
             .map(|package| {
@@ -1193,11 +1209,16 @@ impl<T: Transport> Backend for SystemManager<T> {
         Ok(packages)
     }
     fn installed(&mut self, cancel: &Cancellation) -> Result<Vec<Package>, EngineError> {
-        let mut packages = self.query(true, "", cancel)?;
+        let (packages, updates) = std::thread::scope(|scope| {
+            let updates = scope.spawn(|| self.updates(cancel));
+            let packages = self.query(true, "", cancel);
+            (packages, updates.join().expect("system updates panicked"))
+        });
+        let mut packages = packages?;
         if matches!(self.kind, ManagerKind::Pacman) {
             self.drop_foreign(&mut packages, cancel)?;
         }
-        let updates = self.updates(cancel)?;
+        let updates = updates?;
         for package in &mut packages {
             self.snap_icon(package);
             self.snap_components(package);
@@ -1737,11 +1758,24 @@ mod tests {
             b"[Desktop Entry]\n",
         )
         .expect("write the desktop component");
-        let mut snap = SystemManager::snap(Scripted::new([
-            Ok(completion(0, b"Name Version\nfixture 2.1\n", false)),
-            Ok(completion(0, b"Name Version\nfixture 2.2\n", false)),
-            Ok(completion(0, b"Name Version\nfixture 2.1\n", false)),
-        ]));
+        struct SnapInventory;
+        impl Transport for SnapInventory {
+            fn system_manager(
+                &self,
+                _: &str,
+                args: &[OsString],
+                _: &Cancellation,
+                _: bool,
+            ) -> Result<Completion, ExecutionError> {
+                let body = if args.first().and_then(|arg| arg.to_str()) == Some("refresh") {
+                    b"Name Version\nfixture 2.2\n".as_slice()
+                } else {
+                    b"Name Version\nfixture 2.1\n".as_slice()
+                };
+                Ok(completion(0, body, false))
+            }
+        }
+        let mut snap = SystemManager::snap(SnapInventory);
         let rows = snap
             .installed(&Cancellation::default())
             .expect("read the fake Snap inventory");

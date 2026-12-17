@@ -1472,6 +1472,7 @@ fn failure_titles_name_one_or_count_many() {
         source: source.into(),
         kind: kind.into(),
         detail: None,
+        ..Default::default()
     };
     assert_eq!(
         failure_title(&[failure("snap", "unavailable")]),

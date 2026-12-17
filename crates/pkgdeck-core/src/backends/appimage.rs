@@ -1846,51 +1846,59 @@ impl Backend for AppImage {
             return Err(EngineError::Cancelled);
         }
         let mut packages = self.installed_packages()?;
-        for package in &mut packages {
-            if package.update == UpdateAvailability::Unknown {
-                let managed = Self::managed_name(&package.id.name);
-                let path = if managed {
-                    self.root.join(&package.id.name)
-                } else {
-                    PathBuf::from(&package.id.name)
-                };
-                package.update = match managed
-                    .then(|| self.github_source(&package.id.name))
-                    .flatten()
-                {
-                    // GitHub not answering leaves it unknown, never the list.
-                    Some(repository) => {
-                        let (update, offered) = self
-                            .github_check(&path, &repository, &package.id.architecture, cancel)
-                            .unwrap_or((UpdateAvailability::Unknown, None));
-                        if update == UpdateAvailability::Available {
-                            // The version on offer, when GitHub names one.
-                            package.candidate_version =
-                                offered.or(package.candidate_version.take());
-                        }
-                        update
-                    }
-                    None => match self.update_feed(&path) {
-                        Some(feed) => {
-                            match self.feed_check(&path, &feed, &package.id.architecture, cancel) {
-                                Err(EngineError::Cancelled) => return Err(EngineError::Cancelled),
-                                Ok((update, offered)) => {
-                                    if update == UpdateAvailability::Available {
-                                        package.candidate_version = Some(offered);
-                                    }
-                                    update
-                                }
-                                Err(_) => UpdateAvailability::Unknown,
-                            }
-                        }
-                        // A failed check leaves it unknown too; only cancelling stops the list.
-                        None => match self.check_update(&path, cancel) {
-                            Err(EngineError::Cancelled) => return Err(EngineError::Cancelled),
-                            result => result.unwrap_or(UpdateAvailability::Unknown),
-                        },
-                    },
-                };
+        // Check AppImage update feeds / GitHub releases concurrently so N
+        // installed AppImages don't pay N sequential network round-trips.
+        let checked = super::parallel_map(&packages, 6, cancel, |package| {
+            if package.update != UpdateAvailability::Unknown {
+                return Ok((package.update.clone(), package.candidate_version.clone()));
             }
+            let managed = Self::managed_name(&package.id.name);
+            let path = if managed {
+                self.root.join(&package.id.name)
+            } else {
+                PathBuf::from(&package.id.name)
+            };
+            let mut candidate = package.candidate_version.clone();
+            let update = match managed
+                .then(|| self.github_source(&package.id.name))
+                .flatten()
+            {
+                // GitHub not answering leaves it unknown, never the list.
+                Some(repository) => {
+                    let (update, offered) = self
+                        .github_check(&path, &repository, &package.id.architecture, cancel)
+                        .unwrap_or((UpdateAvailability::Unknown, None));
+                    if update == UpdateAvailability::Available {
+                        // The version on offer, when GitHub names one.
+                        candidate = offered.or(candidate);
+                    }
+                    update
+                }
+                None => match self.update_feed(&path) {
+                    Some(feed) => {
+                        match self.feed_check(&path, &feed, &package.id.architecture, cancel) {
+                            Err(EngineError::Cancelled) => return Err(EngineError::Cancelled),
+                            Ok((update, offered)) => {
+                                if update == UpdateAvailability::Available {
+                                    candidate = Some(offered);
+                                }
+                                update
+                            }
+                            Err(_) => UpdateAvailability::Unknown,
+                        }
+                    }
+                    // A failed check leaves it unknown too; only cancelling stops the list.
+                    None => match self.check_update(&path, cancel) {
+                        Err(EngineError::Cancelled) => return Err(EngineError::Cancelled),
+                        result => result.unwrap_or(UpdateAvailability::Unknown),
+                    },
+                },
+            };
+            Ok((update, candidate))
+        })?;
+        for (package, (update, candidate)) in packages.iter_mut().zip(checked) {
+            package.update = update;
+            package.candidate_version = candidate;
         }
         Ok(packages)
     }

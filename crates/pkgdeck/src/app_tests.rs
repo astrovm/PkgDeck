@@ -3913,3 +3913,56 @@ fn typing_in_installed_keeps_scope_choices_and_uses_the_latest_order() {
     assert_eq!(app.items[0].raw, 0);
     assert!(app.items[0].variants.is_empty());
 }
+
+#[test]
+fn turning_off_one_source_never_queries_unavailable_catalog_sources() {
+    let mut app = app();
+    app.catalog = serde_json::from_value(json!([
+        {"source":"apt", "available":true, "capabilities":["installed","upgrade"]},
+        {"source":"pnpm", "available":false, "check_failed":true, "capabilities":["installed","upgrade"]},
+        {"source":"dnf", "available":false, "check_failed":false, "capabilities":["installed","upgrade"]},
+        {"source":"mas", "available":false, "check_failed":false, "capabilities":["installed","upgrade"]}
+    ]))
+    .unwrap();
+    app.set_source_enabled("pnpm", false);
+    assert_eq!(app.sources_csv(Page::Updates), "apt");
+    assert_eq!(app.sources_csv(Page::Installed), "apt");
+    // Background update checks also omit uninstalled sources when narrowed.
+    app.check_updates(false);
+    // Turning off the last available source yields NO_BACKENDS rather than empty (all).
+    app.set_source_enabled("apt", false);
+    assert_eq!(
+        app.sources_csv(Page::Updates),
+        pkgdeck_core::backends::NO_BACKENDS
+    );
+}
+
+#[test]
+fn merged_read_failures_preserve_hint_command_and_output() {
+    let mut app = app();
+    app.report.phase = "partial".into();
+    app.report.failures = vec![
+        Failure {
+            source: "pnpm".into(),
+            kind: "failed".into(),
+            detail: Some("First error".into()),
+            ..Default::default()
+        },
+        Failure {
+            source: "pnpm".into(),
+            kind: "failed".into(),
+            detail: Some("Second error".into()),
+            hint: Some("Run pnpm setup".into()),
+            command: Some("pnpm setup".into()),
+            output: Some("ERR_PNPM_GLOBAL_BIN_DIR_NOT_IN_PATH".into()),
+        },
+    ];
+    let failures = app.read_failures();
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0].hint.as_deref(), Some("Run pnpm setup"));
+    assert_eq!(failures[0].command.as_deref(), Some("pnpm setup"));
+    assert_eq!(
+        failures[0].output.as_deref(),
+        Some("ERR_PNPM_GLOBAL_BIN_DIR_NOT_IN_PATH")
+    );
+}

@@ -311,19 +311,21 @@ impl Backend for DevCaches {
         })
     }
     fn cleanup(&mut self, cancel: &Cancellation) -> Result<Vec<CleanupItem>, EngineError> {
-        // Measuring walks every file, so the caches are measured side by side.
+        // Measuring walks every file, so the caches and extras are measured side by side.
         let caches = self.caches();
-        let mut items: Vec<_> = std::thread::scope(|scope| {
+        let items: Vec<_> = std::thread::scope(|scope| {
+            let extras = scope.spawn(|| self.extras(cancel));
             let workers: Vec<_> = caches
                 .iter()
                 .map(|cache| scope.spawn(|| self.item(cache, cancel)))
                 .collect();
-            workers
+            let mut items: Vec<_> = workers
                 .into_iter()
                 .filter_map(|worker| worker.join().expect("cache measuring panicked"))
-                .collect()
+                .collect();
+            items.extend(extras.join().expect("extra cache measuring panicked"));
+            items
         });
-        items.extend(self.extras(cancel));
         if cancel.requested() {
             return Err(EngineError::Cancelled);
         }

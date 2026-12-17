@@ -366,7 +366,7 @@ impl Window {
                 480.,
                 self.add_repo(window, cx),
             ),
-            Dialog::Checks => ("Source checks".into(), 620., self.checks(cx)),
+            Dialog::Checks => ("Source checks".into(), 620., self.checks(window, cx)),
             Dialog::Setup => ("Set up PkgDeck".into(), 560., self.setup_choices(cx)),
             Dialog::Screenshot => {
                 let (uri, caption) = self.app.ui.screenshot.clone().unwrap_or_default();
@@ -867,7 +867,12 @@ impl Window {
                 .map(|(i, e)| self.muted(e.clone()).id(("repo-error", i))),
         );
         if app.busy {
-            grid = grid.child(self.muted(app.ctl.status().to_string()));
+            grid = grid.child(
+                row()
+                    .gap(unit(8.))
+                    .child(self.icon("spinner", 14., self.skin.palette.accent))
+                    .child(self.muted(app.ctl.status().to_string())),
+            );
         }
         (grid, Some(buttons))
     }
@@ -935,8 +940,9 @@ impl Window {
         (form, Some(buttons))
     }
 
-    fn checks(&self, cx: &mut Context<Self>) -> (Div, Option<Div>) {
+    fn checks(&self, window: &mut NativeWindow, cx: &mut Context<Self>) -> (Div, Option<Div>) {
         let app = &self.app;
+        let p = self.skin.palette;
         let mut body = column().gap(unit(12.));
         let mut text = format!("View: {}\nState: {}\n", app.page.name(), app.report.phase);
         for (index, failure) in app.read_failures().iter().enumerate() {
@@ -977,13 +983,104 @@ impl Window {
             for line in why.lines() {
                 text.push_str(&format!("{} ({}): {line}\n", failure.source, failure.kind));
             }
-            body = body.child(
-                column()
-                    .id(("source-check", index))
-                    .gap(unit(4.))
-                    .child(actions)
-                    .child(self.muted(why)),
-            );
+            let mut item = column()
+                .id(("source-check", index))
+                .gap(unit(6.))
+                .child(actions)
+                .child(self.muted(why));
+            if let Some(hint) = failure.hint.as_deref().filter(|h| !h.is_empty()) {
+                text.push_str(&format!("  Hint: {hint}\n"));
+                let mut guide = column()
+                    .gap(unit(6.))
+                    .rounded(self.skin.round(8.))
+                    .bg(p.canvas)
+                    .px(unit(10.))
+                    .py(unit(8.))
+                    .child(
+                        label(hint.to_owned())
+                            .text_size(unit(13.))
+                            .line_height(unit(18.)),
+                    );
+                if let Some(command) = failure.command.as_deref().filter(|c| !c.is_empty()) {
+                    text.push_str(&format!("  Command: {command}\n"));
+                    let copied = command.to_owned();
+                    guide = guide.child(
+                        row()
+                            .gap(unit(8.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .rounded(self.skin.round(6.))
+                                    .bg(p.surface)
+                                    .px(unit(8.))
+                                    .py(unit(4.))
+                                    .child(
+                                        label(command.to_owned())
+                                            .font_family("monospace")
+                                            .text_size(unit(12.)),
+                                    ),
+                            )
+                            .child(
+                                Button::new("Copy command")
+                                    .id(("copy-command", index))
+                                    .compact(true)
+                                    .on(self, cx, move |_, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            copied.clone(),
+                                        ));
+                                    }),
+                            ),
+                    );
+                }
+                item = item.child(guide);
+            }
+            if let Some(output) = failure.output.as_deref().filter(|o| !o.trim().is_empty()) {
+                text.push_str(&format!("  Output:\n{output}\n"));
+                let expanded = app.ui.checks_expanded.contains(&failure.source);
+                let toggle_key = failure.source.clone();
+                item = item.child(
+                    row().child(
+                        Button::new(if expanded {
+                            "Hide output"
+                        } else {
+                            "Show output"
+                        })
+                        .id(("check-output-toggle", index))
+                        .icon(if expanded { "up" } else { "down" })
+                        .compact(true)
+                        .plain(true)
+                        .show(self, cx, move |app| {
+                            if !app.ui.checks_expanded.remove(&toggle_key) {
+                                app.ui.checks_expanded.insert(toggle_key.clone());
+                            }
+                        })
+                        .aria_expanded(expanded),
+                    ),
+                );
+                if expanded {
+                    item = item.child(
+                        div()
+                            .rounded(self.skin.round(8.))
+                            .bg(p.canvas)
+                            .p(unit(8.))
+                            .child(
+                                super::text::selectable(
+                                    format!("check-output-{index}"),
+                                    output.trim().to_owned(),
+                                    self.skin,
+                                    window,
+                                    cx,
+                                )
+                                .focus_target()
+                                .text_color(p.muted)
+                                .text_size(unit(12.))
+                                .font_family("monospace"),
+                            ),
+                    );
+                }
+            }
+            body = body.child(item);
         }
         let buttons =
             footer().child(
@@ -1017,7 +1114,13 @@ impl Window {
         let page = self.app.page;
         self.app.ui.picker_draft = picker_sources(&self.app, page);
         if self.app.catalog.is_empty() {
-            return (self.muted("Checking sources…"), None);
+            return (
+                row()
+                    .gap(unit(8.))
+                    .child(self.icon("spinner", 14., self.skin.palette.accent))
+                    .child(self.muted("Checking sources…")),
+                None,
+            );
         }
         if std::mem::take(&mut self.app.ui.picker_focus) {
             self.focused_field = Some(Field::Picker);

@@ -270,6 +270,9 @@ fn read_again_once_with<T>(
     mut wait: impl FnMut(std::time::Duration),
 ) -> Result<T, EngineError> {
     match read() {
+        Err(EngineError::Execution(ExecutionError::Failed(result))) if result.code == Some(127) => {
+            Err(EngineError::Execution(ExecutionError::Failed(result)))
+        }
         Err(EngineError::Execution(ExecutionError::Failed(_) | ExecutionError::LockBusy)) => {
             let wake = now() + READ_AGAIN_AFTER;
             while now() < wake {
@@ -681,8 +684,8 @@ pub enum Event {
 }
 
 /// How many lanes of a batch run at once (see [`crate::batch::lanes`]):
-/// enough to overlap the slow managers, few enough not to swamp a disk.
-const LANES_AT_ONCE: usize = 3;
+/// enough to overlap network-bound managers and tools without swamping a disk.
+const LANES_AT_ONCE: usize = 6;
 
 #[derive(Default)]
 pub struct Engine {
@@ -1010,46 +1013,49 @@ impl Engine {
         cancel: &Cancellation,
     ) -> Vec<BackendFailure> {
         self.checking_updates(|engine| {
+            let (noted, optional) = (&engine.detected, &engine.optional);
+            let results: Vec<_> = std::thread::scope(|s| {
+                let workers: Vec<_> = engine
+                    .backends
+                    .iter_mut()
+                    .filter(|(id, backend)| backend.has_update_index() && !skip.contains(id))
+                    .map(|(id, backend)| {
+                        let mut noted = noted.get(id).cloned();
+                        let optional = optional.contains(id);
+                        s.spawn(move || {
+                            if cancel.requested() {
+                                return (id.clone(), noted, Some(EngineError::Cancelled), optional);
+                            }
+                            let available =
+                                Self::available_backend(&mut **backend, id, &mut noted, cancel);
+                            let error = available
+                                .and_then(|()| {
+                                    read_again_once(cancel, || backend.refresh_update_index(cancel))
+                                })
+                                .err();
+                            (id.clone(), noted, error, optional)
+                        })
+                    })
+                    .collect();
+                workers
+                    .into_iter()
+                    .map(|worker| worker.join().expect("index refresh worker panicked"))
+                    .collect()
+            });
             let mut failures = Vec::new();
-            for (id, backend) in engine
-                .backends
-                .iter_mut()
-                .filter(|(id, backend)| backend.has_update_index() && !skip.contains(id))
-            {
-                if cancel.requested() {
-                    if Self::silent(
-                        engine.optional.contains(id),
-                        engine.detected.get(id),
-                        Some(&EngineError::Cancelled),
-                    ) {
-                        continue;
-                    }
-                    failures.push(BackendFailure {
-                        backend: id.clone(),
-                        error: EngineError::Cancelled,
-                    });
-                    break;
-                }
-                let mut noted = engine.detected.get(id).cloned();
-                let available = Self::available_backend(&mut **backend, id, &mut noted, cancel);
+            for (id, noted, error, optional) in results {
                 if let Some(availability) = noted {
                     engine.detected.insert(id.clone(), availability);
                 }
-                if Self::silent(
-                    engine.optional.contains(id),
-                    engine.detected.get(id),
-                    available.as_ref().err(),
-                ) {
+                if Self::silent(optional, engine.detected.get(&id), error.as_ref()) {
                     continue;
                 }
-                let result = available.and_then(|()| {
-                    read_again_once(cancel, || backend.refresh_update_index(cancel))
-                });
-                if let Err(error) = result {
-                    failures.push(BackendFailure {
-                        backend: id.clone(),
-                        error,
-                    });
+                if let Some(error) = error {
+                    let cancelled = matches!(error, EngineError::Cancelled);
+                    failures.push(BackendFailure { backend: id, error });
+                    if cancelled {
+                        break;
+                    }
                 }
             }
             failures
@@ -1116,70 +1122,103 @@ impl Engine {
     /// Discover cleanup plans independently per backend. Sources without a
     /// cleanup capability are omitted; they have nothing to show on this view.
     pub fn cleanup(&mut self, cancel: &Cancellation) -> CleanupReport {
+        self.cleanup_stream(cancel, &mut |_| {})
+    }
+
+    /// Discover cleanup plans concurrently, emitting the cumulative sorted
+    /// report as each backend (or ready burst) finishes so fast sources appear
+    /// while slow directory walks are still running.
+    pub fn cleanup_stream(
+        &mut self,
+        cancel: &Cancellation,
+        emit: &mut dyn FnMut(CleanupReport),
+    ) -> CleanupReport {
         self.cleanup_plans.clear();
-        let mut report = CleanupReport::default();
-        // Each backend previews its cleanup independently, so run them
-        // concurrently and merge the results in registration order.
+        let backends = std::mem::take(&mut self.backends);
         let (noted, optional) = (&self.detected, &self.optional);
-        let results: Vec<_> = std::thread::scope(|s| {
-            let workers: Vec<_> = self
-                .backends
-                .iter_mut()
-                .filter(|(_, backend)| backend.capabilities().contains(&Capability::Clean))
-                .map(|(id, backend)| {
-                    let mut noted = noted.get(id).cloned();
-                    let optional = optional.contains(id);
-                    s.spawn(move || {
-                        // An optional source detects once per engine; the
-                        // others detect before each preview, as always.
-                        let result = if !optional {
-                            Self::ready_backend(&mut **backend, id, Capability::Clean, cancel)
-                                .map(|backend| backend.cleanup_report(cancel))
-                        } else if cancel.requested() {
-                            Err(EngineError::Cancelled)
-                        } else {
-                            Self::available_backend(&mut **backend, id, &mut noted, cancel)
-                                .map(|()| backend.cleanup_report(cancel))
-                        };
-                        (id.clone(), noted, result)
-                    })
-                })
-                .collect();
-            workers
-                .into_iter()
-                .map(|worker| worker.join().expect("cleanup worker panicked"))
-                .collect()
-        });
-        for (id, noted, result) in results {
-            self.learn(&id, noted);
-            if self.quiet(&id, result.as_ref().err()) {
-                continue;
+        let (cleanable, idle): (BTreeMap<_, _>, BTreeMap<_, _>) = backends
+            .into_iter()
+            .partition(|(_, backend)| backend.capabilities().contains(&Capability::Clean));
+        self.backends = idle;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (report, stash, learned) = std::thread::scope(|s| {
+            for (id, mut backend) in cleanable {
+                let tx = tx.clone();
+                let mut noted = noted.get(&id).cloned();
+                let optional = optional.contains(&id);
+                s.spawn(move || {
+                    let result = if !optional {
+                        Self::ready_backend(&mut *backend, &id, Capability::Clean, cancel)
+                            .map(|backend| backend.cleanup_report(cancel))
+                    } else if cancel.requested() {
+                        Err(EngineError::Cancelled)
+                    } else {
+                        Self::available_backend(&mut *backend, &id, &mut noted, cancel)
+                            .map(|()| backend.cleanup_report(cancel))
+                    };
+                    let _ = tx.send((id, backend, noted, result));
+                });
             }
-            let mut seen = BTreeSet::new();
-            match result {
-                Ok(partial)
-                    if partial.failures.iter().all(|failure| failure.backend == id)
-                        && partial.items.iter().all(|item| {
-                            item.id.backend == id
-                                && !item.id.key.is_empty()
-                                && !item.title.trim().is_empty()
-                                && seen.insert(item.id.clone())
-                        }) =>
-                {
-                    report.items.extend(partial.items);
-                    report.failures.extend(partial.failures);
+            drop(tx);
+            let mut report = CleanupReport::default();
+            let mut stash = Vec::new();
+            let mut learned = Vec::new();
+            while let Ok(first) = rx.recv() {
+                let mut batch = vec![first];
+                if report.items.len() > 50 {
+                    batch.extend(rx.try_iter());
                 }
-                Ok(_) => report.failures.push(BackendFailure {
-                    backend: id.clone(),
-                    error: EngineError::InvalidResponse {
-                        backend: id,
-                        reason: "foreign, duplicate, or incomplete cleanup item".into(),
-                    },
-                }),
-                Err(error) => report.failures.push(BackendFailure { backend: id, error }),
+                let mut changed = false;
+                for (id, backend, noted, result) in batch {
+                    let missing = Self::silent(
+                        optional.contains(&id),
+                        noted.as_ref(),
+                        result.as_ref().err(),
+                    );
+                    learned.push((id.clone(), noted));
+                    stash.push((id.clone(), backend));
+                    if missing {
+                        continue;
+                    }
+                    changed = true;
+                    let mut seen = BTreeSet::new();
+                    match result {
+                        Ok(partial)
+                            if partial.failures.iter().all(|failure| failure.backend == id)
+                                && partial.items.iter().all(|item| {
+                                    item.id.backend == id
+                                        && !item.id.key.is_empty()
+                                        && !item.title.trim().is_empty()
+                                        && seen.insert(item.id.clone())
+                                }) =>
+                        {
+                            report.items.extend(partial.items);
+                            report.failures.extend(partial.failures);
+                        }
+                        Ok(_) => report.failures.push(BackendFailure {
+                            backend: id.clone(),
+                            error: EngineError::InvalidResponse {
+                                backend: id,
+                                reason: "foreign, duplicate, or incomplete cleanup item".into(),
+                            },
+                        }),
+                        Err(error) => report.failures.push(BackendFailure { backend: id, error }),
+                    }
+                }
+                if changed {
+                    report.items.sort_by(|a, b| a.id.cmp(&b.id));
+                    report.failures.sort_by(|a, b| a.backend.cmp(&b.backend));
+                    emit(report.clone());
+                }
             }
+            (report, stash, learned)
+        });
+        for (id, backend) in stash {
+            self.backends.insert(id, backend);
         }
-        report.items.sort_by(|a, b| a.id.cmp(&b.id));
+        for (id, noted) in learned {
+            self.learn(&id, noted);
+        }
         for item in &report.items {
             self.remember_cleanup_plan(item.clone());
         }
@@ -1341,44 +1380,55 @@ impl Engine {
             let mut accumulated = PackageReport::default();
             let mut stash = Vec::new();
             let mut learned = Vec::new();
-            for (id, backend, noted, result) in rx {
-                // A missing optional source answers nothing at all, even
-                // when cancelled before detection could tell.
-                let missing = Self::silent(
-                    optional.contains(&id),
-                    noted.as_ref(),
-                    result.as_ref().err(),
-                );
-                learned.push((id.clone(), noted));
-                if missing {
-                    stash.push((id, backend));
-                    continue;
+            while let Ok(first) = rx.recv() {
+                let mut batch = vec![first];
+                // Once a large inventory (such as APT) is already in the report,
+                // coalesce any other ready completions before re-sorting and
+                // cloning thousands of packages.
+                if accumulated.packages.len() > 200 {
+                    batch.extend(rx.try_iter());
                 }
-                match result {
-                    Ok((packages, errors)) => {
-                        accumulated.packages.extend(packages);
-                        if errors.is_empty() {
-                            accumulated.successful_sources.push(id.clone());
-                        }
-                        accumulated.failures.extend(errors.into_iter().map(|error| {
-                            BackendFailure {
-                                backend: id.clone(),
-                                error,
-                            }
-                        }));
+                let mut changed = false;
+                for (id, backend, noted, result) in batch {
+                    // A missing optional source answers nothing at all, even
+                    // when cancelled before detection could tell.
+                    let missing = Self::silent(
+                        optional.contains(&id),
+                        noted.as_ref(),
+                        result.as_ref().err(),
+                    );
+                    learned.push((id.clone(), noted));
+                    stash.push((id.clone(), backend));
+                    if missing {
+                        continue;
                     }
-                    Err(error) => accumulated.failures.push(BackendFailure {
-                        backend: id.clone(),
-                        error,
-                    }),
+                    changed = true;
+                    match result {
+                        Ok((packages, errors)) => {
+                            accumulated.packages.extend(packages);
+                            if errors.is_empty() {
+                                accumulated.successful_sources.push(id.clone());
+                            }
+                            accumulated.failures.extend(errors.into_iter().map(|error| {
+                                BackendFailure {
+                                    backend: id.clone(),
+                                    error,
+                                }
+                            }));
+                        }
+                        Err(error) => accumulated
+                            .failures
+                            .push(BackendFailure { backend: id, error }),
+                    }
                 }
-                accumulated.packages.sort_by(|a, b| a.id.cmp(&b.id));
-                accumulated.successful_sources.sort();
-                accumulated
-                    .failures
-                    .sort_by(|a, b| a.backend.cmp(&b.backend));
-                stash.push((id, backend));
-                emit(accumulated.clone());
+                if changed {
+                    accumulated.packages.sort_by(|a, b| a.id.cmp(&b.id));
+                    accumulated.successful_sources.sort();
+                    accumulated
+                        .failures
+                        .sort_by(|a, b| a.backend.cmp(&b.backend));
+                    emit(accumulated.clone());
+                }
             }
             (accumulated, stash, learned)
         });
@@ -4067,5 +4117,30 @@ mod read_again_tests {
             EngineError::Execution(ExecutionError::LockBusy)
         ));
         assert_eq!(refreshes.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn missing_command_exit_127_is_not_retried() {
+        let calls = AtomicUsize::new(0);
+        let result: Result<(), EngineError> = read_again_once_with(
+            &Cancellation::default(),
+            || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Err(EngineError::Execution(ExecutionError::Failed(
+                    crate::process::Completion {
+                        code: Some(127),
+                        signal: None,
+                        stdout: vec![],
+                        stderr: b"env: node: No such file or directory\n".to_vec(),
+                        truncated: false,
+                        cancellation_deferred: false,
+                    },
+                )))
+            },
+            std::time::Instant::now,
+            |_| panic!("exit 127 must not sleep to retry"),
+        );
+        assert!(result.is_err());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 }

@@ -113,7 +113,7 @@ fn empty_results_distinguish_a_search_miss_from_a_failed_check() {
 #[test]
 fn a_busy_list_fills_the_viewport_with_repeating_placeholder_widths() {
     // Start at one pixel so a multiplication in place of division fails
-    // with only 50 placeholders. The status node precedes the rows.
+    // with only 50 placeholders. The status bar precedes the rows.
     for (height, count, refreshing) in [
         (1., 1, false),
         (50., 1, false),
@@ -124,7 +124,7 @@ fn a_busy_list_fills_the_viewport_with_repeating_placeholder_widths() {
         let mut app = app(Page::Updates, json!([]));
         app.busy = !refreshing;
         app.refreshing = refreshing;
-        app.settings.reduce_motion = false;
+        app.settings.reduce_motion = true;
         app.platform.set_system_motion(false);
         paint_list(
             app,
@@ -161,6 +161,33 @@ fn a_busy_list_fills_the_viewport_with_repeating_placeholder_widths() {
             },
         );
     }
+    // With motion enabled, placeholder rows animate smoothly over time.
+    let mut app = app(Page::Updates, json!([]));
+    app.busy = true;
+    app.settings.reduce_motion = false;
+    app.platform.set_system_motion(false);
+    let mut f = Fixture::new(app, [478., 240.]);
+    let alphas = |f: &mut Fixture| -> Vec<f32> {
+        let line = f
+            .root
+            .read_with(&f.cx, |view, _| view.skin.palette.line)
+            .expect("palette");
+        f.cx.update(|window, _| {
+            window
+                .painted_quads()
+                .into_iter()
+                .filter_map(|q| q.background.as_solid())
+                .filter(|c| (c.h - line.h).abs() < 0.01 && (c.l - line.l).abs() < 0.01)
+                .map(|c| c.a)
+                .collect()
+        })
+    };
+    let before = alphas(&mut f);
+    assert!(!before.is_empty());
+    f.cx.cx.executor().advance_clock(Duration::from_millis(350));
+    f.draw();
+    let after = alphas(&mut f);
+    assert_ne!(before, after, "loading rows should animate between frames");
 }
 
 #[test]

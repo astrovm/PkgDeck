@@ -5,7 +5,7 @@ use crate::{
     app::{App, ToastAction},
     model::{self, Page, Tone},
 };
-use gpui::{div, prelude::*, Div, FontWeight, Role};
+use gpui::{div, prelude::*, Div, FontWeight, Role, Window as NativeWindow};
 use std::time::Instant;
 
 // A worker can replace a notice between pressing a control and releasing
@@ -523,7 +523,7 @@ impl Window {
         buttons
     }
 
-    pub(super) fn toasts(&self, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn toasts(&self, window: &mut NativeWindow, cx: &mut Context<Self>) -> Option<Div> {
         let app = &self.app;
         if app.toast.is_none() && app.restart_toast.is_none() {
             return None;
@@ -542,6 +542,13 @@ impl Window {
             .gap(unit(10.));
         for (restart, toast) in [(false, &app.toast), (true, &app.restart_toast)] {
             let Some(toast) = toast else { continue };
+            let mut remaining = 0.;
+            if !app.reduce_motion() {
+                if let Some(progress) = enter_remaining(toast.shown.elapsed()) {
+                    remaining = progress;
+                    window.request_animation_frame();
+                }
+            }
             let notice = (!restart).then_some(app.ui.notice_id);
             let icon = match toast.tone {
                 Tone::Success => "installed",
@@ -552,6 +559,9 @@ impl Window {
                 .skin
                 .panel()
                 .id(notice.map_or(("restart-toast", 0), |id| ("toast", id)))
+                .relative()
+                .top(unit(remaining * 8.))
+                .opacity(1. - remaining * 0.25)
                 .flex()
                 .flex_row()
                 .items_center()

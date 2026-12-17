@@ -323,13 +323,21 @@ impl<T: Transport> Rustup<T> {
     }
 
     fn rows(&self, check: bool, cancel: &Cancellation) -> Result<Vec<Package>, EngineError> {
-        let checks = if check {
-            parse_check(&self.run(&["check"], cancel, false)?)
-        } else {
-            BTreeMap::new()
+        let (checks, toolchains) = std::thread::scope(|scope| {
+            let checks = if check {
+                Some(scope.spawn(|| self.run(&["check"], cancel, false)))
+            } else {
+                None
+            };
+            let toolchains = self.toolchains(cancel);
+            let checks = checks.map(|handle| handle.join().expect("rustup check panicked"));
+            (checks, toolchains)
+        });
+        let checks = match checks {
+            Some(result) => parse_check(&result?),
+            None => BTreeMap::new(),
         };
-        let mut rows: Vec<Package> = self
-            .toolchains(cancel)?
+        let mut rows: Vec<Package> = toolchains?
             .iter()
             .map(|toolchain| {
                 let mut notes = vec!["Rust toolchain"];

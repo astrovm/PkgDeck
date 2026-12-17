@@ -495,6 +495,7 @@ enum Reply {
     /// its rows for the end, but the section waiting on it names the rest.
     Answered(Vec<String>),
     Partial(PackageReport),
+    CleanupPartial(CleanupReport),
     /// How many packages the search matched, sent before each search
     /// report that may carry only the best of them.
     Matches(usize),
@@ -1085,6 +1086,19 @@ fn is_update_row(package: &Package) -> bool {
     )
 }
 
+fn drop_missing_tool_failures(failures: &mut Vec<BackendFailure>, multi_source: bool) {
+    if !multi_source {
+        return;
+    }
+    failures.retain(|failure| {
+        !matches!(
+            &failure.error,
+            EngineError::Unavailable { reason, .. }
+                if pkgdeck_core::backends::is_missing_tool_reason(reason)
+        )
+    });
+}
+
 fn execute(engine: &mut Engine, job: Job, cancel: &Cancellation, send: &mut dyn FnMut(Reply)) {
     fn filter_updates(report: &mut PackageReport) {
         report.packages.retain(is_update_row);
@@ -1127,6 +1141,7 @@ fn execute(engine: &mut Engine, job: Job, cancel: &Cancellation, send: &mut dyn 
             .map_err(|error| EngineError::Execution(ExecutionError::Invalid(error.to_string()))),
         Job::BackgroundUpdates(_) => {
             let mut report = engine.installed_for_updates(cancel);
+            drop_missing_tool_failures(&mut report.failures, true);
             filter_updates(&mut report);
             Ok(Payload::BackgroundUpdates(report))
         }
@@ -1179,21 +1194,31 @@ fn execute(engine: &mut Engine, job: Job, cancel: &Cancellation, send: &mut dyn 
             }
         }
         Job::Load(view, query) => {
+            let multi_source = engine.source_ids().len() > 1;
             if view == "Sources" {
                 Ok(Payload::Sources(engine.discover(cancel)))
             } else if view == "Clean" {
-                Ok(Payload::Cleanup(engine.cleanup(cancel)))
+                send(Reply::Asked(engine.source_ids()));
+                let mut send_partial = |mut partial: CleanupReport| {
+                    drop_missing_tool_failures(&mut partial.failures, multi_source);
+                    send(Reply::CleanupPartial(partial));
+                };
+                let mut report = engine.cleanup_stream(cancel, &mut send_partial);
+                drop_missing_tool_failures(&mut report.failures, multi_source);
+                Ok(Payload::Cleanup(report))
             } else if view == "Search" {
                 // Stream cumulative partials so fast backends render while
                 // slow ones still query; the terminal emission below carries
                 // the same deterministic report as a synchronous query.
                 send(Reply::Asked(engine.source_ids()));
                 let mut send_partial = |mut partial: PackageReport| {
+                    drop_missing_tool_failures(&mut partial.failures, multi_source);
                     partial.packages.retain(|p| !unverified_search_offer(p));
                     send(Reply::Matches(keep_best_matches(&mut partial, &query)));
                     send(Reply::Partial(partial));
                 };
                 let mut report = engine.search_stream(&query, cancel, &mut send_partial);
+                drop_missing_tool_failures(&mut report.failures, multi_source);
                 report.packages.retain(|p| !unverified_search_offer(p));
                 send(Reply::Matches(keep_best_matches(&mut report, &query)));
                 Ok(Payload::Packages(report))
@@ -1205,6 +1230,7 @@ fn execute(engine: &mut Engine, job: Job, cancel: &Cancellation, send: &mut dyn 
                 // complete failures (see apply); partials only fill rows.
                 send(Reply::Asked(engine.source_ids()));
                 let mut send_partial = |mut partial: PackageReport| {
+                    drop_missing_tool_failures(&mut partial.failures, multi_source);
                     if view == "Updates" {
                         filter_updates(&mut partial);
                     } else {
@@ -1220,6 +1246,7 @@ fn execute(engine: &mut Engine, job: Job, cancel: &Cancellation, send: &mut dyn 
                 } else {
                     engine.installed_stream(cancel, &mut send_partial)
                 };
+                drop_missing_tool_failures(&mut report.failures, multi_source);
                 send(Reply::Inventory(report.clone(), view == "Updates"));
                 if view == "Updates" {
                     filter_updates(&mut report);
@@ -2892,6 +2919,9 @@ fn source_row(source: &Source) -> Value {
         "availability_kind": state, "check_failed": source.availability.is_err(), "capabilities": source.capabilities})
 }
 fn failure_kind(error: &EngineError) -> &'static str {
+    failure_kind_for(error, None)
+}
+fn failure_kind_for(error: &EngineError, backend: Option<&str>) -> &'static str {
     match error {
         EngineError::Unsupported { .. } => "unsupported",
         EngineError::Unavailable { .. } => "unavailable",
@@ -2902,9 +2932,28 @@ fn failure_kind(error: &EngineError) -> &'static str {
             | pkgdeck_core::process::ExecutionError::AuthorizationDenied,
         ) => "authorization",
         EngineError::Execution(pkgdeck_core::process::ExecutionError::LockBusy) => "locked",
+        EngineError::Execution(pkgdeck_core::process::ExecutionError::TimedOut) => "timeout",
+        _ if is_offline_error(error, backend) => "offline",
         _ if skipped_app_entry(error).is_some() => "partial",
         _ => "failed",
     }
+}
+fn failure_entry(failure: &BackendFailure, sudo: bool) -> serde_json::Value {
+    let mut entry = json!({
+        "source": failure.backend,
+        "kind": failure_kind_for(&failure.error, Some(&failure.backend)),
+        "detail": plain_error(&failure.error, Some(&failure.backend), sudo)
+    });
+    if let Some(guide) = remediation(&failure.error, Some(&failure.backend)) {
+        entry["hint"] = json!(guide.hint);
+        if let Some(command) = guide.command {
+            entry["command"] = json!(command);
+        }
+    }
+    if let Some(output) = raw_failure_output(&failure.error) {
+        entry["output"] = json!(output);
+    }
+    entry
 }
 fn read_failed(failure: &BackendFailure) -> bool {
     !matches!(failure.error, EngineError::Unsupported { .. })
@@ -5980,12 +6029,7 @@ impl ffi::PackageController {
             .failures
             .iter()
             .filter(|failure| read_failed(failure))
-            .map(|failure| {
-                json!({
-                    "source": failure.backend, "kind": failure_kind(&failure.error),
-                    "detail": plain_error(&failure.error, Some(&failure.backend), sudo)
-                })
-            })
+            .map(|failure| failure_entry(failure, sudo))
             .collect();
         let phase = if loading {
             "loading"
@@ -6102,11 +6146,33 @@ impl ffi::PackageController {
             scope.filter(|_| warm_search).map(|(_, _, born)| born);
         let cleanup = self.rust().cleanup.clone();
         let natives = self.rust().natives;
+        let hold_partials = self.rust().hold_partials;
         // Keep read snapshots while a native write owns the worker. The UI
         // can browse them, clearly marked stale, until the queue drains.
         let handle = thread::spawn(move || {
             let sources_view = matches!(&job, Job::Load(view, _) | Job::RetrySource(view, ..) if view == "Sources");
             let mut send = |mut reply| {
+                // When the UI holds older rows until the reload finishes,
+                // skip enriching and JSON-encoding intermediate partials that
+                // would be discarded, and only report which sources answered.
+                if hold_partials {
+                    if let Reply::Partial(report) = reply {
+                        let _ = sender.send(Reply::Answered(answered(&report)));
+                        return;
+                    }
+                    if let Reply::CleanupPartial(report) = reply {
+                        let mut done: Vec<String> = report
+                            .items
+                            .iter()
+                            .map(|item| item.id.backend.clone())
+                            .chain(report.failures.iter().map(|f| f.backend.clone()))
+                            .collect();
+                        done.sort();
+                        done.dedup();
+                        let _ = sender.send(Reply::Answered(done));
+                        return;
+                    }
+                }
                 match &mut reply {
                     // Rows are made here, off the window's thread.
                     Reply::Partial(report) | Reply::Done(Ok(Payload::Packages(report))) => {
@@ -7737,10 +7803,31 @@ impl ffi::PackageController {
                         "available": false
                     })
                 }));
+                let loading = self.rust().worker.is_some();
                 let incomplete = !report.failures.is_empty();
-                let failures: Vec<_> = report.failures.iter().map(|failure| json!({"source": failure.backend, "kind": failure_kind(&failure.error), "detail": plain_error(&failure.error, Some(&failure.backend), sudo)})).collect();
+                let failures: Vec<_> = report
+                    .failures
+                    .iter()
+                    .map(|failure| failure_entry(failure, sudo))
+                    .collect();
                 let last_success = self.rust().last_success.clone();
-                self.as_mut().set_report_state(encoded(json!({"phase": if incomplete { if empty { "failed" } else { "partial" } } else { "complete" }, "failures": failures, "last_success": last_success, "checked_at": epoch_seconds()})));
+                let phase = if loading {
+                    "loading"
+                } else if incomplete {
+                    if empty {
+                        "failed"
+                    } else {
+                        "partial"
+                    }
+                } else {
+                    "complete"
+                };
+                let mut state =
+                    json!({"phase": phase, "failures": failures, "last_success": last_success});
+                if !loading {
+                    state["checked_at"] = json!(epoch_seconds());
+                }
+                self.as_mut().set_report_state(encoded(state));
                 let frees: u64 = report.items.iter().filter_map(|item| item.bytes).sum();
                 self.as_mut().rust_mut().failures = report.failures.clone();
                 self.as_mut().settle_failures(Some(&report));
@@ -8329,6 +8416,14 @@ impl ffi::PackageController {
                     }
                     None
                 }
+                Reply::Answered(done) => {
+                    if !self.rust().asked.is_empty() {
+                        let mut pending = self.rust().asked.clone();
+                        pending.retain(|id| !done.contains(id));
+                        self.as_mut().set_asked(pending);
+                    }
+                    None
+                }
                 // Partials are cumulative: a source counts as answered once
                 // it succeeded or failed.
                 Reply::Partial(report) => {
@@ -8339,6 +8434,20 @@ impl ffi::PackageController {
                         self.as_mut().set_asked(pending);
                     }
                     Some(Reply::Partial(report))
+                }
+                Reply::CleanupPartial(report) => {
+                    if !self.rust().asked.is_empty() {
+                        let done: Vec<&str> = report
+                            .items
+                            .iter()
+                            .map(|item| item.id.backend.as_str())
+                            .chain(report.failures.iter().map(|f| f.backend.as_str()))
+                            .collect();
+                        let mut pending = self.rust().asked.clone();
+                        pending.retain(|id| !done.contains(&id.as_str()));
+                        self.as_mut().set_asked(pending);
+                    }
+                    Some(Reply::CleanupPartial(report))
                 }
                 // Sent just before Done, which reads it, so it is kept
                 // whether or not the worker has finished by now.
@@ -8367,13 +8476,18 @@ impl ffi::PackageController {
         let newest = replies.iter().rposition(|reply| {
             matches!(
                 reply,
-                Reply::Partial(_) | Reply::Done(Ok(Payload::Packages(_)))
+                Reply::Partial(_)
+                    | Reply::CleanupPartial(_)
+                    | Reply::Done(Ok(Payload::Packages(_) | Payload::Cleanup(_)))
             )
         });
         let replies: Vec<_> = replies
             .into_iter()
             .enumerate()
-            .filter(|(at, reply)| !matches!(reply, Reply::Partial(_)) || Some(*at) == newest)
+            .filter(|(at, reply)| {
+                !matches!(reply, Reply::Partial(_) | Reply::CleanupPartial(_))
+                    || Some(*at) == newest
+            })
             .map(|(_, reply)| reply)
             .collect();
         if let Some((job, cancel, joined)) = finished {
@@ -8529,6 +8643,11 @@ impl ffi::PackageController {
                     Reply::Partial(report) => {
                         if !self.rust().hold_partials {
                             self.as_mut().apply(Ok(Payload::Packages(report)));
+                        }
+                    }
+                    Reply::CleanupPartial(report) => {
+                        if !self.rust().hold_partials {
+                            self.as_mut().apply(Ok(Payload::Cleanup(report)));
                         }
                     }
                     Reply::DetailsPreview(details) => {
@@ -8808,6 +8927,11 @@ impl ffi::PackageController {
                     Reply::Partial(report) => {
                         if !self.rust().hold_partials {
                             self.as_mut().apply(Ok(Payload::Packages(report)));
+                        }
+                    }
+                    Reply::CleanupPartial(report) => {
+                        if !self.rust().hold_partials {
+                            self.as_mut().apply(Ok(Payload::Cleanup(report)));
                         }
                     }
                     Reply::DetailsPreview(details) => {

@@ -67,6 +67,7 @@ pub struct State {
     pub repos_open: bool,
     pub add_repo: Option<dialogs::AddRepo>,
     pub checks_open: bool,
+    pub checks_expanded: HashSet<String>,
     pub setup_open: bool,
     pub screenshot: Option<(String, String)>,
     pub confirm_details_flipped: bool,
@@ -919,7 +920,7 @@ impl Render for Window {
             }
         }
         body = body.child(self.sidebar(rail, cx)).child(content);
-        if let Some(toasts) = self.toasts(cx) {
+        if let Some(toasts) = self.toasts(window, cx) {
             body = body.child(toasts);
         }
         // Keep the page's identity across dialog transitions. GPUI stores

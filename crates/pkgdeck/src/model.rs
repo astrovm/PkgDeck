@@ -105,6 +105,8 @@ pub struct Row {
     pub capabilities: Vec<String>,
     #[serde(skip)]
     search: SearchText,
+    #[serde(skip)]
+    cached_identity: CachedIdentity,
 }
 
 /// A row's searchable text, lowercased the first time a filter needs it so
@@ -114,6 +116,24 @@ struct SearchText(std::sync::OnceLock<String>);
 
 /// A cache, not part of what a row is.
 impl PartialEq for SearchText {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+/// Cached `Row::identity()` keyed by a fast hash of the identity fields so
+/// repeated frame-time lookups skip JSON serialization while in-place field
+/// edits still recompute automatically.
+#[derive(Debug, Default)]
+struct CachedIdentity(std::sync::Mutex<Option<(u64, String)>>);
+
+impl Clone for CachedIdentity {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PartialEq for CachedIdentity {
     fn eq(&self, _: &Self) -> bool {
         true
     }
@@ -168,10 +188,58 @@ impl Row {
     /// Cleanup titles can repeat across projects. Use the controller's task
     /// key for selection, progress, review and failed changes alike.
     pub fn identity(&self) -> String {
-        if self.batch_cleanable() && !self.cleanup_key.is_empty() {
-            return cleanup_row_key(&self.source, &self.cleanup_key);
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hasher = DefaultHasher::new();
+        let cleanup = self.batch_cleanable() && !self.cleanup_key.is_empty();
+        cleanup.hash(&mut hasher);
+        if cleanup {
+            self.source.hash(&mut hasher);
+            self.cleanup_key.hash(&mut hasher);
+        } else {
+            self.package_identity().hash(&mut hasher);
         }
-        serde_json::to_string(&self.package_identity()).unwrap_or_default()
+        let key = hasher.finish();
+        let mut guard = self.cached_identity.0.lock().expect("identity cache");
+        if let Some((cached_key, cached)) = guard.as_ref() {
+            if *cached_key == key {
+                return cached.clone();
+            }
+        }
+        let value = if cleanup {
+            cleanup_row_key(&self.source, &self.cleanup_key)
+        } else {
+            serde_json::to_string(&self.package_identity()).unwrap_or_default()
+        };
+        *guard = Some((key, value.clone()));
+        value
+    }
+    /// Compare against `other` without cloning the cached identity string.
+    pub fn has_identity(&self, other: &str) -> bool {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hasher = DefaultHasher::new();
+        let cleanup = self.batch_cleanable() && !self.cleanup_key.is_empty();
+        cleanup.hash(&mut hasher);
+        if cleanup {
+            self.source.hash(&mut hasher);
+            self.cleanup_key.hash(&mut hasher);
+        } else {
+            self.package_identity().hash(&mut hasher);
+        }
+        let key = hasher.finish();
+        let mut guard = self.cached_identity.0.lock().expect("identity cache");
+        if let Some((cached_key, cached)) = guard.as_ref() {
+            if *cached_key == key {
+                return cached == other;
+            }
+        }
+        let value = if cleanup {
+            cleanup_row_key(&self.source, &self.cleanup_key)
+        } else {
+            serde_json::to_string(&self.package_identity()).unwrap_or_default()
+        };
+        let matches = value == other;
+        *guard = Some((key, value));
+        matches
     }
     /// Batch controls hash the same fields as `identity` without building
     /// a JSON string for every package.
@@ -336,6 +404,12 @@ pub struct Failure {
     pub source: String,
     pub kind: String,
     pub detail: Option<String>,
+    /// Concrete guidance for resolving the problem.
+    pub hint: Option<String>,
+    /// Optional terminal command that fixes the configuration.
+    pub command: Option<String>,
+    /// Truncated raw stdout/stderr from the failing command.
+    pub output: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -506,6 +580,42 @@ pub struct Progress {
     /// Rows it has moved past, or that failed: no result worth a check mark.
     pub passed: Vec<Value>,
     pub current_source: Option<String>,
+    #[serde(skip)]
+    index: CachedProgressIndex,
+}
+
+#[derive(Debug, Default)]
+struct CachedProgressIndex(std::sync::Mutex<Option<(ProgressKey, ProgressIndex)>>);
+
+impl Clone for CachedProgressIndex {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PartialEq for CachedProgressIndex {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct ProgressKey {
+    targets: usize,
+    finished: usize,
+    passed: usize,
+    running: usize,
+    current: Option<Value>,
+    current_source: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct ProgressIndex {
+    targets: std::collections::HashSet<String>,
+    finished: std::collections::HashSet<String>,
+    passed: std::collections::HashSet<String>,
+    running_ids: std::collections::HashSet<String>,
+    running_sources: std::collections::HashSet<String>,
 }
 /// One step of the change that runs now: its package, or the source it
 /// updates whole.
@@ -514,14 +624,6 @@ pub struct Progress {
 pub struct RunningStep {
     pub current: Option<Value>,
     pub source: String,
-}
-impl RunningStep {
-    fn has(&self, identity: &str, source: &str) -> bool {
-        match &self.current {
-            Some(current) => identity_of_row_value(current) == identity,
-            None => self.source == source,
-        }
-    }
 }
 impl Progress {
     /// How far along, 0 to 1, when that's known.
@@ -565,23 +667,59 @@ impl Progress {
     /// Where a row stands in the change: `None` when it isn't part of it.
     /// A lone change is just `Running`; only a batch tells rows apart.
     pub fn for_row(&self, identity: &str, source: &str) -> Option<RowState> {
-        let has = |list: &[Value]| list.iter().any(|id| identity_of_row_value(id) == identity);
-        if !has(&self.targets) {
+        let key = ProgressKey {
+            targets: self.targets.len(),
+            finished: self.finished.len(),
+            passed: self.passed.len(),
+            running: self.running.len(),
+            current: self.current.clone(),
+            current_source: self.current_source.clone(),
+        };
+        let mut guard = self.index.0.lock().expect("progress index");
+        if guard.as_ref().is_none_or(|(cached, _)| *cached != key) {
+            let mut idx = ProgressIndex {
+                targets: self.targets.iter().map(identity_of_row_value).collect(),
+                finished: self.finished.iter().map(identity_of_row_value).collect(),
+                passed: self.passed.iter().map(identity_of_row_value).collect(),
+                ..Default::default()
+            };
+            match &self.current {
+                Some(current) => {
+                    idx.running_ids.insert(identity_of_row_value(current));
+                }
+                None => {
+                    if let Some(src) = &self.current_source {
+                        idx.running_sources.insert(src.clone());
+                    }
+                }
+            }
+            for step in &self.running {
+                match &step.current {
+                    Some(current) => {
+                        idx.running_ids.insert(identity_of_row_value(current));
+                    }
+                    None => {
+                        idx.running_sources.insert(step.source.clone());
+                    }
+                }
+            }
+            *guard = Some((key, idx));
+        }
+        let (_, index) = guard.as_ref().expect("progress index initialized");
+        if !index.targets.contains(identity) {
             return None;
         }
         if self.total <= 1 {
             return Some(RowState::Running);
         }
-        if has(&self.finished) {
+        if index.finished.contains(identity) {
             return Some(RowState::Done);
         }
-        if has(&self.passed) {
+        if index.passed.contains(identity) {
             return Some(RowState::Passed);
         }
-        let running = match &self.current {
-            Some(current) => identity_of_row_value(current) == identity,
-            None => self.current_source.as_deref() == Some(source),
-        } || self.running.iter().any(|step| step.has(identity, source));
+        let running =
+            index.running_ids.contains(identity) || index.running_sources.contains(source);
         Some(if running {
             RowState::Running
         } else {
@@ -1156,11 +1294,13 @@ pub fn source_line(row: &Row, merged_scopes: bool) -> String {
     {
         parts.push(node);
     } else if !row.scope_label.is_empty() && row.kind == "package" {
-        parts.push(friendly_scope(
-            &row.scope_label,
-            std::env::var("HOME").ok().as_deref(),
-            rustix::process::geteuid().as_raw(),
-        ));
+        static HOME_DIR: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+        static EUID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+        let home = HOME_DIR
+            .get_or_init(|| std::env::var("HOME").ok())
+            .as_deref();
+        let euid = *EUID.get_or_init(|| rustix::process::geteuid().as_raw());
+        parts.push(friendly_scope(&row.scope_label, home, euid));
     }
     if row.source == "flatpak" {
         if let Some(branch) = row
