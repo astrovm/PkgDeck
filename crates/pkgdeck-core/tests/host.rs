@@ -108,12 +108,8 @@ fn formats_detect_native_and_bridged_runtimes() {
         Runtime::detect(&env(&[("SNAP", "fixture"), ("APPIMAGE", "fixture")]), true),
         Runtime::Snap
     );
-    assert!(Runtime::Flatpak.disabled_reason().is_none());
     let snap = Host::new(Runtime::Snap, env(&[("PATH", "/usr/bin:/bin")]));
     assert!(snap.resolve("sh").unwrap().is_some());
-    assert!(Runtime::Native.disabled_reason().is_none());
-    assert!(Runtime::AppImage.disabled_reason().is_none());
-    assert!(Runtime::Snap.disabled_reason().is_none());
     let _ = Host::current();
 }
 

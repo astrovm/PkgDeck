@@ -5,6 +5,7 @@ use crate::{
     engine::{EngineError, Refusal},
     package::{Operation, OperationOutcome},
     process::ExecutionError,
+    release_wait::now,
 };
 use rustix::fs::{flock, FlockOperation};
 use serde::{Deserialize, Serialize};
@@ -12,7 +13,6 @@ use std::{
     fs::{self, File, OpenOptions},
     io,
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 const LIMIT: usize = 100;
@@ -98,13 +98,6 @@ pub fn default_path() -> Option<PathBuf> {
             std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state"))
         })?;
     Some(base.join("pkgdeck/activity.json"))
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
 }
 
 #[derive(Clone)]
@@ -410,6 +403,7 @@ fn said(reasons: Vec<Option<String>>) -> Vec<Option<String>> {
 mod tests {
     use super::*;
     use crate::package::{PackageId, Scope};
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     /// Seconds since 1970 from the system clock, read apart from [`now`].
     fn clock() -> u64 {

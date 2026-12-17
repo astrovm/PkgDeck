@@ -184,31 +184,26 @@ fn set_autostart_for(
         path.parent()
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid autostart path"))?,
     )?;
-    if path
+    let contents = if path
         .extension()
         .is_some_and(|extension| extension == "plist")
     {
-        let plist = launch_agent(&std::env::current_exe()?)?;
-        let mut file = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(path)?;
-        file.write_all(plist.as_bytes())?;
-        return file.sync_all();
-    }
-    let executable = if matches!(runtime, Runtime::Native | Runtime::AppImage) {
-        std::env::current_exe()?
+        launch_agent(&std::env::current_exe()?)?
     } else {
-        PathBuf::new()
+        let executable = if matches!(runtime, Runtime::Native | Runtime::AppImage) {
+            std::env::current_exe()?
+        } else {
+            PathBuf::new()
+        };
+        let exec = autostart_exec(runtime, &executable, appimage)?;
+        format!("[Desktop Entry]\nType=Application\nName=PkgDeck\nExec={exec}\nIcon=io.github.astrovm.PkgDeck\nX-GNOME-Autostart-enabled=true\n")
     };
-    let exec = autostart_exec(runtime, &executable, appimage)?;
     let mut file = OpenOptions::new()
         .create(true)
         .write(true)
         .truncate(true)
         .open(path)?;
-    file.write_all(format!("[Desktop Entry]\nType=Application\nName=PkgDeck\nExec={exec}\nIcon=io.github.astrovm.PkgDeck\nX-GNOME-Autostart-enabled=true\n").as_bytes())?;
+    file.write_all(contents.as_bytes())?;
     file.sync_all()
 }
 

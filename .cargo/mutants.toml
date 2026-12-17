@@ -177,13 +177,6 @@ exclude_re = [
     # Only a release build compiles this self_runner, and tests build debug,
     # where the self_runner above it is compiled and tested instead.
     '^crates/pkgdeck-core/src/batch\.rs:1015:5: replace self_runner -> Option<\(PathBuf, bool\)> with Some\(\(Default::default\(\), (?:true|false)\)\)$',
-    # These read the real process: its effective user and the Flatpak
-    # session portal. Tests run as a normal user outside Flatpak, so no test
-    # can tell them from the replacements. refuse_root_as and
-    # flatpak_host_environment_from hold the logic, and tests drive them with
-    # both answers and with a fake portal.
-    '^crates/pkgdeck-core/src/host\.rs:.*replace refuse_root -> Result<\(\), ExecutionError> with Ok\(\(\)\)$',
-    '^crates/pkgdeck-core/src/host\.rs:.*replace flatpak_host_environment -> Option<BTreeMap<OsString, OsString>> with ',
     # The owner execute bit is known to be clear here. OR and XOR set it and
     # preserve all other permission bits.
     '^crates/pkgdeck-core/src/backends/appimage\.rs:.*replace \| with \^ in AppImage::run_command$',
