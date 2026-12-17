@@ -401,7 +401,7 @@ pub fn display_name(id: &str) -> &str {
 }
 
 /// A narrow transport seam lets adapter tests supply synthetic native responses.
-pub trait Transport: Send {
+pub trait Transport: Send + Sync {
     fn system_flatpak_writable(&self) -> bool {
         true
     }
@@ -643,7 +643,7 @@ pub(crate) mod dev_tools {
         ExecutionError::Disabled("only development tools run here".into())
     }
 
-    impl<F: DevTool> Transport for DevTools<F> {
+    impl<F: DevTool + Sync> Transport for DevTools<F> {
         fn apt_query(
             &self,
             _: &str,
@@ -742,6 +742,53 @@ fn bytes(backend: &str, result: Completion) -> Result<Vec<u8>, EngineError> {
     }
     Ok(result.stdout)
 }
+/// Run `work` on each item in `items` using up to `limit` worker threads,
+/// preserving the input order. Stops claiming new items once `cancel` is set.
+pub(super) fn parallel_map<T: Sync, U: Send>(
+    items: &[T],
+    limit: usize,
+    cancel: &Cancellation,
+    work: impl Fn(&T) -> Result<U, EngineError> + Sync,
+) -> Result<Vec<U>, EngineError> {
+    if items.len() <= 1 || limit <= 1 {
+        return items
+            .iter()
+            .map(|item| {
+                if cancel.requested() {
+                    Err(EngineError::Cancelled)
+                } else {
+                    work(item)
+                }
+            })
+            .collect();
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let results: std::sync::Mutex<Vec<Option<Result<U, EngineError>>>> =
+        std::sync::Mutex::new((0..items.len()).map(|_| None).collect());
+    let workers = limit.min(items.len());
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                if cancel.requested() {
+                    break;
+                }
+                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if index >= items.len() {
+                    break;
+                }
+                let outcome = work(&items[index]);
+                results.lock().expect("parallel_map lock")[index] = Some(outcome);
+            });
+        }
+    });
+    results
+        .into_inner()
+        .expect("parallel_map lock")
+        .into_iter()
+        .map(|slot| slot.unwrap_or(Err(EngineError::Cancelled)))
+        .collect()
+}
+
 fn availability(result: Result<Completion, ExecutionError>) -> Result<Availability, EngineError> {
     match result {
         Ok(_) => Ok(Availability::Available),
@@ -774,6 +821,46 @@ mod missing_tool_reason_tests {
         ));
         assert!(!is_missing_tool_reason(
             "mas 6.3.0 is too old; PkgDeck needs mas 7 or newer"
+        ));
+    }
+
+    #[test]
+    fn parallel_map_preserves_order_and_respects_cancellation() {
+        use super::parallel_map;
+        use crate::engine::EngineError;
+        use crate::process::Cancellation;
+        let cancel = Cancellation::default();
+        assert_eq!(
+            parallel_map::<i32, i32>(&[], 4, &cancel, |n| Ok(*n * 2)).unwrap(),
+            Vec::<i32>::new()
+        );
+        assert_eq!(
+            parallel_map(&[5], 4, &cancel, |n| Ok(*n * 2)).unwrap(),
+            vec![10]
+        );
+        assert_eq!(
+            parallel_map(&[1, 2, 3, 4, 5], 3, &cancel, |n| Ok(*n * 3)).unwrap(),
+            vec![3, 6, 9, 12, 15]
+        );
+        assert!(matches!(
+            parallel_map(&[1, 2, 3], 2, &cancel, |n| {
+                if *n == 2 {
+                    Err(EngineError::NotFound)
+                } else {
+                    Ok(*n)
+                }
+            }),
+            Err(EngineError::NotFound)
+        ));
+        let cancelled = Cancellation::default();
+        cancelled.cancel();
+        assert!(matches!(
+            parallel_map(&[1], 4, &cancelled, |n| Ok(*n)),
+            Err(EngineError::Cancelled)
+        ));
+        assert!(matches!(
+            parallel_map(&[1, 2, 3], 2, &cancelled, |n| Ok(*n)),
+            Err(EngineError::Cancelled)
         ));
     }
 }

@@ -23,10 +23,36 @@ enum Entry {
     Failed(String),
 }
 
+/// Concurrent HTTPS image download limit so scrolling never floods `curl`.
+const MAX_CONCURRENT_DOWNLOADS: usize = 6;
+
+#[derive(Default)]
+struct Slots {
+    active: Mutex<usize>,
+    available: std::sync::Condvar,
+}
+
+impl Slots {
+    fn acquire(&self) {
+        let mut active = self.active.lock().expect("media slots lock");
+        while *active >= MAX_CONCURRENT_DOWNLOADS {
+            active = self.available.wait(active).expect("media slots lock");
+        }
+        *active += 1;
+    }
+
+    fn release(&self) {
+        let mut active = self.active.lock().expect("media slots lock");
+        *active = active.saturating_sub(1);
+        self.available.notify_one();
+    }
+}
+
 pub struct WebLoader {
     directory: Option<PathBuf>,
     curl: PathBuf,
     entries: Arc<Mutex<HashMap<String, Entry>>>,
+    slots: Arc<Slots>,
 }
 
 /// Where images are kept: `$XDG_CACHE_HOME/pkgdeck/media`, else
@@ -130,6 +156,7 @@ impl WebLoader {
             directory,
             curl,
             entries: Arc::default(),
+            slots: Arc::default(),
         }
     }
 }
@@ -164,9 +191,10 @@ impl WebLoader {
         }
         entries.insert(uri.to_owned(), Entry::Loading);
         drop(entries);
-        let (url, entries) = (uri.to_owned(), self.entries.clone());
+        let (url, entries, slots) = (uri.to_owned(), self.entries.clone(), self.slots.clone());
         let (directory, curl) = (self.directory.clone(), self.curl.clone());
         std::thread::spawn(move || {
+            slots.acquire();
             let cached = directory.as_ref().map(|dir| cache_file(dir, &url));
             let result = match &cached {
                 Some(file) if fresh(file, SystemTime::now()) => {
@@ -183,6 +211,7 @@ impl WebLoader {
                     result
                 }
             };
+            slots.release();
             let entry = match result.and_then(image) {
                 Ok(image) => Entry::Ready(image),
                 Err(error) => Entry::Failed(error),
@@ -430,5 +459,30 @@ mod tests {
         .unwrap_err();
         assert!(error.contains("No such file or directory"), "{error}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn slots_bound_concurrent_downloads() {
+        let slots = Arc::new(Slots::default());
+        for _ in 0..MAX_CONCURRENT_DOWNLOADS {
+            slots.acquire();
+        }
+        let waiter_slots = Arc::clone(&slots);
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (acquired_tx, acquired_rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            entered_tx.send(()).unwrap();
+            waiter_slots.acquire();
+            acquired_tx.send(()).unwrap();
+            waiter_slots.release();
+        });
+        entered_rx.recv().unwrap();
+        assert!(acquired_rx.recv_timeout(Duration::from_millis(30)).is_err());
+        slots.release();
+        acquired_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        handle.join().unwrap();
+        for _ in 1..MAX_CONCURRENT_DOWNLOADS {
+            slots.release();
+        }
     }
 }

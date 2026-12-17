@@ -815,11 +815,19 @@ fn best_effort_batches_keep_successes_and_emit_terminal_failure_events() {
     let finished: Vec<_> = events
         .iter()
         .filter_map(|e| match e {
-            Event::Finished { result, .. } => Some(result.clone()),
+            Event::Finished { operation, result } => Some((operation.clone(), result.clone())),
             _ => None,
         })
         .collect();
-    assert_eq!(finished, results);
+    assert_eq!(finished.len(), results.len());
+    for (operation, result) in operations.iter().zip(&results) {
+        assert!(
+            finished
+                .iter()
+                .any(|(op, res)| op == operation && res == result),
+            "missing terminal event for {operation:?}"
+        );
+    }
     assert_eq!(engine.installed(&Cancellation::default()).packages.len(), 1);
 }
 
@@ -2198,9 +2206,18 @@ impl Backend for Meeting {
 
 #[test]
 fn different_managers_change_at_once_and_each_one_in_order() {
-    let meetings = Arc::new(Meetings::new(3));
+    let meetings = Arc::new(Meetings::new(6));
     let mut engine = Engine::default();
-    let backends = ["apt", "homebrew", "flatpak", "homebrew-cask", "snap"];
+    let backends = [
+        "apt",
+        "homebrew",
+        "flatpak",
+        "homebrew-cask",
+        "snap",
+        "cargo",
+        "npm",
+        "pip",
+    ];
     for backend in backends {
         engine
             .register(Meeting(backend, Arc::clone(&meetings)))
@@ -2213,16 +2230,25 @@ fn different_managers_change_at_once_and_each_one_in_order() {
     let outcomes = engine.execute_batch(&operations, &Cancellation::default(), &mut |event| {
         events.push(event);
     });
-    assert_eq!(outcomes, vec![Ok(OperationOutcome::default()); 5]);
+    assert_eq!(outcomes, vec![Ok(OperationOutcome::default()); 8]);
     let (_, most, mut started) = std::mem::take(&mut *meetings.state.lock().unwrap());
-    // Three lanes at a time. Homebrew's two share one lock, so they share a
-    // lane and go one after the other, like snap goes once a lane is free.
-    assert_eq!(most, 3);
-    started[..3].sort_unstable();
-    started[3..].sort_unstable();
+    // Six lanes at a time. Homebrew's two share one lock, so they share a
+    // lane and go one after the other, like pip goes once a lane is free.
+    assert_eq!(most, 6);
+    started[..6].sort_unstable();
+    started[6..].sort_unstable();
     assert_eq!(
         started,
-        ["apt", "flatpak", "homebrew", "homebrew-cask", "snap"]
+        [
+            "apt",
+            "cargo",
+            "flatpak",
+            "homebrew",
+            "npm",
+            "snap",
+            "homebrew-cask",
+            "pip",
+        ]
     );
     // Every change starts, then finishes.
     for operation in &operations {

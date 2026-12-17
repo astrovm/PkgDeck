@@ -289,6 +289,150 @@ pub(super) fn about_source(name: &str, text: &str) -> String {
         format!("{name}: {text}")
     }
 }
+/// Concrete next step for a source or operation error, with an optional
+/// terminal command the user can copy directly from Source checks.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct Remediation {
+    pub hint: String,
+    pub command: Option<String>,
+}
+
+/// Extract a missing runtime/interpreter name from `env: <name>: No such file
+/// or directory` or `<name>: command not found`.
+fn missing_runtime(output: &str) -> Option<&'static str> {
+    let lower = output.to_ascii_lowercase();
+    for (needle, label) in [
+        ("env: node:", "Node.js"),
+        ("node: not found", "Node.js"),
+        ("node: command not found", "Node.js"),
+        ("env: python3:", "Python 3"),
+        ("env: python:", "Python"),
+        ("python3: not found", "Python 3"),
+        ("env: ruby:", "Ruby"),
+        ("env: php:", "PHP"),
+    ] {
+        if lower.contains(needle) {
+            return Some(label);
+        }
+    }
+    None
+}
+
+/// Whether `error` indicates a network/DNS/server reachability problem rather
+/// than a broken local package manager.
+pub(super) fn is_offline_error(error: &EngineError, backend: Option<&str>) -> bool {
+    use pkgdeck_core::process::ExecutionError as E;
+    if homebrew_unreachable(error, backend) {
+        return true;
+    }
+    match error {
+        EngineError::Execution(E::Unreachable(_)) => true,
+        EngineError::Execution(E::Failed(result)) => {
+            let stderr = String::from_utf8_lossy(&result.stderr).to_ascii_lowercase();
+            let stdout = String::from_utf8_lossy(&result.stdout).to_ascii_lowercase();
+            let combined = if stderr.trim().is_empty() {
+                stdout
+            } else {
+                stderr
+            };
+            [
+                "could not resolve host",
+                "temporary failure in name resolution",
+                "network is unreachable",
+                "failed to connect",
+                "eai_again",
+                "enotfound",
+                "getaddrinfo",
+                "unable to load summary from remote",
+            ]
+            .iter()
+            .any(|marker| combined.contains(marker))
+        }
+        _ => false,
+    }
+}
+
+/// Actionable guidance for common source and command errors so the user gets
+/// a concrete next step instead of a dead-end raw error line.
+pub(super) fn remediation(error: &EngineError, backend: Option<&str>) -> Option<Remediation> {
+    use pkgdeck_core::process::ExecutionError as E;
+    if is_offline_error(error, backend) {
+        return Some(Remediation {
+            hint: "Check your internet connection or repository address, then retry.".into(),
+            command: None,
+        });
+    }
+    match error {
+        EngineError::Execution(E::TimedOut) => Some(Remediation {
+            hint: "The source took too long to answer. Check your connection or try again in a moment.".into(),
+            command: None,
+        }),
+        EngineError::Execution(E::LockBusy) => Some(Remediation {
+            hint: "Another package manager is currently running. Wait for it to finish, then retry.".into(),
+            command: None,
+        }),
+        EngineError::Execution(E::AuthorizationDenied | E::AuthorizationCancelled) => {
+            Some(Remediation {
+                hint: "Retry and approve the administrator password prompt when asked.".into(),
+                command: None,
+            })
+        }
+        EngineError::Unavailable { reason, .. }
+            if reason.contains("pnpm setup")
+                || reason.contains("ERR_PNPM_GLOBAL_BIN_DIR_NOT_IN_PATH") =>
+        {
+            Some(Remediation {
+                hint: "Configure pnpm's global bin directory in a terminal, then retry.".into(),
+                command: Some("pnpm setup".into()),
+            })
+        }
+        EngineError::Execution(E::Failed(result)) => {
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            let stdout = String::from_utf8_lossy(&result.stdout);
+            let combined = format!("{stderr}\n{stdout}");
+            if let Some(runtime) = missing_runtime(&combined) {
+                let hint = if runtime == "Node.js" {
+                    "Node.js isn't available on PkgDeck's PATH. Install Node.js or set a default version in fnm, nvm, Volta or mise, then retry.".into()
+                } else {
+                    format!(
+                        "{runtime} isn't available on PkgDeck's PATH. Install {runtime} or add it to PATH, then retry."
+                    )
+                };
+                return Some(Remediation { hint, command: None });
+            }
+            if combined.contains("ERR_PNPM_GLOBAL_BIN_DIR_NOT_IN_PATH") {
+                return Some(Remediation {
+                    hint: "Configure pnpm's global bin directory in a terminal, then retry.".into(),
+                    command: Some("pnpm setup".into()),
+                });
+            }
+            if combined.contains("rustup could not choose a version")
+                || combined.contains("no default toolchain")
+                || combined.contains("no default is configured")
+            {
+                return Some(Remediation {
+                    hint: "Set a default Rust toolchain in a terminal, then retry.".into(),
+                    command: Some("rustup default stable".into()),
+                });
+            }
+            if missing_openssl_files(&combined) {
+                return Some(Remediation {
+                    hint: "Install OpenSSL development headers (libssl-dev or openssl-devel) and pkg-config, then retry.".into(),
+                    command: None,
+                });
+            }
+            if result.code == Some(127) {
+                return Some(Remediation {
+                    hint: "A command this source depends on wasn't found on PATH. Check its installation or turn this source off.".into(),
+                    command: None,
+                });
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
 /// A plain explanation of an engine error, naming the tool when known.
 pub(super) fn plain_error(error: &EngineError, backend: Option<&str>, sudo: bool) -> String {
     use pkgdeck_core::process::ExecutionError as E;

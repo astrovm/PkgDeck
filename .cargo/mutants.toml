@@ -176,7 +176,7 @@ exclude_re = [
     '^crates/pkgdeck-core/src/backends/mac_apps\.rs:463:5: replace restricted -> bool with (?:true|false)$',
     # Only a release build compiles this self_runner, and tests build debug,
     # where the self_runner above it is compiled and tested instead.
-    '^crates/pkgdeck-core/src/batch\.rs:1022:5: replace self_runner -> Option<\(PathBuf, bool\)> with Some\(\(Default::default\(\), (?:true|false)\)\)$',
+    '^crates/pkgdeck-core/src/batch\.rs:1015:5: replace self_runner -> Option<\(PathBuf, bool\)> with Some\(\(Default::default\(\), (?:true|false)\)\)$',
     # These read the real process: its effective user and the Flatpak
     # session portal. Tests run as a normal user outside Flatpak, so no test
     # can tell them from the replacements. refuse_root_as and

@@ -721,6 +721,7 @@ fn checks(page: Page, kind: &str) -> App {
         source: "apt".into(),
         kind: kind.into(),
         detail: Some("First error\nSecond error".into()),
+        ..Default::default()
     });
     app
 }
@@ -759,6 +760,7 @@ fn diagnostics_use_the_visible_page_and_repeat_the_source_for_each_line() {
         source: "flatpak".into(),
         kind: "offline".into(),
         detail: Some(String::new()),
+        ..Default::default()
     });
     app.c().set_rows(
         json!([{"kind":"failure", "source":"flatpak", "summary":"No cached index"}])
@@ -777,6 +779,43 @@ fn diagnostics_use_the_visible_page_and_repeat_the_source_for_each_line() {
         assert!(app.enabled.contains("apt") && !app.enabled.contains("flatpak"));
         assert!(!app.settings.source_list.contains("flatpak"));
     });
+}
+
+#[test]
+fn source_checks_show_concrete_guidance_copyable_command_and_toggleable_output() {
+    let mut app = app(Page::Updates);
+    app.ui.checks_open = true;
+    app.report.phase = "partial".into();
+    app.enabled.insert("pnpm".into());
+    app.catalog.push(model::Source {
+        source: "pnpm".into(),
+        name: "pnpm".into(),
+        available: false,
+        check_failed: true,
+        ..Default::default()
+    });
+    app.report.failures.push(model::Failure {
+        source: "pnpm".into(),
+        kind: "failed".into(),
+        detail: Some("pnpm couldn't run: env: node: No such file or directory.".into()),
+        hint: Some("Configure pnpm's global bin directory in a terminal, then retry.".into()),
+        command: Some("pnpm setup".into()),
+        output: Some("env: node: No such file or directory".into()),
+    });
+    let mut f = Fixture::new(app, SIZE);
+    assert!(frame(&mut f).text("Configure pnpm's global bin directory in a terminal, then retry."));
+    click(&mut f, "Copy command");
+    assert_eq!(clipboard(&mut f), "pnpm setup");
+    assert!(!frame(&mut f).text("Hide output"));
+    click(&mut f, "Show output");
+    assert!(frame(&mut f).text("Hide output"));
+    click(&mut f, "Hide output");
+    assert!(frame(&mut f).text("Show output"));
+    click(&mut f, "Copy diagnostics");
+    let copied = clipboard(&mut f);
+    assert!(copied.contains("Hint: Configure pnpm's global bin directory"));
+    assert!(copied.contains("Command: pnpm setup"));
+    assert!(copied.contains("Output:\nenv: node: No such file or directory"));
 }
 
 #[test]

@@ -489,15 +489,13 @@ impl<T: Transport> Backend for Pixi<T> {
     }
     fn installed(&mut self, cancel: &Cancellation) -> Result<Vec<Package>, EngineError> {
         let manifest = self.manifest();
-        self.list(cancel)?
-            .iter()
-            .map(|environment| {
-                Ok(Self::package(
-                    environment,
-                    self.candidate(environment, &manifest, cancel)?,
-                ))
-            })
-            .collect()
+        let list = self.list(cancel)?;
+        super::parallel_map(&list, 6, cancel, |environment| {
+            Ok(Self::package(
+                environment,
+                self.candidate(environment, &manifest, cancel)?,
+            ))
+        })
     }
     fn details(
         &mut self,

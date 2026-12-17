@@ -1472,6 +1472,7 @@ fn failure_titles_name_one_or_count_many() {
         source: source.into(),
         kind: kind.into(),
         detail: None,
+        ..Default::default()
     };
     assert_eq!(
         failure_title(&[failure("snap", "unavailable")]),
@@ -1886,12 +1887,35 @@ fn settings_say_when_cua_driver_waits_to_go_idle() {
 
 #[test]
 fn only_cleanup_tasks_with_a_key_use_it_as_their_identity() {
-    let package = row(json!({})).identity();
+    let mut item = row(json!({}));
+    let package = item.identity();
+    assert!(item.has_identity(&package));
+    assert!(!item.has_identity("other"));
+    item.name = "renamed".into();
+    assert!(!item.has_identity(&package));
+    assert_ne!(item.identity(), package);
     let key = "project:/a/demo";
     assert_eq!(row(json!({"kind":"cleanup"})).identity(), package);
     assert_eq!(row(json!({"cleanup_key":key})).identity(), package);
+    let clean = row(json!({"kind":"cleanup","cleanup_key":key}));
+    assert_eq!(clean.identity(), cleanup_row_key("apt", key));
+    assert!(clean.has_identity(&cleanup_row_key("apt", key)));
+
+    let r = row(json!({}));
+    let progress = Progress {
+        action: "upgrade".into(),
+        total: 2,
+        targets: vec![json!({
+            "source": r.source,
+            "name": r.name,
+            "architecture": r.architecture,
+            "scope": r.scope,
+        })],
+        ..Progress::default()
+    };
     assert_eq!(
-        row(json!({"kind":"cleanup","cleanup_key":key})).identity(),
-        cleanup_row_key("apt", key)
+        progress.for_row(&r.identity(), &r.source),
+        Some(RowState::Queued)
     );
+    assert_eq!(progress, progress.clone());
 }

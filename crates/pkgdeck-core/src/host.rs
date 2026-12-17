@@ -1012,10 +1012,12 @@ impl Host {
             // pnpm refuses global commands when PNPM_HOME is set in the
             // session but missing here; Cargo and Bun read theirs too.
             "PNPM_HOME",
-            // Node version managers, where they keep npm and pnpm.
+            // Node version managers, where they keep node, npm and pnpm.
             "FNM_DIR",
             "NVM_DIR",
             "VOLTA_HOME",
+            "ASDF_DATA_DIR",
+            "NODENV_ROOT",
             "CARGO_HOME",
             "RUSTUP_HOME",
             "BUN_INSTALL",
@@ -1262,14 +1264,21 @@ impl Host {
         )
     }
 
-    /// Add `dir` to PATH, `first` or last. A folder whose name can't join
-    /// PATH (it has a `:`) is left out.
+    /// Add `dir` to PATH, `first` or last, without adding duplicates. A folder
+    /// whose name can't join PATH (it has a `:`) is left out.
     fn add_to_path(&mut self, dir: &Path, first: bool) {
         let key = OsString::from("PATH");
         let mut dirs: Vec<PathBuf> = std::env::split_paths(&self.env[&key]).collect();
         if first {
+            if dirs.first().is_some_and(|existing| existing == dir) {
+                return;
+            }
+            dirs.retain(|existing| existing != dir);
             dirs.insert(0, dir.to_owned());
         } else {
+            if dirs.iter().any(|existing| existing == dir) {
+                return;
+            }
             dirs.push(dir.to_owned());
         }
         if let Ok(joined) = std::env::join_paths(dirs) {
@@ -1561,13 +1570,22 @@ impl Host {
                 candidates.extend(path("MAMBA_EXE"));
                 candidates.extend(home.as_ref().map(|home| home.join(".local/bin/micromamba")));
             }
-            // The default Node of fnm, Volta and nvm, in that order.
-            "npm" | "pnpm" => {
+            "bun" => {
+                candidates.extend(path("BUN_INSTALL").map(|dir| dir.join("bin/bun")));
+                candidates.extend(home.as_ref().map(|home| home.join(".bun/bin/bun")));
+            }
+            "uv" | "pipx" | "mise" => {
+                candidates.extend(home.as_ref().map(|home| home.join(".local/bin").join(name)));
+                candidates.extend(path("HOMEBREW_PREFIX").map(|dir| dir.join("bin").join(name)));
+            }
+            // The default Node of fnm, Volta, nvm, mise, asdf and nodenv, plus
+            // standalone pnpm and HOMEBREW_PREFIX locations desktop PATH often misses.
+            "node" | "npm" | "pnpm" => {
                 let data = path("XDG_DATA_HOME")
                     .or_else(|| home.as_ref().map(|home| home.join(".local/share")));
                 let fnm = [
                     path("FNM_DIR"),
-                    data.map(|data| data.join("fnm")),
+                    data.as_ref().map(|data| data.join("fnm")),
                     home.as_ref().map(|home| home.join(".fnm")),
                     home.as_ref()
                         .map(|home| home.join("Library/Application Support/fnm")),
@@ -1585,6 +1603,29 @@ impl Host {
                     nvm.and_then(|nvm| self.nvm_default(&nvm))
                         .map(|dir| dir.join("bin").join(name)),
                 );
+                candidates.extend(
+                    path("MISE_DATA_DIR")
+                        .or_else(|| data.as_ref().map(|data| data.join("mise")))
+                        .map(|dir| dir.join("shims").join(name)),
+                );
+                candidates.extend(
+                    path("ASDF_DATA_DIR")
+                        .or_else(|| home.as_ref().map(|home| home.join(".asdf")))
+                        .map(|dir| dir.join("shims").join(name)),
+                );
+                candidates.extend(
+                    path("NODENV_ROOT")
+                        .or_else(|| home.as_ref().map(|home| home.join(".nodenv")))
+                        .map(|dir| dir.join("shims").join(name)),
+                );
+                if name == "pnpm" {
+                    candidates.extend(
+                        self.pnpm_home_candidates()
+                            .into_iter()
+                            .map(|dir| dir.join("pnpm")),
+                    );
+                }
+                candidates.extend(path("HOMEBREW_PREFIX").map(|dir| dir.join("bin").join(name)));
             }
             _ => {}
         }
@@ -1598,6 +1639,27 @@ impl Host {
         Ok(None)
     }
 
+    /// Standard pnpm global bin locations in priority order (`PNPM_HOME` first,
+    /// then XDG/Linux and macOS defaults).
+    fn pnpm_home_candidates(&self) -> Vec<PathBuf> {
+        let path = |key: &str| {
+            self.var(key)
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+        };
+        let home = path("HOME");
+        let data =
+            path("XDG_DATA_HOME").or_else(|| home.as_ref().map(|home| home.join(".local/share")));
+        [
+            path("PNPM_HOME"),
+            data.map(|data| data.join("pnpm")),
+            home.map(|home| home.join("Library/pnpm")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
     /// Where `name` runs from: the PATH, or else a per-user install a
     /// desktop app's PATH misses (see [`Self::user_install`]).
     pub fn find(&self, name: &str) -> Result<Option<PathBuf>, ExecutionError> {
@@ -1609,18 +1671,23 @@ impl Host {
 
     /// The Node nvm's `default` alias names: an exact version, or the newest
     /// installed one it starts with (`22`, `22.1`). Other aliases, such as
-    /// `lts/*` or `node`, get the newest installed version.
+    /// `lts/*` or `node`, or a missing `default` alias, get the newest
+    /// installed version.
     fn nvm_default(&self, nvm: &Path) -> Option<PathBuf> {
         let versions = nvm.join("versions/node");
-        let alias = fs::read_to_string(self.filesystem_path(&nvm.join("alias/default"))).ok()?;
-        let alias = alias.trim().trim_start_matches('v');
         let numbers = |name: &str| -> Option<Vec<u64>> {
             name.strip_prefix('v')?
                 .split('.')
                 .map(|part| part.parse().ok())
                 .collect()
         };
-        let wanted: Option<Vec<u64>> = alias.split('.').map(|part| part.parse().ok()).collect();
+        let wanted: Option<Vec<u64>> =
+            fs::read_to_string(self.filesystem_path(&nvm.join("alias/default")))
+                .ok()
+                .and_then(|alias| {
+                    let alias = alias.trim().trim_start_matches('v');
+                    alias.split('.').map(|part| part.parse().ok()).collect()
+                });
         fs::read_dir(self.filesystem_path(&versions))
             .ok()?
             .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
@@ -1678,6 +1745,27 @@ impl Host {
                 path
             }
         };
+        // npm and pnpm scripts invoke `#!/usr/bin/env node` through PATH. When
+        // pnpm/npm lives on PATH (or in PNPM_HOME) while Node lives in a
+        // version manager (fnm, nvm, Volta, mise, asdf, nodenv), ensure `node`
+        // is reachable on PATH too.
+        if matches!(executable, "npm" | "pnpm") && host.resolve("node")?.is_none() {
+            if let Some(node) = host.user_install("node")? {
+                let dir = node.parent().expect("a found install has a folder");
+                host.to_mut().add_to_path(dir, false);
+            }
+        }
+        // pnpm 11+ refuses global commands when its configured global bin
+        // directory exists on disk but is missing from a desktop app's PATH.
+        if executable == "pnpm" {
+            if let Some(dir) = host
+                .pnpm_home_candidates()
+                .into_iter()
+                .find(|dir| self.filesystem_path(dir).is_dir())
+            {
+                host.to_mut().add_to_path(&dir, false);
+            }
+        }
         let command = host.command(&path, args)?;
         let result = process::run(
             command,
@@ -3696,7 +3784,7 @@ mod boundary_tests {
             String::from_utf8(result.stdout).unwrap(),
             bin.to_str().unwrap()
         );
-        // One on PATH wins, with PATH as it is.
+        // One on PATH wins, with PATH as it is when no extra node is needed.
         executable(&bin.join("npm"), "printf %s \"$PATH\"");
         assert_eq!(host.find("npm").unwrap(), Some(bin.join("npm")));
         let result = host
@@ -3705,6 +3793,106 @@ mod boundary_tests {
         assert_eq!(
             String::from_utf8(result.stdout).unwrap(),
             bin.to_str().unwrap()
+        );
+        // When pnpm is on PATH (or in PNPM_HOME) while node only lives in a
+        // version manager, dev_tool adds node's directory and PNPM_HOME to PATH.
+        let split_home = root.join("split-home");
+        let split_fnm = split_home.join(".local/share/fnm/aliases/default/bin");
+        let pnpm_home = split_home.join(".local/share/pnpm");
+        executable(&pnpm_home.join("pnpm"), "printf %s \"$PATH\"");
+        executable(&split_fnm.join("node"), "exit 0");
+        let split_host = self::host(
+            Runtime::Native,
+            &[
+                ("HOME", &split_home),
+                ("PATH", &bin),
+                ("PNPM_HOME", &pnpm_home),
+            ],
+        );
+        // pnpm is found in PNPM_HOME and fnm's node is appended to PATH.
+        let result = split_host
+            .dev_tool("pnpm", "pnpm", &[], &Cancellation::default(), false)
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(result.stdout).unwrap(),
+            format!(
+                "{}:{}:{}",
+                pnpm_home.display(),
+                bin.display(),
+                split_fnm.display()
+            )
+        );
+        // Even when pnpm is already on PATH, missing node and existing PNPM_HOME are added.
+        executable(&bin.join("pnpm"), "printf %s \"$PATH\"");
+        let result = split_host
+            .dev_tool("pnpm", "pnpm", &[], &Cancellation::default(), false)
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(result.stdout).unwrap(),
+            format!(
+                "{}:{}:{}",
+                bin.display(),
+                split_fnm.display(),
+                pnpm_home.display()
+            )
+        );
+        // When no PNPM_HOME directory exists on disk, PATH keeps only bin and node.
+        let bare_home = root.join("bare-home");
+        let bare_host = self::host(Runtime::Native, &[("HOME", &bare_home), ("PATH", &bin)]);
+        let result = bare_host
+            .dev_tool("pnpm", "pnpm", &[], &Cancellation::default(), false)
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(result.stdout).unwrap(),
+            bin.to_str().unwrap()
+        );
+        // Adding an already-present dir is a no-op (both first and last).
+        let mut dedup = split_host.clone();
+        dedup.add_to_path(&bin, true);
+        dedup.add_to_path(&bin, false);
+        assert_eq!(dedup.var("PATH"), Some(OsString::from(bin.as_os_str())));
+        // mise, asdf, nodenv, bun, uv/pipx, and nvm without alias/default.
+        let extra = root.join("extra");
+        executable(&extra.join(".local/share/mise/shims/node"), "exit 0");
+        executable(&extra.join(".asdf/shims/npm"), "exit 0");
+        executable(&extra.join(".nodenv/shims/pnpm"), "exit 0");
+        executable(&extra.join(".bun/bin/bun"), "exit 0");
+        executable(&extra.join(".local/bin/uv"), "exit 0");
+        let extra_host = self::host(Runtime::Native, &[("HOME", &extra), ("PATH", &bin)]);
+        assert_eq!(
+            extra_host.user_install("node").unwrap(),
+            Some(extra.join(".local/share/mise/shims/node"))
+        );
+        assert_eq!(
+            extra_host.user_install("npm").unwrap(),
+            Some(extra.join(".asdf/shims/npm"))
+        );
+        assert_eq!(
+            extra_host.user_install("pnpm").unwrap(),
+            Some(extra.join(".nodenv/shims/pnpm"))
+        );
+        assert_eq!(
+            extra_host.user_install("bun").unwrap(),
+            Some(extra.join(".bun/bin/bun"))
+        );
+        assert_eq!(
+            extra_host.user_install("uv").unwrap(),
+            Some(extra.join(".local/bin/uv"))
+        );
+        // nvm without alias/default picks newest installed version.
+        let nvm_no_alias = root.join("nvm-no-alias");
+        executable(
+            &nvm_no_alias.join(".nvm/versions/node/v22.5.0/bin/node"),
+            "exit 0",
+        );
+        executable(
+            &nvm_no_alias.join(".nvm/versions/node/v20.1.0/bin/node"),
+            "exit 0",
+        );
+        let nvm_host = self::host(Runtime::Native, &[("HOME", &nvm_no_alias), ("PATH", &bin)]);
+        assert_eq!(
+            nvm_host.user_install("node").unwrap(),
+            Some(nvm_no_alias.join(".nvm/versions/node/v22.5.0/bin/node"))
         );
         fs::remove_dir_all(root).unwrap();
     }

@@ -1059,10 +1059,22 @@ impl Projects {
     fn items(&self, folders: &[PathBuf], cancel: &Cancellation) -> Vec<CleanupItem> {
         let home = home(&self.host);
         let cutoff = self.cutoff();
+        let found: Vec<Project> = std::thread::scope(|scope| {
+            let workers: Vec<_> = folders
+                .iter()
+                .map(|folder| {
+                    let home = home.clone();
+                    scope.spawn(move || projects_in(folder, home, self.mac, cancel))
+                })
+                .collect();
+            workers
+                .into_iter()
+                .flat_map(|worker| worker.join().expect("project scan panicked"))
+                .collect()
+        });
         let mut seen = BTreeSet::new();
-        let projects: Vec<Project> = folders
-            .iter()
-            .flat_map(|folder| projects_in(folder, home.clone(), self.mac, cancel))
+        let projects: Vec<Project> = found
+            .into_iter()
             // A folder inside another one is looked at once.
             .filter(|project| seen.insert(project.root.clone()))
             .collect();
@@ -1105,8 +1117,17 @@ impl Backend for Projects {
     }
     fn cleanup(&mut self, cancel: &Cancellation) -> Result<Vec<CleanupItem>, EngineError> {
         // Read saved settings again so a choice applies to the next scan.
-        let mut items = self.items(&self.settings().folders, cancel);
-        items.extend(self.cached_output_items(self.cutoff(), cancel));
+        let folders = self.settings().folders;
+        let cutoff = self.cutoff();
+        let (mut items, cached) = std::thread::scope(|scope| {
+            let cached = scope.spawn(|| self.cached_output_items(cutoff, cancel));
+            let items = self.items(&folders, cancel);
+            (
+                items,
+                cached.join().expect("cached output measuring panicked"),
+            )
+        });
+        items.extend(cached);
         if cancel.requested() {
             return Err(EngineError::Cancelled);
         }

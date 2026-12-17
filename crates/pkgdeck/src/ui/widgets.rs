@@ -352,7 +352,46 @@ impl Window {
 
     /// Use the surrounding control's ink even on desktops with coloured toolbar icons.
     pub(super) fn symbol(&self, name: &str, size: f32, ink: Hsla) -> Div {
-        theme::icon_at(name, size * self.scale, ink, None, 0.)
+        let size = size * self.scale;
+        if name == "spinner" && !self.app.reduce_motion() {
+            return div()
+                .size(gpui::px(size))
+                .flex_none()
+                .child(
+                    div().with_animation("spin", repeating(1100), move |_, turn| {
+                        theme::icon_at("spinner", size, ink, None, turn)
+                    }),
+                );
+        }
+        theme::icon_at(name, size, ink, None, 0.)
+    }
+
+    /// Slim indeterminate progress hairline for loading/refreshing list panels.
+    pub(super) fn loading_bar(&self, id: impl Into<ElementId>) -> gpui::Stateful<Div> {
+        let p = self.skin.palette;
+        let track = div()
+            .id(id)
+            .h(unit(2.5))
+            .w_full()
+            .flex_shrink_0()
+            .overflow_hidden()
+            .bg(p.accent.opacity(0.14));
+        let fill = div()
+            .h_full()
+            .rounded_full()
+            .bg(p.accent)
+            .relative()
+            .w(relative(0.32));
+        if self.app.reduce_motion() {
+            return track.child(fill.left(relative(0.34)));
+        }
+        track.child(
+            fill.with_animation("list-sweep", repeating(1200), |d, phase| {
+                let t = (phase + 0.35).fract();
+                let eased = t * t * (3. - 2. * t);
+                d.left(relative(1.32 * eased - 0.32))
+            }),
+        )
     }
 
     pub(super) fn icon(&self, name: &str, size: f32, color: Hsla) -> Div {
@@ -617,23 +656,46 @@ impl Window {
                 .with_loading(placeholder.clone())
                 .with_fallback(placeholder.clone())
         };
+        let mut remote_loading = false;
         let content = if uri.starts_with("https://") {
-            self.media
-                .as_ref()
-                .and_then(|media| media.load(uri).ok().flatten())
-                .map(|image| {
+            match self.media.as_ref().map(|media| media.load(uri)) {
+                Some(Ok(Some(image))) => Some(
                     DownloadedPicture {
                         content: display(img(image.clone())),
                         image,
                     }
-                    .into_any_element()
-                })
+                    .into_any_element(),
+                ),
+                Some(Ok(None)) => {
+                    remote_loading = true;
+                    None
+                }
+                _ => None,
+            }
         } else if uri.is_empty() {
             None
         } else {
             self.local_pictures.as_ref().map(|cache| {
                 display(img(crate::backdrop::file_path(uri)).image_cache(cache)).into_any_element()
             })
+        };
+        let fallback_node = || {
+            let node = placeholder();
+            if remote_loading && !self.app.reduce_motion() {
+                div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(node)
+                    .with_animation("picture-pulse", repeating(1500), |d, phase| {
+                        let alpha = 0.65 + 0.35 * (phase * std::f32::consts::TAU).sin();
+                        d.opacity(alpha)
+                    })
+                    .into_any_element()
+            } else {
+                node
+            }
         };
         row()
             .justify_center()
@@ -646,7 +708,7 @@ impl Window {
                     .justify_center()
                     .role(Role::Image)
                     .aria_label(description.into())
-                    .child(content.unwrap_or_else(placeholder)),
+                    .child(content.unwrap_or_else(fallback_node)),
             )
     }
 }

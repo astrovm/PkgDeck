@@ -4145,7 +4145,9 @@ fn cargo_checks_crates_io_for_newer_versions() {
             .map(|(_, args, _)| args.last().cloned().unwrap())
             .collect::<Vec<_>>()
     };
-    assert_eq!(searched(&fixture), ["ripgrep", "fd-find"]);
+    let mut names = searched(&fixture);
+    names.sort();
+    assert_eq!(names, ["fd-find", "ripgrep"]);
     // Details check only the tool that opens; searches check none.
     let ripgrep = find("ripgrep").id.clone();
     let details = backend.details(&ripgrep, &cancel).unwrap();
@@ -4332,12 +4334,13 @@ fn bun_checks_the_registry_for_newer_versions() {
     assert_eq!(find("odd").update, UpdateAvailability::Current);
     // From git, so npm's package of the same name is another one.
     assert_eq!(find("forked").update, UpdateAvailability::Current);
-    let views: Vec<Vec<String>> = fixture
+    let mut views: Vec<Vec<String>> = fixture
         .calls()
         .into_iter()
         .filter(|(exe, args, _)| exe == "bun" && args.first().map(String::as_str) == Some("pm"))
         .map(|(_, args, _)| args)
         .collect();
+    views.sort();
     assert_eq!(views.len(), 3);
     assert_eq!(
         views[0],
@@ -7993,7 +7996,7 @@ fn dnf_searches_names_containing_the_query_from_cached_metadata() {
             ("vim-enhanced".into(), Some("9.1-1".into()))
         ]
     );
-    assert_eq!(script.calls.lock().unwrap()[0], search);
+    assert!(script.calls.lock().unwrap().contains(&search));
     // Without a metadata cache, cache-only mode fails; DNF then fetches it.
     let uncached = Script::new(&[
         (search.as_str(), "exit 1"),
@@ -8029,5 +8032,6 @@ fn dnf_searches_names_containing_the_query_from_cached_metadata() {
         Dnf::dnf(Missing(calls.clone())).search("vim", &cancel),
         Err(EngineError::Execution(ExecutionError::Disabled(_)))
     ));
-    assert_eq!(*calls.lock().unwrap(), 1);
+    // Search and installed run concurrently; neither is retried when DNF is missing.
+    assert_eq!(*calls.lock().unwrap(), 2);
 }

@@ -1173,20 +1173,33 @@ impl<T: Transport + Sync> Backend for Flatpak<T> {
             Operation::Refresh { backend } if backend == "flatpak" => {
                 // Appstream metadata only: no app is downloaded or changed. The
                 // system scope runs as the user because this is not privileged.
-                for scope in ["--user", "--system"] {
-                    self.call(
-                        &[scope, "update", "--appstream", "--noninteractive"],
+                let (user, system) = std::thread::scope(|scope| {
+                    let system = scope.spawn(|| {
+                        self.call(
+                            &["--system", "update", "--appstream", "--noninteractive"],
+                            cancel,
+                            true,
+                            false,
+                        )
+                    });
+                    let user = self.call(
+                        &["--user", "update", "--appstream", "--noninteractive"],
                         cancel,
                         true,
                         false,
-                    )?;
-                }
+                    );
+                    (user, system.join().expect("flatpak refresh panicked"))
+                });
+                user?;
+                system?;
                 return Ok(OperationOutcome::default());
             }
             Operation::Install(id) => (id, "install"),
             Operation::Remove(id) => (id, "uninstall"),
             Operation::Upgrade(id) => (id, "update"),
             Operation::UpgradeAll { backend } if backend == "flatpak" => {
+                // Stop at the first failed installation so a privileged system
+                // write never runs after a user update fails.
                 for (system, scope) in [(false, "--user"), (true, "--system")] {
                     self.call(
                         &[scope, "update", "--noninteractive", "--assumeyes"],
@@ -1362,11 +1375,14 @@ mod tests {
                 .execute(&operation, &cancel, &mut drop::<Progress>)
                 .expect("run Flatpak operation");
         }
+        let mut logged = calls.0.lock().expect("command log").clone();
+        // Refresh runs user and system scopes concurrently; UpgradeAll stays ordered.
+        logged[0..2].sort();
         assert_eq!(
-            *calls.0.lock().expect("command log"),
+            logged,
             [
-                ["--user", "update", "--appstream", "--noninteractive"],
                 ["--system", "update", "--appstream", "--noninteractive"],
+                ["--user", "update", "--appstream", "--noninteractive"],
                 ["--user", "update", "--noninteractive", "--assumeyes"],
                 ["--system", "update", "--noninteractive", "--assumeyes"],
             ]

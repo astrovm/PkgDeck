@@ -994,6 +994,36 @@ fn main() {
         app.rows.push(serde_json::from_value(json!({"kind": "failure", "name": "snap", "source": "snap", "failure_kind": "unavailable", "summary": "snapd isn't running."})).unwrap());
         app.invalidate();
     });
+    // Source checks dialog with actionable guidance, command copy, and raw output.
+    gallery.render("source-checks-remediation", [1180.0, 780.0], true, |app| {
+        offline(app, Page::Updates);
+        app.report.phase = "partial".into();
+        app.report.failures = vec![
+            model::Failure {
+                source: "pnpm".into(),
+                kind: "failed".into(),
+                detail: Some("pnpm couldn't run: env: node: No such file or directory.".into()),
+                hint: Some("Node.js isn't available on PkgDeck's PATH. Install Node.js or set a default version in fnm, nvm, Volta or mise, then retry.".into()),
+                command: Some("pnpm setup".into()),
+                output: Some("env: node: No such file or directory\nERR_PNPM_GLOBAL_BIN_DIR_NOT_IN_PATH".into()),
+            },
+        ];
+        app.ui.checks_open = true;
+        app.ui.checks_expanded.insert("pnpm".into());
+        app.invalidate();
+    });
+    // Loading skeleton with top progress bar, and refreshing list with retained rows.
+    gallery.render("loading-skeleton", [1180.0, 700.0], true, |app| {
+        offline(app, Page::Updates);
+        app.rows.clear();
+        app.busy = true;
+        app.invalidate();
+    });
+    gallery.render("refreshing-list", [1180.0, 700.0], true, |app| {
+        offline(app, Page::Updates);
+        app.refreshing = true;
+        app.invalidate();
+    });
     gallery.render("confirm", [1180.0, 780.0], false, |app| {
         offline(app, Page::Installed);
         app.confirmation = Some(serde_json::from_value(json!({"action": "Remove GIMP", "summary": "Remove GIMP\nFrom APT, System", "details": "The following packages will be REMOVED:\n  gimp gimp-data"})).unwrap());
