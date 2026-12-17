@@ -892,7 +892,7 @@ impl Controller {
     /// Forgets the last failure, its Retry, and the notice still showing it.
     pub fn dismiss_failure(&mut self) {
         self.retry_job = None;
-        let notice: Value = serde_json::from_str(&self.notice().to_string()).unwrap_or_default();
+        let notice: Value = serde_json::from_str(self.notice()).unwrap_or_default();
         if notice["kind"] == "error" {
             self.set_notice("{}");
         }
@@ -1097,20 +1097,19 @@ impl Controller {
         self.sync_needs_poll();
     }
     fn successful_sources(&self) -> Vec<String> {
-        let state: Value =
-            serde_json::from_str(&self.report_state().to_string()).unwrap_or_default();
+        let state: Value = serde_json::from_str(self.report_state()).unwrap_or_default();
         serde_json::from_value(state["successful_sources"].clone()).unwrap_or_default()
     }
     /// When the rows on screen were read, as `report_state.checked_at`.
     fn set_checked_at(&mut self, epoch: u64) {
         let mut state: Value =
-            serde_json::from_str(&self.report_state().to_string()).unwrap_or_else(|_| json!({}));
+            serde_json::from_str(self.report_state()).unwrap_or_else(|_| json!({}));
         state["checked_at"] = json!(epoch);
         self.set_report_state(encoded(state));
     }
     fn set_phase(&mut self, phase: &str) {
         let mut state: Value =
-            serde_json::from_str(&self.report_state().to_string()).unwrap_or_else(|_| json!({}));
+            serde_json::from_str(self.report_state()).unwrap_or_else(|_| json!({}));
         // Unsupported sources have no rows or reported failures. Keep the
         // reason so reopening the section cannot signal a successful check.
         if matches!(phase, "cached" | "stale") && state["phase"] == "unsupported" {
@@ -1675,8 +1674,8 @@ impl Controller {
                 for backend in refreshed {
                     self.last_success.insert(backend, now);
                 }
-                let mut state: Value = serde_json::from_str(&self.report_state().to_string())
-                    .unwrap_or_else(|_| json!({}));
+                let mut state: Value =
+                    serde_json::from_str(self.report_state()).unwrap_or_else(|_| json!({}));
                 state["last_success"] = json!(self.last_success);
                 self.set_report_state(encoded(state));
             }

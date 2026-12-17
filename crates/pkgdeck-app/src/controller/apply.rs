@@ -32,7 +32,7 @@ impl Controller {
                     self.apply(Ok(Payload::Written(OperationOutcome::default())));
                 }
                 let mut state: Value =
-                    serde_json::from_str(&self.background_state().to_string()).unwrap_or_default();
+                    serde_json::from_str(self.background_state()).unwrap_or_default();
                 if !state.is_object() {
                     state = json!({});
                 }

@@ -1758,6 +1758,10 @@ Description: '&invalid;'
         assert!(catalog.find(&package("apt", "home-app")).is_none());
         assert!(catalog.find(&package("apt", "shared-app")).is_some());
         assert!(Catalog::load(&root, None, None).apps.is_empty());
+        let empty_host = Host::new(Runtime::Native, BTreeMap::new());
+        assert!(Catalog::load(&root, None, Some(&empty_host))
+            .apps
+            .is_empty());
     }
     #[test]
     fn known_details_stay_when_another_source_fills_the_rest() {

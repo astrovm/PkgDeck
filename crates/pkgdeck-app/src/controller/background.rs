@@ -59,7 +59,6 @@ impl Controller {
             return;
         }
         let sources: Vec<String> = sources
-            .to_string()
             .split(',')
             .filter(|id| !id.is_empty())
             .map(str::to_owned)
@@ -141,8 +140,7 @@ impl Controller {
         if done == 0 {
             return;
         }
-        let mut state: Value =
-            serde_json::from_str(&self.background_state().to_string()).unwrap_or_default();
+        let mut state: Value = serde_json::from_str(self.background_state()).unwrap_or_default();
         let available = state["available"].as_u64().unwrap_or(0);
         state["available"] = json!(available.saturating_sub(done));
         state["notify"] = json!(false);
@@ -164,7 +162,7 @@ impl Controller {
         if hold.is_some() && hold != self.auto_held {
             self.auto_held = hold;
             let mut state: Value =
-                serde_json::from_str(&self.background_state().to_string()).unwrap_or_default();
+                serde_json::from_str(self.background_state()).unwrap_or_default();
             state["waiting"] = json!(hold.map(Hold::key));
             state["waiting_for"] = json!(self.held_for_builds());
             state["notify"] = json!(false);
@@ -224,7 +222,7 @@ impl Controller {
         self.auto_clean_worktrees = enabled;
     }
     pub fn set_cleanup_preferences(&mut self, preferences: &str) {
-        if let Ok(preferences) = serde_json::from_str(&preferences.to_string()) {
+        if let Ok(preferences) = serde_json::from_str(preferences) {
             self.cleanup_preferences = preferences;
         }
     }
@@ -612,8 +610,7 @@ impl Controller {
         self.background_schedule.set_interval(seconds);
     }
     pub fn restore_notification_history(&mut self, history: &str) {
-        self.background_schedule
-            .restore_notifications(&history.to_string());
+        self.background_schedule.restore_notifications(history);
         let saved = self.background_schedule.notification_history();
         self.set_notification_history(saved);
     }
@@ -905,7 +902,7 @@ impl Controller {
         self.set_background_state(encoded(json!({"last_check": checked, "available": result.count, "failures": failures, "notify": result.notify && left != Some(0), "manual": left, "waiting": waiting, "waiting_for": waiting_for, "driver_in_use": driver_in_use})));
     }
     pub(super) fn finish_background_error(&mut self, error: &EngineError) {
-        let available = serde_json::from_str::<Value>(&self.background_state().to_string())
+        let available = serde_json::from_str::<Value>(self.background_state())
             .ok()
             .and_then(|state| state["available"].as_u64())
             .unwrap_or(0);

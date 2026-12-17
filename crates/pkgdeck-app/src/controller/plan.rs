@@ -498,8 +498,7 @@ impl Controller {
     /// or vanished while streaming) are skipped, never guessed. An empty
     /// resolution clears any pending confirmation and says so in status.
     pub fn propose_clean_checked(&mut self, identities: &str) {
-        let wanted: Vec<CleanupId> =
-            serde_json::from_str(&identities.to_string()).unwrap_or_default();
+        let wanted: Vec<CleanupId> = serde_json::from_str(identities).unwrap_or_default();
         let cleanup = self.cleanup.clone();
         let items: Vec<_> = cleanup
             .iter()
@@ -527,11 +526,7 @@ impl Controller {
     }
 
     pub fn propose_checked(&mut self, identities: &str) {
-        let plan = plan_checked_upgrade(
-            &self.packages,
-            &identities.to_string(),
-            &self.failed_updates,
-        );
+        let plan = plan_checked_upgrade(&self.packages, identities, &self.failed_updates);
         if plan.operations.is_empty() {
             self.clear_confirmation();
         } else {

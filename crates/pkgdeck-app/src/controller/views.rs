@@ -119,7 +119,7 @@ impl Controller {
         })
     }
     pub fn launch_opened(&mut self) -> String {
-        let page: Value = serde_json::from_str(&self.opened().to_string()).unwrap_or_default();
+        let page: Value = serde_json::from_str(self.opened()).unwrap_or_default();
         let file = self
             .opened_package
             .as_ref()
@@ -143,7 +143,7 @@ impl Controller {
     /// The Flatpak app the open page shows, once its page says it's installed.
     pub(super) fn opened_flatpak(&self) -> Option<PackageId> {
         let package = self.opened_package.as_ref()?;
-        let page: Value = serde_json::from_str(&self.opened().to_string()).ok()?;
+        let page: Value = serde_json::from_str(self.opened()).ok()?;
         (launchable_flatpak(package) && page["launchable"] == json!(true))
             .then(|| package.id.clone())
     }
@@ -200,7 +200,7 @@ impl Controller {
             return;
         }
         // The page was written from this same package just before.
-        let mut data: Value = serde_json::from_str(&self.opened().to_string()).unwrap_or_default();
+        let mut data: Value = serde_json::from_str(self.opened()).unwrap_or_default();
         data["action"] = json!("");
         // A reference names no version, but the app is installed all the same.
         package.installed_version = Some(package.candidate_version.clone().unwrap_or_default());
@@ -242,8 +242,7 @@ impl Controller {
         let shown = self.opened_package.as_ref() == Some(&package);
         package.id.scope = scope;
         if shown {
-            let mut data: Value =
-                serde_json::from_str(&self.opened().to_string()).unwrap_or_default();
+            let mut data: Value = serde_json::from_str(self.opened()).unwrap_or_default();
             data["package"]["scope"] = json!(package.id.scope);
             data["package"]["scope_label"] = json!(scope_label(&package.id.scope));
             data["flatpak_scope"] = json!(opened_flatpak_scope(&package.id));
@@ -293,7 +292,6 @@ impl Controller {
         };
         // Comma-joined checked source ids; empty means every available source.
         let sources: Vec<String> = sources
-            .to_string()
             .split(',')
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -320,7 +318,7 @@ impl Controller {
         let refreshing = force
             && view != "Search"
             && self.active_view == view
-            && (self.rows.to_string() != "[]" || self.hold_partials && self.worker.is_some());
+            && (self.rows != "[]" || self.hold_partials && self.worker.is_some());
         let was_refreshing = self.refreshing;
         self.set_refreshing(false);
         self.active_view = view.clone();
@@ -352,7 +350,7 @@ impl Controller {
             // for a section read or a preload the page waited on.
             let busy = self.foreground_worker();
             self.set_busy(busy);
-            if self.rows().to_string() != "[]" {
+            if self.rows() != "[]" {
                 self.packages.clear();
                 self.cleanup.clear();
                 self.sources.clear();
@@ -531,7 +529,6 @@ impl Controller {
             return;
         }
         let sources: Vec<String> = sources
-            .to_string()
             .split(',')
             .filter(|source| {
                 pkgdeck_core::backends::BACKEND_IDS.contains(source)
@@ -555,7 +552,6 @@ impl Controller {
             return;
         }
         let mut sources: Vec<String> = sources
-            .to_string()
             .split(',')
             .map(str::trim)
             .filter(|source| !source.is_empty())
@@ -798,7 +794,7 @@ impl Controller {
             self.set_status("Choose a local inventory file.");
             return;
         };
-        let selected: Vec<PackageId> = match serde_json::from_str(&identities.to_string()) {
+        let selected: Vec<PackageId> = match serde_json::from_str(identities) {
             Ok(selected) => selected,
             Err(_) => {
                 self.set_status("Invalid package selection.");
@@ -819,7 +815,7 @@ impl Controller {
         self.start(Job::ManifestPreview(path));
     }
     pub fn change_repository(&mut self, action: &str) {
-        let action = match repositories::parse_action(&action.to_string()) {
+        let action = match repositories::parse_action(action) {
             Ok(action) => action,
             Err(error) => {
                 self.set_status(format!(

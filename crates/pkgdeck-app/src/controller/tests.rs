@@ -400,7 +400,7 @@ fn opening_repository_file_previews_before_any_write() {
     let source = base.join("synthetic.sources");
     std::fs::write(&source, "Types: deb\nURIs: https://example.invalid/repo\nSuites: stable\nComponents: main\nSigned-By: /etc/apt/keyrings/synthetic.gpg\n").unwrap();
     let mut controller = Controller::new();
-    controller.open_input(source.to_str().unwrap().into());
+    controller.open_input(source.to_str().unwrap());
     let deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < deadline && controller.confirmation().is_empty() {
         controller.poll();
@@ -413,7 +413,7 @@ fn opening_repository_file_previews_before_any_write() {
     assert!(matches!(controller.pending, Some(Job::ImportRepository(_))));
     controller.confirm(false);
     assert!(source.exists());
-    controller.open_input(source.to_str().unwrap().into());
+    controller.open_input(source.to_str().unwrap());
     let deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < deadline && controller.confirmation().is_empty() {
         controller.poll();
@@ -432,7 +432,7 @@ fn opening_repository_file_previews_before_any_write() {
         .contains("changed since preview"));
     let one_click = base.join("synthetic.ymp");
     std::fs::write(&one_click, "<metapackage><group/></metapackage>\n").unwrap();
-    controller.open_input(one_click.to_str().unwrap().into());
+    controller.open_input(one_click.to_str().unwrap());
     let deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < deadline && controller.confirmation().is_empty() {
         controller.poll();
@@ -487,7 +487,7 @@ fn confirmed_flatpak_repository_reaches_the_native_manager() {
     )
     .unwrap();
     let mut controller = Controller::new();
-    controller.open_input(source.to_str().unwrap().into());
+    controller.open_input(source.to_str().unwrap());
     let deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < deadline && controller.confirmation().is_empty() {
         controller.poll();
@@ -567,14 +567,14 @@ fn opening_appimage_previews_without_importing_until_confirmation() {
     let elf = type2_header();
     std::fs::write(&source, elf).unwrap();
     let mut controller = Controller::new();
-    controller.open_input(source.to_str().unwrap().into());
+    controller.open_input(source.to_str().unwrap());
     let deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < deadline && controller.opened().is_empty() {
         controller.poll();
         std::thread::sleep(Duration::from_millis(10));
     }
     // It opens as a page first; nothing is asked until Install.
-    let page: Value = serde_json::from_str(&controller.opened().to_string()).unwrap();
+    let page: Value = serde_json::from_str(controller.opened()).unwrap();
     assert_eq!(page["action"], "Install", "{page}");
     assert_eq!(page["location"], source.to_str().unwrap());
     assert!(controller.confirmation().is_empty());
@@ -586,7 +586,7 @@ fn opening_appimage_previews_without_importing_until_confirmation() {
         "preview: {preview}; status: {status}"
     );
     assert!(preview.contains("Location:"), "{preview}");
-    let data: Value = serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
+    let data: Value = serde_json::from_str(controller.confirmation_data()).unwrap();
     assert!(
         !data["summary"].as_str().unwrap().contains("Other changes"),
         "{data}"
@@ -647,7 +647,7 @@ fn opening_flatpak_reference_uses_confirmation_and_rejects_unsupported_input() {
         controller.pending,
         Some(Job::Write(Operation::Install(_), _, Some(_)))
     ));
-    let data: Value = serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
+    let data: Value = serde_json::from_str(controller.confirmation_data()).unwrap();
     assert_eq!(data["flatpak_scope"], "user");
     controller.set_open_flatpak_scope(true);
     assert!(controller.confirmation().to_string().contains("System"));
@@ -655,14 +655,14 @@ fn opening_flatpak_reference_uses_confirmation_and_rejects_unsupported_input() {
         &controller.pending,
         Some(Job::Write(Operation::Install(id), _, Some(_))) if id.scope == Scope::System
     ));
-    let data: Value = serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
+    let data: Value = serde_json::from_str(controller.confirmation_data()).unwrap();
     assert_eq!(data["flatpak_scope"], "system");
     controller.set_open_flatpak_scope(false);
     assert!(controller.confirmation().to_string().contains("User"));
     controller.confirm(false);
     assert!(source.exists());
 
-    controller.open_input(base.join("unsupported.txt").to_str().unwrap().into());
+    controller.open_input(base.join("unsupported.txt").to_str().unwrap());
     // The deadline and the answer share one exit, so a slow runner
     // doesn't leave a line unrun.
     let deadline = Instant::now() + Duration::from_secs(15);
@@ -1024,7 +1024,7 @@ fn dismissing_an_appimage_on_clean_leaves_only_the_cleanup_selectable() {
     file.id.reference = Some("ab".repeat(32));
     file.installed_version = None;
     controller.apply(Ok(opened_payload(file)));
-    let page: Value = serde_json::from_str(&controller.opened().to_string()).expect("file page");
+    let page: Value = serde_json::from_str(controller.opened()).expect("file page");
     assert_eq!(page["action"], "Install");
     controller.close_opened();
     controller.select(0);
@@ -1034,8 +1034,7 @@ fn dismissing_an_appimage_on_clean_leaves_only_the_cleanup_selectable() {
     assert!(controller.confirmation().is_empty());
     assert!(controller.packages.is_empty());
     assert!(controller.details_worker.is_none());
-    let details: Value =
-        serde_json::from_str(&controller.details().to_string()).expect("cleanup details");
+    let details: Value = serde_json::from_str(controller.details()).expect("cleanup details");
     assert_eq!(details["cleanup"], json!(item));
     assert_eq!(controller.rows(), rows);
     controller.propose("clean", 0);
@@ -1066,8 +1065,7 @@ fn an_open_file_and_a_row_with_the_same_id_keep_their_own_reviews() {
     file.display_name = "Local file".into();
     controller.apply(Ok(opened_payload(file.clone())));
     let action = |controller: &Controller| {
-        let data: Value =
-            serde_json::from_str(&controller.confirmation_data().to_string()).expect("review");
+        let data: Value = serde_json::from_str(controller.confirmation_data()).expect("review");
         data["action"].clone()
     };
     assert_eq!(controller.packages, listed);
@@ -1090,11 +1088,10 @@ fn an_open_file_and_a_row_with_the_same_id_keep_their_own_reviews() {
             .map(|worker| worker.job.operations()),
         Some(vec![Operation::Install(file.id.clone())])
     );
-    let progress: Value =
-        serde_json::from_str(&controller.progress().to_string()).expect("progress");
+    let progress: Value = serde_json::from_str(controller.progress()).expect("progress");
     assert_eq!(progress["label"], "Installing Local file (fixture)…");
     settle(&mut controller);
-    let notice: Value = serde_json::from_str(&controller.notice().to_string()).expect("result");
+    let notice: Value = serde_json::from_str(controller.notice()).expect("result");
     assert_eq!(notice["title"], "Update Local file (fixture) finished");
     assert_eq!(notice["undo"], false);
     assert!(controller.opened().is_empty());
@@ -1112,7 +1109,7 @@ fn an_open_file_and_a_row_with_the_same_id_keep_their_own_reviews() {
         );
         controller.confirm(true);
         settle(&mut controller);
-        let notice: Value = serde_json::from_str(&controller.notice().to_string()).expect("result");
+        let notice: Value = serde_json::from_str(controller.notice()).expect("result");
         assert_eq!(
             notice["title"],
             format!("Install {} (fixture) finished", package.display_name)
@@ -1145,7 +1142,7 @@ fn a_flatpak_review_keeps_its_scope_and_name_when_the_list_refreshes() {
     controller.set_open_flatpak_scope(false);
     controller.install_opened();
     let review = |controller: &Controller| -> Value {
-        serde_json::from_str(&controller.confirmation_data().to_string()).expect("review")
+        serde_json::from_str(controller.confirmation_data()).expect("review")
     };
     assert_eq!(review(&controller)["action"], "Install Bundle");
     assert_eq!(review(&controller)["flatpak_scope"], "user");
@@ -1202,8 +1199,7 @@ fn a_file_plan_uses_the_opened_name_even_after_the_page_closes() {
         controller.install_opened();
         controller.close_opened();
         settle(&mut controller);
-        let review: Value =
-            serde_json::from_str(&controller.confirmation_data().to_string()).expect("review");
+        let review: Value = serde_json::from_str(controller.confirmation_data()).expect("review");
         assert!(
             review["summary"]
                 .as_str()
@@ -1245,10 +1241,10 @@ fn a_queued_file_install_marks_only_its_page_and_preserves_the_rows() {
         [Operation::Install(file.id)]
     );
     settle(&mut controller);
-    let page: Value = serde_json::from_str(&controller.opened().to_string()).expect("file page");
+    let page: Value = serde_json::from_str(controller.opened()).expect("file page");
     assert_eq!(page["action"], "");
     assert_eq!(page["package"]["installed"], "2");
-    let notice: Value = serde_json::from_str(&controller.notice().to_string()).expect("result");
+    let notice: Value = serde_json::from_str(controller.notice()).expect("result");
     assert_eq!(notice["title"], "Install Preview (fixture) finished");
     assert!(controller.packages.is_empty());
 }
@@ -1281,8 +1277,7 @@ fn a_matching_adoption_marks_the_opened_appimage_installed() {
             &Ok(Payload::Written(OperationOutcome::default())),
         );
         if installed {
-            let page: Value =
-                serde_json::from_str(&controller.opened().to_string()).expect("file page");
+            let page: Value = serde_json::from_str(controller.opened()).expect("file page");
             assert_eq!(page["action"], "");
         } else {
             assert_eq!(controller.opened(), before);
@@ -1371,7 +1366,7 @@ fn an_opened_file_already_installed_offers_update_or_reinstall() {
         package.installed_version = installed.map(str::to_owned);
         package.candidate_version = Some(candidate.into());
         controller.apply(Ok(opened_payload(package)));
-        let page: Value = serde_json::from_str(&controller.opened().to_string()).unwrap();
+        let page: Value = serde_json::from_str(controller.opened()).unwrap();
         assert_eq!(page["action"], action, "{backend} {installed:?}");
         assert_eq!(page["package"]["installed"], json!(installed), "{backend}");
     }
@@ -1392,7 +1387,7 @@ fn flatpak_links_start_where_the_last_one_was_installed() {
     link.installed_version = None;
     let scope_of = |controller: &mut Controller, package: &Package| {
         controller.apply(Ok(opened_payload(package.clone())));
-        let page: Value = serde_json::from_str(&controller.opened().to_string()).unwrap();
+        let page: Value = serde_json::from_str(controller.opened()).unwrap();
         assert_eq!(
             controller.opened_package.as_ref().unwrap().id.scope,
             serde_json::from_value(page["package"]["scope"].clone()).unwrap()
@@ -1406,7 +1401,7 @@ fn flatpak_links_start_where_the_last_one_was_installed() {
     assert_eq!(scope_of(&mut controller, &link), "System");
     // The review starts there too.
     controller.install_opened();
-    let data: Value = serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
+    let data: Value = serde_json::from_str(controller.confirmation_data()).unwrap();
     assert_eq!(data["flatpak_scope"], "system");
     controller.confirm(false);
     // An app that's already installed stays where it is.
@@ -1450,10 +1445,10 @@ fn every_opened_flatpak_chooses_where_it_installs_on_its_page_and_in_review() {
         package.id.reference = Some(reference.clone());
         package.installed_version = None;
         let page = |controller: &Controller| -> Value {
-            serde_json::from_str(&controller.opened().to_string()).unwrap()
+            serde_json::from_str(controller.opened()).unwrap()
         };
         let review = |controller: &Controller| -> Value {
-            serde_json::from_str(&controller.confirmation_data().to_string()).unwrap()
+            serde_json::from_str(controller.confirmation_data()).unwrap()
         };
         controller.apply(Ok(opened_payload(package.clone())));
         assert_eq!(page(&controller)["flatpak_scope"], "user", "{reference}");
@@ -1623,7 +1618,7 @@ fn an_opened_file_that_isnt_a_flatpak_has_no_place_to_choose() {
     package.id.reference = Some(format!("artifact:snap:{}::/tmp/Demo.snap", "ab".repeat(32)));
     package.installed_version = None;
     controller.apply(Ok(opened_payload(package.clone())));
-    let page: Value = serde_json::from_str(&controller.opened().to_string()).unwrap();
+    let page: Value = serde_json::from_str(controller.opened()).unwrap();
     assert_eq!(page["flatpak_scope"], "");
     controller.set_open_flatpak_scope(false);
     assert_eq!(controller.opened_package.as_ref().unwrap().id, package.id);
@@ -1647,13 +1642,13 @@ fn an_opened_flatpak_installed_for_the_system_shows_installed_and_launch() {
     };
     let package = reference("Application");
     controller.apply(Ok(opened_payload(package.clone())));
-    let page: Value = serde_json::from_str(&controller.opened().to_string()).unwrap();
+    let page: Value = serde_json::from_str(controller.opened()).unwrap();
     assert_eq!(page["launchable"], false);
     assert_eq!(controller.launch_opened().to_string(), "Nothing to start.");
     // The review installs it for the whole system instead.
     controller.install_opened();
     controller.set_open_flatpak_scope(true);
-    let page: Value = serde_json::from_str(&controller.opened().to_string()).unwrap();
+    let page: Value = serde_json::from_str(controller.opened()).unwrap();
     assert_eq!(page["package"]["scope_label"], "System");
     assert_eq!(page["action"], "Install");
     let job = controller.pending.clone().expect("reviewed install");
@@ -1663,7 +1658,7 @@ fn an_opened_flatpak_installed_for_the_system_shows_installed_and_launch() {
     );
     assert_eq!(installed.scope, Scope::System);
     controller.mark_opened_installed(&job, &Ok(Payload::Written(OperationOutcome::default())));
-    let page: Value = serde_json::from_str(&controller.opened().to_string()).unwrap();
+    let page: Value = serde_json::from_str(controller.opened()).unwrap();
     assert_eq!(page["action"], "", "{page}");
     assert_eq!(page["package"]["installed"], "");
     assert_eq!(page["launchable"], true);
@@ -1689,7 +1684,7 @@ fn an_opened_flatpak_installed_for_the_system_shows_installed_and_launch() {
         ),
         &Ok(Payload::Written(OperationOutcome::default())),
     );
-    let page: Value = serde_json::from_str(&controller.opened().to_string()).unwrap();
+    let page: Value = serde_json::from_str(controller.opened()).unwrap();
     assert_eq!(page["action"], "");
     assert_eq!(page["launchable"], false);
     assert_eq!(controller.opened_flatpak(), None);
@@ -1697,7 +1692,7 @@ fn an_opened_flatpak_installed_for_the_system_shows_installed_and_launch() {
     let mut installed = package;
     installed.installed_version = Some("1.0".into());
     controller.apply(Ok(opened_payload(installed)));
-    let page: Value = serde_json::from_str(&controller.opened().to_string()).unwrap();
+    let page: Value = serde_json::from_str(controller.opened()).unwrap();
     assert_eq!(page["action"], "Reinstall");
     assert_eq!(page["launchable"], true);
 }
@@ -1722,7 +1717,7 @@ fn opened_appimages_start_from_their_file_until_installed() {
     package.id.reference = Some("ab".repeat(32));
     package.installed_version = None;
     controller.apply(Ok(opened_payload(package.clone())));
-    let page: Value = serde_json::from_str(&controller.opened().to_string()).unwrap();
+    let page: Value = serde_json::from_str(controller.opened()).unwrap();
     assert_eq!(page["runnable"], true);
     assert_eq!(page["launchable"], false);
     // Linux rejects the truncated executable at spawn. Other platforms
@@ -1739,7 +1734,7 @@ fn opened_appimages_start_from_their_file_until_installed() {
     controller.install_opened();
     let install = controller.pending.clone().expect("install review");
     controller.mark_opened_installed(&install, &Ok(Payload::Written(OperationOutcome::default())));
-    let page: Value = serde_json::from_str(&controller.opened().to_string()).unwrap();
+    let page: Value = serde_json::from_str(controller.opened()).unwrap();
     assert_eq!(page["runnable"], false);
     let error = controller.launch_opened().to_string();
     assert!(!error.contains("couldn't start it"), "{error}");
@@ -1750,7 +1745,7 @@ fn opened_appimages_start_from_their_file_until_installed() {
     named.id.name = "Demo.AppImage".into();
     for other in [installed, named] {
         controller.apply(Ok(opened_payload(other)));
-        let page: Value = serde_json::from_str(&controller.opened().to_string()).unwrap();
+        let page: Value = serde_json::from_str(controller.opened()).unwrap();
         assert_eq!(page["runnable"], false);
     }
     std::fs::remove_dir_all(dir).unwrap();
@@ -1778,7 +1773,7 @@ fn opened_files_show_a_page_until_back_and_installed_after_their_install() {
         data: None,
     };
     controller.apply(Ok(Payload::OpenPackage(Box::new(details))));
-    let page: Value = serde_json::from_str(&controller.opened().to_string()).unwrap();
+    let page: Value = serde_json::from_str(controller.opened()).unwrap();
     assert_eq!(page["action"], "Install");
     assert_eq!(page["location"], "/home/user/Downloads/demo.deb");
     assert_eq!(page["package"]["summary"], "Flash images safely");
@@ -1788,7 +1783,7 @@ fn opened_files_show_a_page_until_back_and_installed_after_their_install() {
     // Nothing is asked until Install.
     assert!(controller.confirmation().is_empty());
     controller.install_opened();
-    let data: Value = serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
+    let data: Value = serde_json::from_str(controller.confirmation_data()).unwrap();
     assert_eq!(data["review"], false);
     let install = controller.pending.clone().expect("install review");
     controller.confirm(false);
@@ -1810,15 +1805,14 @@ fn opened_files_show_a_page_until_back_and_installed_after_their_install() {
     ] {
         controller
             .mark_opened_installed(&other, &Ok(Payload::Written(OperationOutcome::default())));
-        let page: Value =
-            serde_json::from_str(&controller.opened().to_string()).expect("unchanged page");
+        let page: Value = serde_json::from_str(controller.opened()).expect("unchanged page");
         assert_eq!(page["action"], "Install");
     }
     controller.mark_opened_installed(&install, &Err(EngineError::NotFound));
-    let page: Value = serde_json::from_str(&controller.opened().to_string()).unwrap();
+    let page: Value = serde_json::from_str(controller.opened()).unwrap();
     assert_eq!(page["action"], "Install");
     controller.mark_opened_installed(&install, &Ok(Payload::Written(OperationOutcome::default())));
-    let page: Value = serde_json::from_str(&controller.opened().to_string()).unwrap();
+    let page: Value = serde_json::from_str(controller.opened()).unwrap();
     assert_eq!(page["action"], "");
     assert_eq!(page["package"]["installed"], "2.1.7");
     // Back closes it.
@@ -2194,7 +2188,7 @@ fn retry_merges_only_target_and_preserves_other_check_times() {
     assert_eq!(controller.last_success["apt"], 123);
     assert!(controller.last_success["npm"] > 123);
     assert_eq!(
-        serde_json::from_str::<Value>(&controller.report_state().to_string()).unwrap()["phase"],
+        serde_json::from_str::<Value>(controller.report_state()).unwrap()["phase"],
         "complete"
     );
 }
@@ -2218,7 +2212,7 @@ fn partial_inventory_from_one_source_keeps_rows_and_reports_partial_state() {
         successful_sources: vec![],
     })));
     assert_eq!(controller.packages, vec![package]);
-    let state: Value = serde_json::from_str(&controller.report_state().to_string()).unwrap();
+    let state: Value = serde_json::from_str(controller.report_state()).unwrap();
     assert_eq!(state["phase"], "partial");
     assert!(state["failures"][0]["detail"]
         .as_str()
@@ -2612,7 +2606,7 @@ fn apt_removals_appear_first_in_update_confirmation() {
     )));
     let confirmation = controller.confirmation().to_string();
     assert!(confirmation.contains("Remove (1): retired"));
-    let preview: Value = serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
+    let preview: Value = serde_json::from_str(controller.confirmation_data()).unwrap();
     assert!(preview["summary"]
         .as_str()
         .unwrap()
@@ -3422,7 +3416,7 @@ fn background_check_policy_and_results_leave_the_current_view_intact() {
         successful_sources: vec!["apt".into()],
     };
     controller.finish_background_check(report.clone());
-    let state: Value = serde_json::from_str(&controller.background_state().to_string()).unwrap();
+    let state: Value = serde_json::from_str(controller.background_state()).unwrap();
     assert_eq!(state["available"], 1);
     assert_eq!(state["notify"], true);
     assert_eq!(controller.rows().to_string(), "current view");
@@ -3433,16 +3427,16 @@ fn background_check_policy_and_results_leave_the_current_view_intact() {
     restarted.restore_notification_history(&acknowledged);
     assert_eq!(restarted.notification_history().to_string(), acknowledged);
     restarted.finish_background_check(report.clone());
-    let state: Value = serde_json::from_str(&restarted.background_state().to_string()).unwrap();
+    let state: Value = serde_json::from_str(restarted.background_state()).unwrap();
     assert_eq!(state["notify"], false);
     controller.finish_background_check(report.clone());
-    let state: Value = serde_json::from_str(&controller.background_state().to_string()).unwrap();
+    let state: Value = serde_json::from_str(controller.background_state()).unwrap();
     assert_eq!(state["notify"], false);
 
     let mut changed = report;
     changed.packages[0].candidate_version = Some("3".into());
     controller.finish_background_check(changed);
-    let state: Value = serde_json::from_str(&controller.background_state().to_string()).unwrap();
+    let state: Value = serde_json::from_str(controller.background_state()).unwrap();
     assert_eq!(state["notify"], true);
 
     controller.finish_background_check(PackageReport {
@@ -3453,7 +3447,7 @@ fn background_check_policy_and_results_leave_the_current_view_intact() {
         }],
         successful_sources: vec![],
     });
-    let state: Value = serde_json::from_str(&controller.background_state().to_string()).unwrap();
+    let state: Value = serde_json::from_str(controller.background_state()).unwrap();
     assert_eq!(state["notify"], false);
     assert_eq!(state["failures"][0]["source"], "fixture");
 }
@@ -3671,7 +3665,7 @@ fn background_worker_error_updates_failure_state_without_losing_known_count() {
         job: Job::BackgroundUpdates(vec!["fixture".into()]),
     });
     controller.poll();
-    let state: Value = serde_json::from_str(&controller.background_state().to_string()).unwrap();
+    let state: Value = serde_json::from_str(controller.background_state()).unwrap();
     assert_eq!(state["available"], 3);
     assert_eq!(state["notify"], false);
     assert_eq!(state["failures"][0]["kind"], "unavailable");
@@ -3691,7 +3685,7 @@ fn background_worker_error_updates_failure_state_without_losing_known_count() {
             error: EngineError::Cancelled,
         },
     ]));
-    let state: Value = serde_json::from_str(&controller.background_state().to_string()).unwrap();
+    let state: Value = serde_json::from_str(controller.background_state()).unwrap();
     assert_eq!(state["available"], 3);
     assert_eq!(state["failures"][0]["source"], "apt");
     assert_eq!(state["failures"][1]["kind"], "cancelled");
@@ -3910,7 +3904,7 @@ fn changed_native_plan_is_reviewed_before_a_deferred_page_load() {
         matches!(&controller.deferred_load, Some(Job::Load(view, query)) if view == "Search" && query == "query")
     );
     // The banner asks for another review instead of reporting a failure.
-    let notice: Value = serde_json::from_str(&controller.notice().to_string()).unwrap();
+    let notice: Value = serde_json::from_str(controller.notice()).unwrap();
     assert_eq!(notice["kind"], "info");
     assert!(notice["title"]
         .as_str()
@@ -4775,7 +4769,7 @@ fn resting_on_a_row_loads_its_details_before_it_opens() {
     // Opening it shows what the row says while the same lookup finishes.
     controller.select(1);
     assert_eq!(loading(&controller), Some(second.id.clone()));
-    let details: Value = serde_json::from_str(&controller.details().to_string()).unwrap();
+    let details: Value = serde_json::from_str(controller.details()).unwrap();
     assert_eq!(details["more"], true);
     // The open package's lookup is never replaced.
     controller.warm_details(0);
@@ -4786,7 +4780,7 @@ fn resting_on_a_row_loads_its_details_before_it_opens() {
         controller.poll();
         thread::sleep(Duration::from_millis(5));
     }
-    let details: Value = serde_json::from_str(&controller.details().to_string()).unwrap();
+    let details: Value = serde_json::from_str(controller.details()).unwrap();
     assert_ne!(details["more"], true);
     // Known, open, or behind a change: nothing to look up.
     controller
@@ -4831,7 +4825,7 @@ fn parallel_details_failure_replaces_the_row_preview() {
         id: package.id.clone(),
     });
     controller.poll();
-    let details: Value = serde_json::from_str(&controller.details().to_string()).unwrap();
+    let details: Value = serde_json::from_str(controller.details()).unwrap();
     assert!(details["description"]
         .as_str()
         .unwrap()
@@ -5328,9 +5322,8 @@ fn updates_wait_for_an_installed_preload_and_cancel_older_reads() {
 fn pending_sources_shrink_as_partials_arrive_and_clear_when_the_load_ends() {
     let mut controller = Controller::new();
     controller.prefetch.clear();
-    let pending = |c: &Controller| -> Vec<String> {
-        serde_json::from_str(&c.pending_sources().to_string()).unwrap()
-    };
+    let pending =
+        |c: &Controller| -> Vec<String> { serde_json::from_str(c.pending_sources()).unwrap() };
     assert!(pending(&controller).is_empty());
     let (step, gate) = mpsc::channel::<()>();
     let (sender, receiver) = mpsc::channel();
@@ -5469,9 +5462,7 @@ fn a_section_waiting_on_its_preload_names_the_sources_still_loading() {
     assert!(controller.awaiting_prefetch);
     assert_eq!(pending(&controller), r#"["apt","brew"]"#);
     step.send(()).unwrap();
-    wait_until(&mut controller, |c| {
-        c.pending_sources().to_string() == r#"["apt"]"#
-    });
+    wait_until(&mut controller, |c| c.pending_sources() == r#"["apt"]"#);
     // Leaving the section stops naming them; coming back resumes.
     controller.load("Search", "", "", false, false);
     assert_eq!(pending(&controller), "[]");
@@ -5622,7 +5613,7 @@ fn source_catalog_check_is_lazy_and_single_flight() {
         controller.poll();
     }
     assert!(controller.catalog_checked);
-    let catalog: Value = serde_json::from_str(&controller.source_catalog().to_string()).unwrap();
+    let catalog: Value = serde_json::from_str(controller.source_catalog()).unwrap();
     assert_eq!(catalog.as_array().unwrap().len(), 1);
     assert_eq!(catalog[0]["source"], "apt");
     assert_eq!(catalog[0]["availability_kind"], "available");
@@ -5655,7 +5646,7 @@ fn source_catalog_check_is_lazy_and_single_flight() {
         controller.poll();
     }
     assert!(controller.catalog_checked);
-    let catalog: Value = serde_json::from_str(&controller.source_catalog().to_string()).unwrap();
+    let catalog: Value = serde_json::from_str(controller.source_catalog()).unwrap();
     assert_eq!(catalog[0]["check_failed"], true);
 }
 
@@ -5703,7 +5694,7 @@ fn an_older_preload_does_not_replace_a_recheck_in_flight() {
         controller.poll();
     }
     assert!(controller.catalog_checked);
-    let catalog: Value = serde_json::from_str(&controller.source_catalog().to_string()).unwrap();
+    let catalog: Value = serde_json::from_str(controller.source_catalog()).unwrap();
     assert_eq!(catalog[0]["availability_kind"], "available");
     assert_eq!(catalog[0]["check_failed"], false);
 }
@@ -5843,7 +5834,7 @@ fn repository_confirmation_and_refresh_invalidate_cached_state() {
     assert!(status.contains("Invalid repository name."), "{status}");
     assert!(!status.contains("repositories reported"), "{status}");
     let request = r#"{"backend":"flatpak","name":"fixture","scope":"system","action":"remove"}"#;
-    controller.change_repository(request.into());
+    controller.change_repository(request);
     assert!(controller.confirmation().to_string().contains("System"));
     assert!(controller.confirmation().to_string().contains("fixture"));
     assert!(matches!(
@@ -5895,7 +5886,7 @@ fn repository_confirmation_and_refresh_invalidate_cached_state() {
         }],
         features: repositories::Features::default(),
     })));
-    let report: Value = serde_json::from_str(&controller.repositories().to_string()).unwrap();
+    let report: Value = serde_json::from_str(controller.repositories()).unwrap();
     assert_eq!(report["repositories"][0]["scope"], "system");
     assert_eq!(report["repositories"][1]["scope"], "user");
     assert_eq!(
@@ -5922,7 +5913,7 @@ fn restricted_sources_propose_removal_only_when_their_source_can_remove() {
     missing.installed_version = None;
     controller.packages = vec![app, tool, missing];
     let proposes = |controller: &mut Controller, action: &str, index: i32| {
-        controller.propose(action.into(), index);
+        controller.propose(action, index);
         let proposed = controller.pending.is_some();
         assert_eq!(proposed, !controller.confirmation().is_empty());
         proposed
@@ -6026,11 +6017,11 @@ fn firmware_actions_require_confirmation_and_never_offer_removal() {
     controller.queued = None;
     controller.updates_view = true;
     for action in ["install", "remove"] {
-        controller.propose(action.into(), 0);
+        controller.propose(action, 0);
         assert!(controller.pending.is_none());
     }
     for action in ["upgrade", "upgrade-all"] {
-        controller.propose(action.into(), 0);
+        controller.propose(action, 0);
         let confirmation = controller.confirmation().to_string();
         assert!(confirmation.contains("Synthetic BIOS"));
         assert!(confirmation.contains("AC power required"));
@@ -6554,7 +6545,7 @@ fn an_automatic_run_remembers_casks_that_stopped_for_the_password() {
         .collect();
     controller.worker = Some(fake_worker(job, replies));
     controller.poll();
-    let notice: Value = serde_json::from_str(&controller.notice().to_string()).unwrap();
+    let notice: Value = serde_json::from_str(controller.notice()).unwrap();
     assert_eq!(notice["kind"], "info");
     assert_eq!(notice["title"], "mail-app needs your password to update");
     assert!(controller.needs_password.skips("mail-app", "2"));
@@ -6945,7 +6936,7 @@ fn update_all_skips_updates_that_failed_until_they_work() {
         true,
     );
     // Each failure is one short line named the way people know it.
-    let notice: Value = serde_json::from_str(&controller.notice().to_string()).unwrap();
+    let notice: Value = serde_json::from_str(controller.notice()).unwrap();
     assert_eq!(notice["title"], "2 of 2 changes failed", "{notice}");
     let detail = notice["detail"].as_str().unwrap();
     assert!(!detail.contains("/home/fixture"), "{detail}");
@@ -6977,7 +6968,7 @@ fn update_all_skips_updates_that_failed_until_they_work() {
         Some(Job::UpgradeAll(operations, _))
             if !operations.is_empty() && !operations.contains(&upgrade(&tool))
     ));
-    let data: Value = serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
+    let data: Value = serde_json::from_str(controller.confirmation_data()).unwrap();
     let summary = data["summary"].as_str().unwrap();
     assert!(
         summary.starts_with("Update 1 package") && !summary.starts_with("Update 1 packages"),
@@ -7235,7 +7226,7 @@ fn finish_write(controller: &mut Controller, job: Job, result: Result<Payload, E
     wait_until(controller, |c| c.worker.is_none());
 }
 fn parsed(text: &str) -> Value {
-    serde_json::from_str(&text.to_string()).unwrap()
+    serde_json::from_str(text).unwrap()
 }
 #[test]
 fn a_failed_step_marks_its_row_until_a_later_look_shows_it_done() {
@@ -7835,8 +7826,7 @@ fn update_all_confirms_the_versions_and_packages_in_the_fresh_apt_plan() {
         Some(plan),
         None,
     )));
-    let confirmation: Value =
-        serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
+    let confirmation: Value = serde_json::from_str(controller.confirmation_data()).unwrap();
     assert_eq!(confirmation["items"][0]["title"], "powerdevil");
     assert_eq!(confirmation["items"][1]["title"], "powerdevil-data");
     assert_eq!(confirmation["items"][1]["from"], "1.0");
@@ -8210,7 +8200,7 @@ fn a_background_check_doesnt_announce_or_queue_a_waiting_release() {
     controller.prefetch.clear();
     controller.set_auto_update(true);
     controller.finish_background_check(report(vec![row("new", Some(u64::MAX))]));
-    let state: Value = serde_json::from_str(&controller.background_state().to_string()).unwrap();
+    let state: Value = serde_json::from_str(controller.background_state()).unwrap();
     assert_eq!(state["notify"], false, "{state}");
     assert!(controller.validated_confirmed.is_none());
 
@@ -8258,8 +8248,7 @@ fn background_checks_queue_only_what_may_update_unattended() {
         controller.set_auto_update(automatic);
         controller.set_allow_removals(automatic);
         controller.finish_background_check(report.clone());
-        let state: Value =
-            serde_json::from_str(&controller.background_state().to_string()).unwrap();
+        let state: Value = serde_json::from_str(controller.background_state()).unwrap();
         // What automatic updates leave for you is announced either way.
         assert_eq!(state["notify"], true);
         assert_eq!(
@@ -8365,7 +8354,7 @@ fn automatic_updates_leave_the_sources_you_picked_for_you() {
     controller.set_auto_update(true);
     controller.set_manual_sources(vec!["homebrew".into()]);
     controller.finish_background_check(report(vec![available("homebrew", "wget")]));
-    let state: Value = serde_json::from_str(&controller.background_state().to_string()).unwrap();
+    let state: Value = serde_json::from_str(controller.background_state()).unwrap();
     assert!(controller.validated_confirmed.is_none());
     assert_eq!(state["notify"], true);
     assert_eq!(state["manual"], Value::Null);
@@ -8374,7 +8363,7 @@ fn automatic_updates_leave_the_sources_you_picked_for_you() {
     controller.prefetch.clear();
     controller.set_auto_update(true);
     controller.finish_background_check(report(vec![available("homebrew", "wget")]));
-    let state: Value = serde_json::from_str(&controller.background_state().to_string()).unwrap();
+    let state: Value = serde_json::from_str(controller.background_state()).unwrap();
     assert!(controller.validated_confirmed.is_some());
     assert_eq!(state["notify"], false);
     assert_eq!(state["manual"], 0);
@@ -8411,7 +8400,7 @@ fn cua_driver_updates_by_itself_once_nothing_is_using_it() {
         successful_sources: vec!["cua-driver".into()],
     };
     let state = |controller: &Controller| -> Value {
-        serde_json::from_str(&controller.background_state().to_string()).unwrap()
+        serde_json::from_str(controller.background_state()).unwrap()
     };
     let queued = |controller: &Controller| -> Vec<String> {
         match controller
@@ -8562,8 +8551,7 @@ fn a_finished_automatic_run_counts_and_names_what_it_updated() {
             .to_vec(),
     };
     let available = |controller: &Controller| {
-        let state: Value =
-            serde_json::from_str(&controller.background_state().to_string()).unwrap();
+        let state: Value = serde_json::from_str(controller.background_state()).unwrap();
         (state["available"].as_u64(), state["notify"].as_bool())
     };
     let mut controller = Controller::new();
@@ -8707,7 +8695,7 @@ fn automatic_updates_wait_for_power_and_builds_then_check_again() {
         successful_sources: vec!["homebrew".into()],
     };
     let state = |controller: &Controller| -> Value {
-        serde_json::from_str(&controller.background_state().to_string()).unwrap()
+        serde_json::from_str(controller.background_state()).unwrap()
     };
     let mut controller = Controller::new();
     controller.prefetch.clear();
@@ -9446,7 +9434,7 @@ fn huge_searches_keep_only_the_best_matches() {
         ],
     ));
     controller.poll();
-    let state: Value = serde_json::from_str(&controller.report_state().to_string()).unwrap();
+    let state: Value = serde_json::from_str(controller.report_state()).unwrap();
     assert_eq!(state["matches"], 2002);
     // A new search starts counting again.
     controller.start(Job::Load("Search".into(), "vl".into()));
@@ -10483,7 +10471,7 @@ fn a_failed_change_offers_its_output_and_retry_once() {
         ],
     ));
     controller.poll();
-    let notice: Value = serde_json::from_str(&controller.notice().to_string()).unwrap();
+    let notice: Value = serde_json::from_str(controller.notice()).unwrap();
     assert_eq!(notice["kind"], "error");
     assert_eq!(notice["output"], "Upgrade\nthe batch log");
     assert_eq!(notice["retry"], true);
@@ -10792,19 +10780,19 @@ fn errors_shown_by_the_controller_are_plain() {
         controller.status().to_string(),
         format!("1 packages\n{expected}")
     );
-    let rows: Value = serde_json::from_str(&controller.rows().to_string()).unwrap();
+    let rows: Value = serde_json::from_str(controller.rows()).unwrap();
     assert_eq!(rows[1]["summary"], expected);
     assert_eq!(rows[1]["display_name"], "Cargo");
     assert_eq!(rows[1]["source"], "cargo");
-    let state: Value = serde_json::from_str(&controller.report_state().to_string()).unwrap();
+    let state: Value = serde_json::from_str(controller.report_state()).unwrap();
     assert_eq!(state["failures"][0]["detail"], expected);
     controller.apply(Ok(Payload::Cleanup(CleanupReport {
         items: vec![],
         failures: vec![failure],
     })));
-    let rows: Value = serde_json::from_str(&controller.rows().to_string()).unwrap();
+    let rows: Value = serde_json::from_str(controller.rows()).unwrap();
     assert_eq!(rows[0]["summary"], expected);
-    let state: Value = serde_json::from_str(&controller.report_state().to_string()).unwrap();
+    let state: Value = serde_json::from_str(controller.report_state()).unwrap();
     assert_eq!(state["failures"][0]["detail"], expected);
     assert!(state["checked_at"].as_u64().unwrap() > 0);
 }
@@ -11044,7 +11032,7 @@ fn returning_to_a_recent_section_publishes_it_at_once() {
     assert!(!controller.busy());
     assert!(!controller.refreshing());
     assert!(controller.worker.is_none());
-    let state: Value = serde_json::from_str(&controller.report_state().to_string()).unwrap();
+    let state: Value = serde_json::from_str(controller.report_state()).unwrap();
     assert_eq!(state["phase"], "cached");
     assert_eq!(state["checked_at"], 1234);
 }
@@ -11087,7 +11075,7 @@ fn returning_to_an_old_section_refreshes_quietly_behind_it() {
     assert!(controller.rows().to_string().contains("fresh"));
     assert!(!controller.refreshing());
     assert!(!controller.busy());
-    let state: Value = serde_json::from_str(&controller.report_state().to_string()).unwrap();
+    let state: Value = serde_json::from_str(controller.report_state()).unwrap();
     assert!(state["checked_at"].as_u64().unwrap() > 0);
 }
 #[test]
@@ -11134,7 +11122,7 @@ fn a_preloaded_section_says_when_it_was_read() {
         .prefetched
         .insert(key, (loaded, Payload::Packages(PackageReport::default())));
     controller.load("Updates", "", "", false, false);
-    let state: Value = serde_json::from_str(&controller.report_state().to_string()).unwrap();
+    let state: Value = serde_json::from_str(controller.report_state()).unwrap();
     let checked = state["checked_at"].as_u64().unwrap();
     assert!(epoch_seconds() - checked >= 19);
     assert!(!controller.busy());
@@ -11142,10 +11130,10 @@ fn a_preloaded_section_says_when_it_was_read() {
     assert_eq!(epoch_seconds_at(Instant::now()), epoch_seconds());
     // A loading partial carries no checked time.
     controller.set_package_report_state(&PackageReport::default(), true);
-    let state: Value = serde_json::from_str(&controller.report_state().to_string()).unwrap();
+    let state: Value = serde_json::from_str(controller.report_state()).unwrap();
     assert!(state.get("checked_at").is_none());
     controller.apply(Ok(Payload::Sources(vec![])));
-    let state: Value = serde_json::from_str(&controller.report_state().to_string()).unwrap();
+    let state: Value = serde_json::from_str(controller.report_state()).unwrap();
     assert!(state["checked_at"].as_u64().is_some());
 }
 #[test]
@@ -11516,12 +11504,12 @@ fn followed_output_moves_the_running_update_all_on() {
         job,
     });
     controller.poll();
-    let progress: Value = serde_json::from_str(&controller.progress().to_string()).unwrap();
+    let progress: Value = serde_json::from_str(controller.progress()).unwrap();
     assert_eq!(progress["label"], "Updating Beta App…");
     assert_eq!(progress["current"], target_row(&package.id));
     // A line that names no package leaves it where it was.
     controller.follow_output("Nothing to see here");
-    let unchanged: Value = serde_json::from_str(&controller.progress().to_string()).unwrap();
+    let unchanged: Value = serde_json::from_str(controller.progress()).unwrap();
     assert_eq!(unchanged, progress);
     drop(release);
     controller.progress_state = None;
@@ -11862,7 +11850,7 @@ fn managing_every_appimage_reviews_them_once() {
         vec![plan(&demo, Some("2.0")), plan(&other, None)],
         vec![],
     )));
-    let data: Value = serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
+    let data: Value = serde_json::from_str(controller.confirmation_data()).unwrap();
     assert_eq!(data["action"], "Manage all");
     assert_eq!(
         data["changes"],
@@ -11891,7 +11879,7 @@ fn managing_every_appimage_reviews_them_once() {
         vec![plan(&demo, Some("2.0"))],
         vec!["Other".into()],
     )));
-    let data: Value = serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
+    let data: Value = serde_json::from_str(controller.confirmation_data()).unwrap();
     assert!(data["summary"]
         .as_str()
         .unwrap()
@@ -11916,7 +11904,7 @@ fn managing_every_appimage_reviews_them_once() {
         vec![plan(&demo, Some("2.0"))],
         vec![],
     )));
-    let data: Value = serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
+    let data: Value = serde_json::from_str(controller.confirmation_data()).unwrap();
     assert_eq!(data["action"], "Manage with PkgDeck");
     assert!(
         data.to_string().contains("Move Demo 2.0 into PkgDeck"),
@@ -11963,7 +11951,7 @@ fn appimage_adoption_confirms_as_manage_with_pkgdeck() {
     if let Reply::Done(result) = reply {
         controller.apply(result);
     }
-    let data: Value = serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
+    let data: Value = serde_json::from_str(controller.confirmation_data()).unwrap();
     assert_eq!(data["action"], "Manage with PkgDeck");
     assert!(
         data["summary"]
@@ -11984,7 +11972,7 @@ fn appimage_adoption_confirms_as_manage_with_pkgdeck() {
     };
     controller.apply(Ok(opened_payload(opened.clone())));
     // Its page offers Manage, which previews the move.
-    let page: Value = serde_json::from_str(&controller.opened().to_string()).unwrap();
+    let page: Value = serde_json::from_str(controller.opened()).unwrap();
     assert_eq!(page["action"], "Manage");
     controller.install_opened();
     assert!(matches!(
@@ -12202,7 +12190,7 @@ fn adoption_is_proposed_only_for_rows_a_cask_can_manage() {
     // The read-only row still never offers its own writes.
     controller.queued = None;
     for action in ["install", "remove", "upgrade"] {
-        controller.propose(action.into(), 0);
+        controller.propose(action, 0);
         assert!(controller.pending.is_none());
         assert!(controller.queued.is_none());
     }
@@ -12229,7 +12217,7 @@ fn adoption_confirms_in_plain_words_and_offers_no_undo() {
         operation.clone(),
         Box::new(plan.clone()),
     )));
-    let data: Value = serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
+    let data: Value = serde_json::from_str(controller.confirmation_data()).unwrap();
     assert_eq!(data["action"], "Manage with Homebrew");
     let summary = data["summary"].as_str().unwrap();
     assert!(
@@ -12306,7 +12294,7 @@ fn adoption_confirms_in_plain_words_and_offers_no_undo() {
         operation,
         Box::new(plan),
     )));
-    let data: Value = serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
+    let data: Value = serde_json::from_str(controller.confirmation_data()).unwrap();
     let summary = data["summary"].as_str().unwrap();
     assert!(
         summary.starts_with("Manage Obsidian (cask) with Homebrew"),
@@ -12474,7 +12462,7 @@ fn synthetic_controllers_stay_off_the_system() {
     assert!(controller.activity_store.is_none());
     controller.check_sources();
     settle(&mut controller);
-    let catalog: Value = serde_json::from_str(&controller.source_catalog().to_string()).unwrap();
+    let catalog: Value = serde_json::from_str(controller.source_catalog()).unwrap();
     assert_eq!(catalog[0]["source"], "fixture");
 }
 #[test]
@@ -12528,18 +12516,18 @@ fn background_checks_repositories_and_source_catalogs_use_the_system_workers() {
     ));
     assert!(!controller.busy());
     settle(&mut controller);
-    let state: Value = serde_json::from_str(&controller.background_state().to_string()).unwrap();
+    let state: Value = serde_json::from_str(controller.background_state()).unwrap();
     assert_eq!(state["available"], 1);
 
     controller.load_repositories();
     settle(&mut controller);
-    let repositories: Value = serde_json::from_str(&controller.repositories().to_string()).unwrap();
+    let repositories: Value = serde_json::from_str(controller.repositories()).unwrap();
     assert_eq!(repositories["repositories"], json!([]));
     assert_eq!(controller.status().to_string(), "Repositories loaded.");
 
     controller.check_sources();
     settle(&mut controller);
-    let catalog: Value = serde_json::from_str(&controller.source_catalog().to_string()).unwrap();
+    let catalog: Value = serde_json::from_str(controller.source_catalog()).unwrap();
     assert_eq!(catalog[0]["source"], "fixture");
     assert_eq!(catalog[0]["availability_kind"], "available");
     assert!(controller.catalog_checked);
@@ -12582,7 +12570,7 @@ fn details_reuse_a_warm_engine_and_fall_back_to_a_fresh_one() {
     controller.engine = Some(warm);
     controller.start(Job::Details(row.id.clone()));
     settle(&mut controller);
-    let details: Value = serde_json::from_str(&controller.details().to_string()).unwrap();
+    let details: Value = serde_json::from_str(controller.details()).unwrap();
     assert_eq!(details["description"], "Described by the warm engine");
     assert_eq!(details["dependencies"], json!(["libsynthetic"]));
     // The warm engine goes back for the next lookup.
@@ -12688,7 +12676,7 @@ fn background_workers_keep_catalogs_and_report_their_own_failure() {
     controller.background = true;
     controller.worker = Some(failing_worker(Job::BackgroundUpdates(vec!["apt".into()])));
     wait_until(&mut controller, |controller| controller.worker.is_none());
-    let state: Value = serde_json::from_str(&controller.background_state().to_string()).unwrap();
+    let state: Value = serde_json::from_str(controller.background_state()).unwrap();
     assert_eq!(
         state["failures"],
         json!([{"source": "check", "kind": "failed"}])
@@ -12750,7 +12738,7 @@ fn running_and_finished_workers_show_details_previews() {
     flathub.package.id.name = "io.example.PreviewOnly".into();
     flathub.package.id.remote = Some("flathub".into());
     let more = |controller: &Controller| {
-        serde_json::from_str::<Value>(&controller.details().to_string()).unwrap()["more"] == true
+        serde_json::from_str::<Value>(controller.details()).unwrap()["more"] == true
     };
     controller.packages = vec![flathub.package.clone()];
     controller.selected = Some(flathub.package.id.clone());
@@ -12812,7 +12800,7 @@ fn finished_reviews_notices_and_activity_follow_the_job() {
         vec![Reply::Done(Err(ExecutionError::AuthorizationDenied.into()))],
     ));
     controller.poll();
-    let notice: Value = serde_json::from_str(&controller.notice().to_string()).unwrap();
+    let notice: Value = serde_json::from_str(controller.notice()).unwrap();
     assert_eq!(notice["kind"], "error");
     assert_eq!(
         notice["title"],
@@ -12967,7 +12955,7 @@ fn finished_workers_start_confirmed_reviewed_and_deferred_jobs() {
     ));
     assert!(controller.writing());
     settle(&mut controller);
-    let notice: Value = serde_json::from_str(&controller.notice().to_string()).unwrap();
+    let notice: Value = serde_json::from_str(controller.notice()).unwrap();
     assert_eq!(notice["kind"], "success");
 
     controller.confirmed_queue.push_back(confirmed());
@@ -13889,7 +13877,7 @@ fn cleanup_shows_what_it_frees_and_clean_all_waits_for_data_to_be_checked() {
             unknown.clone()
         ]
     );
-    let rows: Value = serde_json::from_str(&controller.rows().to_string()).unwrap();
+    let rows: Value = serde_json::from_str(controller.rows()).unwrap();
     assert_eq!(rows[1]["bytes"], 2_000_000_000u64);
     assert_eq!(rows[3]["bytes"], Value::Null);
     assert_eq!(
@@ -13921,7 +13909,7 @@ fn cleanup_shows_what_it_frees_and_clean_all_waits_for_data_to_be_checked() {
         pending.map(Job::operations).unwrap_or_default(),
         [&cargo, &build, &unknown].map(|item| Operation::Clean(item.id.clone()))
     );
-    let data: Value = serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
+    let data: Value = serde_json::from_str(controller.confirmation_data()).unwrap();
     assert_eq!(
         data["summary"],
         "Clean 3 tasks\nFrees about 2.5 GB.\nFinished tasks cannot be undone."
@@ -13973,7 +13961,7 @@ fn cleanup_shows_what_it_frees_and_clean_all_waits_for_data_to_be_checked() {
         vec![Operation::Clean(cargo.id.clone())],
         vec![changed],
     )));
-    let data: Value = serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
+    let data: Value = serde_json::from_str(controller.confirmation_data()).unwrap();
     assert_eq!(
         data["body"],
         "cargo task (Caches), about 2.0 GB\nEmpties more"
@@ -14215,7 +14203,7 @@ fn checked_cleanup_uses_current_exact_keys_deduplicates_and_skips_unchecked_data
         .to_string()
         .contains("Run 1 cleanup task?"));
     for input in ["[]", "not json", r#"[{"backend":"other","key":"two"}]"#] {
-        controller.propose_clean_checked(input.into());
+        controller.propose_clean_checked(input);
         assert!(controller.pending.is_none());
         assert!(controller.confirmation().to_string().is_empty());
     }
@@ -14356,7 +14344,7 @@ fn automatic_updates_read_back_as_set() {
 #[test]
 fn automatic_cleaning_waits_a_day_for_power_builds_and_other_work() {
     let state = |controller: &Controller| -> Value {
-        serde_json::from_str(&controller.background_state().to_string()).unwrap()
+        serde_json::from_str(controller.background_state()).unwrap()
     };
     let empty = PackageReport {
         packages: vec![],
@@ -14431,7 +14419,7 @@ fn automatic_cleaning_waits_a_day_for_power_builds_and_other_work() {
         json!({"tasks": 2, "failed": 1, "bytes": 3_000_000})
     );
     assert_eq!(
-        serde_json::from_str::<Value>(&controller.report_state().to_string()).unwrap()["phase"],
+        serde_json::from_str::<Value>(controller.report_state()).unwrap()["phase"],
         "stale"
     );
     // Nothing cleaned leaves the lists alone.
@@ -14445,7 +14433,7 @@ fn automatic_cleaning_waits_a_day_for_power_builds_and_other_work() {
         started_at: 0,
     }));
     assert_ne!(
-        serde_json::from_str::<Value>(&quiet.report_state().to_string()).unwrap()["phase"],
+        serde_json::from_str::<Value>(quiet.report_state()).unwrap()["phase"],
         "stale"
     );
     assert_eq!(state(&quiet)["cleaned"]["tasks"], 0);
@@ -14683,7 +14671,7 @@ fn reads_report_unsupported_sources_and_ignore_invalid_requests() {
         },
         false,
     );
-    let state: Value = serde_json::from_str(&controller.report_state().to_string()).unwrap();
+    let state: Value = serde_json::from_str(controller.report_state()).unwrap();
     assert_eq!(state["phase"], "unsupported");
     controller.set_package_report_state(
         &PackageReport {
@@ -14696,7 +14684,7 @@ fn reads_report_unsupported_sources_and_ignore_invalid_requests() {
         },
         false,
     );
-    let state: Value = serde_json::from_str(&controller.report_state().to_string()).unwrap();
+    let state: Value = serde_json::from_str(controller.report_state()).unwrap();
     assert_eq!(state["phase"], "failed");
 
     let status = controller.status().to_string();
@@ -14804,13 +14792,13 @@ fn a_failure_row_opens_its_own_details_after_packages_or_cleanup_tasks() {
         let mut controller = owned;
         controller.apply(Ok(payload));
         let rows: Vec<Value> =
-            serde_json::from_str(&controller.rows().to_string()).expect("read the displayed rows");
+            serde_json::from_str(controller.rows()).expect("read the displayed rows");
         let index = rows
             .iter()
             .position(|row| row["kind"] == "failure" && row["source"] == "dnf")
             .expect("the first source failure is shown");
         controller.select(i32::try_from(index).expect("the fixture row has a small index"));
-        let details: Value = serde_json::from_str(&controller.details().to_string())
+        let details: Value = serde_json::from_str(controller.details())
             .expect("the selected row shows source failure details");
         assert_eq!(details["failure"]["backend"], "dnf");
     }
@@ -14878,7 +14866,7 @@ fn reviewed_plans_travel_to_the_write_engine() {
     };
     controller.start(Job::UpgradeAll(vec![upgrade_all], Some(apt_plan)));
     settle(&mut controller);
-    let notice: Value = serde_json::from_str(&controller.notice().to_string()).unwrap();
+    let notice: Value = serde_json::from_str(controller.notice()).unwrap();
     assert_eq!(notice["kind"], "success");
     let upgrade = Operation::Upgrade(row.id.clone());
     let plan = TransactionPlan {
@@ -14892,7 +14880,7 @@ fn reviewed_plans_travel_to_the_write_engine() {
     };
     controller.start(Job::Write(upgrade, Some(Box::new(plan)), None));
     settle(&mut controller);
-    let notice: Value = serde_json::from_str(&controller.notice().to_string()).unwrap();
+    let notice: Value = serde_json::from_str(controller.notice()).unwrap();
     // The fixture now plans nothing, so the reviewed plan is stale: it
     // asks for a new review instead of failing.
     assert_eq!(notice["kind"], "info");
@@ -14909,7 +14897,7 @@ fn automatic_runs_use_their_batch_mode_and_report_what_they_did() {
     }];
     controller.start(Job::AutoUpgrade(operations.clone(), false));
     settle(&mut controller);
-    let result: Value = serde_json::from_str(&controller.auto_update_result().to_string()).unwrap();
+    let result: Value = serde_json::from_str(controller.auto_update_result()).unwrap();
     assert_eq!(result, json!({"updated": 1, "failed": 0, "total": 1}));
     // A run that never reached its batch leaves the last result alone.
     controller.set_auto_update_result("{}");
@@ -14929,7 +14917,7 @@ fn a_finished_refresh_counts_as_a_successful_check() {
     };
     controller.start(Job::Write(refresh.clone(), None, None));
     settle(&mut controller);
-    let state: Value = serde_json::from_str(&controller.report_state().to_string()).unwrap();
+    let state: Value = serde_json::from_str(controller.report_state()).unwrap();
     assert!(
         state["last_success"]["fixture"].as_u64().unwrap() > 0,
         "{state}"
@@ -15206,7 +15194,7 @@ fn only_a_current_approval_queues_a_system_update() {
         let mut controller = idle_controller();
         controller.natives.approval_probe = probe;
         controller.set_auto_update(true);
-        controller.restore_system_approval(key.into());
+        controller.restore_system_approval(key);
         #[cfg(target_os = "macos")]
         if key == "sudoers:macports" {
             assert!(controller.system_approval().is_empty());
@@ -15313,7 +15301,7 @@ fn details_workers_replace_older_lookups_and_report_failures() {
     drop(gate);
     settle(&mut controller);
     // The fixture has no details; the row preview stays with the reason.
-    let details: Value = serde_json::from_str(&controller.details().to_string()).unwrap();
+    let details: Value = serde_json::from_str(controller.details()).unwrap();
     assert_eq!(details["package"]["name"], "second");
     let status = controller.status().to_string();
     assert_eq!(status, "No package matches the selection.");
@@ -15412,14 +15400,14 @@ fn proposals_review_native_plans_and_retry_failed_sources_first() {
     controller.propose_checked(
             r#"[["fixture","synthetic","all",null,"system",null],["fixture","second","all",null,"system",null]]"#,
         );
-    let data: Value = serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
+    let data: Value = serde_json::from_str(controller.confirmation_data()).unwrap();
     assert_eq!(
         data["summary"],
         "Update 2 selected packages\nIf one update fails, the others can still finish."
     );
     // One update has no others to finish.
     controller.propose_checked(r#"[["fixture","synthetic","all",null,"system",null]]"#);
-    let data: Value = serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
+    let data: Value = serde_json::from_str(controller.confirmation_data()).unwrap();
     assert_eq!(data["summary"], "Update 1 selected package");
 
     // The Software Sources editor opens without a confirmation.
@@ -15445,7 +15433,7 @@ fn applied_results_change_only_what_they_describe() {
         failures: vec![],
         successful_sources: vec!["fixture".into()],
     })));
-    let state: Value = serde_json::from_str(&controller.background_state().to_string()).unwrap();
+    let state: Value = serde_json::from_str(controller.background_state()).unwrap();
     assert_eq!(state["available"], 1);
 
     // An opened APT package is reviewed with its native plan.
@@ -15507,7 +15495,7 @@ fn applied_results_change_only_what_they_describe() {
         &controller.pending,
         Some(Job::UpgradeAll(pending, Some(reviewed))) if *pending == operations && *reviewed == plan
     ));
-    let data: Value = serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
+    let data: Value = serde_json::from_str(controller.confirmation_data()).unwrap();
     assert_eq!(
         data["summary"],
         "Update 1 package\n2 sources could not be checked. Updates from them are not included."
@@ -15519,7 +15507,7 @@ fn applied_results_change_only_what_they_describe() {
         None,
         None,
     )));
-    let data: Value = serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
+    let data: Value = serde_json::from_str(controller.confirmation_data()).unwrap();
     assert_eq!(
         data["summary"],
         "Update 2 packages\nIf one update fails, the others can still finish."
@@ -15534,7 +15522,7 @@ fn applied_results_change_only_what_they_describe() {
     controller.pending = None;
     controller.revalidating = Some(queued(Job::CleanAll(cleanups.clone())));
     controller.apply(Ok(Payload::CleanPreview(cleanups.clone(), items.clone())));
-    let data: Value = serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
+    let data: Value = serde_json::from_str(controller.confirmation_data()).unwrap();
     assert_eq!(data["action"], "Clean 2 tasks");
     assert!(matches!(&controller.pending, Some(Job::CleanAll(pending)) if *pending == cleanups));
     // Without a queued cleanup a preview only refreshes nothing.
@@ -15548,7 +15536,7 @@ fn applied_results_change_only_what_they_describe() {
         capabilities: vec![],
         availability: Err(EngineError::Cancelled),
     }])));
-    let state: Value = serde_json::from_str(&controller.report_state().to_string()).unwrap();
+    let state: Value = serde_json::from_str(controller.report_state()).unwrap();
     assert_eq!(state["phase"], "failed");
 
     // The details cache stays bounded.
@@ -15606,7 +15594,7 @@ fn elevated_reads_and_opened_packages_use_their_own_workers() {
     controller.select(0);
     assert!(controller.details_worker.is_some());
     settle(&mut controller);
-    let details: Value = serde_json::from_str(&controller.details().to_string()).unwrap();
+    let details: Value = serde_json::from_str(controller.details()).unwrap();
     assert_eq!(details["description"], "Described by the warm engine");
 }
 #[test]
@@ -15665,7 +15653,7 @@ fn running_worker_events_publish_progress_only_while_tracking_a_write() {
         }))
         .unwrap();
     controller.poll();
-    let progress: Value = serde_json::from_str(&controller.progress().to_string()).unwrap();
+    let progress: Value = serde_json::from_str(controller.progress()).unwrap();
     assert_eq!(progress["activity_id"], 42);
     assert_eq!(progress["label"], "Refreshing APT package lists…");
     assert_eq!(progress["transferred"], 50);
@@ -15681,7 +15669,7 @@ fn running_worker_events_publish_progress_only_while_tracking_a_write() {
         .unwrap();
     controller.poll();
     assert_eq!(
-        serde_json::from_str::<Value>(&controller.progress().to_string()).unwrap(),
+        serde_json::from_str::<Value>(controller.progress()).unwrap(),
         progress
     );
     drop(release);
@@ -15787,7 +15775,7 @@ fn a_cleanup_a_build_uses_waits_and_cleans_once_the_build_ends() {
         }))],
     ));
     controller.poll();
-    let notice: Value = serde_json::from_str(&controller.notice().to_string()).unwrap();
+    let notice: Value = serde_json::from_str(controller.notice()).unwrap();
     assert_eq!(notice["kind"], "info");
     assert_eq!(notice["title"], "Clean cargo task waits for a build");
     assert_eq!(notice["detail"], WAITS_FOR_BUILD);
@@ -16218,7 +16206,7 @@ fn automatic_updates_during_a_build_hold_only_what_a_build_may_run() {
         failures: vec![],
     };
     let state = |controller: &Controller| -> Value {
-        serde_json::from_str(&controller.background_state().to_string()).unwrap()
+        serde_json::from_str(controller.background_state()).unwrap()
     };
     let mut controller = idle_controller();
     controller.set_auto_update(true);
@@ -16376,7 +16364,7 @@ fn an_apps_page_moves_its_data_to_the_trash_after_review() {
         text.ends_with("Moved folders can be restored from the Trash."),
         "{text}"
     );
-    let data: Value = serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
+    let data: Value = serde_json::from_str(controller.confirmation_data()).unwrap();
     assert_eq!(data["action"], "Move to Trash");
     // Confirmed, it runs as it was reviewed, and still is.
     let job = Job::CleanAll(operations.clone());
@@ -16507,7 +16495,7 @@ fn update_all_is_offered_on_the_updates_page_only_however_it_loaded() {
     };
     // Read from the managers.
     for (view, expected) in [("Updates", true), ("Installed", false), ("Updates", true)] {
-        controller.load(view.into(), "", "", false, true);
+        controller.load(view, "", "", false, true);
         settle(&mut controller);
         assert!(!controller.packages.is_empty(), "{view} listed nothing");
         assert_eq!(controller.updates_view, expected, "{view}");
@@ -16527,7 +16515,7 @@ fn update_all_is_offered_on_the_updates_page_only_however_it_loaded() {
         controller
             .prefetched
             .insert(key.clone(), (Instant::now(), Payload::Packages(report)));
-        controller.load(view.into(), "", "", false, false);
+        controller.load(view, "", "", false, false);
         assert!(
             !controller.prefetched.contains_key(&key),
             "{view} was not taken from the preload"
@@ -16742,7 +16730,7 @@ fn a_finished_refresh_records_its_time_even_without_a_readable_report_state() {
         )))],
     ));
     controller.poll();
-    let state: Value = serde_json::from_str(&controller.report_state().to_string()).unwrap();
+    let state: Value = serde_json::from_str(controller.report_state()).unwrap();
     assert!(state["last_success"]["apt"].is_u64(), "{state}");
     settle(&mut controller);
 }
@@ -16796,8 +16784,7 @@ fn an_update_notice_nobody_saw_is_announced_again() {
     };
     for _ in 0..2 {
         controller.finish_background_check(report.clone());
-        let state: Value =
-            serde_json::from_str(&controller.background_state().to_string()).unwrap();
+        let state: Value = serde_json::from_str(controller.background_state()).unwrap();
         assert_eq!(state["notify"], true);
         assert!(!controller
             .notification_history()
@@ -17094,8 +17081,7 @@ fn an_adoption_names_the_checked_copy_over_its_cask() {
             operation.clone(),
             Box::new(plan.clone()),
         )));
-        let data: Value =
-            serde_json::from_str(&controller.confirmation_data().to_string()).unwrap();
+        let data: Value = serde_json::from_str(controller.confirmation_data()).unwrap();
         controller.confirm(false);
         data["summary"].as_str().unwrap().to_owned()
     };
@@ -17503,8 +17489,8 @@ fn reopening_unsupported_updates_does_not_turn_them_into_a_successful_check() {
     // Opening a preload and reopening its saved view must give the same result.
     for _ in 0..2 {
         controller.load("Updates", "", "", false, false);
-        let state: Value = serde_json::from_str(&controller.report_state().to_string())
-            .expect("saved update report");
+        let state: Value =
+            serde_json::from_str(controller.report_state()).expect("saved update report");
         assert_eq!(state["phase"], "unsupported");
         assert_eq!(state["failures"], json!([]));
         assert!(state["checked_at"].as_u64().is_some());
@@ -17526,8 +17512,7 @@ fn reopening_unsupported_updates_does_not_turn_them_into_a_successful_check() {
     drop(gate);
     settle(&mut controller);
     controller.set_phase("loading");
-    let state: Value =
-        serde_json::from_str(&controller.report_state().to_string()).expect("new update report");
+    let state: Value = serde_json::from_str(controller.report_state()).expect("new update report");
     assert_eq!(state["phase"], "loading");
 }
 
@@ -17681,15 +17666,15 @@ fn explicit_check_replaces_the_snapshot_the_updates_page_reopens() {
         old.updates_view = true;
         c.view_cache
             .insert(cache_key("Updates", "", &sources, false), old);
-        c.load("Updates", "", filter.into(), false, false);
+        c.load("Updates", "", filter, false, false);
         assert!(c.rows().contains("previous update"));
-        c.check_for_updates(requested.into());
+        c.check_for_updates(requested);
         assert_eq!(c.source_filter, sources);
         settle(&mut c);
         let checked = c.rows().to_string();
         assert!(checked.contains("synthetic"), "{checked}");
-        c.load("Search", "", filter.into(), false, false);
-        c.load("Updates", "", filter.into(), false, false);
+        c.load("Search", "", filter, false, false);
+        c.load("Updates", "", filter, false, false);
         assert_eq!(c.rows(), checked, "filter {filter:?}");
         assert!(!c.busy());
         assert!(!c.refreshing());
@@ -17706,7 +17691,7 @@ fn explicit_check_also_satisfies_the_same_page_requested_during_the_check() {
         c.check_for_updates("apt");
         assert!(c.checking_updates());
         c.load("Installed", "", "", false, false);
-        c.load("Updates", "", after.into(), sudo, false);
+        c.load("Updates", "", after, sudo, false);
         wait_until(&mut c, |c| !c.checking_updates());
         let same = after == "apt" && !sudo;
         assert_eq!(c.worker.is_none(), same, "filter {after}, sudo {sudo}");

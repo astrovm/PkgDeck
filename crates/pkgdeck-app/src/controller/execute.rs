@@ -56,15 +56,11 @@ pub(super) fn local_input_path(input: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// Extract a local filesystem path from a `file://` URL or an absolute path.
+/// Extract a local filesystem path from a `file://` URL.
 pub(super) fn local_file_url(url: &str) -> Option<PathBuf> {
-    if let Some(path) = url.strip_prefix("file://") {
-        path.starts_with('/').then(|| PathBuf::from(path))
-    } else if !url.contains("://") && url.starts_with('/') {
-        Some(PathBuf::from(url))
-    } else {
-        None
-    }
+    url.strip_prefix("file://")
+        .filter(|path| path.starts_with('/'))
+        .map(PathBuf::from)
 }
 
 /// A Type 2 AppImage, whatever its file is called.
