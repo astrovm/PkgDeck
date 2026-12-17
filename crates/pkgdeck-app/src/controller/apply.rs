@@ -368,32 +368,10 @@ impl Controller {
                 }
             }
             Ok(Payload::RetryPackages(source, retry)) => {
-                self.view_cache.expire();
-                self.invalidate_prefetch();
-                let report = merge_retried_packages(
-                    &self.packages,
-                    &self.failures,
-                    self.successful_sources(),
-                    std::slice::from_ref(&source),
-                    retry,
-                );
-                self.retrying_sources = Some(vec![source]);
-                self.apply(Ok(Payload::Packages(report)));
-                self.retrying_sources = None;
+                self.apply_retried_packages(vec![source], retry);
             }
             Ok(Payload::RetryFailedUpdates(sources, retry)) => {
-                self.view_cache.expire();
-                self.invalidate_prefetch();
-                let report = merge_retried_packages(
-                    &self.packages,
-                    &self.failures,
-                    self.successful_sources(),
-                    &sources,
-                    retry,
-                );
-                self.retrying_sources = Some(sources);
-                self.apply(Ok(Payload::Packages(report)));
-                self.retrying_sources = None;
+                self.apply_retried_packages(sources, retry);
             }
             Ok(Payload::RetryCleanup(source, retry)) => {
                 self.view_cache.expire();
@@ -511,10 +489,10 @@ impl Controller {
                 }
                 self.set_report_state(encoded(state));
                 let frees: u64 = report.items.iter().filter_map(|item| item.bytes).sum();
-                self.failures = report.failures.clone();
-                self.settle_failures(Some(&report));
-                self.cleanup = report.items;
-                self.failures = report.failures;
+                let CleanupReport { items, failures } = report;
+                self.failures = failures;
+                self.settle_failures(Some(&items));
+                self.cleanup = items;
                 self.set_rows(encoded(rows));
                 let status = if incomplete {
                     "Some cleanup sources could not be checked.".to_owned()
@@ -631,5 +609,20 @@ impl Controller {
                 });
             }
         }
+    }
+
+    fn apply_retried_packages(&mut self, sources: Vec<String>, retry: PackageReport) {
+        self.view_cache.expire();
+        self.invalidate_prefetch();
+        let report = merge_retried_packages(
+            &self.packages,
+            &self.failures,
+            self.successful_sources(),
+            &sources,
+            retry,
+        );
+        self.retrying_sources = Some(sources);
+        self.apply(Ok(Payload::Packages(report)));
+        self.retrying_sources = None;
     }
 }

@@ -1121,10 +1121,7 @@ impl Controller {
     }
     fn set_package_report_state(&mut self, report: &PackageReport, loading: bool) {
         let sudo = self.sudo;
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
+        let now = epoch_seconds();
         let retried = self.retrying_sources.clone();
         for source in report
             .successful_sources
@@ -1204,9 +1201,7 @@ impl Controller {
             return;
         }
         if matches!(job, Job::OpenInput(_)) {
-            self.pending = None;
-            self.set_confirmation(String::new());
-            self.set_confirmation_data("{}");
+            self.clear_confirmation();
         }
         let source_filter = self.source_filter.clone();
         let batch_mode = batch_mode(&job);
@@ -1265,15 +1260,7 @@ impl Controller {
                         return;
                     }
                     if let Reply::CleanupPartial(report) = reply {
-                        let mut done: Vec<String> = report
-                            .items
-                            .iter()
-                            .map(|item| item.id.backend.clone())
-                            .chain(report.failures.iter().map(|f| f.backend.clone()))
-                            .collect();
-                        done.sort();
-                        done.dedup();
-                        let _ = sender.send(Reply::Answered(done));
+                        let _ = sender.send(Reply::Answered(cleanup_answered(&report)));
                         return;
                     }
                 }
@@ -1419,6 +1406,19 @@ impl Controller {
         self.set_busy(foreground);
         self.set_writing(writing);
     }
+    pub(super) fn clear_confirmation(&mut self) {
+        self.pending = None;
+        self.set_confirmation(String::new());
+        self.set_confirmation_data("{}");
+    }
+    /// Drop any sources that have answered from the visible pending list.
+    fn mark_answered(&mut self, done: &[String]) {
+        if !self.asked.is_empty() {
+            let mut pending = self.asked.clone();
+            pending.retain(|id| !done.contains(id));
+            self.set_asked(pending);
+        }
+    }
     /// Remember the sources a visible load still waits for and show them.
     fn set_asked(&mut self, sources: Vec<String>) {
         self.asked = sources;
@@ -1556,36 +1556,17 @@ impl Controller {
                     None
                 }
                 Reply::Answered(done) => {
-                    if !self.asked.is_empty() {
-                        let mut pending = self.asked.clone();
-                        pending.retain(|id| !done.contains(id));
-                        self.set_asked(pending);
-                    }
+                    self.mark_answered(&done);
                     None
                 }
                 // Partials are cumulative: a source counts as answered once
                 // it succeeded or failed.
                 Reply::Partial(report) => {
-                    if !self.asked.is_empty() {
-                        let answered = answered(&report);
-                        let mut pending = self.asked.clone();
-                        pending.retain(|id| !answered.contains(id));
-                        self.set_asked(pending);
-                    }
+                    self.mark_answered(&answered(&report));
                     Some(Reply::Partial(report))
                 }
                 Reply::CleanupPartial(report) => {
-                    if !self.asked.is_empty() {
-                        let done: Vec<&str> = report
-                            .items
-                            .iter()
-                            .map(|item| item.id.backend.as_str())
-                            .chain(report.failures.iter().map(|f| f.backend.as_str()))
-                            .collect();
-                        let mut pending = self.asked.clone();
-                        pending.retain(|id| !done.contains(&id.as_str()));
-                        self.set_asked(pending);
-                    }
+                    self.mark_answered(&cleanup_answered(&report));
                     Some(Reply::CleanupPartial(report))
                 }
                 // Sent just before Done, which reads it, so it is kept

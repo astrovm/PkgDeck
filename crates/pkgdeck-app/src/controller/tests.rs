@@ -14832,10 +14832,7 @@ fn cleanup_only_settles_failures_for_tasks_that_are_gone() {
         .map(|operation| (operation, "a known failure".into()))
         .into();
 
-    controller.settle_failures(Some(&CleanupReport {
-        items: vec![kept],
-        failures: vec![],
-    }));
+    controller.settle_failures(Some(&[kept]));
     let left: Vec<_> = controller.failed.iter().map(|(op, _)| op).collect();
     assert_eq!(left, [&keep_failure, &install_failure]);
 

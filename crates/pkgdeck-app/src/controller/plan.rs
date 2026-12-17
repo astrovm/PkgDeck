@@ -193,6 +193,17 @@ pub(super) fn answered(report: &PackageReport) -> Vec<String> {
         .chain(failed)
         .collect()
 }
+pub(super) fn cleanup_answered(report: &CleanupReport) -> Vec<String> {
+    let mut ids: Vec<String> = report
+        .items
+        .iter()
+        .map(|item| item.id.backend.clone())
+        .chain(report.failures.iter().map(|f| f.backend.clone()))
+        .collect();
+    ids.sort();
+    ids.dedup();
+    ids
+}
 pub(super) fn encoded(value: impl serde::Serialize) -> String {
     serde_json::to_string(&value).expect("serializable frontend data")
 }
@@ -522,9 +533,7 @@ impl Controller {
             &self.failed_updates,
         );
         if plan.operations.is_empty() {
-            self.pending = None;
-            self.set_confirmation(String::new());
-            self.set_confirmation_data("{}");
+            self.clear_confirmation();
         } else {
             let count = plan.operations.len();
             let noun = if count == 1 { "package" } else { "packages" };

@@ -844,8 +844,6 @@ impl Catalog {
             collect_files(&dir.join("appdata"), &mut files);
         }
         for dir in [
-            "usr/share/metainfo",
-            "usr/share/appdata",
             "var/lib/swcatalog/xml",
             "var/cache/swcatalog/xml",
             "var/cache/swcatalog/yaml",
@@ -860,7 +858,6 @@ impl Catalog {
         }
         let mut flatpak = vec![path("var/lib/flatpak/appstream")];
         if let Some(home) = home {
-            collect_files(&home.join(".local/share/metainfo"), &mut files);
             flatpak.push(home.join(".local/share/flatpak/appstream"));
         }
         for path in flatpak {

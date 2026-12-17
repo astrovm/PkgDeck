@@ -177,6 +177,12 @@ pub(super) fn source_row(source: &Source) -> Value {
         "summary": source_status(source), "available": state == "available",
         "availability_kind": state, "check_failed": source.availability.is_err(), "capabilities": source.capabilities})
 }
+pub(super) fn is_cancelled(error: &EngineError) -> bool {
+    matches!(
+        error,
+        EngineError::Cancelled | EngineError::Execution(ExecutionError::Cancelled)
+    )
+}
 pub(super) fn failure_kind(error: &EngineError) -> &'static str {
     failure_kind_for(error, None)
 }
@@ -184,8 +190,7 @@ pub(super) fn failure_kind_for(error: &EngineError, backend: Option<&str>) -> &'
     match error {
         EngineError::Unsupported { .. } => "unsupported",
         EngineError::Unavailable { .. } => "unavailable",
-        EngineError::Cancelled
-        | EngineError::Execution(pkgdeck_core::process::ExecutionError::Cancelled) => "cancelled",
+        error if is_cancelled(error) => "cancelled",
         EngineError::Execution(
             pkgdeck_core::process::ExecutionError::AuthorizationCancelled
             | pkgdeck_core::process::ExecutionError::AuthorizationDenied,
@@ -249,10 +254,6 @@ pub(super) fn merge_retried_packages(
         failures,
         successful_sources,
     }
-}
-/// A plain-language reason a change failed, with what to do next.
-pub(super) fn write_error_text(error: &EngineError, backend: Option<&str>, sudo: bool) -> String {
-    plain_error(error, backend, sudo)
 }
 /// What people call what a change targets, remembered when the change is
 /// confirmed so its progress and result can name it: packages by display
@@ -371,17 +372,13 @@ pub(super) fn preflight_notice(
         Job::PlanAdoptAll(_) => ("Managing your AppImages with PkgDeck".to_owned(), vec![]),
         _ => return None,
     };
-    if matches!(
-        error,
-        EngineError::Cancelled
-            | EngineError::Execution(pkgdeck_core::process::ExecutionError::Cancelled)
-    ) {
+    if is_cancelled(error) {
         return None;
     }
     Some(json!({
         "kind": "error",
         "title": format!("{title} couldn't be prepared"),
-        "detail": write_error_text(error, job_backend(&operations), sudo),
+        "detail": plain_error(error, job_backend(&operations), sudo),
         "urgent": is_denied(error),
     }))
 }
@@ -507,10 +504,7 @@ pub(super) fn with_subject(mut notice: Value, subject: Value) -> Value {
 /// longer fits a part of it.
 pub(super) fn retry_job(job: &Job, result: &Result<Payload, EngineError>) -> Option<Job> {
     let failed: Vec<bool> = match result {
-        Err(EngineError::Cancelled)
-        | Err(EngineError::Execution(pkgdeck_core::process::ExecutionError::Cancelled)) => {
-            return None
-        }
+        Err(error) if is_cancelled(error) => return None,
         Err(_) => job.operations().iter().map(|_| true).collect(),
         Ok(Payload::Batch(ran)) => ran.outcomes().map(|o| o == Outcome::Failed).collect(),
         Ok(_) => return None,
@@ -636,10 +630,7 @@ pub(super) fn write_notice(
         && !matches!(job, Job::Write(_, Some(plan), _) if plan.adopts.is_some());
     let subject = notice_subject(&operations, names, allow_undo);
     let notice = match result {
-        Err(
-            EngineError::Cancelled
-            | EngineError::Execution(pkgdeck_core::process::ExecutionError::Cancelled),
-        ) => {
+        Err(error) if is_cancelled(error) => {
             json!({"kind": "info", "title": "Cancelled. Nothing else was changed."})
         }
         Err(EngineError::Refused {
@@ -656,7 +647,7 @@ pub(super) fn write_notice(
                 [one] => failed_title(one, names),
                 _ => format!("{title} failed"),
             },
-            "detail": write_error_text(error, job_backend(&operations), sudo),
+            "detail": plain_error(error, job_backend(&operations), sudo),
         }),
         Ok(Payload::Batch(ran))
             if !ran.outcomes().any(|o| o == Outcome::Failed)

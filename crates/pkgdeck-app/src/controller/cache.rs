@@ -384,7 +384,7 @@ impl Controller {
         else {
             return;
         };
-        let message = write_error_text(error, Some(&id.backend), self.sudo);
+        let message = plain_error(error, Some(&id.backend), self.sudo);
         let same = same_app_sources(&self.packages, id);
         self.set_details(encoded(json!({
             "package": package_row(&package, &same, None),

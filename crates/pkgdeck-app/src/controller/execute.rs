@@ -18,13 +18,9 @@ pub(super) fn local_input_path(input: &str) -> Result<PathBuf, String> {
     let input = input.trim();
     let path = if let Some(encoded) = input.strip_prefix("file://") {
         let encoded = encoded
-            .strip_prefix("localhost/")
-            .map_or(encoded, |rest| rest);
-        let encoded = if input.starts_with("file://localhost/") {
-            format!("/{encoded}")
-        } else {
-            encoded.to_owned()
-        };
+            .strip_prefix("localhost")
+            .filter(|rest| rest.starts_with('/'))
+            .unwrap_or(encoded);
         if !encoded.starts_with('/') {
             return Err("Only local file URLs are supported.".into());
         }
@@ -382,10 +378,7 @@ pub(super) fn execute(
                         .retain(|failure| !failures.iter().any(|f| f.backend == failure.backend));
                     report.failures.extend(failures);
                     // A missing tool isn't a failed check. Broken installs and real errors stay.
-                    report.failures.retain(|failure| {
-                        !matches!(&failure.error, EngineError::Unavailable { reason, .. }
-                            if pkgdeck_core::backends::is_missing_tool_reason(reason))
-                    });
+                    drop_missing_tool_failures(&mut report.failures, true);
                     filter_updates(&mut report);
                     Ok(Payload::CheckedUpdates(Box::new(report), ran))
                 }
@@ -588,7 +581,10 @@ pub(super) fn execute(
             for item in &items {
                 engine.remember_cleanup_plan(item.clone());
             }
-            let operations = Job::RetryCleans(items.clone()).operations();
+            let operations: Vec<_> = items
+                .iter()
+                .map(|item| Operation::Clean(item.id.clone()))
+                .collect();
             let ran = batch(engine, &operations, Vec::new(), cancel, send);
             Ok(Payload::RetriedCleans(items, ran))
         }

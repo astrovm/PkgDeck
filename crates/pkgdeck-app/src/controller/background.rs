@@ -37,10 +37,7 @@ impl Controller {
         metered: bool,
         force: bool,
     ) {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
+        let now = epoch_seconds();
         let busy =
             self.worker.is_some() || !self.confirmed_queue.is_empty() || self.pending.is_some();
         // Updates waiting for power, a build or Cua Driver to go idle: check
@@ -156,10 +153,7 @@ impl Controller {
     pub(super) fn driver_is_idle(&mut self) -> bool {
         let natives = self.natives;
         let work = (natives.driver_work)(&(natives.host)());
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
+        let now = epoch_seconds();
         self.driver_idle.update(work, now)
     }
     /// Why automatic updates wait now, if they still do. A new reason
@@ -697,7 +691,7 @@ impl Controller {
     /// Forgets the failed rows a complete look shows done anyway, such as
     /// an update made some other way or a cleanup task that is gone. The
     /// failure goes too once none of its steps is left.
-    pub(super) fn settle_failures(&mut self, cleanup: Option<&CleanupReport>) {
+    pub(super) fn settle_failures(&mut self, cleanup: Option<&[CleanupItem]>) {
         let view = self.active_view.clone();
         let updates = self.updates_view;
         let packages = &self.packages;
@@ -714,8 +708,8 @@ impl Controller {
                 .any(|failure| failure.backend == backend)
         };
         let done = |operation: &Operation| match operation {
-            Operation::Clean(id) => cleanup.is_some_and(|report| {
-                answered(&id.backend) && !report.items.iter().any(|item| item.id == *id)
+            Operation::Clean(id) => cleanup.is_some_and(|items| {
+                answered(&id.backend) && !items.iter().any(|item| item.id == *id)
             }),
             _ if cleanup.is_some() => false,
             Operation::Upgrade(id) => {
@@ -780,18 +774,22 @@ impl Controller {
         let sudo = self.sudo;
         let outcomes: Vec<(Operation, Option<String>)> = match result {
             // A task waiting for a build hasn't failed.
-            Err(
-                EngineError::Cancelled
-                | EngineError::Execution(pkgdeck_core::process::ExecutionError::Cancelled)
-                | EngineError::Refused {
-                    refusal: Refusal::Building,
-                    ..
-                },
-            ) => return,
+            Err(error)
+                if is_cancelled(error)
+                    || matches!(
+                        error,
+                        EngineError::Refused {
+                            refusal: Refusal::Building,
+                            ..
+                        }
+                    ) =>
+            {
+                return;
+            }
             Err(error) => operations
                 .into_iter()
                 .map(|operation| {
-                    let reason = write_error_text(error, Some(operation.backend()), sudo);
+                    let reason = plain_error(error, Some(operation.backend()), sudo);
                     (operation, Some(reason))
                 })
                 .collect(),
@@ -882,10 +880,7 @@ impl Controller {
         let answered: Vec<&str> = answered.iter().map(String::as_str).collect();
         self.failed_updates.keep_waiting(&answered, &waiting);
         let result = self.background_schedule.complete(&report);
-        let checked = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
+        let checked = epoch_seconds();
         let failures: Vec<_> = report
             .failures
             .iter()
@@ -914,10 +909,7 @@ impl Controller {
             .ok()
             .and_then(|state| state["available"].as_u64())
             .unwrap_or(0);
-        let checked = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
+        let checked = epoch_seconds();
         let failures: Vec<_> = match error {
             EngineError::Incomplete(sources) => sources
                 .iter()
