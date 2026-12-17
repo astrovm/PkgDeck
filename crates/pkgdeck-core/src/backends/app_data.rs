@@ -31,10 +31,7 @@ pub fn app_data_task(id: &PackageId) -> Option<CleanupId> {
 
 /// The person's home on the host, when it's known and absolute.
 pub(super) fn home<T: Transport + ?Sized>(transport: &T) -> Option<PathBuf> {
-    transport
-        .env("HOME")
-        .map(PathBuf::from)
-        .filter(|home| home.is_absolute())
+    transport_path(transport, "HOME")
 }
 
 /// The person's Trash on the host.

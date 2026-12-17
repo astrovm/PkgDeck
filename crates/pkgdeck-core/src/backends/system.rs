@@ -1155,13 +1155,7 @@ impl<T: Transport> Backend for SystemManager<T> {
             .ok_or(EngineError::NotFound)
     }
     fn detect(&mut self, cancel: &Cancellation) -> Result<Availability, EngineError> {
-        match self.query_term(true, "", cancel) {
-            Ok(_) => Ok(Availability::Available),
-            Err(EngineError::Execution(ExecutionError::Disabled(reason))) => {
-                Ok(Availability::Unavailable(reason))
-            }
-            Err(error) => Err(error),
-        }
+        engine_availability(self.query_term(true, "", cancel))
     }
     fn search(&mut self, query: &str, cancel: &Cancellation) -> Result<Vec<Package>, EngineError> {
         let query = query.trim();
@@ -1329,11 +1323,7 @@ impl<T: Transport> Backend for SystemManager<T> {
                 "Installing local {} package…",
                 self.kind.id()
             )));
-            let result = self.call(args, cancel, true)?;
-            bytes(self.kind.id(), result.clone())?;
-            return Ok(OperationOutcome {
-                cancellation_deferred: result.cancellation_deferred,
-            });
+            return outcome(self.kind.id(), self.call(args, cancel, true)?);
         }
         // Snap has no metadata-only refresh. `snap refresh` upgrades every snap,
         // so the refresh runs the read-only listing instead.
@@ -1409,10 +1399,7 @@ impl<T: Transport> Backend for SystemManager<T> {
         {
             return Err(ExecutionError::Unreachable(line).into());
         }
-        bytes(self.kind.id(), result.clone())?;
-        Ok(OperationOutcome {
-            cancellation_deferred: result.cancellation_deferred,
-        })
+        outcome(self.kind.id(), result)
     }
     /// pacman updates what an update needs, but not the installed packages
     /// that need the exact version it replaces, like systemd-sysvcompat
@@ -1514,13 +1501,8 @@ impl<T: Transport> Backend for SystemManager<T> {
             let mut args: Vec<OsString> = fixed.into_iter().map(OsString::from).collect();
             args.extend(names.into_iter().map(OsString::from));
             let result = self.call_with("pacman", args, cancel, true)?;
-            bytes("pacman", result.clone())?;
-            Ok(vec![
-                OperationOutcome {
-                    cancellation_deferred: result.cancellation_deferred,
-                };
-                operations.len()
-            ])
+            let outcome = outcome("pacman", result)?;
+            Ok(vec![outcome; operations.len()])
         })();
         Some(grouped)
     }

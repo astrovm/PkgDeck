@@ -101,25 +101,21 @@ fn start_flatpak(
     let bridge = (runtime == Runtime::Flatpak).then_some(host_program);
     let mut command = flatpak_launch_command(id)?;
     command.program = program.into();
-    desktop_exec::spawn(&command, bridge).map_err(|error| EngineError::InvalidResponse {
-        backend: "flatpak".into(),
-        reason: format!("couldn't start it: {error}"),
-    })
+    desktop_exec::spawn(&command, bridge)
+        .map_err(|error| invalid("flatpak", format!("couldn't start it: {error}")))
 }
 
 /// `flatpak run` for the installation `id` is in.
 fn flatpak_launch_command(id: &PackageId) -> Result<desktop_exec::Command, EngineError> {
-    let invalid = |reason: &str| EngineError::InvalidResponse {
-        backend: "flatpak".into(),
-        reason: reason.into(),
-    };
     let installation = match id.scope {
         Scope::System => "--system",
         Scope::User { .. } => "--user",
-        Scope::Environment { .. } => return Err(invalid("only system and user apps can start")),
+        Scope::Environment { .. } => {
+            return Err(invalid("flatpak", "only system and user apps can start"))
+        }
     };
     if id.backend != "flatpak" || id.name.is_empty() || id.name.starts_with('-') {
-        return Err(invalid("not a Flatpak app"));
+        return Err(invalid("flatpak", "not a Flatpak app"));
     }
     let mut arguments = vec!["run".to_owned(), installation.to_owned()];
     if !id.architecture.is_empty() {
@@ -742,6 +738,31 @@ fn bytes(backend: &str, result: Completion) -> Result<Vec<u8>, EngineError> {
     }
     Ok(result.stdout)
 }
+fn utf8(backend: &str, result: Completion) -> Result<String, EngineError> {
+    String::from_utf8(bytes(backend, result)?).map_err(|error| invalid(backend, error))
+}
+fn json<T: serde::de::DeserializeOwned>(
+    backend: &str,
+    result: Completion,
+) -> Result<T, EngineError> {
+    serde_json::from_slice(&bytes(backend, result)?).map_err(|error| invalid(backend, error))
+}
+fn outcome(backend: &str, result: Completion) -> Result<OperationOutcome, EngineError> {
+    let cancellation_deferred = result.cancellation_deferred;
+    bytes(backend, result)?;
+    Ok(OperationOutcome {
+        cancellation_deferred,
+    })
+}
+fn os_args(args: &[&str]) -> Vec<OsString> {
+    args.iter().map(OsString::from).collect()
+}
+fn transport_path(transport: &(impl Transport + ?Sized), name: &str) -> Option<PathBuf> {
+    transport
+        .env(name)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+}
 /// Run `work` on each item in `items` using up to `limit` worker threads,
 /// preserving the input order. Stops claiming new items once `cancel` is set.
 pub(super) fn parallel_map<T: Sync, U: Send>(
@@ -794,6 +815,16 @@ fn availability(result: Result<Completion, ExecutionError>) -> Result<Availabili
         Ok(_) => Ok(Availability::Available),
         Err(ExecutionError::Disabled(reason)) => Ok(Availability::Unavailable(reason)),
         Err(error) => Err(error.into()),
+    }
+}
+
+fn engine_availability<T>(result: Result<T, EngineError>) -> Result<Availability, EngineError> {
+    match result {
+        Ok(_) => Ok(Availability::Available),
+        Err(EngineError::Execution(ExecutionError::Disabled(reason))) => {
+            Ok(Availability::Unavailable(reason))
+        }
+        Err(error) => Err(error),
     }
 }
 

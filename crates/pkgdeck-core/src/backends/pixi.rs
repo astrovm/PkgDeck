@@ -3,7 +3,10 @@
 //! An environment is named after the tool it was installed for and exposes
 //! its commands. Updates stay within the version spec the global manifest
 //! records for the environment, as `pixi global update` does.
-use super::{bytes, conda::compare_versions, invalid, NativeTransport, Transport};
+use super::{
+    availability, bytes, conda::compare_versions, invalid, transport_path, NativeTransport,
+    Transport,
+};
 use crate::{engine::*, package::*, process::*};
 use serde::Deserialize;
 use serde_json::Value;
@@ -252,13 +255,8 @@ impl<T: Transport> Pixi<T> {
     }
 
     fn home(&self) -> Option<PathBuf> {
-        let absolute = |name: &str| {
-            self.transport
-                .env(name)
-                .map(PathBuf::from)
-                .filter(|path| path.is_absolute())
-        };
-        absolute("PIXI_HOME").or_else(|| absolute("HOME").map(|home| home.join(".pixi")))
+        transport_path(&self.transport, "PIXI_HOME")
+            .or_else(|| transport_path(&self.transport, "HOME").map(|home| home.join(".pixi")))
     }
 
     fn list(&self, cancel: &Cancellation) -> Result<Vec<GlobalEnvironment>, EngineError> {
@@ -454,15 +452,10 @@ impl<T: Transport> Backend for Pixi<T> {
         CAPABILITIES
     }
     fn detect(&mut self, cancel: &Cancellation) -> Result<Availability, EngineError> {
-        match self
-            .transport
-            .dev_tool(ID, &["--version".into()], cancel, false)
-        {
-            Ok(_) => Ok(Availability::Available),
-            Err(ExecutionError::Disabled(reason)) => Ok(Availability::Unavailable(reason)),
-            Err(ExecutionError::Cancelled) => Err(EngineError::Cancelled),
-            Err(error) => Err(error.into()),
-        }
+        availability(
+            self.transport
+                .dev_tool(ID, &["--version".into()], cancel, false),
+        )
     }
     fn may_have(&self, name: &str) -> bool {
         valid_name(name)

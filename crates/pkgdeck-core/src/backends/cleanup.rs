@@ -92,10 +92,7 @@ impl<T: Transport + Sync> Flatpak<T> {
             true,
             system,
         )?;
-        bytes("flatpak", result.clone())?;
-        Ok(OperationOutcome {
-            cancellation_deferred: result.cancellation_deferred,
-        })
+        outcome("flatpak", result)
     }
 }
 
@@ -131,11 +128,7 @@ impl<T: Transport> DevTool<T> {
             ),
             _ => return Err(self.unsupported(Capability::Clean)),
         };
-        let output = String::from_utf8(bytes(
-            self.kind.id(),
-            self.cache_call(args, cancel, false)?,
-        )?)
-        .map_err(|error| invalid(self.kind.id(), error))?;
+        let output = utf8(self.kind.id(), self.cache_call(args, cancel, false)?)?;
         let (present, preview, size) = match self.kind {
             DevKind::Uv => {
                 let size: u64 = output
@@ -220,11 +213,7 @@ impl<T: Transport> DevTool<T> {
         if self.cleanup_cache(cancel)?.is_empty() {
             return Err(EngineError::NotFound);
         }
-        let result = self.cache_call(args, cancel, true)?;
-        bytes(self.kind.id(), result.clone())?;
-        Ok(OperationOutcome {
-            cancellation_deferred: result.cancellation_deferred,
-        })
+        outcome(self.kind.id(), self.cache_call(args, cancel, true)?)
     }
 }
 
@@ -262,16 +251,11 @@ impl<T: Transport> Apt<T> {
             "--purge",
             "autoremove",
         ];
-        let output = String::from_utf8(bytes(
+        let output = utf8(
             "apt",
-            self.transport.system_manager(
-                "apt-get",
-                &args.iter().map(OsString::from).collect::<Vec<_>>(),
-                cancel,
-                false,
-            )?,
-        )?)
-        .map_err(|error| invalid("apt", error))?;
+            self.transport
+                .system_manager("apt-get", &os_args(&args), cancel, false)?,
+        )?;
         let actionable: Vec<_> = output
             .lines()
             .filter(|line| {
@@ -321,7 +305,7 @@ impl<T: Transport> Apt<T> {
         // `apt-get clean` empties the download cache, so what it frees is
         // the size of the downloads there. They are readable without a
         // password; only archives/partial is root's.
-        let config = String::from_utf8(bytes(
+        let config = utf8(
             "apt",
             self.transport.system_manager(
                 "apt-config",
@@ -338,8 +322,7 @@ impl<T: Transport> Apt<T> {
                 cancel,
                 false,
             )?,
-        )?)
-        .map_err(|error| invalid("apt", error))?;
+        )?;
         let value = |key: &str| {
             config
                 .lines()
@@ -353,7 +336,7 @@ impl<T: Transport> Apt<T> {
         let archives = PathBuf::from(value("ROOT")?)
             .join(value("CACHE")?)
             .join(value("ARCHIVES")?);
-        let entries = bytes(
+        let sizes = utf8(
             "apt",
             self.transport.system_manager(
                 "find",
@@ -371,13 +354,11 @@ impl<T: Transport> Apt<T> {
                 cancel,
                 false,
             )?,
-        )?;
-        let sizes = String::from_utf8(entries)
-            .map_err(|error| invalid("apt", error))?
-            .lines()
-            .map(|line| line.trim().parse::<u64>())
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| invalid("apt", error))?;
+        )?
+        .lines()
+        .map(|line| line.trim().parse::<u64>())
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| invalid("apt", error))?;
         if sizes.is_empty() {
             return Ok(None);
         }

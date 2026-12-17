@@ -24,11 +24,7 @@ const SHORTEST: Duration = Duration::from_secs(2 * 86_400);
 /// The hub cache: `HF_HUB_CACHE`, `HF_HOME/hub`, or `huggingface/hub` in
 /// the cache folder, which is `~/.cache` on macOS too.
 pub(super) fn hub(host: &Host) -> Option<PathBuf> {
-    let var = |name: &str| {
-        host.var(name)
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-    };
+    let var = |name: &str| host.abs_var(name);
     var("HF_HUB_CACHE")
         .or_else(|| var("HF_HOME").map(|home| home.join("hub")))
         .or_else(|| {

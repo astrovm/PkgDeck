@@ -4,7 +4,7 @@
 //! Rows come from the version 3 profile JSON. Versions are read from store
 //! paths for display only: whether an upgrade exists depends on evaluating
 //! the flake, so update status stays unknown instead of being guessed.
-use super::{bytes, invalid, NativeTransport, Transport};
+use super::{availability, bytes, invalid, outcome, NativeTransport, Transport};
 use crate::{engine::*, package::*, process::*};
 use serde::Deserialize;
 use std::{collections::BTreeMap, ffi::OsString};
@@ -147,12 +147,7 @@ impl<T: Transport> Nix<T> {
     }
 
     fn write(&self, args: &[&str], cancel: &Cancellation) -> Result<OperationOutcome, EngineError> {
-        let completion = self.call(args, cancel, true)?;
-        let deferred = completion.cancellation_deferred;
-        bytes(ID, completion)?;
-        Ok(OperationOutcome {
-            cancellation_deferred: deferred,
-        })
+        outcome(ID, self.call(args, cancel, true)?)
     }
 }
 
@@ -164,15 +159,10 @@ impl<T: Transport> Backend for Nix<T> {
         CAPABILITIES
     }
     fn detect(&mut self, cancel: &Cancellation) -> Result<Availability, EngineError> {
-        match self
-            .transport
-            .dev_tool(ID, &["--version".into()], cancel, false)
-        {
-            Ok(_) => Ok(Availability::Available),
-            Err(ExecutionError::Disabled(reason)) => Ok(Availability::Unavailable(reason)),
-            Err(ExecutionError::Cancelled) => Err(EngineError::Cancelled),
-            Err(error) => Err(error.into()),
-        }
+        availability(
+            self.transport
+                .dev_tool(ID, &["--version".into()], cancel, false),
+        )
     }
     fn may_have(&self, name: &str) -> bool {
         valid_name(name)

@@ -11,9 +11,7 @@ use std::{fs, path::Path};
 const AVD_DEPTH: usize = 2;
 
 fn var(host: &Host, name: &str) -> Option<PathBuf> {
-    host.var(name)
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
+    host.abs_var(name)
 }
 
 /// The SDK: `ANDROID_HOME`, `ANDROID_SDK_ROOT`, or where Android Studio
