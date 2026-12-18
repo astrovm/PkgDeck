@@ -1,7 +1,7 @@
 class Pkd < Formula
   desc "Command-line tool to manage packages across native package managers"
   homepage "https://github.com/astrovm/PkgDeck"
-  version "0.16.0"
+  version "0.17.0"
   license "MIT"
 
   # macOS gets pkd with the app: brew install astrovm/pkgdeck/pkgdeck
@@ -9,10 +9,10 @@ class Pkd < Formula
 
   if Hardware::CPU.arm?
     url "https://github.com/astrovm/PkgDeck/releases/download/v#{version}/PkgDeck-v#{version}-linux-aarch64-cli.tar.gz"
-    sha256 "0f1ad05234dcc898ccbd949289f0d3a735338de4ecefc78576fec976fa491835"
+    sha256 "1acd027bccb112188e70fa528f0351ef61632f0af3a680161a3ae6256ff12606"
   else
     url "https://github.com/astrovm/PkgDeck/releases/download/v#{version}/PkgDeck-v#{version}-linux-x86_64-cli.tar.gz"
-    sha256 "d838c4ea391eb6373289ddf45cf32da6277a48db3e27476bbf2f82f8328ad5dc"
+    sha256 "d4139f3b6f1ccea546eaa2f15c134f631e500b8a8c7a8e21a06970663c8bdd62"
   end
 
   def install
