@@ -10,6 +10,18 @@
   <url type="homepage">https://github.com/astrovm/PkgDeck</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.17.0" date="2026-12-18">
+      <description>
+        <p>Animated loading feedback, faster parallel checks and updates, and clearer error recovery.</p>
+        <ul>
+          <li>Lists now show pulsing placeholders, a sliding top progress bar, and a header spinner while loading or refreshing</li>
+          <li>Package checks, refreshes, and multi-source updates run in parallel for faster startup and execution</li>
+          <li>Tools such as pnpm, npm, and pipx automatically find runtimes installed through fnm, nvm, Volta, or mise even when they aren't on PATH</li>
+          <li>Source checks explain missing runtimes and PATH problems in plain language with copyable fixes, Retry, and Turn off actions</li>
+          <li>Background tooltips stay hidden while a dialog is open, and inline row errors wrap cleanly inside their column</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.16.0" date="2026-12-12">
       <description>
         <p>PkgDeck now draws its desktop window with GPUI on Linux and macOS.</p>
