@@ -932,12 +932,15 @@ impl Render for Window {
             let page = page
                 .role(Role::Group)
                 .a11y_synthetic_children(|tree| tree.parent_node().set_hidden());
+            self.rendering_overlay = true;
+            let overlay = self.overlay(dialog, window, cx);
+            self.rendering_overlay = false;
             div()
                 .relative()
                 .size_full()
                 .overflow_hidden()
                 .child(page)
-                .child(self.overlay(dialog, window, cx))
+                .child(overlay)
                 .into_any_element()
         } else {
             page.into_any_element()

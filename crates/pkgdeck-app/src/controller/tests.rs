@@ -17885,6 +17885,31 @@ fn failure_remediation_and_missing_tool_filtering_cover_common_errors() {
         .unwrap()
         .hint
         .contains("Python 3"));
+    for (stderr, expected) in [
+        (
+            "env: 'node': No such file or directory\nenv: use -[v]S to pass options in shebang lines\n",
+            "Node.js",
+        ),
+        ("env: \u{2018}node\u{2019}: No such file or directory\n", "Node.js"),
+        ("sh: 1: node: not found\n", "Node.js"),
+        ("env: 'python': No such file or directory\n", "Python"),
+        ("env: 'ruby': No such file or directory\n", "Ruby"),
+        ("env: 'php': No such file or directory\n", "PHP"),
+    ] {
+        let err = failed(127, stderr);
+        assert!(
+            remediation(&err, Some("pnpm"))
+                .unwrap()
+                .hint
+                .contains(expected),
+            "{stderr}"
+        );
+    }
+    let unknown_env = failed(127, "env: 'mysterytool': No such file or directory\n");
+    assert!(remediation(&unknown_env, Some("pnpm"))
+        .unwrap()
+        .hint
+        .contains("wasn't found on PATH"));
 
     let pnpm_setup = EngineError::Unavailable {
         backend: "pnpm".into(),
