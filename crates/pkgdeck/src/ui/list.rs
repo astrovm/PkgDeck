@@ -446,7 +446,7 @@ impl Window {
                     &app.settings.search_hint,
                 )));
         }
-        if (app.busy && !app.writing) || app.refreshing {
+        if app.is_list_loading() {
             return self.empty_skeleton();
         }
         let failures = app.read_failures();
@@ -769,7 +769,7 @@ impl Window {
         } else {
             render(None).into_any_element()
         };
-        let refreshing = (self.app.busy && !self.app.writing) || self.app.refreshing;
+        let refreshing = self.app.is_list_loading();
         let retaining = self.app.retained.is_some();
         let list_body = self
             .scrolling_list(self.list.clone(), rows, height, window, cx)
@@ -1060,12 +1060,15 @@ impl Window {
             let content = row()
                 .id(("summary", index))
                 .flex_1()
+                .min_w_0()
                 .gap(unit(4.))
                 .when(failed.is_some(), |d| {
                     d.child(self.icon("warning", 14., warning))
                 })
                 .child(
                     self.muted(text.clone())
+                        .flex_1()
+                        .min_w_0()
                         .text_color(if failed.is_some() { warning } else { muted })
                         .when(cols.compact(), |d| d.truncate())
                         .when(!cols.compact(), |d| d.line_clamp(2)),

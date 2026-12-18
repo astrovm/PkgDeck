@@ -158,10 +158,9 @@ impl Window {
                 .id("status")
                 .gap(unit(6.))
                 .child(self.muted(line).truncate())
-                .when(
-                    ((app.busy && !app.writing) || app.refreshing) && !app.items.is_empty(),
-                    |d| d.child(self.icon("spinner", 14., p.accent)),
-                );
+                .when(app.is_list_loading() && !app.items.is_empty(), |d| {
+                    d.child(self.icon("spinner", 14., p.accent))
+                });
             heading = heading.child(line.when_some(hover, |d, tip| hint(d, self.skin, tip)));
         }
         let mut controls = row().flex_shrink_0().gap(unit(if tight { 3. } else { 8. }));

@@ -317,8 +317,10 @@ impl Button {
                     }))
             })
             .when_some(tip, move |d, tip| {
-                d.aria_description(tip.clone())
-                    .tooltip(move |_, cx| cx.new(|_| Tooltip(skin, tip.clone())).into())
+                let blocked = view.tooltips_blocked();
+                d.aria_description(tip.clone()).when(!blocked, |d| {
+                    d.tooltip(move |_, cx| cx.new(|_| Tooltip(skin, tip.clone())).into())
+                })
             })
             .when_some(self.icon, |d, name| {
                 let size = if self.compact { 15. } else { 17. };
@@ -350,6 +352,10 @@ pub(super) enum Field {
 }
 
 impl Window {
+    pub(super) fn tooltips_blocked(&self) -> bool {
+        self.modal.is_some() && !self.rendering_overlay
+    }
+
     #[track_caller]
     pub(super) fn muted(&self, text: impl Into<SharedString>) -> Div {
         label(text)

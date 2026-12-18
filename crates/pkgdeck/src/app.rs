@@ -1751,6 +1751,12 @@ impl App {
                 || self.progress.for_row(identity, source).is_some())
     }
 
+    /// Whether the active list view is loading or refreshing its rows.
+    pub fn is_list_loading(&self) -> bool {
+        (self.busy && (!self.writing || (self.checking_updates && self.page == Page::Updates)))
+            || self.refreshing
+    }
+
     pub fn check_sources(&mut self) {
         self.ctl.check_sources();
         self.react();

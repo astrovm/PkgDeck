@@ -3888,3 +3888,30 @@ fn merged_read_failures_preserve_hint_command_and_output() {
         Some("ERR_PNPM_GLOBAL_BIN_DIR_NOT_IN_PATH")
     );
 }
+
+#[test]
+fn list_loading_includes_updates_refresh_while_writing_indexes() {
+    let mut app = app();
+    app.page = Page::Updates;
+    assert!(!app.is_list_loading());
+
+    app.busy = true;
+    app.writing = false;
+    assert!(app.is_list_loading());
+
+    app.writing = true;
+    app.checking_updates = false;
+    assert!(!app.is_list_loading());
+
+    app.checking_updates = true;
+    assert!(app.is_list_loading());
+
+    app.page = Page::Installed;
+    assert!(!app.is_list_loading());
+
+    app.busy = false;
+    app.writing = false;
+    app.checking_updates = false;
+    app.refreshing = true;
+    assert!(app.is_list_loading());
+}

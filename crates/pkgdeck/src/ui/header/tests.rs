@@ -351,23 +351,26 @@ fn the_subtitle_spins_only_while_reading_over_visible_results() {
         .root
         .read_with(&f.cx, |view, _| view.skin.palette.accent)
         .expect("spinner ink");
-    for (busy, writing, refreshing, empty, spinning) in [
-        (false, false, false, false, false),
-        (false, false, true, false, true),
-        (true, true, false, false, false),
-        (true, false, false, false, true),
-        (true, false, false, true, false),
+    for (busy, writing, checking, refreshing, empty, spinning) in [
+        (false, false, false, false, false, false),
+        (false, false, false, true, false, true),
+        (true, true, false, false, false, false),
+        (true, true, true, false, false, true),
+        (true, false, false, false, false, true),
+        (true, false, false, false, true, false),
+        (true, true, true, false, true, false),
     ] {
         f.change_app(|app| {
             app.busy = busy;
             app.writing = writing;
+            app.checking_updates = checking;
             app.refreshing = refreshing;
             if empty {
                 app.rows.clear();
                 app.invalidate();
             }
         });
-        let first = f.control(if busy && !writing {
+        let first = f.control(if busy && (!writing || checking) {
             "Cancel"
         } else {
             "Refresh"
@@ -387,7 +390,10 @@ fn the_subtitle_spins_only_while_reading_over_visible_results() {
                     && at.y < first.bottom() + px(12.)
                     && path.color.as_solid() == Some(accent)
             });
-            assert_eq!(visible, spinning, "{busy} {writing} {refreshing} {empty}");
+            assert_eq!(
+                visible, spinning,
+                "{busy} {writing} {checking} {refreshing} {empty}"
+            );
         });
     }
 }

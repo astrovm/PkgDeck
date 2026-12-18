@@ -310,18 +310,32 @@ pub(super) struct Remediation {
 }
 
 /// Extract a missing runtime/interpreter name from `env: <name>: No such file
-/// or directory` or `<name>: command not found`.
+/// or directory` (with or without quotes) or `<name>: command not found`.
 fn missing_runtime(output: &str) -> Option<&'static str> {
     let lower = output.to_ascii_lowercase();
+    for line in lower.lines() {
+        if let Some((token, _)) = line
+            .trim()
+            .strip_prefix("env:")
+            .and_then(|rest| rest.trim_start().split_once(':'))
+        {
+            let name = token.trim().trim_matches([
+                '\'', '"', '`', '\u{2018}', '\u{2019}', '\u{201c}', '\u{201d}',
+            ]);
+            match name {
+                "node" => return Some("Node.js"),
+                "python3" => return Some("Python 3"),
+                "python" => return Some("Python"),
+                "ruby" => return Some("Ruby"),
+                "php" => return Some("PHP"),
+                _ => {}
+            }
+        }
+    }
     for (needle, label) in [
-        ("env: node:", "Node.js"),
         ("node: not found", "Node.js"),
         ("node: command not found", "Node.js"),
-        ("env: python3:", "Python 3"),
-        ("env: python:", "Python"),
         ("python3: not found", "Python 3"),
-        ("env: ruby:", "Ruby"),
-        ("env: php:", "PHP"),
     ] {
         if lower.contains(needle) {
             return Some(label);
