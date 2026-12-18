@@ -1,9 +1,9 @@
 cask "pkgdeck" do
   arch arm: "aarch64", intel: "x86_64"
 
-  version "0.16.0"
-  sha256 arm:   "b07b75d87bea35134e59d306d9a75e19bf33843476a9b958f188a406825534fa",
-         intel: "34f4a2283193bfcdbe25e46d2c221352e5831b778fa08b7960f801a5d6095703"
+  version "0.17.0"
+  sha256 arm:   "ab447650de9b78d1e54ce2e52e2efd526723cdfddf6ecf5a1ea217842c99af21",
+         intel: "6ade25e79e20524fd1fb86fde871ede0e8030e1904d9a769d37952bb6d749d8a"
 
   url "https://github.com/astrovm/PkgDeck/releases/download/v#{version}/PkgDeck-v#{version}-macos-#{arch}.zip"
   name "PkgDeck"
