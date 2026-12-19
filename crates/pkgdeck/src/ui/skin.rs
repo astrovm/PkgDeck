@@ -801,6 +801,7 @@ mod tests {
             let scheme = Scheme {
                 style: Style::Aqua,
                 accent,
+                custom_accent: Some(gray(0x54)),
                 tint_backgrounds,
                 ..Scheme::default()
             };
@@ -809,6 +810,7 @@ mod tests {
                 palette: Palette::of(scheme, dark),
             }
         };
+        let custom = aqua(Accent::Custom, false, false);
         let green = aqua(Accent::Green, false, true);
         let navy = aqua(Accent::Navy, false, false);
         let dark = aqua(Accent::Blue, true, false);
@@ -817,11 +819,13 @@ mod tests {
         let tinted = [0xf5f7f6, 0xe8ecea, 0xd6ddd9, 0xf7f8f7];
         let green_face = [0x83b699, 0x4a956b, 0x1d7a46, 0xa5cab5];
         let navy_face = [0x7373b9, 0x333399, 0x000080, 0x9999cc];
+        let custom_face = [0xa1a1a1, 0x767676, 0x545454, 0xbbbbbb];
         let charcoal = [0x757575, 0x656565, 0x4d4d4d, 0x787878];
         for (skin, primary, colors, edge, ink) in [
             (green, false, tinted, 0x8c8c8c, 0x000000),
             (green, true, green_face, 0x104327, 0x000000),
             (navy, true, navy_face, 0x000046, 0xffffff),
+            (custom, true, custom_face, 0x2e2e2e, 0xffffff),
             (dark, false, charcoal, 0x101010, 0xe6e6e6),
         ] {
             let [top, light, shade, bottom] = colors.map(rgb);
@@ -866,6 +870,27 @@ mod tests {
                     assert_eq!(rim.corner_radii.top_left, px(12.).scale(scale));
                 },
             );
+        }
+    }
+
+    #[test]
+    fn tiger_primary_labels_maximize_contrast_across_the_split() {
+        for dark in [false, true] {
+            for level in 0..=255 {
+                let scheme = Scheme {
+                    style: Style::Aqua,
+                    accent: crate::settings::Accent::Custom,
+                    custom_accent: Some(gray(level)),
+                    ..Scheme::default()
+                };
+                let (stops, _, ink) = tiger_button(Palette::of(scheme, dark), true);
+                let minimum = |color| {
+                    theme::contrast(color, stops[1].1).min(theme::contrast(color, stops[2].1))
+                };
+                let best = minimum(Hsla::white()).max(minimum(Hsla::black()));
+                assert_eq!(minimum(ink), best, "level {level}, dark {dark}");
+                assert!(best >= 3., "level {level}, dark {dark}");
+            }
         }
     }
 
