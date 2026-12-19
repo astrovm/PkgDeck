@@ -417,10 +417,10 @@ node {"role":"Tab","on_action":["Click","Focus"],"label":"Clean","selected":fals
 node {"role":"Label","value":"About"}
 node {"role":"Tab","on_action":["Click","Focus"],"label":"About","selected":true}
 node {"role":"TabList","label":"Settings"}
-node {"role":"Label","value":"PkgDeck 0.17.0"}
+node {"role":"Label","value":"PkgDeck 0.17.1"}
 node {"role":"Label","value":"Made with"}
 node {"role":"Label","value":"by astro"}
-node {"role":"Group","label":"PkgDeck 0.17.0. Made with love by astro"}
+node {"role":"Group","label":"PkgDeck 0.17.1. Made with love by astro"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"GitHub"}
 node {"role":"Label","value":"Keyboard shortcuts"}
 node {"role":"Heading","label":"Keyboard shortcuts","level":2}
@@ -917,10 +917,10 @@ node {"role":"Tab","on_action":["Click","Focus"],"label":"Clean","selected":fals
 node {"role":"Label","value":"About"}
 node {"role":"Tab","on_action":["Click","Focus"],"label":"About","selected":true}
 node {"role":"TabList","label":"Settings"}
-node {"role":"Label","value":"PkgDeck 0.17.0"}
+node {"role":"Label","value":"PkgDeck 0.17.1"}
 node {"role":"Label","value":"Made with"}
 node {"role":"Label","value":"by astro"}
-node {"role":"Group","label":"PkgDeck 0.17.0. Made with love by astro"}
+node {"role":"Group","label":"PkgDeck 0.17.1. Made with love by astro"}
 node {"role":"Button","on_action":["Click","Focus"],"label":"GitHub"}
 node {"role":"Label","value":"Keyboard shortcuts"}
 node {"role":"Heading","label":"Keyboard shortcuts","level":2}
