@@ -48,7 +48,12 @@ pub(super) fn darker(color: Hsla, amount: f32) -> Hsla {
 
 /// White or black, whichever reads better on `color`.
 pub fn ink_on(color: Hsla) -> Hsla {
-    if theme::contrast(Hsla::white(), color) >= theme::contrast(Hsla::black(), color) {
+    ink_between(color, color)
+}
+
+/// Compare each ink where it has the least contrast behind the label.
+fn ink_between(dark: Hsla, light: Hsla) -> Hsla {
+    if theme::contrast(Hsla::white(), light) >= theme::contrast(Hsla::black(), dark) {
         Hsla::white()
     } else {
         Hsla::black()
@@ -653,16 +658,11 @@ fn tiger_button(p: Palette, primary: bool) -> (Vec<(f32, Hsla)>, Hsla, Hsla) {
     } else {
         None
     };
-    let ink = if primary {
-        ink_on(lighter(base, 0.2))
-    } else {
-        p.ink
-    };
     if let Some(rows) = measured {
         return (
             rows.iter().map(|&(t, c)| (t, rgb(c))).collect(),
             if primary { rgb(0x45457e) } else { gray(0x60) },
-            ink,
+            p.ink,
         );
     }
     let sheen = gel_sheen(p.dark);
@@ -670,6 +670,12 @@ fn tiger_button(p: Palette, primary: bool) -> (Vec<(f32, Hsla)>, Hsla, Hsla) {
         (0.45, 0.2, 0.6)
     } else {
         (0.75 * sheen, 0.45 * sheen, 0.8 * sheen)
+    };
+    let light = lighter(base, b);
+    let ink = if primary {
+        ink_between(base, light)
+    } else {
+        p.ink
     };
     let edge = if primary {
         darker(base, 0.45)
@@ -681,7 +687,7 @@ fn tiger_button(p: Palette, primary: bool) -> (Vec<(f32, Hsla)>, Hsla, Hsla) {
     (
         vec![
             (0., lighter(base, a)),
-            (0.5, lighter(base, b)),
+            (0.5, light),
             (0.5, base),
             (1., lighter(base, c)),
         ],
@@ -778,7 +784,8 @@ mod tests {
         };
         let light = Palette::of(scheme, false);
         for (primary, rows) in [(false, &TIGER_BUTTON[..]), (true, &TIGER_DEFAULT[..])] {
-            let (stops, _, _) = tiger_button(light, primary);
+            let (stops, _, ink) = tiger_button(light, primary);
+            assert_eq!(ink, Hsla::black());
             assert_eq!(
                 stops,
                 rows.iter().map(|&(t, c)| (t, rgb(c))).collect::<Vec<_>>()
@@ -896,6 +903,8 @@ mod tests {
 
     #[test]
     fn ink_takes_whichever_of_white_and_black_reads_better() {
+        // Equal minimum contrast keeps the same preference for white.
+        assert_eq!(ink_between(Hsla::black(), Hsla::white()), Hsla::white());
         assert_eq!(ink_on(rgb(0x000080)), Hsla::white());
         assert_eq!(ink_on(rgb(0x7f9cff)), Hsla::black());
         assert_eq!(ink_on(Hsla::white()), Hsla::black());
