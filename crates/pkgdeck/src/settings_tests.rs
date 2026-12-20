@@ -164,8 +164,12 @@ fn odd_values_and_escapes_read_sensibly() {
 
 #[test]
 fn only_browser_settings_from_the_converted_plist_are_imported() {
-    let home = std::env::temp_dir().join(format!("pkgdeck-convert-{}", std::process::id()));
-    std::fs::create_dir_all(&home).expect("fixture home");
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("time after the Unix epoch")
+        .as_nanos();
+    let home = std::env::temp_dir().join(format!("pkgdeck-convert-{}-{stamp}", std::process::id()));
+    std::fs::create_dir(&home).expect("fresh fixture home");
     let tool = home.join("plutil");
     pkgdeck_core::test_support::write_executable(
         &tool,

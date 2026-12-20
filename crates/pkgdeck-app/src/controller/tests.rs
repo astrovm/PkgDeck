@@ -12558,6 +12558,40 @@ fn settle(controller: &mut Controller) {
     });
 }
 #[test]
+fn changing_sources_discards_a_ready_reply_before_it_can_start_an_update() {
+    let mut package = synthetic_package("tool", "Tool");
+    package.id.backend = "npm".into();
+    package.update = UpdateAvailability::Available;
+    package.candidate_version = Some("2".into());
+    let report = PackageReport {
+        packages: vec![package],
+        successful_sources: vec!["npm".into()],
+        failures: vec![],
+    };
+    let mut controller = Controller::synthetic(|_, _, _, _| Ok(Engine::default()));
+    controller.set_window_open(false);
+    controller.set_auto_update(true);
+    controller.background = true;
+    controller.worker = Some(fake_worker(
+        Job::BackgroundUpdates(vec!["npm".into()]),
+        vec![Reply::Done(Ok(Payload::BackgroundUpdates(report)))],
+    ));
+    // The source is disabled after the worker sends its final reply.
+    controller.invalidate_background_check();
+    controller.poll();
+    assert!(controller.worker.is_none());
+    assert!(controller.auto_run_updates.is_empty());
+    assert!(!controller.writing());
+
+    // A background cleanup retry keeps running.
+    controller.worker = Some(fake_worker(Job::RetryCleans(vec![]), vec![]));
+    controller.invalidate_background_check();
+    let worker = controller.worker.take().expect("cleanup still running");
+    assert!(!worker.cancel.requested());
+    worker.handle.join().expect("cleanup finished");
+}
+
+#[test]
 fn a_check_with_no_managers_still_runs_daily_cleanup() {
     use pkgdeck_core::backends::NO_BACKENDS;
     let mut controller = Controller::synthetic(|_, _, _, _| Ok(Engine::default()));

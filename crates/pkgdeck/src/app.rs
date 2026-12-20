@@ -1415,10 +1415,13 @@ impl App {
 
     pub fn set_source_enabled(&mut self, id: &str, on: bool) {
         let mut enabled = self.enabled_sources();
-        if on {
-            enabled.insert(id.to_owned());
+        let changed = if on {
+            enabled.insert(id.to_owned())
         } else {
-            enabled.remove(id);
+            enabled.remove(id)
+        };
+        if changed {
+            self.ctl.invalidate_background_check();
         }
         let all: HashSet<String> = all_sources(&self.catalog).into_iter().collect();
         self.enabled = if enabled == all {

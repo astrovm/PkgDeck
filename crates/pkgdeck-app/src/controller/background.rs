@@ -83,6 +83,19 @@ impl Controller {
         self.background = true;
         self.start(Job::BackgroundUpdates(sources));
     }
+    /// Discard even a reply that reached the window before the user
+    /// changed sources. The next scheduled poll can check the new set.
+    pub fn invalidate_background_check(&mut self) {
+        if let Some(Worker {
+            job: Job::BackgroundUpdates(_),
+            cancel,
+            ..
+        }) = &self.worker
+        {
+            cancel.cancel();
+            self.background_schedule.retry();
+        }
+    }
     pub fn set_auto_update(&mut self, enabled: bool) {
         self.auto_update = enabled;
         if !enabled {

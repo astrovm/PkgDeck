@@ -3891,6 +3891,36 @@ fn a_requested_check_starts_discovery_on_a_fresh_controller() {
 }
 
 #[test]
+fn changing_sources_in_settings_discards_the_previous_check_and_allows_a_retry() {
+    let mut app = app();
+    app.page = Page::Settings;
+    app.settings.background_mode = true;
+    app.enabled = ["apt".into(), "npm".into()].into();
+    app.ctl = Controller::synthetic(empty);
+    let finish = |app: &mut App| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app.ctl.needs_poll() {
+            assert!(Instant::now() < deadline, "background check must finish");
+            app.ctl.poll();
+            std::thread::yield_now();
+        }
+    };
+    let before = app.ctl.background_state().to_owned();
+    app.check_updates(true);
+    assert!(app.ctl.needs_poll());
+    // The worker may have replied, but the window has not polled it yet.
+    app.set_source_enabled("npm", false);
+    finish(&mut app);
+    assert_eq!(app.ctl.background_state(), before);
+    app.check_updates(false);
+    assert!(app.ctl.needs_poll());
+    // Reapplying the same selection keeps the replacement check.
+    app.set_source_enabled("apt", true);
+    finish(&mut app);
+    assert_ne!(app.ctl.background_state(), before);
+}
+
+#[test]
 fn background_checks_use_only_enabled_queryable_sources() {
     use std::sync::Mutex;
     static REQUESTS: Mutex<Vec<Vec<String>>> = Mutex::new(Vec::new());
