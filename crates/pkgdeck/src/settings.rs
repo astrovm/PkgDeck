@@ -692,7 +692,7 @@ fn legacy(directory: &Path, home: Option<&Path>) -> Option<Settings> {
         return Some(from_qt(&values));
     }
     #[cfg(target_os = "macos")]
-    return mac_preferences(home?);
+    return mac_preferences(home?, Path::new("/usr/bin/plutil"));
     // Elsewhere the Qt app kept its settings only in the ini file.
     #[cfg(not(target_os = "macos"))]
     {
@@ -702,10 +702,10 @@ fn legacy(directory: &Path, home: Option<&Path>) -> Option<Settings> {
 }
 
 /// The Qt app's preferences on macOS, through `plutil`.
-#[cfg(target_os = "macos")]
-fn mac_preferences(home: &Path) -> Option<Settings> {
+#[cfg(any(target_os = "macos", test))]
+fn mac_preferences(home: &Path, plutil: &Path) -> Option<Settings> {
     let plist = home.join("Library/Preferences/io.github.astrovm.PkgDeck.plist");
-    let output = std::process::Command::new("/usr/bin/plutil")
+    let output = std::process::Command::new(plutil)
         .args(["-convert", "json", "-o", "-"])
         .arg(&plist)
         .output()

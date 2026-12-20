@@ -2,14 +2,14 @@
 //! menu bar; a second launch hands its file or link to the running one.
 
 use pkgdeck::{app, opening, platform, settings, App};
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 use std::ffi::OsString;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 use std::path::{Path, PathBuf};
 
 /// Finder and the Dock start apps with only the system PATH, so add
 /// Homebrew's and MacPorts' folders for the managers they install.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 fn prepare_macos_environment(current: Option<OsString>, set_path: impl FnOnce(OsString)) {
     let current = current.unwrap_or_else(|| "/usr/bin:/bin:/usr/sbin:/sbin".into());
     let mut dirs: Vec<PathBuf> = std::env::split_paths(&current).collect();
@@ -33,7 +33,7 @@ fn prepare_macos_environment(current: Option<OsString>, set_path: impl FnOnce(Os
 /// The Homebrew cask links the bundled binary into Homebrew's bin directory.
 /// Notifications need the bundle's identifier, which a symlink hides, so
 /// run the binary from inside the bundle instead.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 fn exec_from_bundle(executable: std::io::Result<PathBuf>, start: impl FnOnce(&Path)) {
     let Ok(executable) = executable else {
         return;
@@ -50,7 +50,7 @@ fn exec_from_bundle(executable: std::io::Result<PathBuf>, start: impl FnOnce(&Pa
     start(&real);
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 fn start_bundle_executable(program: &Path) {
     use std::os::unix::process::CommandExt;
     let error = std::process::Command::new(program)
@@ -245,7 +245,6 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn finder_launches_find_macos_package_managers_without_duplicate_paths() {
         let configured = |path: Option<&str>| {
@@ -292,7 +291,6 @@ mod tests {
         assert_eq!(configured(Some("")).last().map(String::as_str), Some(""));
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn only_a_link_to_an_app_bundle_chooses_a_replacement_executable() {
         use std::{fs, os::unix::fs::symlink};
@@ -337,6 +335,26 @@ mod tests {
         assert_eq!(chosen(Ok(ordinary)), None);
         assert_eq!(chosen(Ok(root.join("missing"))), None);
         assert_eq!(chosen(Err(std::io::ErrorKind::NotFound.into())), None);
+    }
+
+    #[test]
+    fn the_bundle_process_replaces_the_launcher_with_its_arguments() {
+        const CHILD: &str = "PKGDECK_BUNDLE_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            start_bundle_executable(Path::new("/bin/echo"));
+            return;
+        }
+        let test = "tests::the_bundle_process_replaces_the_launcher_with_its_arguments";
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args(["--exact", test])
+            .env(CHILD, "1")
+            .output()
+            .expect("launch in a private process");
+        assert!(output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stdout).ends_with(&format!("--exact {test}\n")),
+            "the replacement program receives the launcher arguments: {output:?}",
+        );
     }
 
     #[test]

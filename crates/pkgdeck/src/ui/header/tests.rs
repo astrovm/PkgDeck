@@ -528,6 +528,42 @@ fn a_running_update_keeps_its_count_and_a_reachable_cancel_button() {
 }
 
 #[test]
+fn a_toast_starts_eight_pixels_below_its_resting_place_at_three_quarters_opacity() {
+    let mut f = Fixture::new(app(Page::Installed, json!([])), WIDE);
+    let surface = f
+        .root
+        .read_with(&f.cx, |view, _| view.skin.palette.surface)
+        .expect("palette");
+    f.change_app(|app| {
+        app.settings.reduce_motion = false;
+        app.page_changed = Instant::now() - Duration::from_secs(1);
+        app.toast = Some(Toast {
+            text: "Package status".into(),
+            tone: Tone::Success,
+            action: None,
+            // elapsed() saturates to zero throughout the first frame.
+            shown: Instant::now() + Duration::from_secs(60),
+            lasts: Duration::from_secs(60),
+            from_notice: false,
+        });
+    });
+    let close = f.control("Close").center();
+    f.cx.update(|window, _| {
+        let scale = window.scale_factor();
+        let card = window
+            .painted_quads()
+            .into_iter()
+            .find(|q| {
+                q.bounds.contains(&close.scale(scale))
+                    && q.bounds.size.height.0 == 52. * scale
+                    && q.background.as_solid() == Some(surface.opacity(0.75))
+            })
+            .expect("entering toast card");
+        assert_eq!(card.bounds.bottom().0 / scale, 784.);
+    });
+}
+
+#[test]
 fn toast_cards_center_over_the_content_and_paint_the_status_symbol_in_its_own_ink() {
     let mut f = Fixture::new(app(Page::Installed, json!([])), WIDE);
     let p = f

@@ -39,10 +39,14 @@ pub(crate) fn send(event: Event) {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 #[allow(unsafe_code)]
 mod native {
-    use std::ffi::{c_char, c_int, c_uchar, c_ulong, CString};
+    use std::ffi::{c_char, c_int, CString};
+    #[cfg(target_os = "macos")]
+    use std::ffi::{c_uchar, c_ulong};
+
+    #[cfg(target_os = "macos")]
     unsafe extern "C" {
         fn pkgdeck_mac_start(callback: extern "C" fn(c_int));
         fn pkgdeck_mac_bundled() -> c_int;
@@ -68,8 +72,50 @@ mod native {
             g: c_uchar,
             b: c_uchar,
         );
+    }
+    unsafe extern "C" {
         fn free(pointer: *mut std::ffi::c_void);
     }
+    // Run the same callback and return-value conversions on the Linux
+    // mutation runner. Only the calls that would enter AppKit are fixtures.
+    #[cfg(not(target_os = "macos"))]
+    use fixture::*;
+    #[cfg(test)]
+    #[cfg(not(target_os = "macos"))]
+    mod fixture {
+        use super::{c_char, c_int};
+
+        thread_local! {
+            pub(super) static BUNDLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        }
+
+        pub(super) unsafe fn pkgdeck_mac_bundled() -> c_int {
+            BUNDLED.get().into()
+        }
+        pub(super) unsafe fn pkgdeck_mac_reduce_motion() -> c_int {
+            0
+        }
+        pub(super) unsafe fn pkgdeck_mac_tray_titles() -> *mut c_char {
+            unsafe extern "C" {
+                fn strdup(text: *const c_char) -> *mut c_char;
+            }
+            if BUNDLED.get() {
+                // Like the native bridge, hand over a copy owned by free().
+                unsafe { strdup(c"Open\nCheck now\nQuit".as_ptr()) }
+            } else {
+                std::ptr::null_mut()
+            }
+        }
+        pub(super) unsafe fn pkgdeck_mac_unify_title_bar(
+            _view: *mut std::ffi::c_void,
+            unified: c_int,
+            custom: c_int,
+        ) -> c_int {
+            // Return success for a unified, system-drawn title.
+            i32::from(unified == 1 && custom == 0)
+        }
+    }
+
     extern "C" fn event(code: c_int) {
         use super::Event::*;
         let event = match code {
@@ -101,6 +147,7 @@ mod native {
     fn text(value: &str) -> CString {
         CString::new(value.replace('\0', "")).unwrap_or_default()
     }
+    #[cfg(target_os = "macos")]
     pub fn start() {
         unsafe { pkgdeck_mac_start(event) }
     }
@@ -110,32 +157,41 @@ mod native {
     pub fn reduce_motion() -> bool {
         unsafe { pkgdeck_mac_reduce_motion() != 0 }
     }
+    #[cfg(target_os = "macos")]
     pub fn request_permission() {
         unsafe { pkgdeck_mac_request_permission() }
     }
+    #[cfg(target_os = "macos")]
     pub fn refresh_permission() {
         unsafe { pkgdeck_mac_refresh_permission() }
     }
+    #[cfg(target_os = "macos")]
     pub fn open_notification_settings() {
         unsafe { pkgdeck_mac_open_notification_settings() }
     }
+    #[cfg(target_os = "macos")]
     pub fn notify(title: &str, body: &str) {
         let (title, body) = (text(title), text(body));
         unsafe { pkgdeck_mac_notify(title.as_ptr(), body.as_ptr()) }
     }
+    #[cfg(target_os = "macos")]
     pub fn set_badge(label: &str) {
         let label = text(label);
         unsafe { pkgdeck_mac_set_badge(label.as_ptr()) }
     }
+    #[cfg(target_os = "macos")]
     pub fn set_tray(visible: bool, png: &[u8]) {
         unsafe { pkgdeck_mac_set_tray(visible.into(), png.as_ptr(), png.len() as c_ulong) }
     }
+    #[cfg(target_os = "macos")]
     pub fn activate() {
         unsafe { pkgdeck_mac_activate() }
     }
+    #[cfg(target_os = "macos")]
     pub fn pump(seconds: f64) {
         unsafe { pkgdeck_mac_pump(seconds) }
     }
+    #[cfg(target_os = "macos")]
     pub fn fill_window(view: std::ptr::NonNull<std::ffi::c_void>, fill: Option<[u8; 3]>) {
         let [r, g, b] = fill.unwrap_or_default();
         unsafe { pkgdeck_mac_fill_window(view.as_ptr(), fill.is_some().into(), r, g, b) }
@@ -214,10 +270,44 @@ mod native {
             assert!(!super::bundled());
             assert!(super::tray_titles().is_empty());
             let platform = Platform::start(|| {});
-            assert!(!platform.notifications_available());
+            assert!(!platform.mac_permission_needed());
             assert!(!platform.permission_needed());
+            #[cfg(target_os = "macos")]
+            assert!(!platform.notifications_available());
         }
 
+        #[cfg(not(target_os = "macos"))]
+        #[test]
+        fn a_bundled_app_reads_the_menu_and_receives_permission_changes() {
+            if !super::super::private_events(
+                "platform::native::tests::a_bundled_app_reads_the_menu_and_receives_permission_changes",
+            ) {
+                return;
+            }
+            let mut platform = Platform::start(|| {});
+            super::fixture::BUNDLED.set(true);
+            assert_eq!(super::tray_titles(), ["Open", "Check now", "Quit"]);
+            assert!(platform.mac_permission_needed());
+            super::event(5);
+            assert_eq!(platform.events(), [Event::Permission(true)]);
+            assert!(!platform.mac_permission_needed());
+            super::event(6);
+            assert_eq!(platform.events(), [Event::Permission(false)]);
+            assert!(platform.mac_permission_needed());
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        #[test]
+        fn the_title_bar_reports_the_native_result() {
+            // The fixture never dereferences the view.
+            let view = std::ptr::NonNull::from(&mut 0_u8).cast();
+            assert!(super::unify_title_bar(view, true, false));
+            assert!(!super::unify_title_bar(view, false, false));
+            assert!(!super::unify_title_bar(view, true, true));
+            assert!(!super::reduce_motion());
+        }
+
+        #[cfg(target_os = "macos")]
         #[test]
         fn reduce_motion_is_the_accessibility_setting() {
             let output = std::process::Command::new("/usr/bin/defaults")
@@ -480,7 +570,7 @@ mod linux {
 
 /// How often the desktop's reduce-motion setting is read again, where
 /// nothing says when it changes.
-#[cfg(not(target_os = "linux"))]
+#[cfg(any(test, not(target_os = "linux")))]
 const MOTION_REFRESH: Duration = Duration::from_secs(5);
 
 /// How long to wait before connecting to the session bus again after losing
@@ -620,20 +710,24 @@ impl Platform {
         if self.follows_motion {
             return linux::reduce_motion();
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
+        self.refresh_motion(native::reduce_motion);
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        self.refresh_motion(|| false);
+        self.motion.get().is_some_and(|(_, reduced)| reduced)
+    }
+
+    #[cfg(any(test, not(target_os = "linux")))]
+    fn refresh_motion(&self, read_setting: impl FnOnce() -> bool) {
         if self.follows_motion
             && self
                 .motion
                 .get()
                 .is_none_or(|(read, _)| read.elapsed() >= MOTION_REFRESH)
         {
-            #[cfg(target_os = "macos")]
-            let reduced = native::reduce_motion();
-            #[cfg(not(target_os = "macos"))]
-            let reduced = false;
+            let reduced = read_setting();
             self.motion.set(Some((Instant::now(), reduced)));
         }
-        self.motion.get().is_some_and(|(_, reduced)| reduced)
     }
 
     /// Keeps notifications instead of showing them, and says they work.
@@ -736,9 +830,14 @@ impl Platform {
             return fixture.needs_permission;
         }
         #[cfg(target_os = "macos")]
-        return native::bundled() && !self.authorized;
+        return self.mac_permission_needed();
         #[cfg(not(target_os = "macos"))]
         return false;
+    }
+
+    #[cfg(any(test, target_os = "macos"))]
+    fn mac_permission_needed(&self) -> bool {
+        native::bundled() && !self.authorized
     }
 
     pub fn request_permission(&self) {
@@ -1107,6 +1206,22 @@ fn wallpaper_setting(home: &std::path::Path) -> Option<String> {
     })
 }
 
+// A broken event loop can keep waiting after it should have opened a
+// window or quit. Bound the whole private process on the Linux runner,
+// including cases where the loop never gets back to the test.
+#[cfg(test)]
+pub(crate) fn event_test_process() -> std::process::Command {
+    let executable = std::env::current_exe().expect("test executable");
+    #[cfg(target_os = "linux")]
+    {
+        let mut command = std::process::Command::new("timeout");
+        command.args(["--kill-after=2s", "20s"]).arg(executable);
+        command
+    }
+    #[cfg(not(target_os = "linux"))]
+    std::process::Command::new(executable)
+}
+
 // The process has a single destination for desktop events. Give each test
 // that sends a real event a private process so it cannot quit another app.
 #[cfg(test)]
@@ -1115,7 +1230,7 @@ pub(crate) fn private_events(test: &str) -> bool {
     if std::env::var(CHILD).as_deref() == Ok(test) {
         return true;
     }
-    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+    let output = event_test_process()
         .args(["--exact", test, "--nocapture", "--format=pretty"])
         .env(CHILD, test)
         .output()

@@ -163,6 +163,40 @@ fn odd_values_and_escapes_read_sensibly() {
 }
 
 #[test]
+fn only_browser_settings_from_the_converted_plist_are_imported() {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("time after the Unix epoch")
+        .as_nanos();
+    let home = std::env::temp_dir().join(format!("pkgdeck-convert-{}-{stamp}", std::process::id()));
+    std::fs::create_dir(&home).expect("fresh fixture home");
+    let tool = home.join("plutil");
+    pkgdeck_core::test_support::write_executable(
+        &tool,
+        r#"#!/bin/sh
+[ "$1 $2 $3 $4" = "-convert json -o -" ] || exit 1
+[ "$5" = "${0%/*}/Library/Preferences/io.github.astrovm.PkgDeck.plist" ] || exit 1
+printf '%s' '{"Browser.autoUpdate":true}'
+"#,
+    )
+    .expect("fixture converter");
+    assert!(
+        mac_preferences(&home, &tool)
+            .expect("imported settings")
+            .auto_update
+    );
+    pkgdeck_core::test_support::write_executable(
+        &tool,
+        r#"#!/bin/sh
+printf '%s' '{"Other.autoUpdate":true}'
+"#,
+    )
+    .expect("empty converter");
+    assert_eq!(mac_preferences(&home, &tool), None);
+    std::fs::remove_dir_all(home).expect("remove fixture home");
+}
+
+#[test]
 fn mac_preferences_are_read_with_plutil() {
     let home = std::env::temp_dir().join(format!("pkgdeck-home-{}", std::process::id()));
     let prefs = home.join("Library/Preferences");

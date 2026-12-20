@@ -1415,10 +1415,13 @@ impl App {
 
     pub fn set_source_enabled(&mut self, id: &str, on: bool) {
         let mut enabled = self.enabled_sources();
-        if on {
-            enabled.insert(id.to_owned());
+        let changed = if on {
+            enabled.insert(id.to_owned())
         } else {
-            enabled.remove(id);
+            enabled.remove(id)
+        };
+        if changed {
+            self.ctl.invalidate_background_check();
         }
         let all: HashSet<String> = all_sources(&self.catalog).into_iter().collect();
         self.enabled = if enabled == all {
@@ -1507,12 +1510,16 @@ impl App {
         let sources = if self.enabled.is_empty() {
             String::new()
         } else {
-            let enabled = self.enabled_sources();
-            all_sources(&self.catalog)
+            let sources = all_sources(&self.catalog)
                 .into_iter()
-                .filter(|id| enabled.contains(id) && self.queryable_in_catalog(id))
-                .collect::<Vec<_>>()
-                .join(",")
+                .filter(|id| self.enabled.contains(id) && self.queryable_in_catalog(id))
+                .collect::<Vec<_>>();
+            // An empty filter would check disabled managers too.
+            if sources.is_empty() {
+                pkgdeck_core::backends::NO_BACKENDS.into()
+            } else {
+                sources.join(",")
+            }
         };
         let enabled = self.settings.background_mode;
         self.ctl

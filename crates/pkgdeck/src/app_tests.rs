@@ -1161,6 +1161,7 @@ fn failures_come_from_the_report_or_failure_rows() {
     let failures = app.read_failures();
     assert_eq!(failures.len(), 1);
     assert_eq!(failures[0].source, "apt");
+    assert_eq!(failures[0].kind, "unavailable");
     assert_eq!(failures[0].detail.as_deref(), Some("apt is broken"));
     assert_eq!(app.failure_reason("apt"), "apt is broken");
     app.ctl.set_report_state(json!({"phase": "partial", "failures": [{"source": "apt", "kind": "failed", "detail": "d"}, {"source": "apt", "kind": "cancelled"}]}).to_string());
@@ -1968,6 +1969,13 @@ fn package_rows_check_on_their_own() {
 #[test]
 fn a_clean_filter_with_no_usable_source_reads_nothing() {
     let mut app = app();
+    // Clean must not fall back to every source before discovery finishes.
+    app.page_sources.insert(Page::Clean, ["gone".into()].into());
+    assert_eq!(
+        app.sources_csv(Page::Clean),
+        pkgdeck_core::backends::NO_BACKENDS
+    );
+    app.page_sources.clear();
     app.catalog = serde_json::from_value(json!([
         {"source":"apt", "available":true, "capabilities":["installed","upgrade","clean"]},
         {"source":"dev-caches", "available":true, "capabilities":["clean"]}
@@ -2776,6 +2784,11 @@ fn second_launch(app: &mut App, name: &str, input: &'static str, after: Duration
 #[cfg(target_os = "linux")]
 #[test]
 fn the_tray_returns_when_the_window_is_asked_for_or_quit() {
+    if !crate::platform::private_events(
+        "app::tests::the_tray_returns_when_the_window_is_asked_for_or_quit",
+    ) {
+        return;
+    }
     let mut app = app();
     app.window_request = WindowRequest::Show;
     assert_eq!(
@@ -2793,6 +2806,11 @@ fn the_tray_returns_when_the_window_is_asked_for_or_quit() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_second_launch_shows_the_window_and_opens_only_a_real_input() {
+    if !crate::platform::private_events(
+        "app::tests::a_second_launch_shows_the_window_and_opens_only_a_real_input",
+    ) {
+        return;
+    }
     // A tray that never hears the launch quits once it settled.
     let mut app = app();
     second_launch(&mut app, "show", "", Duration::ZERO);
@@ -2830,9 +2848,10 @@ fn the_tray_answers_its_menu_while_it_waits() {
 #[cfg(target_os = "linux")]
 #[test]
 fn an_idle_tray_starts_fresh_once_it_settled() {
+    if !crate::platform::private_events("app::tests::an_idle_tray_starts_fresh_once_it_settled") {
+        return;
+    }
     let mut app = app();
-    // Ends the test if the tray never settles.
-    second_launch(&mut app, "fresh", "", Duration::from_secs(30));
     let started = Instant::now();
     let mut tries = 0;
     let exit = app.wait_in_tray(true, |app| {
@@ -2848,6 +2867,9 @@ fn an_idle_tray_starts_fresh_once_it_settled() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_tray_with_nothing_due_never_starts_fresh() {
+    if !crate::platform::private_events("app::tests::a_tray_with_nothing_due_never_starts_fresh") {
+        return;
+    }
     let mut app = app();
     second_launch(&mut app, "stay", "", SETTLE + Duration::from_secs(1));
     assert_eq!(
@@ -3105,6 +3127,11 @@ fn disabling_background_checks_does_not_leave_an_expired_wakeup() {
 
 #[test]
 fn quit_wins_over_later_tray_commands_in_the_same_batch() {
+    if !crate::platform::private_events(
+        "app::tests::quit_wins_over_later_tray_commands_in_the_same_batch",
+    ) {
+        return;
+    }
     for later in [Event::Open, Event::Toggle, Event::NotificationClicked] {
         let mut app = idle_tray_app();
         let mut tray = Tray::new(false);
@@ -3122,6 +3149,11 @@ fn quit_wins_over_later_tray_commands_in_the_same_batch() {
 
 #[test]
 fn tray_quit_cancels_the_queue_and_polls_the_running_write_to_completion() {
+    if !crate::platform::private_events(
+        "app::tests::tray_quit_cancels_the_queue_and_polls_the_running_write_to_completion",
+    ) {
+        return;
+    }
     use pkgdeck_app::controller::Controller;
     use pkgdeck_core::{
         activity::{History, State},
@@ -3263,6 +3295,11 @@ fn tray_quit_cancels_a_read_and_ignores_commands_until_it_finishes() {
 
 #[test]
 fn tray_quit_waits_for_a_background_write_without_a_busy_transition() {
+    if !crate::platform::private_events(
+        "app::tests::tray_quit_waits_for_a_background_write_without_a_busy_transition",
+    ) {
+        return;
+    }
     let mut app = idle_tray_app();
     app.ctl.set_writing(true);
     app.react();
@@ -3529,6 +3566,21 @@ fn quitting_before_the_next_tick_saves_the_last_release_wait_without_rechecking(
         assert_eq!(app.window_request, WindowRequest::Quit);
     }
     std::fs::remove_dir_all(dir).expect("remove policy fixture");
+}
+
+#[test]
+fn refreshing_a_complete_list_keeps_the_previous_count_until_it_finishes() {
+    let mut app = app();
+    app.page = Page::Updates;
+    app.report.phase = "complete".into();
+    app.background.available = 4;
+    let saved = app.ctl.background_state().to_owned();
+    app.refreshing = true;
+    app.count_shown_updates();
+    assert_eq!(app.ctl.background_state(), saved);
+    app.refreshing = false;
+    app.count_shown_updates();
+    assert_ne!(app.ctl.background_state(), saved);
 }
 
 #[test]
@@ -3829,6 +3881,89 @@ fn typing_in_installed_keeps_scope_choices_and_uses_the_latest_order() {
 }
 
 #[test]
+fn a_requested_check_starts_discovery_on_a_fresh_controller() {
+    let mut app = app();
+    app.ctl = Controller::synthetic(empty);
+    app.ctl.set_window_open(false);
+    assert!(!app.ctl.needs_poll());
+    app.check_sources();
+    assert!(app.ctl.needs_poll());
+}
+
+#[test]
+fn changing_sources_in_settings_discards_the_previous_check_and_allows_a_retry() {
+    let mut app = app();
+    app.page = Page::Settings;
+    app.settings.background_mode = true;
+    app.enabled = ["apt".into(), "npm".into()].into();
+    app.ctl = Controller::synthetic(empty);
+    let finish = |app: &mut App| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app.ctl.needs_poll() {
+            assert!(Instant::now() < deadline, "background check must finish");
+            app.ctl.poll();
+            std::thread::yield_now();
+        }
+    };
+    let before = app.ctl.background_state().to_owned();
+    app.check_updates(true);
+    assert!(app.ctl.needs_poll());
+    // The worker may have replied, but the window has not polled it yet.
+    app.set_source_enabled("npm", false);
+    finish(&mut app);
+    assert_eq!(app.ctl.background_state(), before);
+    app.check_updates(false);
+    assert!(app.ctl.needs_poll());
+    // Reapplying the same selection keeps the replacement check.
+    app.set_source_enabled("apt", true);
+    finish(&mut app);
+    assert_ne!(app.ctl.background_state(), before);
+}
+
+#[test]
+fn background_checks_use_only_enabled_queryable_sources() {
+    use std::sync::Mutex;
+    static REQUESTS: Mutex<Vec<Vec<String>>> = Mutex::new(Vec::new());
+    let mut app = app();
+    let check = |app: &mut App, expected: &[&str]| {
+        app.ctl = Controller::synthetic(|sources, _, _, _| {
+            REQUESTS
+                .lock()
+                .expect("record request")
+                .push(sources.to_vec());
+            Ok(Engine::default())
+        });
+        // The tray makes no extra requests to preload Installed and Updates.
+        app.ctl.set_window_open(false);
+        app.check_updates(true);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app.ctl.needs_poll() {
+            assert!(Instant::now() < deadline, "background check must finish");
+            app.ctl.poll();
+            std::thread::yield_now();
+        }
+        let requests = std::mem::take(&mut *REQUESTS.lock().expect("read request"));
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0], expected);
+    };
+    app.catalog = serde_json::from_value(json!([
+        {"source":"apt", "available":true},
+        {"source":"npm", "available":true},
+        {"source":"dnf", "available":false}
+    ]))
+    .expect("fixture catalog");
+    // An empty preference deliberately enables all managers.
+    check(&mut app, &[]);
+    app.enabled = ["apt".into(), "dnf".into()].into();
+    check(&mut app, &["apt"]);
+    app.enabled.remove("apt");
+    check(&mut app, &[pkgdeck_core::backends::NO_BACKENDS]);
+    // Until discovery finishes, the enabled manager still gets a chance.
+    app.catalog.clear();
+    check(&mut app, &["dnf"]);
+}
+
+#[test]
 fn turning_off_one_source_never_queries_unavailable_catalog_sources() {
     let mut app = app();
     app.catalog = serde_json::from_value(json!([
@@ -3841,8 +3976,6 @@ fn turning_off_one_source_never_queries_unavailable_catalog_sources() {
     app.set_source_enabled("pnpm", false);
     assert_eq!(app.sources_csv(Page::Updates), "apt");
     assert_eq!(app.sources_csv(Page::Installed), "apt");
-    // Background update checks also omit uninstalled sources when narrowed.
-    app.check_updates(false);
     // Turning off the last available source yields NO_BACKENDS rather than empty (all).
     app.set_source_enabled("apt", false);
     assert_eq!(

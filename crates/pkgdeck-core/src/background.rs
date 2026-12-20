@@ -61,6 +61,11 @@ impl Schedule {
             self.last_started = Some(last_started);
         }
     }
+    /// A discarded check does not count towards the interval. Keep
+    /// both the user's interval and the notifications already delivered.
+    pub fn retry(&mut self) {
+        self.last_started = None;
+    }
     pub fn acknowledge_notification(&mut self) {
         for (source, updates) in std::mem::take(&mut self.pending) {
             self.notified.insert(source, updates);
@@ -415,6 +420,12 @@ mod tests {
         schedule.acknowledge_notification();
         assert!(!schedule.complete(&report).notify);
         let history = schedule.notification_history();
+        schedule.set_interval(7200);
+        assert!(schedule.ready(10, true, false, false, false, false));
+        schedule.retry();
+        assert!(schedule.ready(11, true, false, false, false, false));
+        assert_eq!(schedule.interval(), 7200);
+        assert!(!schedule.complete(&report).notify);
         let mut restarted = Schedule::default();
         restarted.restore_notifications(&history);
         // A history that does not parse leaves the one in memory.

@@ -2362,6 +2362,33 @@ fn approval_errors_stop_changes_and_history_records_each_outcome() {
     std::fs::remove_dir_all(root).unwrap();
 }
 #[test]
+fn an_unsupported_search_is_reported_without_failing_other_results() {
+    let mut engine = engine();
+    engine
+        .register(Fixture {
+            read_failure: Some(EngineError::Unsupported {
+                backend: "dnf".into(),
+                capability: Capability::Search,
+            }),
+            ..fixture("dnf")
+        })
+        .expect("add another source");
+    let (report, code) = call(&mut engine, &["search", "fixture"], false);
+    assert_eq!(code, 0, "{report}");
+    assert_eq!(report["packages"].as_array().expect("results").len(), 1);
+    assert_eq!(report["failures"][0]["backend"], "dnf");
+}
+
+#[test]
+fn leaving_the_command_releases_its_interrupt_handler() {
+    let cancel = Cancellation::default();
+    let id = signal_hook::flag::register(signal_hook::consts::SIGINT, cancel.flag())
+        .expect("register interrupt handler");
+    drop(SignalGuard(id));
+    assert!(!signal_hook::low_level::unregister(id), "still registered");
+}
+
+#[test]
 fn a_source_the_engine_cannot_build_is_reported() {
     let mut args = Args::try_parse_from(["pkd", "--json", "list"]).unwrap();
     args.from = vec!["synthetic-unknown".into()];

@@ -7121,6 +7121,57 @@ fn a_failure_notice_goes_once_its_updates_are_done() {
     assert_ne!(controller.notice().to_string(), "{}");
 }
 #[test]
+fn only_a_complete_check_for_the_source_can_clear_held_updates() {
+    let mut controller = Controller::synthetic(|_, _, _, _| Ok(Engine::default()));
+    controller.set_auto_update(true);
+    controller.set_manual_sources(vec!["homebrew-cask".into()]);
+    let mut mail = synthetic_package("mail", "Mail");
+    mail.id.backend = "homebrew-cask".into();
+    mail.candidate_version = Some("2".into());
+    mail.update = UpdateAvailability::Available;
+    controller
+        .needs_password
+        .remember(&[("mail".into(), "2".into())], &[]);
+    let mut editor = mail.clone();
+    editor.id.name = "editor".into();
+    controller
+        .failed_updates
+        .remember(&[(editor.id.clone(), "2".into())], &[]);
+
+    let complete = PackageReport {
+        successful_sources: vec!["homebrew-cask".into()],
+        ..PackageReport::default()
+    };
+    for report in [
+        PackageReport::default(),
+        PackageReport {
+            successful_sources: vec!["apt".into()],
+            ..PackageReport::default()
+        },
+        // One part of a source failed, even though another answered.
+        PackageReport {
+            failures: vec![BackendFailure {
+                backend: "homebrew-cask".into(),
+                error: EngineError::Cancelled,
+            }],
+            ..complete.clone()
+        },
+        // A manager set to manual can still list the waiting versions.
+        PackageReport {
+            packages: vec![mail, editor.clone()],
+            ..complete.clone()
+        },
+    ] {
+        controller.finish_background_check(report);
+        assert!(controller.needs_password.skips("mail", "2"));
+        assert!(controller.failed_updates.skips(&editor.id, "2"));
+    }
+    // An empty result from a successful check means both are done.
+    controller.finish_background_check(complete);
+    assert!(!controller.needs_password.skips("mail", "2"));
+    assert!(!controller.failed_updates.skips(&editor.id, "2"));
+}
+#[test]
 fn a_background_check_forgets_failed_updates_that_are_done() {
     let package = |backend: &str, update: UpdateAvailability| {
         let mut package = synthetic_package(backend, backend);
@@ -12506,6 +12557,67 @@ fn settle(controller: &mut Controller) {
             && controller.catalog_worker.is_none()
     });
 }
+#[test]
+fn changing_sources_discards_a_ready_reply_before_it_can_start_an_update() {
+    let mut package = synthetic_package("tool", "Tool");
+    package.id.backend = "npm".into();
+    package.update = UpdateAvailability::Available;
+    package.candidate_version = Some("2".into());
+    let report = PackageReport {
+        packages: vec![package],
+        successful_sources: vec!["npm".into()],
+        failures: vec![],
+    };
+    let mut controller = Controller::synthetic(|_, _, _, _| Ok(Engine::default()));
+    controller.set_window_open(false);
+    controller.set_auto_update(true);
+    controller.background = true;
+    controller.worker = Some(fake_worker(
+        Job::BackgroundUpdates(vec!["npm".into()]),
+        vec![Reply::Done(Ok(Payload::BackgroundUpdates(report)))],
+    ));
+    // The source is disabled after the worker sends its final reply.
+    controller.invalidate_background_check();
+    controller.poll();
+    assert!(controller.worker.is_none());
+    assert!(controller.auto_run_updates.is_empty());
+    assert!(!controller.writing());
+
+    // A background cleanup retry keeps running.
+    controller.worker = Some(fake_worker(Job::RetryCleans(vec![]), vec![]));
+    controller.invalidate_background_check();
+    let worker = controller.worker.take().expect("cleanup still running");
+    assert!(!worker.cancel.requested());
+    worker.handle.join().expect("cleanup finished");
+}
+
+#[test]
+fn a_check_with_no_managers_still_runs_daily_cleanup() {
+    use pkgdeck_core::backends::NO_BACKENDS;
+    let mut controller = Controller::synthetic(|_, _, _, _| Ok(Engine::default()));
+    controller.set_window_open(false);
+    controller.set_auto_clean(true, 0);
+    let disabled = synthetic_package("tool", "Tool").id;
+    controller
+        .failed_updates
+        .remember(&[(disabled.clone(), "2".into())], &[]);
+    for invalid in [format!("apt,{NO_BACKENDS}"), format!("{NO_BACKENDS},dnf")] {
+        controller.check_updates(&invalid, true, false, false, true);
+        assert!(controller.worker.is_none());
+    }
+    controller.check_updates(NO_BACKENDS, true, false, false, true);
+    assert!(matches!(
+        &controller.worker,
+        Some(worker) if matches!(&worker.job, Job::BackgroundUpdates(sources) if sources == &[NO_BACKENDS])
+    ));
+    settle(&mut controller);
+    assert!(controller.failed_updates.skips(&disabled, "2"));
+    assert!(controller.auto_cleaned_at > 0);
+    let state: Value = serde_json::from_str(controller.background_state()).expect("check state");
+    assert_eq!(state["available"], 0);
+    assert_eq!(state["cleaned"]["tasks"], 0);
+}
+
 #[test]
 fn background_checks_repositories_and_source_catalogs_use_the_system_workers() {
     let mut controller = synthetic_controller();

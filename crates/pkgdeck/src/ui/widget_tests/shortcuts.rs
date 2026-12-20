@@ -37,6 +37,43 @@ fn assert_field(f: &mut Fixture, field: Field) {
 }
 
 #[test]
+fn settings_never_asks_to_focus_the_package_list() {
+    let mut app = installed(1);
+    app.ui.focus_list = false;
+    super::super::navigate(&mut app, Page::Settings);
+    assert_eq!(app.page, Page::Settings);
+    assert!(!app.ui.focus_list && !app.ui.focus_search);
+}
+
+#[test]
+fn the_mac_window_leaves_option_left_to_the_editor_and_handles_command_back_and_close() {
+    let mut app = installed(3);
+    app.settings.background_mode = false;
+    let mut f = Fixture::new(app, SIZE);
+    f.keys("ctrl-l home space ctrl-f");
+    assert_field(&mut f, Field::Filter);
+    f.root
+        .update(&mut f.cx, |view, window, cx| {
+            for (key, handled, details, request) in [
+                ("alt-left", false, true, WindowRequest::None),
+                ("secondary-[", true, false, WindowRequest::None),
+                ("secondary-w", true, false, WindowRequest::Quit),
+            ] {
+                let event = KeyDownEvent {
+                    keystroke: Keystroke::parse_with_os(key, cx.platform_info().os)
+                        .expect("shortcut"),
+                    is_held: false,
+                    prefer_character_input: false,
+                };
+                assert_eq!(view.shortcut(true, &event, window, cx), handled, "{key}");
+                assert_eq!(view.app.page_open, details, "{key}");
+                assert_eq!(view.app.window_request, request, "{key}");
+            }
+        })
+        .expect("running window");
+}
+
+#[test]
 fn finding_from_settings_starts_a_search_and_return_submits_without_waiting() {
     let mut f = Fixture::new(installed(2), SIZE);
     f.keys("ctrl-,");

@@ -100,14 +100,18 @@ mod tests {
     use super::*;
     #[test]
     fn traffic_lights_dim_until_the_pointer_returns() {
-        for c in [Caption::Close, Caption::Minimize, Caption::Maximize] {
+        for (c, base, rim) in [
+            (Caption::Close, 0xec6765, 0xe63835),
+            (Caption::Minimize, 0xf2ca44, 0xeebb0b),
+            (Caption::Maximize, 0x65c466, 0x34b237),
+        ] {
             let rest = Press::default();
-            assert_eq!(colors(c, rest, false, true), (hue(c), rim_hue(c)));
+            assert_eq!(colors(c, rest, false, true), (rgb(base), rgb(rim)));
             let hovered = Press {
                 group: true,
                 ..rest
             };
-            assert_eq!(colors(c, hovered, false, false), (hue(c), rim_hue(c)));
+            assert_eq!(colors(c, hovered, false, false), (rgb(base), rgb(rim)));
             for (dark, v) in [(true, 0x59), (false, 0xcf)] {
                 assert_eq!(
                     colors(c, rest, dark, false),
