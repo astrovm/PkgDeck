@@ -199,6 +199,17 @@ mod tests {
     }
 
     #[test]
+    fn the_red_light_keeps_its_top_rim_and_fading_highlight() {
+        // Samples from the fitted Tiger close light, rounded to display RGB.
+        // The edge of the cap blends both horizontally and vertically.
+        let close = &TIGER[0];
+        assert_eq!(at(close, 0., -1.), [19, 19, 19]);
+        assert_eq!(at(close, 0., -0.8), [198, 175, 174]);
+        assert_eq!(at(close, 0.4, -0.47), [175, 88, 85]);
+        assert_eq!(at(close, 0.78, -0.28), [100, 27, 29]);
+    }
+
+    #[test]
     fn lights_follow_the_screenshots() {
         for light in &TIGER {
             // Round, and nothing outside.

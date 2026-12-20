@@ -1103,6 +1103,33 @@ fn flatpak_scope_merge_needs_packages_from_both_scopes() {
 }
 
 #[test]
+fn filtering_out_one_flatpak_scope_leaves_no_scope_switcher() {
+    let app = |scope, summary| {
+        row(json!({
+            "kind": "package", "source": "flatpak", "name": "org.example.Editor",
+            "installed": "1", "summary": summary, "scope": scope, "remote": "flathub",
+        }))
+    };
+    let rows = [
+        app(json!("system"), "shared"),
+        app(json!({"user":{"uid":1}}), "personal"),
+    ];
+    let mut options = ViewOptions {
+        page: Some(Page::Installed),
+        ..Default::default()
+    };
+    let order = ListOrder::new(&rows, &options);
+    assert_eq!(order.filter(&rows, &options)[0].variants, [0, 1]);
+    for (filter, index) in [("shared", 0), ("personal", 1)] {
+        options.filter = filter;
+        let items = order.filter(&rows, &options);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].raw, index);
+        assert!(items[0].variants.is_empty());
+    }
+}
+
+#[test]
 fn scope_candidates_skip_single_copies_even_when_both_scopes_have_other_apps() {
     let app = |name, scope| row(json!({"name":name, "source":"flatpak", "scope":scope}));
     let system = json!("system");

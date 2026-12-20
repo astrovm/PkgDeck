@@ -571,6 +571,21 @@ fn portal_values_become_settings() {
 }
 
 #[test]
+fn desktop_motion_is_read_only_when_following_and_the_cached_setting_is_stale() {
+    let mut platform = Platform::start(|| {});
+    platform.refresh_motion(|| panic!("not following"));
+    assert!(platform.motion.get().is_none());
+    platform.follows_motion = true;
+    platform.refresh_motion(|| true);
+    let (read, reduced) = platform.motion.get().expect("first read");
+    assert!(reduced);
+    platform.refresh_motion(|| panic!("still fresh"));
+    platform.motion.set(Some((read - MOTION_REFRESH, true)));
+    platform.refresh_motion(|| false);
+    assert!(!platform.motion.get().expect("refreshed").1);
+}
+
+#[test]
 fn movement_follows_the_desktop_only_when_asked() {
     if !private_events("platform::tests::movement_follows_the_desktop_only_when_asked") {
         return;

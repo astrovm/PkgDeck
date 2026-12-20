@@ -293,6 +293,19 @@ fn fluent_places_the_title_after_the_logo_and_breeze_centers_it() {
 }
 
 #[test]
+fn xp_detects_trebuchet_in_linux_and_mac_font_directories() {
+    for font in [
+        "/usr/share/fonts/truetype/msttcorefonts/trebucbd.ttf",
+        "/usr/share/fonts/truetype/msttcorefonts/Trebuchet_MS_Bold.ttf",
+        "/usr/share/fonts/msttcore/trebucbd.ttf",
+        "/System/Library/Fonts/Supplemental/Trebuchet MS Bold.ttf",
+    ] {
+        assert!(trebuchet_installed(|path| path == font), "{font}");
+    }
+    assert!(!trebuchet_installed(|_| false));
+}
+
+#[test]
 fn luna_respects_the_font_choice_with_and_without_trebuchet() {
     let mut scheme = sample(Style::Luna, false).0.scheme;
     let mut title = title_with_font(div(), scheme, || true);

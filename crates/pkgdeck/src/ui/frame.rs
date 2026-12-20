@@ -749,7 +749,9 @@ fn title_bar(
     if bold {
         title = title.font_weight(FontWeight::BOLD);
     }
-    static TREBUCHET: std::sync::LazyLock<bool> = std::sync::LazyLock::new(trebuchet_installed);
+    static TREBUCHET: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        trebuchet_installed(|path| std::path::Path::new(path).is_file())
+    });
     title = title_with_font(title, skin.scheme, || *TREBUCHET);
     if icon {
         let inset = match family {
@@ -825,15 +827,15 @@ fn title_with_font(title: Div, scheme: theme::Scheme, has_trebuchet: impl FnOnce
     }
 }
 
-fn trebuchet_installed() -> bool {
+fn trebuchet_installed(is_file: impl Fn(&str) -> bool) -> bool {
     [
         "/usr/share/fonts/truetype/msttcorefonts/trebucbd.ttf",
         "/usr/share/fonts/truetype/msttcorefonts/Trebuchet_MS_Bold.ttf",
         "/usr/share/fonts/msttcore/trebucbd.ttf",
         "/System/Library/Fonts/Supplemental/Trebuchet MS Bold.ttf",
     ]
-    .iter()
-    .any(|p| std::path::Path::new(p).is_file())
+    .into_iter()
+    .any(is_file)
 }
 
 /// A GPUI button handles clicks, including keyboard activation. Only

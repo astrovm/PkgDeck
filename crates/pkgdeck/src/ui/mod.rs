@@ -145,6 +145,7 @@ impl Window {
 
     fn shortcut(
         &mut self,
+        mac: bool,
         event: &KeyDownEvent,
         window: &mut NativeWindow,
         cx: &mut Context<Self>,
@@ -191,7 +192,7 @@ impl Window {
             return self.dialog_key(dialog, key, command, mods.alt, link_focused);
         }
         // Option-Left moves one word in a macOS editor.
-        let editing_word = cfg!(target_os = "macos")
+        let editing_word = mac
             && mods.alt
             && key == "left"
             && self
@@ -199,7 +200,7 @@ impl Window {
                 .values()
                 .any(|input| input.focus_handle(cx).is_focused(window));
         if (mods.alt && !mods.shift && key == "left" && !editing_word)
-            || (cfg!(target_os = "macos") && command && key == "[")
+            || (mac && command && key == "[")
         {
             self.back();
             return true;
@@ -214,7 +215,7 @@ impl Window {
                 (",", false) => navigate(app, Page::Settings),
                 ("j", false) => app.toggle_activity(),
                 ("q", false) => app.quit(),
-                ("w", false) if cfg!(target_os = "macos") => {
+                ("w", false) if mac => {
                     app.close_requested();
                 }
                 ("f", false) => match app.page {
@@ -338,7 +339,7 @@ impl Window {
         window: &mut NativeWindow,
         cx: &mut Context<Self>,
     ) {
-        if self.app.shutting_down() || self.shortcut(event, window, cx) {
+        if self.app.shutting_down() || self.shortcut(cfg!(target_os = "macos"), event, window, cx) {
             cx.stop_propagation();
             window.prevent_default();
             self.changed(cx);

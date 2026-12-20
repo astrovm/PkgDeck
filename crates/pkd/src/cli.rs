@@ -1433,6 +1433,13 @@ fn release_wait_command(
     }
     (json!({"release_wait": wait}), 0)
 }
+struct SignalGuard(signal_hook::SigId);
+impl Drop for SignalGuard {
+    fn drop(&mut self) {
+        signal_hook::low_level::unregister(self.0);
+    }
+}
+
 pub fn run(args: &Args) -> u8 {
     if let Some(Commands::Completions { shell }) = args.command {
         completions(shell, &mut io::stdout().lock());
@@ -1462,12 +1469,6 @@ pub fn run(args: &Args) -> u8 {
             2,
             false,
         );
-    }
-    struct SignalGuard(signal_hook::SigId);
-    impl Drop for SignalGuard {
-        fn drop(&mut self) {
-            signal_hook::low_level::unregister(self.0);
-        }
     }
     let cancel = Cancellation::default();
     // Registration only fails for signals a process may not handle.

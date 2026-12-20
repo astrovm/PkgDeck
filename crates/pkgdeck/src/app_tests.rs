@@ -1161,6 +1161,7 @@ fn failures_come_from_the_report_or_failure_rows() {
     let failures = app.read_failures();
     assert_eq!(failures.len(), 1);
     assert_eq!(failures[0].source, "apt");
+    assert_eq!(failures[0].kind, "unavailable");
     assert_eq!(failures[0].detail.as_deref(), Some("apt is broken"));
     assert_eq!(app.failure_reason("apt"), "apt is broken");
     app.ctl.set_report_state(json!({"phase": "partial", "failures": [{"source": "apt", "kind": "failed", "detail": "d"}, {"source": "apt", "kind": "cancelled"}]}).to_string());
@@ -1968,6 +1969,13 @@ fn package_rows_check_on_their_own() {
 #[test]
 fn a_clean_filter_with_no_usable_source_reads_nothing() {
     let mut app = app();
+    // Clean must not fall back to every source before discovery finishes.
+    app.page_sources.insert(Page::Clean, ["gone".into()].into());
+    assert_eq!(
+        app.sources_csv(Page::Clean),
+        pkgdeck_core::backends::NO_BACKENDS
+    );
+    app.page_sources.clear();
     app.catalog = serde_json::from_value(json!([
         {"source":"apt", "available":true, "capabilities":["installed","upgrade","clean"]},
         {"source":"dev-caches", "available":true, "capabilities":["clean"]}
@@ -3532,6 +3540,21 @@ fn quitting_before_the_next_tick_saves_the_last_release_wait_without_rechecking(
 }
 
 #[test]
+fn refreshing_a_complete_list_keeps_the_previous_count_until_it_finishes() {
+    let mut app = app();
+    app.page = Page::Updates;
+    app.report.phase = "complete".into();
+    app.background.available = 4;
+    let saved = app.ctl.background_state().to_owned();
+    app.refreshing = true;
+    app.count_shown_updates();
+    assert_eq!(app.ctl.background_state(), saved);
+    app.refreshing = false;
+    app.count_shown_updates();
+    assert_ne!(app.ctl.background_state(), saved);
+}
+
+#[test]
 fn an_unfinished_updates_load_keeps_the_saved_badge_and_check_time() {
     let mut app = app();
     app.ctl.set_background_state(
@@ -3829,6 +3852,47 @@ fn typing_in_installed_keeps_scope_choices_and_uses_the_latest_order() {
 }
 
 #[test]
+fn a_requested_check_starts_discovery_on_a_fresh_controller() {
+    let mut app = app();
+    app.ctl = Controller::synthetic(empty);
+    app.ctl.set_window_open(false);
+    assert!(!app.ctl.needs_poll());
+    app.check_sources();
+    assert!(app.ctl.needs_poll());
+}
+
+#[test]
+fn background_checks_use_only_enabled_queryable_sources() {
+    use std::sync::Mutex;
+    static REQUESTS: Mutex<Vec<Vec<String>>> = Mutex::new(Vec::new());
+    let mut app = app();
+    app.ctl = Controller::synthetic(|sources, _, _, _| {
+        REQUESTS
+            .lock()
+            .expect("record request")
+            .push(sources.to_vec());
+        Ok(Engine::default())
+    });
+    // The tray makes no extra requests to preload Installed and Updates.
+    app.ctl.set_window_open(false);
+    app.catalog = serde_json::from_value(json!([
+        {"source":"apt", "available":true},
+        {"source":"npm", "available":true},
+        {"source":"dnf", "available":false}
+    ]))
+    .expect("fixture catalog");
+    app.enabled = ["apt".into(), "dnf".into()].into();
+    app.check_updates(true);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.ctl.needs_poll() {
+        assert!(Instant::now() < deadline, "background check must finish");
+        app.ctl.poll();
+        std::thread::yield_now();
+    }
+    assert_eq!(*REQUESTS.lock().expect("read request"), [vec!["apt"]]);
+}
+
+#[test]
 fn turning_off_one_source_never_queries_unavailable_catalog_sources() {
     let mut app = app();
     app.catalog = serde_json::from_value(json!([
@@ -3841,8 +3905,6 @@ fn turning_off_one_source_never_queries_unavailable_catalog_sources() {
     app.set_source_enabled("pnpm", false);
     assert_eq!(app.sources_csv(Page::Updates), "apt");
     assert_eq!(app.sources_csv(Page::Installed), "apt");
-    // Background update checks also omit uninstalled sources when narrowed.
-    app.check_updates(false);
     // Turning off the last available source yields NO_BACKENDS rather than empty (all).
     app.set_source_enabled("apt", false);
     assert_eq!(
