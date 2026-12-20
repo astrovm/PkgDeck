@@ -1507,12 +1507,16 @@ impl App {
         let sources = if self.enabled.is_empty() {
             String::new()
         } else {
-            let enabled = self.enabled_sources();
-            all_sources(&self.catalog)
+            let sources = all_sources(&self.catalog)
                 .into_iter()
-                .filter(|id| enabled.contains(id) && self.queryable_in_catalog(id))
-                .collect::<Vec<_>>()
-                .join(",")
+                .filter(|id| self.enabled.contains(id) && self.queryable_in_catalog(id))
+                .collect::<Vec<_>>();
+            // An empty filter would check disabled managers too.
+            if sources.is_empty() {
+                pkgdeck_core::backends::NO_BACKENDS.into()
+            } else {
+                sources.join(",")
+            }
         };
         let enabled = self.settings.background_mode;
         self.ctl

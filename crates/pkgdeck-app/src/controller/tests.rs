@@ -12507,6 +12507,28 @@ fn settle(controller: &mut Controller) {
     });
 }
 #[test]
+fn a_check_with_no_managers_still_runs_daily_cleanup() {
+    use pkgdeck_core::backends::NO_BACKENDS;
+    let mut controller = Controller::synthetic(|_, _, _, _| Ok(Engine::default()));
+    controller.set_window_open(false);
+    controller.set_auto_clean(true, 0);
+    for invalid in [format!("apt,{NO_BACKENDS}"), format!("{NO_BACKENDS},dnf")] {
+        controller.check_updates(&invalid, true, false, false, true);
+        assert!(controller.worker.is_none());
+    }
+    controller.check_updates(NO_BACKENDS, true, false, false, true);
+    assert!(matches!(
+        &controller.worker,
+        Some(worker) if matches!(&worker.job, Job::BackgroundUpdates(sources) if sources == &[NO_BACKENDS])
+    ));
+    settle(&mut controller);
+    assert!(controller.auto_cleaned_at > 0);
+    let state: Value = serde_json::from_str(controller.background_state()).expect("check state");
+    assert_eq!(state["available"], 0);
+    assert_eq!(state["cleaned"]["tasks"], 0);
+}
+
+#[test]
 fn background_checks_repositories_and_source_catalogs_use_the_system_workers() {
     let mut controller = synthetic_controller();
     controller.check_updates("apt,,flatpak", true, false, false, true);

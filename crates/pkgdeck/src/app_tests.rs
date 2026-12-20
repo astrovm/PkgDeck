@@ -3895,30 +3895,42 @@ fn background_checks_use_only_enabled_queryable_sources() {
     use std::sync::Mutex;
     static REQUESTS: Mutex<Vec<Vec<String>>> = Mutex::new(Vec::new());
     let mut app = app();
-    app.ctl = Controller::synthetic(|sources, _, _, _| {
-        REQUESTS
-            .lock()
-            .expect("record request")
-            .push(sources.to_vec());
-        Ok(Engine::default())
-    });
-    // The tray makes no extra requests to preload Installed and Updates.
-    app.ctl.set_window_open(false);
+    let check = |app: &mut App, expected: &[&str]| {
+        app.ctl = Controller::synthetic(|sources, _, _, _| {
+            REQUESTS
+                .lock()
+                .expect("record request")
+                .push(sources.to_vec());
+            Ok(Engine::default())
+        });
+        // The tray makes no extra requests to preload Installed and Updates.
+        app.ctl.set_window_open(false);
+        app.check_updates(true);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app.ctl.needs_poll() {
+            assert!(Instant::now() < deadline, "background check must finish");
+            app.ctl.poll();
+            std::thread::yield_now();
+        }
+        let requests = std::mem::take(&mut *REQUESTS.lock().expect("read request"));
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0], expected);
+    };
     app.catalog = serde_json::from_value(json!([
         {"source":"apt", "available":true},
         {"source":"npm", "available":true},
         {"source":"dnf", "available":false}
     ]))
     .expect("fixture catalog");
+    // An empty preference deliberately enables all managers.
+    check(&mut app, &[]);
     app.enabled = ["apt".into(), "dnf".into()].into();
-    app.check_updates(true);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while app.ctl.needs_poll() {
-        assert!(Instant::now() < deadline, "background check must finish");
-        app.ctl.poll();
-        std::thread::yield_now();
-    }
-    assert_eq!(*REQUESTS.lock().expect("read request"), [vec!["apt"]]);
+    check(&mut app, &["apt"]);
+    app.enabled.remove("apt");
+    check(&mut app, &[pkgdeck_core::backends::NO_BACKENDS]);
+    // Until discovery finishes, the enabled manager still gets a chance.
+    app.catalog.clear();
+    check(&mut app, &["dnf"]);
 }
 
 #[test]

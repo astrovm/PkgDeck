@@ -63,9 +63,11 @@ impl Controller {
             .filter(|id| !id.is_empty())
             .map(str::to_owned)
             .collect();
-        if sources
-            .iter()
-            .any(|id| !pkgdeck_core::backends::BACKEND_IDS.contains(&id.as_str()))
+        // An empty engine can finish the check and schedule daily cleanup.
+        if sources != [pkgdeck_core::backends::NO_BACKENDS]
+            && sources
+                .iter()
+                .any(|id| !pkgdeck_core::backends::BACKEND_IDS.contains(&id.as_str()))
         {
             return;
         }
