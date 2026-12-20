@@ -1,5 +1,14 @@
 use super::*;
 
+// Only a complete answer can show that a held update is gone.
+fn checked_sources(report: &PackageReport) -> impl Iterator<Item = &str> {
+    report
+        .successful_sources
+        .iter()
+        .map(String::as_str)
+        .filter(|source| !report.failures.iter().any(|f| f.backend == *source))
+}
+
 impl Controller {
     /// Where the login item goes, for tests of the window.
     #[doc(hidden)]
@@ -489,6 +498,16 @@ impl Controller {
         {
             return None;
         }
+        // Manual casks still tell us which versions need a password.
+        if checked_sources(report).any(|source| source == "homebrew-cask") {
+            let casks: Vec<_> = report
+                .packages
+                .iter()
+                .filter(|p| p.id.backend == "homebrew-cask")
+                .map(|p| (p.id.name.clone(), cask_version(p).to_owned()))
+                .collect();
+            self.needs_password.remember(&[], &casks);
+        }
         let approved = self.approval_current();
         // A source whose check failed may have more to update than it said.
         let packages: Vec<Package> = report
@@ -504,15 +523,6 @@ impl Controller {
             })
             .cloned()
             .collect();
-        let casks: Vec<(String, String)> = packages
-            .iter()
-            .filter(|p| p.id.backend == "homebrew-cask")
-            .map(|p| (p.id.name.clone(), cask_version(p).to_owned()))
-            .collect();
-        // Updated by hand or replaced by a newer version: try it again.
-        if !report.failures.iter().any(|f| f.backend == "homebrew-cask") {
-            self.needs_password.remember(&[], &casks);
-        }
         let operations = automatic_plan(&packages, &self.needs_password, &self.failed_updates);
         if operations.is_empty() {
             return None;
@@ -863,20 +873,13 @@ impl Controller {
     }
     pub(super) fn finish_background_check(&mut self, report: PackageReport) {
         // Updated by hand or replaced by a newer version: try it again.
-        let answered: Vec<String> = self
-            .failed_updates
-            .updates()
-            .iter()
-            .map(|update| update.id.backend.clone())
-            .filter(|backend| !report.failures.iter().any(|f| f.backend == *backend))
-            .collect();
+        let answered: Vec<_> = checked_sources(&report).collect();
         let waiting: Vec<(PackageId, String)> = report
             .packages
             .iter()
             .filter(|p| p.update == UpdateAvailability::Available)
             .map(|p| (p.id.clone(), cask_version(p).to_owned()))
             .collect();
-        let answered: Vec<&str> = answered.iter().map(String::as_str).collect();
         self.failed_updates.keep_waiting(&answered, &waiting);
         let result = self.background_schedule.complete(&report);
         let checked = epoch_seconds();
