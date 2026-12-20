@@ -80,8 +80,8 @@ mod native {
     // mutation runner. Only the calls that would enter AppKit are fixtures.
     #[cfg(not(target_os = "macos"))]
     use fixture::*;
-
-    #[cfg(all(test, not(target_os = "macos")))]
+    #[cfg(test)]
+    #[cfg(not(target_os = "macos"))]
     mod fixture {
         use super::{c_char, c_int};
 
