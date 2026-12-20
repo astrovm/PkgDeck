@@ -464,19 +464,22 @@ mod tests {
     #[test]
     fn slots_bound_concurrent_downloads() {
         let slots = Arc::new(Slots::default());
-        for _ in 0..MAX_CONCURRENT_DOWNLOADS {
-            slots.acquire();
-        }
         let waiter_slots = Arc::clone(&slots);
         let (entered_tx, entered_rx) = std::sync::mpsc::channel();
         let (acquired_tx, acquired_rx) = std::sync::mpsc::channel();
         let handle = std::thread::spawn(move || {
-            entered_tx.send(()).unwrap();
+            // A broken limiter can block even the first free slot.
+            for _ in 0..MAX_CONCURRENT_DOWNLOADS {
+                waiter_slots.acquire();
+            }
+            entered_tx.send(()).expect("signal full capacity");
             waiter_slots.acquire();
             acquired_tx.send(()).unwrap();
             waiter_slots.release();
         });
-        entered_rx.recv().unwrap();
+        entered_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("all free slots can be acquired");
         assert!(acquired_rx.recv_timeout(Duration::from_millis(30)).is_err());
         slots.release();
         acquired_rx.recv_timeout(Duration::from_secs(2)).unwrap();

@@ -2784,6 +2784,11 @@ fn second_launch(app: &mut App, name: &str, input: &'static str, after: Duration
 #[cfg(target_os = "linux")]
 #[test]
 fn the_tray_returns_when_the_window_is_asked_for_or_quit() {
+    if !crate::platform::private_events(
+        "app::tests::the_tray_returns_when_the_window_is_asked_for_or_quit",
+    ) {
+        return;
+    }
     let mut app = app();
     app.window_request = WindowRequest::Show;
     assert_eq!(
@@ -2801,6 +2806,11 @@ fn the_tray_returns_when_the_window_is_asked_for_or_quit() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_second_launch_shows_the_window_and_opens_only_a_real_input() {
+    if !crate::platform::private_events(
+        "app::tests::a_second_launch_shows_the_window_and_opens_only_a_real_input",
+    ) {
+        return;
+    }
     // A tray that never hears the launch quits once it settled.
     let mut app = app();
     second_launch(&mut app, "show", "", Duration::ZERO);
@@ -2838,9 +2848,10 @@ fn the_tray_answers_its_menu_while_it_waits() {
 #[cfg(target_os = "linux")]
 #[test]
 fn an_idle_tray_starts_fresh_once_it_settled() {
+    if !crate::platform::private_events("app::tests::an_idle_tray_starts_fresh_once_it_settled") {
+        return;
+    }
     let mut app = app();
-    // Ends the test if the tray never settles.
-    second_launch(&mut app, "fresh", "", Duration::from_secs(30));
     let started = Instant::now();
     let mut tries = 0;
     let exit = app.wait_in_tray(true, |app| {
@@ -2856,6 +2867,9 @@ fn an_idle_tray_starts_fresh_once_it_settled() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_tray_with_nothing_due_never_starts_fresh() {
+    if !crate::platform::private_events("app::tests::a_tray_with_nothing_due_never_starts_fresh") {
+        return;
+    }
     let mut app = app();
     second_launch(&mut app, "stay", "", SETTLE + Duration::from_secs(1));
     assert_eq!(
@@ -3113,6 +3127,11 @@ fn disabling_background_checks_does_not_leave_an_expired_wakeup() {
 
 #[test]
 fn quit_wins_over_later_tray_commands_in_the_same_batch() {
+    if !crate::platform::private_events(
+        "app::tests::quit_wins_over_later_tray_commands_in_the_same_batch",
+    ) {
+        return;
+    }
     for later in [Event::Open, Event::Toggle, Event::NotificationClicked] {
         let mut app = idle_tray_app();
         let mut tray = Tray::new(false);
@@ -3130,6 +3149,11 @@ fn quit_wins_over_later_tray_commands_in_the_same_batch() {
 
 #[test]
 fn tray_quit_cancels_the_queue_and_polls_the_running_write_to_completion() {
+    if !crate::platform::private_events(
+        "app::tests::tray_quit_cancels_the_queue_and_polls_the_running_write_to_completion",
+    ) {
+        return;
+    }
     use pkgdeck_app::controller::Controller;
     use pkgdeck_core::{
         activity::{History, State},
@@ -3271,6 +3295,11 @@ fn tray_quit_cancels_a_read_and_ignores_commands_until_it_finishes() {
 
 #[test]
 fn tray_quit_waits_for_a_background_write_without_a_busy_transition() {
+    if !crate::platform::private_events(
+        "app::tests::tray_quit_waits_for_a_background_write_without_a_busy_transition",
+    ) {
+        return;
+    }
     let mut app = idle_tray_app();
     app.ctl.set_writing(true);
     app.react();

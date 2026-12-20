@@ -1206,6 +1206,22 @@ fn wallpaper_setting(home: &std::path::Path) -> Option<String> {
     })
 }
 
+// A broken event loop can keep waiting after it should have opened a
+// window or quit. Bound the whole private process on the Linux runner,
+// including cases where the loop never gets back to the test.
+#[cfg(test)]
+pub(crate) fn event_test_process() -> std::process::Command {
+    let executable = std::env::current_exe().expect("test executable");
+    #[cfg(target_os = "linux")]
+    {
+        let mut command = std::process::Command::new("timeout");
+        command.args(["--kill-after=2s", "20s"]).arg(executable);
+        command
+    }
+    #[cfg(not(target_os = "linux"))]
+    std::process::Command::new(executable)
+}
+
 // The process has a single destination for desktop events. Give each test
 // that sends a real event a private process so it cannot quit another app.
 #[cfg(test)]
@@ -1214,7 +1230,7 @@ pub(crate) fn private_events(test: &str) -> bool {
     if std::env::var(CHILD).as_deref() == Ok(test) {
         return true;
     }
-    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+    let output = event_test_process()
         .args(["--exact", test, "--nocapture", "--format=pretty"])
         .env(CHILD, test)
         .output()

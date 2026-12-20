@@ -115,7 +115,7 @@ fn run_child(cx: &TestAppContext) -> Option<(String, std::process::Output)> {
         return None;
     }
     let test = format!("ui::window::tests::{name}");
-    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+    let output = crate::platform::event_test_process()
         .args(["--exact", &test, "--nocapture", "--format=pretty"])
         .env(CHILD, name)
         .env("PKGDECK_NO_BLUR", "1")
