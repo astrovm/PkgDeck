@@ -1121,8 +1121,12 @@ fn index_refresh_does_not_probe_npm_before_a_named_upgrade_lookup() {
         report.packages[0].installed_version.as_deref(),
         Some("9.0.0")
     );
+    let mut calls = script.calls();
+    // npm lists what is installed and what is outdated at the same time, so
+    // either can come first.
+    calls[1..].sort();
     assert_eq!(
-        script.calls(),
+        calls,
         [
             "npm root --global",
             "npm ls --global --depth=0 --json",

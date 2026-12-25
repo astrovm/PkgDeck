@@ -1458,10 +1458,10 @@ mod tests {
 
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].id.key, "autoremove");
-        assert_eq!(
-            commands.lock().expect("read fixture commands").as_slice(),
-            ["autoremove --dry-run", "cleanup --dry-run"]
-        );
+        // Both previews run at the same time, so either can come first.
+        let mut commands = commands.into_inner().expect("read fixture commands");
+        commands.sort();
+        assert_eq!(commands, ["autoremove --dry-run", "cleanup --dry-run"]);
         assert!(orphan > 1, "the orphan uses real space");
         assert_eq!(items[0].bytes, Some(orphan));
     }
