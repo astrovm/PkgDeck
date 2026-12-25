@@ -583,23 +583,40 @@ echo 'b.rs:1:2: timeout' >"$shards/mutants-changed-code-1/timeout.txt"
 shard_comment
 grep -q 'b.rs:1:2: timeout' "$work/calls"
 # Main trims every target folder before it saves it: both profiles, the
-# folders inside it, and each target it was built for.
+# folders inside it, and each target it was built for. Like Cargo, the fake
+# one refuses a folder without the mark Cargo leaves.
 trimmed="$work/trimmed"
 mkdir -p "$trimmed/bin" "$trimmed/target/"{debug,release,llvm-cov-target,portable/target,aarch64-unknown-linux-musl}
-printf '#!/bin/sh\necho "$*" >>"$TRIM_CALLS"\n' >"$trimmed/bin/cargo"
+cat >"$trimmed/bin/cargo" <<'CARGO'
+#!/bin/sh
+echo "$*" >>"$TRIM_CALLS"
+while [ "$1" != --target-dir ]; do shift; done
+grep -q '^Signature: 8a477f597d28d172789f06886806bc55$' "$2/CACHEDIR.TAG" && exit 0
+echo "error: cannot clean $2" >&2
+exit 101
+CARGO
 chmod +x "$trimmed/bin/cargo"
-expect_code 0 env PATH="$trimmed/bin:$PATH" TRIM_CALLS="$trimmed/calls" scripts/ci/trim-target.sh "$trimmed/target"
-for profile in dev release; do
-    for place in "" /llvm-cov-target /portable/target ' --target aarch64-unknown-linux-musl'; do
-        echo "clean --locked --workspace --profile $profile --target-dir $trimmed/target$place"
-    done
-done | sort >"$trimmed/expected"
-sort "$trimmed/calls" | diff "$trimmed/expected" -
-# Cargo refuses a folder without its mark. Only one it built in gets it.
-touch "$trimmed/target/portable/target/.rustc_info.json"
-expect_code 0 env PATH="$trimmed/bin:$PATH" TRIM_CALLS="$trimmed/calls" scripts/ci/trim-target.sh "$trimmed/target"
-grep -q "^Signature: 8a477f597d28d172789f06886806bc55$" "$trimmed/target/portable/target/CACHEDIR.TAG"
+trims() {
+    : >"$trimmed/calls"
+    expect_code 0 env PATH="$trimmed/bin:$PATH" TRIM_CALLS="$trimmed/calls" scripts/ci/trim-target.sh "$trimmed/target"
+    for profile in dev release; do
+        for place in "$@"; do
+            echo "clean --locked --workspace --profile $profile --target-dir $trimmed/target$place"
+        done
+    done | sort >"$trimmed/expected"
+    sort "$trimmed/calls" | diff "$trimmed/expected" -
+}
+# The coverage job builds only in cargo llvm-cov's folder, so Cargo leaves no
+# trace in the folder around it, and cleaning that one failed on main.
+touch "$trimmed/target/llvm-cov-target/.rustc_info.json"
+trims /llvm-cov-target
 [[ ! -e $trimmed/target/CACHEDIR.TAG ]]
+# Cargo's own mark stays as it is, and a folder it built in without one gets it.
+printf 'Signature: 8a477f597d28d172789f06886806bc55\n# By cargo.\n' >"$trimmed/target/CACHEDIR.TAG"
+touch "$trimmed/target/portable/target/.rustc_info.json"
+trims "" /llvm-cov-target /portable/target ' --target aarch64-unknown-linux-musl'
+grep -q "^Signature: 8a477f597d28d172789f06886806bc55$" "$trimmed/target/portable/target/CACHEDIR.TAG"
+grep -q '^# By cargo\.$' "$trimmed/target/CACHEDIR.TAG"
 expect_code 1 env PATH="$trimmed/bin:$PATH" scripts/ci/trim-target.sh "$trimmed/none"
 grep -Fxq "No target folder: $trimmed/none" "$work/output"
 # The coverage build folder goes when another rustc built it, and stays when
