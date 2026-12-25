@@ -30,9 +30,9 @@ raw-window-handle = "=0.6.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni = { version = "=0.3.9", default-features = false, features = ["async-io", "blocking"] }
-notify-rust = "=4.19.0"
+notify-rust = "=4.19.1"
 # Reads the desktop's reduce-motion setting through its settings portal.
-zbus = { version = "=6.6.0", default-features = false, features = ["default-rt"] }
+zbus = { version = "=6.8.0", default-features = false, features = ["default-rt"] }
 # Waits for the portal's signals on one thread.
 futures-util = { version = "=0.3.34", default-features = false }
 # Asks KWin on X11 to blur behind glass styles.
@@ -40,10 +40,10 @@ x11rb = { version = "=0.14.0", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # Lets tests run a fake settings portal on a private socket, with no bus.
-zbus = { version = "=6.6.0", default-features = false, features = ["default-rt", "bus-impl"] }
+zbus = { version = "=6.8.0", default-features = false, features = ["default-rt", "bus-impl"] }
 
 [build-dependencies]
-cc = "=1.14.0"
+cc = "=1.15.0"
 
 [dev-dependencies]
 gpui = { version = "=0.3.0", default-features = false, features = ["test-support", "bench-support"] }

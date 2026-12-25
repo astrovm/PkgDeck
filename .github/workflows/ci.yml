@@ -81,7 +81,7 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Scan the lockfile
-        uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+        uses: google/osv-scanner-action/osv-scanner-action@b063649de1d90608953d3544d68935524358a428 # v2.8.1
         with:
           scan-args: |-
             --lockfile=Cargo.lock
@@ -271,7 +271,7 @@ jobs:
         if: matrix.arch == 'aarch64' && needs.reviewed.outputs.tested != 'true'
         uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
-          tool: cargo-llvm-cov@0.9.1
+          tool: cargo-llvm-cov@0.9.4
       # Apple Silicon measures coverage while testing: macOS-only code runs
       # only here, and Coverage / Combined adds it to the Linux report.
       - name: Run all core and CLI tests
