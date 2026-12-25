@@ -159,7 +159,7 @@ for historical results and [distribution](distribution.md) for packaging.
 | Podman | CLI installation and removal with APT and Homebrew |
 | Backends | Native and development managers. Pacman and AUR tests require x86_64. |
 | Packages | Installed apps, CLI archives, host bridges, Homebrew recipes and startup checks |
-| [CodeQL](../.github/workflows/codeql.yml) | Security scans. PRs that are ready for review scan the languages they change, without tests. Main gets a full scan every day. |
+| [CodeQL](../.github/workflows/codeql.yml) | Security scans. PRs that change code get a scan of every language, without tests, once they are ready for review. Main gets a full scan every day. |
 
 Run host authorization and macOS inventory scripts only on disposable
 GitHub runners. They create users, packages or application bundles.
