@@ -29,6 +29,16 @@ runs:
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends "${packages[@]}"
         rustup show
+    - name: Link with LLD on Arm
+      # Rust links with LLD on x86_64 only. GCC looks for its linker in
+      # COMPILER_PATH first, and Cargo does not count that as another build,
+      # so the caches stay valid. Packages keep the system's linker.
+      if: inputs.packaging != 'true' && runner.arch == 'ARM64'
+      shell: bash
+      run: |
+        mkdir -p "$RUNNER_TEMP/linker"
+        ln -sfn "$(command -v ld.lld)" "$RUNNER_TEMP/linker/ld"
+        echo "COMPILER_PATH=$RUNNER_TEMP/linker" >> "$GITHUB_ENV"
     - name: Install coverage tool
       if: inputs.coverage == 'true'
       shell: bash

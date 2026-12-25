@@ -1,0 +1,26 @@
+name: Restore the mutation tool
+description: Keep the pinned cargo-mutants that scripts/mutants.sh builds from source, about a minute of work in every job.
+# cargo's own record of what it installed comes along: the script reads the
+# revision there, and builds the tool when it is not the pinned one. Only main
+# saves, which here means the weekly run.
+runs:
+  using: composite
+  steps:
+    - name: Restore and save the mutation tool
+      if: github.ref == 'refs/heads/main'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/bin/cargo-mutants
+          ~/.cargo/.crates.toml
+          ~/.cargo/.crates2.json
+        key: cargo-mutants-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/mutants.sh', 'rust-toolchain.toml') }}
+    - name: Restore the mutation tool
+      if: github.ref != 'refs/heads/main'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/bin/cargo-mutants
+          ~/.cargo/.crates.toml
+          ~/.cargo/.crates2.json
+        key: cargo-mutants-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/mutants.sh', 'rust-toolchain.toml') }}

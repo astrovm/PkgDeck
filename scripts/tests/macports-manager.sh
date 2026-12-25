@@ -54,6 +54,13 @@ bounded 900 sudo -n installer -pkg "$installer_pkg" -target /
 # writes only through the fixed /opt/local/bin/port.
 export PATH="/opt/local/bin:/opt/local/sbin:$PATH"
 port version
+# MacPorts updates a port before it has built its archive for every macOS,
+# sometimes by days, and ripgrep then has no pcre2 to install. That one is a
+# small C library, so build it here when its archive is missing.
+if ! bounded 300 sudo -n port -N -b archivefetch pcre2; then
+    echo 'MacPorts has no archive of its current pcre2 yet. Building it.'
+    bounded 900 sudo -n port -N install pcre2
+fi
 # Prebuilt archives only: when one is missing, MacPorts would compile the
 # port and its toolchain for longer than any budget here. Fail at once with
 # its own reason instead.

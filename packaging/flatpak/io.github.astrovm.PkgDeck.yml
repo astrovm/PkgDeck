@@ -92,8 +92,9 @@ modules:
       - >-
         ./rust-dist/install.sh --prefix=/run/build/pkgdeck/toolchain --disable-ldconfig
         --components=rustc,cargo,rust-std-${FLATPAK_ARCH}-unknown-linux-gnu
-      - cargo build --release --locked -p pkgdeck -p pkd
-      - cargo build --release --locked -p pkgdeck-core --bin pkgdeck-host-runner
+      # One build for all three programs: a second one asks for other features
+      # and compiles the shared dependencies again.
+      - cargo build --release --locked -p pkgdeck -p pkd -p pkgdeck-core --bins
       - CPPFLAGS=-I/app/include LDFLAGS=-L/app/lib bash scripts/build-apt.sh target/release
       - install -Dm755 target/release/pkgdeck /app/bin/pkgdeck
       - install -Dm755 target/release/pkd /app/bin/pkd

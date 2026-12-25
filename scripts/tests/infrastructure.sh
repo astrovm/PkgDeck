@@ -33,6 +33,8 @@ unguarded=$(grep -rnE "trap [^-].* ERR" scripts | grep -v BASH_SUBSHELL || true)
 [[ -z $unguarded ]] || { printf 'Guard ERR traps with (( BASH_SUBSHELL )):\n%s\n' "$unguarded"; exit 1; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+# Most checks below print nothing when they fail.
+trap '(( BASH_SUBSHELL )) || echo "infrastructure.sh failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 # cargo-mutants leaves test code alone only under a plain #[cfg(test)]. It
 # does not read cfg(all(test, ...)), so test-only code under one is mutated
 # like app code and comes back as missed or timed out. The check finds
@@ -394,7 +396,7 @@ if [[ " $* " == *' --list '* ]]; then
     cat "$RUNNER_LIST"
     exit 0
 fi
-env | grep '_RUNNER=' >"$RUNNER_ENV"
+env | grep -E '_RUNNER=|^COMPILER_PATH=' >"$RUNNER_ENV"
 printf '%s\n' "$@" >"$RUNNER_ARGS"
 CARGO
 chmod +x "$work/limit-bin/cargo"
@@ -407,6 +409,30 @@ if command -v prlimit >/dev/null; then
     mutants shard 0/64
     grep -q 'prlimit --as=8589934592$' "$work/runner-env"
 fi
+# Mutants build only what the tests run, and link it without debug information.
+if [[ $(uname -s) == Linux ]]; then
+    printf '#!/bin/bash\nprintf "%%s\\n" "$@" >"$RUNNER_ARGS"\n' >"$work/limit-bin/ld.lld"
+    chmod +x "$work/limit-bin/ld.lld"
+    mutants shard 0/64
+    grep -Fxq -- --cargo-arg=--tests "$work/runner-args"
+    linker=$(sed -n 's/^COMPILER_PATH=//p' "$work/runner-env")
+    PATH="$work/limit-bin:$PATH" RUNNER_ARGS="$work/runner-args" "$linker/ld" -o 'a program'
+    [[ $(<"$work/runner-args") == $'--strip-debug\n-o\na program' ]]
+    rm "$work/limit-bin/ld.lld"
+fi
+# The unchanged code is tested first with the mutants' own flags and linker, as
+# a test those break would make every mutant look caught. Only a pull request's
+# changed lines skip that: CI's other jobs test the code there.
+mutants shard 0/64
+expect_code 1 grep -Fx -- --baseline "$work/runner-args"
+for change in base changed; do
+    echo "// $change" >"$limit_repo/a.rs"
+    git -C "$limit_repo" init -q
+    git -C "$limit_repo" add a.rs
+    git -C "$limit_repo" -c core.hooksPath=/dev/null -c user.name=test -c user.email=test@example.invalid commit -q -m "$change"
+done
+mutants diff HEAD^
+grep -Fx -A1 -- --baseline "$work/runner-args" | grep -Fxq skip
 # A replay runs the named mutants and no others: each name becomes its file
 # and a pattern that matches that whole name alone.
 first='crates/a/src/b.rs:12:5: replace <impl T for S>::f -> Result<(), E> with Ok(())'
@@ -556,6 +582,26 @@ grep -q '^api -X DELETE repos/o/r/issues/comments/99$' "$work/calls"
 echo 'b.rs:1:2: timeout' >"$shards/mutants-changed-code-1/timeout.txt"
 shard_comment
 grep -q 'b.rs:1:2: timeout' "$work/calls"
+# Main trims every target folder before it saves it: both profiles, the
+# folders inside it, and each target it was built for.
+trimmed="$work/trimmed"
+mkdir -p "$trimmed/bin" "$trimmed/target/"{debug,release,llvm-cov-target,portable/target,aarch64-unknown-linux-musl}
+printf '#!/bin/sh\necho "$*" >>"$TRIM_CALLS"\n' >"$trimmed/bin/cargo"
+chmod +x "$trimmed/bin/cargo"
+expect_code 0 env PATH="$trimmed/bin:$PATH" TRIM_CALLS="$trimmed/calls" scripts/ci/trim-target.sh "$trimmed/target"
+for profile in dev release; do
+    for place in "" /llvm-cov-target /portable/target ' --target aarch64-unknown-linux-musl'; do
+        echo "clean --locked --workspace --profile $profile --target-dir $trimmed/target$place"
+    done
+done | sort >"$trimmed/expected"
+sort "$trimmed/calls" | diff "$trimmed/expected" -
+# Cargo refuses a folder without its mark. Only one it built in gets it.
+touch "$trimmed/target/portable/target/.rustc_info.json"
+expect_code 0 env PATH="$trimmed/bin:$PATH" TRIM_CALLS="$trimmed/calls" scripts/ci/trim-target.sh "$trimmed/target"
+grep -q "^Signature: 8a477f597d28d172789f06886806bc55$" "$trimmed/target/portable/target/CACHEDIR.TAG"
+[[ ! -e $trimmed/target/CACHEDIR.TAG ]]
+expect_code 1 env PATH="$trimmed/bin:$PATH" scripts/ci/trim-target.sh "$trimmed/none"
+grep -Fxq "No target folder: $trimmed/none" "$work/output"
 # The coverage build folder goes when another rustc built it, and stays when
 # this rustc built it or nothing says which one did.
 mkdir -p "$work/rustc-bin"
@@ -677,6 +723,72 @@ grep -Fq 'private/libc.so.6 needs glibc' "$work/output"
 expect_code 0 scripts/ci/check-glibc.sh "$work/glibc" 2.0 private
 expect_code 0 scripts/ci/check-glibc.sh "$work/glibc/" 2.0 private/
 expect_code 2 scripts/ci/check-glibc.sh "$work/glibc" 2.0 missing
+# A cancelled job signals only the step's own process. Without exec that is the
+# step's shell, and the logs of the backends it stopped are lost.
+if grep -nE '^ *(run: )?scripts/tests/backends\.sh' .github/workflows/ci.yml; then
+    echo 'Run scripts/tests/backends.sh with exec.' >&2
+    exit 1
+fi
+# The Mac's backend lanes run side by side, each log stays in one piece, and
+# a failed backend fails the run without stopping the others. The first
+# backend of each lane waits for the other two, so lanes run in turn would
+# never finish.
+lanes="$work/lanes"
+mkdir -p "$lanes/bin" "$lanes/state"
+cp scripts/tests/backends.sh "$lanes/"
+printf '#!/bin/sh\ncase $1 in -m) echo arm64 ;; *) echo Darwin ;; esac\n' >"$lanes/bin/uname"
+cat >"$lanes/dev-manager.sh" <<'EOF'
+#!/bin/bash
+[[ $2 == /synthetic/pkd ]] || exit 9
+echo "$1 begins"
+echo "$1" >>"$LANES_STATE/ran"
+touch "$LANES_STATE/started-$1"
+case $1 in macports | composer | nix)
+    for other in macports composer nix; do
+        for ((tries = 0; tries < 100; tries++)); do
+            [[ ! -e $LANES_STATE/started-$other ]] || break
+            sleep 0.1
+        done
+        [[ -e $LANES_STATE/started-$other ]] || { echo "$1 never saw $other start"; exit 8; }
+    done ;;
+esac
+[[ $1 != "${LANES_HANG:-}" ]] || sleep 30
+[[ $1 != "${LANES_KILL:-}" ]] || kill -KILL "$PPID"
+echo "$1 ends"
+[[ $1 != "${LANES_FAIL:-}" ]]
+EOF
+printf '#!/bin/bash\nexec "$(dirname "$0")/dev-manager.sh" macports "$1"\n' >"$lanes/macports-manager.sh"
+chmod +x "$lanes/"*.sh "$lanes/bin/uname"
+run_lanes() {
+    rm -f "$lanes/state/"*
+    : >"$work/summary"
+    expect_code "$1" env -u GITHUB_ACTIONS PATH="$lanes/bin:$PATH" LANES_STATE="$lanes/state" \
+        GITHUB_STEP_SUMMARY="$work/summary" "${@:2}" "$lanes/backends.sh" dev /synthetic/pkd
+}
+run_lanes 0
+[[ $(sort "$lanes/state/ran" | uniq -d) == '' && $(wc -l <"$lanes/state/ran") == 18 ]]
+grep -Fxq 'All 18 backends passed' "$work/output"
+[[ $(grep -c '✅ pass' "$work/summary") == 18 ]]
+# Between a group's marks there are only its own two lines.
+awk '/^::group::/ { name = substr($0, 10); lines = 0; next }
+    /^::endgroup::/ { if (lines != 2) exit 1; name = ""; next }
+    name != "" { if ($0 != name " begins" && $0 != name " ends") exit 1; lines++ }' "$work/output"
+run_lanes 1 LANES_FAIL=rustup
+grep -Fxq 'Failed backends: rustup' "$work/output"
+grep -q '^::error title=rustup backend failed::' "$work/output"
+[[ $(wc -l <"$lanes/state/ran") == 18 && $(grep -c '❌ fail' "$work/summary") == 1 ]]
+# A cancelled job shows how far the backend it stopped had got.
+# Like the runner, --foreground signals the script and none of its lanes.
+run_lanes 1 LANES_HANG=gem timeout --foreground --preserve-status 5
+grep -Fxq '::group::gem (unfinished)' "$work/output"
+grep -Fxq 'gem begins' "$work/output"
+# It stops its lanes too.
+expect_code 1 pgrep -f "$lanes/backends.sh"
+# A lane that dies fails what it had left, and shows how far it had got.
+run_lanes 1 LANES_KILL=gem
+grep -Fxq 'Failed backends: gem cargo rustup go' "$work/output"
+grep -Fxq '::group::gem (unfinished)' "$work/output"
+[[ $(grep -c '✅ pass' "$work/summary") == 14 ]]
 expect_code 1 scripts/tests/host-authorization.sh
 grep -q 'disposable PkgDeck GitHub-hosted runner' "$work/output"
 echo 'PASS verifier arguments, failure, timeout, portable build, glibc check, and hosted-runner guard'

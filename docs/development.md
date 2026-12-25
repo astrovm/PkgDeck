@@ -159,12 +159,18 @@ for historical results and [distribution](distribution.md) for packaging.
 | Podman | CLI installation and removal with APT and Homebrew |
 | Backends | Native and development managers. Pacman and AUR tests require x86_64. |
 | Packages | Installed apps, CLI archives, host bridges, Homebrew recipes and startup checks |
+| [CodeQL](../.github/workflows/codeql.yml) | Security scans. PRs that are ready for review scan the languages they change, without tests. Main gets a full scan every day. |
 
 Run host authorization and macOS inventory scripts only on disposable
 GitHub runners. They create users, packages or application bundles.
 macOS inventory logs and JSON reports are in `macos-native-<architecture>`.
 Main saves build caches by architecture, toolchain and purpose. PRs restore
-them without saving.
+them without saving. Every run rebuilds the workspace's own crates, so
+`scripts/ci/trim-target.sh` removes those from each cache first.
+
+`scripts/tests/backends.sh dev` runs independent managers side by side on
+macOS. Managers that share Homebrew stay in one lane. Each manager's log is
+printed whole when it ends.
 
 ### Contributor checks
 
