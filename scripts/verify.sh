@@ -89,8 +89,8 @@ if [[ "$mode" == fast ]]; then
 else
     source scripts/dev-env.sh
     if want coverage; then
-        command -v cargo-llvm-cov >/dev/null && [[ $(cargo llvm-cov --version) == 'cargo-llvm-cov 0.9.1' ]] || {
-            echo 'cargo-llvm-cov 0.9.1 missing. Run scripts/setup-dev.sh.' >&2; exit 1;
+        command -v cargo-llvm-cov >/dev/null && [[ $(cargo llvm-cov --version) == 'cargo-llvm-cov 0.9.4' ]] || {
+            echo 'cargo-llvm-cov 0.9.4 missing. Run scripts/setup-dev.sh.' >&2; exit 1;
         }
     fi
     want lint && stage lint-workspace cargo clippy --workspace --all-targets --locked -- -D warnings

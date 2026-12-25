@@ -619,6 +619,39 @@ grep -q "^Signature: 8a477f597d28d172789f06886806bc55$" "$trimmed/target/portabl
 grep -q '^# By cargo\.$' "$trimmed/target/CACHEDIR.TAG"
 expect_code 1 env PATH="$trimmed/bin:$PATH" scripts/ci/trim-target.sh "$trimmed/none"
 grep -Fxq "No target folder: $trimmed/none" "$work/output"
+# The coverage tool is pinned in four files, and one report joins Linux's and
+# the Mac's, so they stay on one version.
+pinned=$(sed -n 's/^ *tool: cargo-llvm-cov@\([0-9.]*\)$/\1/p' .github/workflows/ci.yml)
+pins=$(grep -hoE 'cargo-llvm-cov (--version )?[0-9]+(\.[0-9]+)+' \
+    containers/development.Containerfile scripts/setup-dev.sh scripts/verify.sh | grep -oE '[0-9.]+$')
+[[ -n $pinned && $(wc -l <<<"$pins") -eq 5 && $(sort -u <<<"$pins") == "$pinned" ]] || {
+    printf 'Every cargo-llvm-cov pin must be %s, found:\n%s\n' "${pinned:-one version in ci.yml}" "$pins"
+    exit 1
+}
+# Setup installs that version over any other, and leaves it alone once it is
+# there.
+setup="$work/setup"
+mkdir -p "$setup/bin"
+for tool in rustup pkg-config c++ ld.lld; do
+    printf '#!/bin/sh\n' >"$setup/bin/$tool"
+done
+cat >"$setup/bin/cargo" <<'CARGO'
+#!/bin/sh
+[ "$*" = 'llvm-cov --version' ] || { echo "$*" >>"$SETUP_CALLS"; exit 0; }
+[ -n "$COVERAGE_TOOL" ] || { echo 'error: no such command: llvm-cov' >&2; exit 101; }
+echo "cargo-llvm-cov $COVERAGE_TOOL"
+CARGO
+chmod +x "$setup/bin/"*
+toolchain=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+for installed in '' 0.9.1 "${pinned}0" "$pinned"; do
+    : >"$setup/calls"
+    expect_code 0 env PATH="$setup/bin:$PATH" SETUP_CALLS="$setup/calls" COVERAGE_TOOL="$installed" scripts/setup-dev.sh
+    if [[ $installed == "$pinned" ]]; then
+        [[ ! -s $setup/calls ]]
+    else
+        [[ $(<"$setup/calls") == "+$toolchain install cargo-llvm-cov --version $pinned --locked --force" ]]
+    fi
+done
 # The coverage build folder goes when another rustc built it, and stays when
 # this rustc built it or nothing says which one did.
 mkdir -p "$work/rustc-bin"
