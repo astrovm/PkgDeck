@@ -63,6 +63,8 @@ trap 'rm -rf "$work"' EXIT
 # cancelled or timed out job still shows how far the unfinished ones got.
 unfinished() {
     local log
+    # A second signal must not stop the commands that print the logs.
+    trap '' INT TERM
     for log in "$work"/*.log; do
         [[ -e $log && ! -e ${log%.log}.result ]] || continue
         printf '::group::%s (unfinished)\n' "$(basename "$log" .log)"
@@ -75,12 +77,13 @@ trap unfinished INT TERM
 
 summary=${GITHUB_STEP_SUMMARY:-/dev/null}
 printf '| Backend | Result | Time |\n| --- | --- | --- |\n' >>"$summary"
-# One lane prints at a time. macOS has no flock, and creating a folder is
-# atomic everywhere.
+# One lane prints at a time. macOS has no flock. With noclobber, Bash creates
+# the file or fails, in one step. mkdir does not on Ubuntu 26.04: two that run
+# at once can both succeed.
 one_at_a_time() {
-    until mkdir "$work/printing" 2>/dev/null; do sleep 0.1; done
+    until (set -o noclobber && : >"$work/printing") 2>/dev/null; do sleep 0.1; done
     "$@"
-    rmdir "$work/printing"
+    rm "$work/printing"
 }
 report() {
     local backend=$1 status=$2 took=$3

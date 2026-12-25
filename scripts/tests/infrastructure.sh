@@ -33,6 +33,8 @@ unguarded=$(grep -rnE "trap [^-].* ERR" scripts | grep -v BASH_SUBSHELL || true)
 [[ -z $unguarded ]] || { printf 'Guard ERR traps with (( BASH_SUBSHELL )):\n%s\n' "$unguarded"; exit 1; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+# Most checks below print nothing when they fail.
+trap '(( BASH_SUBSHELL )) || echo "infrastructure.sh failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 # cargo-mutants leaves test code alone only under a plain #[cfg(test)]. It
 # does not read cfg(all(test, ...)), so test-only code under one is mutated
 # like app code and comes back as missed or timed out. The check finds
