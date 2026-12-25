@@ -33,7 +33,10 @@ mkdir -p "$output"
 args=(--workspace --no-shuffle --output "$output"
     --timeout "${PKGDECK_MUTANTS_TIMEOUT:-300}"
     # CI tests the unchanged code in its own jobs.
-    --baseline skip)
+    --baseline skip
+    # Only what the tests run. Every mutant otherwise links the examples too,
+    # and looks for documentation tests, which the workspace does not have.
+    --cargo-arg=--tests)
 # A CI checkout is disposable: mutate it in place, so the restored build
 # cache serves every mutant. Elsewhere cargo-mutants works on a copy.
 if [[ -n ${CI:-} ]]; then args+=(--in-place); fi

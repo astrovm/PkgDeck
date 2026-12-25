@@ -18,6 +18,7 @@ on:
       - scripts/mutants-comment.sh
       - scripts/mutants-post.sh
       - scripts/mutants-post.test.sh
+      - .github/actions/mutation-tool/**
       - .github/workflows/mutants.yml
   schedule:
     # Not on the hour: GitHub starts scheduled runs late when many are due,
@@ -47,7 +48,8 @@ jobs:
   changed-plan:
     name: Mutants / Plan changed code
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-26.04
+    # Arm, like the jobs that save the mutation tool.
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 30
     outputs:
       parts: ${{ steps.plan.outputs.parts }}
@@ -58,6 +60,8 @@ jobs:
         with:
           # The merge commit and its first parent, the base branch.
           fetch-depth: 2
+      - name: Restore the mutation tool
+        uses: ./.github/actions/mutation-tool
       - name: Split the changed code
         # Rebuilding and testing the desktop crate takes about 50 seconds
         # per mutant on Arm. Leave time for setup and slow tests within the
@@ -97,6 +101,8 @@ jobs:
           save: 'false'
       - name: Set up desktop dependencies
         uses: ./.github/actions/setup-desktop
+      - name: Restore the mutation tool
+        uses: ./.github/actions/mutation-tool
       - name: Mutate part ${{ matrix.part }} of the changed code
         # Missed mutants (2) and timeouts (3) are findings for the comment.
         # Anything else is a broken run.
@@ -167,7 +173,7 @@ jobs:
           QUARTER: ${{ inputs.quarter }}
         run: |
           if [[ $EVENT == pull_request ]]; then
-            if git diff --quiet HEAD^1 -- .cargo/mutants.toml scripts/check-mutant-exclusions.sh scripts/mutants.sh scripts/mutants-comment.sh scripts/mutants-post.sh scripts/mutants-post.test.sh .github/workflows/mutants.yml; then
+            if git diff --quiet HEAD^1 -- .cargo/mutants.toml scripts/check-mutant-exclusions.sh scripts/mutants.sh scripts/mutants-comment.sh scripts/mutants-post.sh scripts/mutants-post.test.sh .github/actions/mutation-tool .github/workflows/mutants.yml; then
               echo "The setup didn't change."
             else
               echo 'parts=[0]' >> "$GITHUB_OUTPUT"
@@ -200,6 +206,8 @@ jobs:
           save: 'false'
       - name: Set up desktop dependencies
         uses: ./.github/actions/setup-desktop
+      - name: Restore the mutation tool
+        uses: ./.github/actions/mutation-tool
       - name: Mutate part ${{ matrix.part }}
         # Missed mutants (2) and timeouts (3) are the findings; the report
         # job lists them. Anything else is a broken run.
