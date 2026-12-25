@@ -3,9 +3,9 @@ name: Cancel closed pull request runs
 # pull request starts none, so its last runs kept holding runners until they
 # finished. Cancel them as soon as the pull request closes.
 on:
-  # GitHub blocks pull_request_target in public repositories. This one leaves
-  # two cases out: it does not start for a pull request with a merge conflict,
-  # and for one from a fork it cannot cancel.
+  # GitHub blocks pull_request_target in public repositories by default. This
+  # one leaves two cases out: it does not start for a pull request with a merge
+  # conflict, and for one from a fork it cannot cancel.
   pull_request:
     types: [closed]
 
@@ -28,14 +28,16 @@ jobs:
           BRANCH: ${{ github.event.pull_request.head.ref }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           CLOSED: ${{ github.event.pull_request.closed_at }}
-        # Not this run itself. Runs from after the closing belong to a new pull
-        # request of the same branch: Renovate always uses one name.
+        # Not this run itself, nor Mutants, which still reports on a merged pull
+        # request. Runs from after the closing belong to a new pull request of the
+        # same branch: Renovate always uses one name.
         run: |
           gh api --method GET --paginate "repos/$GH_REPO/actions/runs" \
             -f event=pull_request -f "branch=$BRANCH" -f per_page=100 |
             jq -r --arg repo "$HEAD_REPO" --arg closed "$CLOSED" --argjson self "$GITHUB_RUN_ID" \
               '.workflow_runs[] | select(.head_repository.full_name == $repo and .status != "completed"
-                and .created_at <= $closed and .id != $self) | .id' |
+                and .created_at <= $closed and .id != $self
+                and .path != ".github/workflows/mutants.yml") | .id' |
             while read -r id; do
               echo "Cancelling run $id"
               # It may have finished by now.

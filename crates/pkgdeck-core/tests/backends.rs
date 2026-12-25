@@ -6491,19 +6491,21 @@ fn flatpak_refresh_reads_appstream_in_both_scopes_without_elevation() {
             &mut |_| {},
         )
         .unwrap();
-    let calls = fixture.calls.lock().unwrap().clone();
+    let mut calls = fixture.calls.lock().unwrap().clone();
+    // Both scopes refresh at the same time, so either can come first.
+    calls.sort();
     assert_eq!(
         calls,
         [
             (
-                ["--user", "update", "--appstream", "--noninteractive"]
+                ["--system", "update", "--appstream", "--noninteractive"]
                     .map(str::to_owned)
                     .to_vec(),
                 true,
                 false,
             ),
             (
-                ["--system", "update", "--appstream", "--noninteractive"]
+                ["--user", "update", "--appstream", "--noninteractive"]
                     .map(str::to_owned)
                     .to_vec(),
                 true,

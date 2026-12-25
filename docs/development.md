@@ -40,10 +40,10 @@ source scripts/dev-env.sh
 cargo run --locked -p pkgdeck
 ```
 
-Setup checks prerequisites and installs `cargo-llvm-cov`. It leaves system
-packages and permissions alone. The environment script locates Ubuntu's LLD.
-Omit `--engine podman` for native verification. Use `CARGO_TARGET_DIR` for
-a separate build cache.
+Setup checks prerequisites and installs the pinned `cargo-llvm-cov`, over any
+other version of it. It leaves system packages and permissions alone. The
+environment script locates Ubuntu's LLD. Omit `--engine podman` for native
+verification. Use `CARGO_TARGET_DIR` for a separate build cache.
 
 ### macOS
 

@@ -619,12 +619,12 @@ grep -q "^Signature: 8a477f597d28d172789f06886806bc55$" "$trimmed/target/portabl
 grep -q '^# By cargo\.$' "$trimmed/target/CACHEDIR.TAG"
 expect_code 1 env PATH="$trimmed/bin:$PATH" scripts/ci/trim-target.sh "$trimmed/none"
 grep -Fxq "No target folder: $trimmed/none" "$work/output"
-# The coverage tool is pinned in four places, and one report joins Linux's and
+# The coverage tool is pinned in four files, and one report joins Linux's and
 # the Mac's, so they stay on one version.
 pinned=$(sed -n 's/^ *tool: cargo-llvm-cov@\([0-9.]*\)$/\1/p' .github/workflows/ci.yml)
 pins=$(grep -hoE 'cargo-llvm-cov (--version )?[0-9]+(\.[0-9]+)+' \
     containers/development.Containerfile scripts/setup-dev.sh scripts/verify.sh | grep -oE '[0-9.]+$')
-[[ -n $pinned && $(wc -l <<<"$pins") == 5 && $(sort -u <<<"$pins") == "$pinned" ]] || {
+[[ -n $pinned && $(wc -l <<<"$pins") -eq 5 && $(sort -u <<<"$pins") == "$pinned" ]] || {
     printf 'Every cargo-llvm-cov pin must be %s, found:\n%s\n' "${pinned:-one version in ci.yml}" "$pins"
     exit 1
 }
