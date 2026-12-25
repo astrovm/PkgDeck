@@ -420,6 +420,19 @@ if [[ $(uname -s) == Linux ]]; then
     [[ $(<"$work/runner-args") == $'--strip-debug\n-o\na program' ]]
     rm "$work/limit-bin/ld.lld"
 fi
+# The unchanged code is tested first with the mutants' own flags and linker, as
+# a test those break would make every mutant look caught. Only a pull request's
+# changed lines skip that: CI's other jobs test the code there.
+mutants shard 0/64
+expect_code 1 grep -Fx -- --baseline "$work/runner-args"
+for change in base changed; do
+    echo "// $change" >"$limit_repo/a.rs"
+    git -C "$limit_repo" init -q
+    git -C "$limit_repo" add a.rs
+    git -C "$limit_repo" -c core.hooksPath=/dev/null -c user.name=test -c user.email=test@example.invalid commit -q -m "$change"
+done
+mutants diff HEAD^
+grep -Fx -A1 -- --baseline "$work/runner-args" | grep -Fxq skip
 # A replay runs the named mutants and no others: each name becomes its file
 # and a pattern that matches that whole name alone.
 first='crates/a/src/b.rs:12:5: replace <impl T for S>::f -> Result<(), E> with Ok(())'
@@ -710,6 +723,12 @@ grep -Fq 'private/libc.so.6 needs glibc' "$work/output"
 expect_code 0 scripts/ci/check-glibc.sh "$work/glibc" 2.0 private
 expect_code 0 scripts/ci/check-glibc.sh "$work/glibc/" 2.0 private/
 expect_code 2 scripts/ci/check-glibc.sh "$work/glibc" 2.0 missing
+# A cancelled job signals only the step's own process. Without exec that is the
+# step's shell, and the logs of the backends it stopped are lost.
+if grep -nE '^ *(run: )?scripts/tests/backends\.sh' .github/workflows/ci.yml; then
+    echo 'Run scripts/tests/backends.sh with exec.' >&2
+    exit 1
+fi
 # The Mac's backend lanes run side by side, each log stays in one piece, and
 # a failed backend fails the run without stopping the others. The first
 # backend of each lane waits for the other two, so lanes run in turn would
@@ -734,6 +753,7 @@ case $1 in macports | composer | nix)
     done ;;
 esac
 [[ $1 != "${LANES_HANG:-}" ]] || sleep 30
+[[ $1 != "${LANES_KILL:-}" ]] || kill -KILL "$PPID"
 echo "$1 ends"
 [[ $1 != "${LANES_FAIL:-}" ]]
 EOF
@@ -758,9 +778,17 @@ grep -Fxq 'Failed backends: rustup' "$work/output"
 grep -q '^::error title=rustup backend failed::' "$work/output"
 [[ $(wc -l <"$lanes/state/ran") == 18 && $(grep -c '❌ fail' "$work/summary") == 1 ]]
 # A cancelled job shows how far the backend it stopped had got.
-run_lanes 1 LANES_HANG=gem timeout --preserve-status 5
+# Like the runner, --foreground signals the script and none of its lanes.
+run_lanes 1 LANES_HANG=gem timeout --foreground --preserve-status 5
 grep -Fxq '::group::gem (unfinished)' "$work/output"
 grep -Fxq 'gem begins' "$work/output"
+# It stops its lanes too.
+expect_code 1 pgrep -f "$lanes/backends.sh"
+# A lane that dies fails what it had left, and shows how far it had got.
+run_lanes 1 LANES_KILL=gem
+grep -Fxq 'Failed backends: gem cargo rustup go' "$work/output"
+grep -Fxq '::group::gem (unfinished)' "$work/output"
+[[ $(grep -c '✅ pass' "$work/summary") == 14 ]]
 expect_code 1 scripts/tests/host-authorization.sh
 grep -q 'disposable PkgDeck GitHub-hosted runner' "$work/output"
 echo 'PASS verifier arguments, failure, timeout, portable build, glibc check, and hosted-runner guard'

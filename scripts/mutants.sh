@@ -32,8 +32,6 @@ output=${PKGDECK_MUTANTS_OUTPUT:-build/mutants}
 mkdir -p "$output"
 args=(--workspace --no-shuffle --output "$output"
     --timeout "${PKGDECK_MUTANTS_TIMEOUT:-300}"
-    # CI tests the unchanged code in its own jobs.
-    --baseline skip
     # Only what the tests run. Every mutant otherwise links the examples too,
     # and looks for documentation tests, which the workspace does not have.
     --cargo-arg=--tests)
@@ -67,7 +65,10 @@ case "${1:-}" in
             echo 'No Rust changes to mutate.'
             exit 0
         fi
-        args+=(--in-diff "$diff")
+        # CI tests the unchanged code in its own jobs. The other modes test it
+        # first, with the flags and the linker the mutants get: if those broke
+        # a test, every mutant would look caught.
+        args+=(--in-diff "$diff" --baseline skip)
         if [[ -n ${3:-} ]]; then args+=(--shard "$3"); fi
         ;;
     shard)

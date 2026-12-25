@@ -24,7 +24,8 @@ dev)
     # On a Mac, MacPorts, Nix and the Homebrew installs are most of the time
     # and wait on downloads. MacPorts lives in /opt/local and Nix in /nix.
     # Composer and Ruby both come from Homebrew, which locks what it installs.
-    # pip, pipx and uv share uv's installer.
+    # pip, pipx and uv share uv's installer. The runner image has Node and
+    # pipx, which the last lane would otherwise install from Homebrew too.
     if [[ $(uname -s) == Darwin ]]; then
         lanes=('macports'
             'composer gem cargo rustup go'
@@ -59,21 +60,28 @@ run_backend() {
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-# A log is printed whole when its backend ends, so lanes never mix lines. A
-# cancelled or timed out job still shows how far the unfinished ones got.
-unfinished() {
+# A log is printed whole when its backend ends, so lanes never mix lines. This
+# prints the rest: how far a backend got when its lane or the job was stopped.
+print_unfinished() {
     local log
-    # A second signal must not stop the commands that print the logs.
-    trap '' INT TERM
     for log in "$work"/*.log; do
         [[ -e $log && ! -e ${log%.log}.result ]] || continue
         printf '::group::%s (unfinished)\n' "$(basename "$log" .log)"
         cat "$log"
         echo '::endgroup::'
     done
+}
+stop() {
+    local lane
+    # A second signal must not stop the commands that print the logs.
+    trap '' INT TERM
+    # Some may have ended.
+    for lane in $(jobs -p); do kill "$lane" 2>/dev/null; done
+    wait
+    print_unfinished
     exit 1
 }
-trap unfinished INT TERM
+trap stop INT TERM
 
 summary=${GITHUB_STEP_SUMMARY:-/dev/null}
 printf '| Backend | Result | Time |\n| --- | --- | --- |\n' >>"$summary"
@@ -111,6 +119,7 @@ run_lane() {
 }
 for lane in "${lanes[@]}"; do run_lane "$lane" & done
 wait
+print_unfinished
 
 # Judge by the results, so a lane that died before its last backend fails.
 failed=()
