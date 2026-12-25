@@ -1069,25 +1069,31 @@ mod tests {
     }
     #[test]
     fn output_lines_arrive_while_the_program_runs() {
+        // The program goes on only after its first line was seen here.
+        let marker = std::env::temp_dir().join(format!("pkgdeck-seen-{}", std::process::id()));
+        let _ = std::fs::remove_file(&marker);
         let mut command = Command::new("/bin/sh");
-        command.args(["-c", "printf 'first\\n'; sleep 0.2; printf 'second\\nlast'"]);
-        let started = Instant::now();
+        command.args([
+            "-c",
+            "printf 'first\\n'; tries=0
+            until [ -e \"$0\" ]; do
+                tries=$((tries + 1)); [ $tries -lt 1000 ] || exit 1; sleep 0.01
+            done
+            printf 'second\\nlast'",
+        ]);
+        command.arg(&marker);
         let lines = Arc::new(std::sync::Mutex::new(Vec::new()));
         let seen = lines.clone();
+        let mark = marker.clone();
         let cancel = Cancellation::default().with_output(Arc::new(move |line: &str| {
-            seen.lock()
-                .unwrap()
-                .push((line.to_owned(), started.elapsed()));
+            seen.lock().unwrap().push(line.to_owned());
+            std::fs::write(&mark, "").unwrap();
         }));
         assert!(format!("{cancel:?}").contains("observed: true"));
         let result = run(command, Limits::default(), &cancel, false).unwrap();
-        let lines = lines.lock().unwrap();
+        std::fs::remove_file(&marker).unwrap();
         assert_eq!(result.stdout, b"first\nsecond\nlast");
-        let names: Vec<_> = lines.iter().map(|(line, _)| line.as_str()).collect();
-        assert_eq!(names, ["first", "second", "last"]);
-        // The first line came before the program finished.
-        assert!(lines[0].1 < lines[1].1);
-        assert!(lines[1].1 - lines[0].1 >= Duration::from_millis(150));
+        assert_eq!(*lines.lock().unwrap(), ["first", "second", "last"]);
     }
     #[test]
     fn a_program_still_open_for_writing_runs_once_it_is_closed() {
