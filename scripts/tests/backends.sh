@@ -10,17 +10,26 @@ group=${1:?Usage: scripts/tests/backends.sh native|dev <pkd> [musl pkd]}
 pkd=${2:?Usage: scripts/tests/backends.sh native|dev <pkd> [musl pkd]}
 musl=${3:-$pkd}
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# Each lane runs its backends in order, and the lanes run side by side.
+# Backends that share a lock or an installer stay in one lane.
 case $group in
 native)
     [[ $(uname -s) == Linux ]] || { echo 'Native managers are tested on Linux only' >&2; exit 2; }
-    backends=(dnf zypper apk xbps snap toolbox distrobox)
+    lanes=('dnf zypper apk xbps snap toolbox distrobox')
     # Arch's official container (Pacman and the AUR) is x86_64-only.
-    [[ $(uname -m) == x86_64 ]] && backends=(dnf pacman aur zypper apk xbps snap toolbox distrobox)
+    [[ $(uname -m) == x86_64 ]] && lanes=('dnf pacman aur zypper apk xbps snap toolbox distrobox')
     ;;
 dev)
-    backends=(cargo rustup go dotnet npm pnpm bun pip pipx uv mise pixi conda nix composer gem oh-my-zsh)
-    # MacPorts rides along on macOS rather than taking another macOS runner.
-    [[ $(uname -s) == Darwin ]] && backends+=(macports)
+    lanes=('cargo rustup go dotnet npm pnpm bun pip pipx uv mise pixi conda nix composer gem oh-my-zsh')
+    # On a Mac, MacPorts, Nix and the Homebrew installs are most of the time
+    # and wait on downloads. MacPorts lives in /opt/local and Nix in /nix.
+    # Composer and Ruby both come from Homebrew, which locks what it installs.
+    # pip, pipx and uv share uv's installer.
+    if [[ $(uname -s) == Darwin ]]; then
+        lanes=('macports'
+            'composer gem cargo rustup go'
+            'nix dotnet npm pnpm bun pip pipx uv mise pixi conda oh-my-zsh')
+    fi
     ;;
 *) echo "Expected native or dev, got $group" >&2; exit 2 ;;
 esac
@@ -36,32 +45,75 @@ if [[ -n ${GITHUB_ACTIONS:-} ]]; then
     printf 'retry = 6\nretry-delay = 10\nretry-connrefused\nretry-all-errors\n' >"$CURL_HOME/.curlrc"
 fi
 
-failed=()
-summary=${GITHUB_STEP_SUMMARY:-/dev/null}
-printf '| Backend | Result | Time |\n| --- | --- | --- |\n' >>"$summary"
-for backend in "${backends[@]}"; do
-    start=$SECONDS
-    echo "::group::$backend"
-    case $backend in
-    dnf | pacman | zypper) "$here/native-manager.sh" "$backend" "$pkd" ;;
-    apk | xbps) "$here/native-manager.sh" "$backend" "$musl" ;;
+run_backend() {
+    case $1 in
+    dnf | pacman | zypper) "$here/native-manager.sh" "$1" "$pkd" ;;
+    apk | xbps) "$here/native-manager.sh" "$1" "$musl" ;;
     aur) "$here/aur-manager.sh" "$pkd" ;;
     snap) "$here/snap-manager.sh" "$pkd" ;;
-    toolbox | distrobox) "$here/dev-containers.sh" "$backend" "$pkd" ;;
+    toolbox | distrobox) "$here/dev-containers.sh" "$1" "$pkd" ;;
     macports) "$here/macports-manager.sh" "$pkd" ;;
-    *) "$here/dev-manager.sh" "$backend" "$pkd" ;;
+    *) "$here/dev-manager.sh" "$1" "$pkd" ;;
     esac
-    status=$?
+}
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# A log is printed whole when its backend ends, so lanes never mix lines. A
+# cancelled or timed out job still shows how far the unfinished ones got.
+unfinished() {
+    local log
+    for log in "$work"/*.log; do
+        [[ -e $log && ! -e ${log%.log}.result ]] || continue
+        printf '::group::%s (unfinished)\n' "$(basename "$log" .log)"
+        cat "$log"
+        echo '::endgroup::'
+    done
+    exit 1
+}
+trap unfinished INT TERM
+
+summary=${GITHUB_STEP_SUMMARY:-/dev/null}
+printf '| Backend | Result | Time |\n| --- | --- | --- |\n' >>"$summary"
+# One lane prints at a time. macOS has no flock, and creating a folder is
+# atomic everywhere.
+one_at_a_time() {
+    until mkdir "$work/printing" 2>/dev/null; do sleep 0.1; done
+    "$@"
+    rmdir "$work/printing"
+}
+report() {
+    local backend=$1 status=$2 took=$3
+    echo "::group::$backend"
+    cat "$work/$backend.log"
     echo '::endgroup::'
-    took=$((SECONDS - start))
     if ((status == 0)); then
         echo "PASS $backend (${took}s)"
         printf '| %s | ✅ pass | %ss |\n' "$backend" "$took" >>"$summary"
     else
         echo "::error title=$backend backend failed::$backend lifecycle test exited with $status after ${took}s"
         printf '| %s | ❌ fail | %ss |\n' "$backend" "$took" >>"$summary"
-        failed+=("$backend")
     fi
+    echo "$status" >"$work/$backend.result"
+}
+run_lane() {
+    local backend start status
+    for backend in $1; do
+        start=$SECONDS
+        one_at_a_time echo "START $backend"
+        run_backend "$backend" >"$work/$backend.log" 2>&1 </dev/null
+        status=$?
+        one_at_a_time report "$backend" "$status" $((SECONDS - start))
+    done
+}
+for lane in "${lanes[@]}"; do run_lane "$lane" & done
+wait
+
+# Judge by the results, so a lane that died before its last backend fails.
+failed=()
+read -ra backends <<<"${lanes[*]}"
+for backend in "${backends[@]}"; do
+    [[ $(cat "$work/$backend.result" 2>/dev/null) == 0 ]] || failed+=("$backend")
 done
 if ((${#failed[@]})); then
     echo "Failed backends: ${failed[*]}" >&2
