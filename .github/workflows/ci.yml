@@ -577,8 +577,14 @@ jobs:
           # GPUI records test hit rectangles under debug assertions. Its
           # macro crate must also export the corresponding derive macros.
           suite=(cargo --config 'profile.release.package.gpui.debug-assertions=true'
-            --config 'profile.release.package.gpui-macros.debug-assertions=true'
-            test --locked --release -p pkgdeck)
+            --config 'profile.release.package.gpui-macros.debug-assertions=true')
+          # Release reuses the dependencies the bundle step built. PkgDeck's
+          # own crates compile again for the tests, and optimizing those took
+          # most of this step. The cask test starts the optimized app.
+          for crate in pkgdeck pkgdeck-app pkgdeck-core; do
+            suite+=(--config "profile.release.package.$crate.opt-level=0")
+          done
+          suite+=(test --locked --release -p pkgdeck)
           if [[ "$TESTED" == true ]]; then
             "${suite[@]}" --no-run
           else
