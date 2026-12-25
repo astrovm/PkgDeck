@@ -25,7 +25,7 @@ printf '%s\n' "$3" > "$TEST_CAPTURE"
 EOF
 cat > "$work/bin/flatpak-builder" <<'EOF'
 #!/bin/bash
-exit 0
+[[ -z ${TEST_MANIFEST:-} ]] || cp "${!#}" "$TEST_MANIFEST"
 EOF
 cat > "$work/bin/flatpak" <<'EOF'
 #!/bin/bash
@@ -90,6 +90,21 @@ for arch in x86_64 aarch64; do
     grep -Fxq "version: '9.8.7'" "$work/build/snap/meta/snap.yaml"
     grep -Fxq "architectures: [$snap_arch]" "$work/build/snap/meta/snap.yaml"
 done
+
+# CI keeps Cargo's folders between Flatpak builds. Its manifest is the shipped
+# one with two mounts, and the source as an absolute path.
+(cd "$work" && PATH="$work/bin:$PATH" PACKAGE_TEST_ARCH=x86_64 TEST_MANIFEST="$work/plain.yml" scripts/package.sh flatpak)
+cmp "$work/plain.yml" "$work/packaging/flatpak/io.github.astrovm.PkgDeck.yml"
+(cd "$work" && PATH="$work/bin:$PATH" PACKAGE_TEST_ARCH=x86_64 TEST_MANIFEST="$work/cached.yml" \
+    PKGDECK_FLATPAK_CARGO="$work/flatpak-cargo" scripts/package.sh flatpak)
+test -d "$work/flatpak-cargo/cargo"
+test -d "$work/flatpak-cargo/target"
+sed -e '/^        - --bind-mount=/d' -e "s|^        path: $(cd "$work" && pwd)\$|        path: ../..|" "$work/cached.yml" |
+    cmp - "$work/plain.yml"
+for folder in cargo target; do
+    [[ $(grep -Fxc "        - --bind-mount=/run/build/pkgdeck/$folder=$work/flatpak-cargo/$folder" "$work/cached.yml") == 1 ]]
+done
+grep -Fxq "        path: $(cd "$work" && pwd)" "$work/cached.yml"
 
 # A native build has no precollected libraries. It must resolve every binary.
 mv "$work/release/runtime-libs" "$work/portable-libs"

@@ -185,7 +185,11 @@ jobs:
         run: scripts/tests/atspi-cache.sh "${CARGO_TARGET_DIR:-target}/debug/pkgdeck"
       - name: Check that screenshot overlays are fully open
         if: matrix.authorization && needs.reviewed.outputs.tested != 'true'
-        run: cargo run --locked -p pkgdeck --example gallery -- --check-overlays
+        # The workspace tests just built the gallery. Building pkgdeck alone
+        # asks for other features and compiles GPUI a second time.
+        run: |
+          cargo build --locked --workspace --example gallery
+          "${CARGO_TARGET_DIR:-target}/debug/examples/gallery" --check-overlays
       # A verified passing PR needs only build outputs on main to refresh
       # caches: the same builds a pull request runs, so it compiles only what
       # changed. Test binaries only list their tests.
@@ -210,9 +214,10 @@ jobs:
       - name: Build authorization probes
         if: matrix.authorization
         run: |
-          cargo build --locked -p pkgdeck-core --example apt-probe
-          cargo build --locked -p pkgdeck-core --bin pkgdeck-host-runner
-          cargo build --locked -p pkd -p pkgdeck-tools
+          # The programs in one build, without the tests' features. The probe
+          # comes from the workspace tests.
+          cargo build --locked -p pkd -p pkgdeck-tools -p pkgdeck-core --bins
+          cargo build --locked --workspace --example apt-probe
       - name: Run host authorization tests
         if: matrix.authorization && needs.reviewed.outputs.tested != 'true'
         run: |
@@ -224,6 +229,9 @@ jobs:
             RUNNER_OS="$RUNNER_OS" \
             RUNNER_ARCH="$RUNNER_ARCH" \
             scripts/tests/host-authorization.sh
+      - name: Trim the cache main saves
+        if: github.ref == 'refs/heads/main'
+        run: scripts/ci/trim-target.sh
 
   test-macos:
     # One job per Mac runs every macOS test: native inventory and adoption,
@@ -260,11 +268,9 @@ jobs:
           scope: macos-native
       - name: Install coverage tool
         if: matrix.arch == 'aarch64' && needs.reviewed.outputs.tested != 'true'
-        # Name the pinned toolchain: cargo install warns when the toolchain
-        # file picks it.
-        run: |
-          toolchain=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
-          command -v cargo-llvm-cov >/dev/null || cargo "+$toolchain" install cargo-llvm-cov --version 0.9.1 --locked
+        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: cargo-llvm-cov@0.9.1
       # Apple Silicon measures coverage while testing: macOS-only code runs
       # only here, and Coverage / Combined adds it to the Linux report.
       - name: Run all core and CLI tests
@@ -322,6 +328,9 @@ jobs:
           name: macports-macos-${{ matrix.arch }}
           path: build/macports
           if-no-files-found: ignore
+      - name: Trim the cache main saves
+        if: github.ref == 'refs/heads/main'
+        run: scripts/ci/trim-target.sh
 
   test-podman:
     name: Test / Podman (${{ matrix.arch }})
@@ -360,7 +369,6 @@ jobs:
           key: podman-v1-${{ matrix.arch }}-${{ hashFiles('containers/development.Containerfile', 'scripts/setup-dev.sh', 'scripts/dev-env.sh', 'Cargo.toml', 'crates/*/Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
           restore-keys: |
             podman-v1-${{ matrix.arch }}-${{ hashFiles('containers/development.Containerfile', 'scripts/setup-dev.sh', 'scripts/dev-env.sh', 'Cargo.toml', 'crates/*/Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}-
-            podman-v1-${{ matrix.arch }}-
       - name: Restore container build outputs
         if: github.ref != 'refs/heads/main'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -382,6 +390,10 @@ jobs:
       - name: Run container CLI lifecycle tests
         if: needs.reviewed.outputs.tested != 'true'
         run: scripts/verify.sh containers --engine podman
+      - name: Trim the cache main saves
+        if: github.ref == 'refs/heads/main'
+        # The container has the toolchain; this runner does not.
+        run: scripts/container.sh development --exec scripts/ci/trim-target.sh
       - name: Upload Podman logs
         # Diagnostics only: an upload outage must not fail a passing build.
         continue-on-error: true
@@ -450,6 +462,9 @@ jobs:
         run: |
           scripts/tests/backends.sh ${{ matrix.group }} "$PWD/target/debug/pkd" \
             "$PWD/target/${{ matrix.arch }}-unknown-linux-musl/debug/pkd"
+      - name: Trim the cache main saves
+        if: env.BUILD_ONLY == 'true' && matrix.group == 'native'
+        run: scripts/ci/trim-target.sh
 
   coverage-combined:
     # One number for all the code: a line counts once and is covered when a
@@ -598,6 +613,9 @@ jobs:
           name: packages-macos-${{ matrix.arch }}
           path: build/artifacts/PkgDeck-v*-macos-${{ matrix.arch }}.zip
           if-no-files-found: error
+      - name: Trim the cache main saves
+        if: github.ref == 'refs/heads/main'
+        run: scripts/ci/trim-target.sh
 
   package-linux-cli:
     needs: [changes, reviewed]
@@ -660,6 +678,9 @@ jobs:
           name: packages-linux-cli-${{ matrix.arch }}
           path: build/artifacts/PkgDeck-v*-linux-${{ matrix.arch }}-cli.tar.gz
           if-no-files-found: error
+      - name: Trim the cache main saves
+        if: github.ref == 'refs/heads/main'
+        run: scripts/ci/trim-target.sh
 
   test-homebrew:
     name: Test / Homebrew (${{ matrix.runner }})
@@ -940,6 +961,9 @@ jobs:
           name: packages-linux-bundles-${{ matrix.arch }}
           path: build/artifacts/*
           if-no-files-found: error
+      - name: Trim the cache main saves
+        if: github.ref == 'refs/heads/main'
+        run: scripts/ci/trim-target.sh
 
   package-appimage-catalog:
     # The AppImage catalog (appimage.github.io) runs its own test on every
@@ -971,7 +995,8 @@ jobs:
   package-flatpak:
     name: Package / Flatpak (${{ matrix.arch }})
     needs: changes
-    if: "!cancelled() && github.ref != 'refs/heads/main' && !inputs.homebrew_only && needs.changes.outputs.builds != 'false'"
+    # Main only builds, to save what pull requests restore.
+    if: "!cancelled() && !inputs.homebrew_only && needs.changes.outputs.builds != 'false'"
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -992,18 +1017,46 @@ jobs:
             flatpak flatpak-builder dbus-daemon elfutils xvfb xdotool jq fonts-dejavu-core
           command -v eu-strip
           rustup show
-      - name: Build GUI test helper
-        run: cargo build --locked -p pkgdeck-tools
-      - name: Build and test Flatpak
+      # Cargo's downloads and dependencies, and the modules that rarely change,
+      # such as libapt-pkg. Only main saves, like the Rust caches.
+      - name: Cache Flatpak build outputs
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/pkgdeck-flatpak
+            .flatpak-builder/cache
+          key: flatpak-v1-${{ matrix.arch }}-${{ hashFiles('packaging/flatpak/*.yml', 'Cargo.toml', 'crates/*/Cargo.toml', 'Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            flatpak-v1-${{ matrix.arch }}-${{ hashFiles('packaging/flatpak/*.yml', 'Cargo.toml', 'crates/*/Cargo.toml', 'Cargo.lock') }}-
+      - name: Restore Flatpak build outputs
+        if: github.ref != 'refs/heads/main'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/pkgdeck-flatpak
+            .flatpak-builder/cache
+          key: flatpak-v1-${{ matrix.arch }}-${{ hashFiles('packaging/flatpak/*.yml', 'Cargo.toml', 'crates/*/Cargo.toml', 'Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            flatpak-v1-${{ matrix.arch }}-${{ hashFiles('packaging/flatpak/*.yml', 'Cargo.toml', 'crates/*/Cargo.toml', 'Cargo.lock') }}-
+            flatpak-v1-${{ matrix.arch }}-
+      - name: Build Flatpak
         run: |
-          version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)
-          bundle="build/artifacts/PkgDeck-v${version}-${{ matrix.arch }}.flatpak"
           sudo flatpak remote-add --system --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
           # The GL extension supplies Mesa's software Vulkan driver inside the sandbox.
           sudo flatpak install --system -y --noninteractive flathub \
             org.freedesktop.Platform//25.08 org.freedesktop.Platform.GL.default//25.08 \
             org.freedesktop.Sdk//25.08
-          scripts/package.sh flatpak
+          PKGDECK_FLATPAK_CARGO="$HOME/.cache/pkgdeck-flatpak" scripts/package.sh flatpak
+      - name: Trim the cache main saves
+        if: github.ref == 'refs/heads/main'
+        run: scripts/ci/trim-target.sh ~/.cache/pkgdeck-flatpak/target
+      - name: Test Flatpak
+        if: github.ref != 'refs/heads/main'
+        run: |
+          cargo build --locked -p pkgdeck-tools
+          version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)
+          bundle="build/artifacts/PkgDeck-v${version}-${{ matrix.arch }}.flatpak"
           sudo flatpak install --system -y --noninteractive "$bundle"
           scripts/xtask.sh gui flatpak run io.github.astrovm.PkgDeck
           flatpak run --command=pkd io.github.astrovm.PkgDeck </dev/null | grep -F 'Usage: pkd'
@@ -1011,6 +1064,7 @@ jobs:
           flatpak run --command=sh io.github.astrovm.PkgDeck -c '/app/lib/pkgdeck/appimageupdatetool.AppImage --appimage-extract-and-run --version 2>&1' | grep -F 'appimageupdatetool version'
           scripts/tests/flatpak-package.sh
       - name: Upload Flatpak
+        if: github.ref != 'refs/heads/main'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: packages-linux-flatpak-${{ matrix.arch }}
@@ -1022,7 +1076,7 @@ jobs:
     # 10 GB limit then evicts the caches pull requests need. Keep only the
     # newest copy of each cache once this run has saved its own.
     name: Prune superseded caches
-    needs: [test-linux, test-macos, test-backends, test-podman, package-macos, package-linux-cli, package-bundles]
+    needs: [test-linux, test-macos, test-backends, test-podman, package-macos, package-linux-cli, package-bundles, package-flatpak]
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5

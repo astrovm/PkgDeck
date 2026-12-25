@@ -13,7 +13,19 @@ case "${1:?Usage: scripts/package.sh appimage|flatpak|snap}" in
             -u "$update_information" "$PWD/build/AppDir" "$PWD/build/artifacts/$name.AppImage"
         ;;
     flatpak)
-        flatpak-builder --user --force-clean --repo=build/flatpak-repo build/flatpak packaging/flatpak/io.github.astrovm.PkgDeck.yml
+        manifest=packaging/flatpak/io.github.astrovm.PkgDeck.yml
+        # flatpak-builder starts PkgDeck in an empty folder each time, so Cargo
+        # would download and compile GPUI again. CI names a folder to keep
+        # Cargo's downloads and builds in, and mounts it over the empty ones.
+        # The commands and the paths they see are those of the shipped manifest.
+        if [[ -n ${PKGDECK_FLATPAK_CARGO:-} ]]; then
+            mkdir -p "$PKGDECK_FLATPAK_CARGO/"{cargo,target}
+            sed -e "s|^        path: \\.\\./\\.\\.\$|        path: $PWD|" \
+                -e "s|^        - --share=network\$|&\\n        - --bind-mount=/run/build/pkgdeck/cargo=$PKGDECK_FLATPAK_CARGO/cargo\\n        - --bind-mount=/run/build/pkgdeck/target=$PKGDECK_FLATPAK_CARGO/target|" \
+                "$manifest" >build/flatpak-cached.yml
+            manifest=build/flatpak-cached.yml
+        fi
+        flatpak-builder --user --force-clean --repo=build/flatpak-repo build/flatpak "$manifest"
         flatpak build-bundle build/flatpak-repo "build/artifacts/$name.flatpak" io.github.astrovm.PkgDeck
         ;;
     snap)
