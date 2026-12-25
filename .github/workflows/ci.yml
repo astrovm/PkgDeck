@@ -271,7 +271,7 @@ jobs:
         if: matrix.arch == 'aarch64' && needs.reviewed.outputs.tested != 'true'
         uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
-          tool: cargo-llvm-cov@0.9.1
+          tool: cargo-llvm-cov@0.9.4
       # Apple Silicon measures coverage while testing: macOS-only code runs
       # only here, and Coverage / Combined adds it to the Linux report.
       - name: Run all core and CLI tests
