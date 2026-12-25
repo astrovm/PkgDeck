@@ -1,7 +1,7 @@
 name: CodeQL
 # Security scans, in place of GitHub's default setup, which scans every language on every push.
 # - A pull request scans the languages it changed, without tests, once it is ready for review and on
-#   each push after that. Drafts wait: a Rust scan takes about ten minutes.
+#   each push after that. Drafts wait: a Rust scan takes 10 to 15 minutes.
 # - Every day main gets the full scan, tests included.
 on:
   pull_request:
