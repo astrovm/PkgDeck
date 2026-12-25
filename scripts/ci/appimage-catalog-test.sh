@@ -72,7 +72,16 @@ sudo apt-get install -y -qq --no-install-recommends $packages libegl1 libgl1-mes
 # worker.sh converts the desktop file with dv (dupervisor), as the catalog
 # workflow installs it. It skips asar, which only Electron apps need.
 sudo gem install dupervisor -v 1.0.5 >/dev/null
-bash code/fetch-deps.sh >/dev/null
+# The catalog's scripts download with a quiet wget. It gives up at once when a
+# server refuses it for a moment, and names no file.
+export WGETRC="$work/wgetrc"
+printf '%s\n' 'tries = 10' 'waitretry = 30' 'retry_connrefused = on' \
+    'retry_on_http_error = 429,500,502,503,504' >"$WGETRC"
+if ! bash code/fetch-deps.sh >/dev/null; then
+    echo "A download of the catalog's test failed, most likely the last of these:" >&2
+    ls -ltr deps >&2
+    exit 1
+fi
 cp -a deps/. .
 # The catalog workflow stops when this fails, so this test stops too.
 sudo bash code/prep-dummy-soundcard.sh >/dev/null
