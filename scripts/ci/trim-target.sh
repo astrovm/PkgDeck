@@ -19,8 +19,10 @@ trim() {
     local profile
     # Cargo marks a target folder it creates, and cleans no other. A folder
     # made for a container or a Flatpak mount has no mark, but Cargo's record
-    # of the compiler shows that it built there.
-    if [[ -e $1/.rustc_info.json && ! -e $1/CACHEDIR.TAG ]]; then
+    # of the compiler shows that it built there. With neither, Cargo built
+    # nothing there: cargo llvm-cov, for one, builds only in its own folder.
+    if [[ ! -e $1/CACHEDIR.TAG ]]; then
+        [[ -e $1/.rustc_info.json ]] || return 0
         echo 'Signature: 8a477f597d28d172789f06886806bc55' >"$1/CACHEDIR.TAG"
     fi
     for profile in dev release; do
