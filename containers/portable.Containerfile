@@ -4,7 +4,7 @@
 # the minimum. The APT headers are left out on purpose: the packages ship the APT
 # reader from scripts/bundle-apt.sh, built with a newer APT.
 FROM docker.io/library/rust:1.100.1-slim@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS rust
-FROM docker.io/library/ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+FROM docker.io/library/ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
 ENV DEBIAN_FRONTEND=noninteractive
 COPY scripts/ci/apt-mirrors.sh /opt/pkgdeck/apt-mirrors.sh
 RUN bash /opt/pkgdeck/apt-mirrors.sh
