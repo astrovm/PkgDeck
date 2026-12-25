@@ -7,6 +7,22 @@
   "minimumReleaseAgeBehaviour": "timestamp-optional",
   "groupSingleUpdates": true,
   "semanticCommits": "enabled",
+  "customManagers": [
+    {
+      "description": "cargo-llvm-cov's other pins, so an update moves them with ci.yml's in the same PR. PkgDeck's scripts/tests/infrastructure.sh holds them equal. Crates are read as ranges by default, and 0.9.4 as a range already allows 0.9.5, so without semver no patch update comes.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^containers/development\\.Containerfile$/",
+        "/^scripts/(setup-dev|verify)\\.sh$/"
+      ],
+      "matchStrings": [
+        "cargo-llvm-cov (?:--version )?(?<currentValue>\\d+\\.\\d+\\.\\d+)"
+      ],
+      "depNameTemplate": "cargo-llvm-cov",
+      "datasourceTemplate": "crate",
+      "versioningTemplate": "semver"
+    }
+  ],
   "packageRules": [
     {
       "description": "The AppImage and Snap programs are built on Ubuntu 22.04, the oldest Ubuntu LTS in standard support, for its older glibc. Update only that image's digest.",
