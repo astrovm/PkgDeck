@@ -394,7 +394,7 @@ if [[ " $* " == *' --list '* ]]; then
     cat "$RUNNER_LIST"
     exit 0
 fi
-env | grep '_RUNNER=' >"$RUNNER_ENV"
+env | grep -E '_RUNNER=|^COMPILER_PATH=' >"$RUNNER_ENV"
 printf '%s\n' "$@" >"$RUNNER_ARGS"
 CARGO
 chmod +x "$work/limit-bin/cargo"
@@ -406,6 +406,17 @@ mutants() {
 if command -v prlimit >/dev/null; then
     mutants shard 0/64
     grep -q 'prlimit --as=8589934592$' "$work/runner-env"
+fi
+# Mutants build only what the tests run, and link it without debug information.
+if [[ $(uname -s) == Linux ]]; then
+    printf '#!/bin/bash\nprintf "%%s\\n" "$@" >"$RUNNER_ARGS"\n' >"$work/limit-bin/ld.lld"
+    chmod +x "$work/limit-bin/ld.lld"
+    mutants shard 0/64
+    grep -Fxq -- --cargo-arg=--tests "$work/runner-args"
+    linker=$(sed -n 's/^COMPILER_PATH=//p' "$work/runner-env")
+    PATH="$work/limit-bin:$PATH" RUNNER_ARGS="$work/runner-args" "$linker/ld" -o 'a program'
+    [[ $(<"$work/runner-args") == $'--strip-debug\n-o\na program' ]]
+    rm "$work/limit-bin/ld.lld"
 fi
 # A replay runs the named mutants and no others: each name becomes its file
 # and a pattern that matches that whole name alone.

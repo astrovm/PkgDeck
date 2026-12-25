@@ -214,10 +214,11 @@ jobs:
       - name: Build authorization probes
         if: matrix.authorization
         run: |
-          # The programs in one build, without the tests' features. The probe
-          # comes from the workspace tests.
+          # The workspace tests just built the probe, with the gallery. First,
+          # because it compiles again after the programs, which come without
+          # the tests' features and in one build.
+          cargo build --locked --workspace --example gallery --example apt-probe
           cargo build --locked -p pkd -p pkgdeck-tools -p pkgdeck-core --bins
-          cargo build --locked --workspace --example apt-probe
       - name: Run host authorization tests
         if: matrix.authorization && needs.reviewed.outputs.tested != 'true'
         run: |

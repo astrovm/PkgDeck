@@ -40,7 +40,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  CARGO_INCREMENTAL: '0'
+  # A mutant changes one function, so the rest of its crate need not compile
+  # again. Building that state takes the first mutant of a job longer.
+  CARGO_INCREMENTAL: '1'
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
   CARGO_PROFILE_TEST_DEBUG: line-tables-only
 

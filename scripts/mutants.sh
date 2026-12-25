@@ -40,6 +40,16 @@ args=(--workspace --no-shuffle --output "$output"
 # A CI checkout is disposable: mutate it in place, so the restored build
 # cache serves every mutant. Elsewhere cargo-mutants works on a copy.
 if [[ -n ${CI:-} ]]; then args+=(--in-place); fi
+# Every mutant links its crate's tests again, and most of that is copying
+# GPUI's debug information, which no test reads. GCC looks for its linker in
+# COMPILER_PATH first.
+if [[ $(uname -s) == Linux ]] && command -v ld.lld >/dev/null; then
+    mkdir -p "$output/linker"
+    printf '#!/bin/sh\nexec ld.lld --strip-debug "$@"\n' >"$output/linker/ld"
+    chmod +x "$output/linker/ld"
+    COMPILER_PATH=$(cd "$output/linker" && pwd)
+    export COMPILER_PATH
+fi
 case "${1:-}" in
     diff | count)
         base=${2:?$usage}
