@@ -65,7 +65,7 @@ jobs:
       - name: Restore the mutation tool
         uses: ./.github/actions/mutation-tool
       - name: Split the changed code
-        # Rebuilding and testing the desktop crate takes about 50 seconds
+        # Rebuilding and testing the desktop crate takes about 20 seconds
         # per mutant on Arm. Leave time for setup and slow tests within the
         # two-hour job, even when a migration changes thousands of lines.
         id: plan
