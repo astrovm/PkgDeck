@@ -60,8 +60,11 @@ test_name=a_batch_rechecks_unreviewed_or_changed_plans_before_authorization
 pass plan pkgdeck-core engine_flows "$test_name"
 result=37 check 37 plan
 cp report valid
-for change in '1d' '2d' '2s/^/other /' 's/1 passed/0 passed/' 's/1 passed/11 passed/' 's/0 failed/1 failed/' \
-    's/0 ignored/1 ignored/' 's/0 measured/1 measured/' 's/ok$/ignored/' 's/^test /other test /' \
+sed '2d' valid >report
+check 1 plan
+grep -Fxq "Expected a completed run with 1 passed and no skips" out
+for change in '1d' '2s/^/other /' 's/1 passed/0 passed/' 's/1 passed/11 passed/' 's/0 failed/1 failed/' \
+    's/0 ignored/1 ignored/' 's/0 measured/1 measured/' 's/0 measured;/0 measuredX/' 's/ok$/ignored/' 's/^test /other test /' \
     's/ok$/okay/' 's/ \.\.\. ok$/ ??? ok/' 's/result: ok\./result: ok?/' 's/authorization/authorization_more/'; do
     sed "$change" valid >report
     check 1 plan
@@ -80,6 +83,7 @@ for line in '::warning::skipping the Cocoa startup check' 'Installed Cocoa start
     'not Installed Cocoa startup passed 15 runs' 'Installed Cocoa startup passed 15 runs?'; do
     echo "$line" >report
     check 1 cocoa app
+    grep -Fxq "Cocoa startup did not complete all 15 runs" out
 done
 check 2
 check 2 unknown
