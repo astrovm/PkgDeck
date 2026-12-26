@@ -60,7 +60,7 @@ test_name=a_batch_rechecks_unreviewed_or_changed_plans_before_authorization
 pass plan pkgdeck-core engine_flows "$test_name"
 result=37 check 37 plan
 cp report valid
-for change in '1d' '2d' 's/1 passed/0 passed/' 's/1 passed/11 passed/' 's/0 failed/1 failed/' \
+for change in '1d' '2d' '2s/^/other /' 's/1 passed/0 passed/' 's/1 passed/11 passed/' 's/0 failed/1 failed/' \
     's/0 ignored/1 ignored/' 's/0 measured/1 measured/' 's/ok$/ignored/' 's/^test /other test /' \
     's/ok$/okay/' 's/ \.\.\. ok$/ ??? ok/' 's/result: ok\./result: ok?/' 's/authorization/authorization_more/'; do
     sed "$change" valid >report
