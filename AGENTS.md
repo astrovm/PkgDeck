@@ -1,29 +1,33 @@
-# PkgDeck agent guide
+# PkgDeck
 
-PkgDeck searches, installs, updates and cleans up software with the host's
-package managers. One Rust engine serves the GPUI app and the `pkd` CLI.
-[README.md](README.md) links the user and contributor docs.
+## Changing package operations
 
-## Constraints
+- Use [`PackageId`](docs/shared-engine.md#package-identity) for identity. If a
+  relevant source fails, return `Incomplete` even when another source has a
+  match. Picking the remaining match could change the wrong package.
+- Stop if a [reviewed APT plan](docs/shared-engine.md#apt-plans) changes.
+  Once a write starts, [cancellation](docs/host-execution.md#locks-cancelling-and-failures)
+  must wait for its outcome. Never automatically retry or roll back a write.
+- Keep real package changes off the development host. Use the
+  [lifecycle containers](docs/development.md#quick-start) or
+  [disposable runners](docs/development.md#ci).
 
-- Verify with `scripts/verify.sh`. Bare `cargo test` skips the app crates.
-- Tests must not change the host. Real package changes run only in the Podman
-  lifecycle container or on disposable CI runners.
-- Never retry or roll back a package manager write. Never identify a package
-  by its display name.
-- Pass `--locked` to Cargo. Accept an advisory only in `osv-scanner.toml`,
-  with a reason.
-- Do not edit `vendor/accesskit_unix` by hand. `native/apt-query.cpp` is
-  project code under GPL-2.0-or-later and stays a separate executable.
-- Add no Python and no Qt.
-- `main` accepts squash merges only, after `CI / Required` passes.
+## Checking a change
 
-## Routes
+- At the repository root, bare `cargo test` covers [only the core and CLI](Cargo.toml).
+  For the app, use the [workspace test command](docs/development.md#quick-start)
+  or target the affected crate.
+- Unset `PKGDECK_UPDATE_LAYOUT` before checking [GUI layouts](docs/development.md#gui-tests).
+  Even `0` makes the [scene tests](crates/pkgdeck/src/ui/scene_tests.rs)
+  overwrite the expected output and return before comparing it.
+- When renaming a test that launches itself with `--exact`, update the child
+  filter and confirm the child ran the test. Zero matches can exit successfully.
+- Create executable fixtures with [`write_executable`](crates/pkgdeck-core/src/test_support.rs).
+  Concurrent forks can otherwise keep the file open for writing and cause
+  intermittent “Text file busy” failures.
+- On macOS, an [IconServices timeout](scripts/tests/macos-iconservices.sh)
+  skips the Cocoa startup check. The [menu bar lifecycle test](crates/pkgdeck/tests/macos_lifecycle.rs)
+  separately requires `--ignored`, a graphical session and Accessibility access.
 
-| Need | Read |
-| --- | --- |
-| Terms | [GLOSSARY.md](GLOSSARY.md) |
-| Rules the code must keep | [docs/agents/domain.md](docs/agents/domain.md) |
-| Crates, vendored code, dependencies | [docs/agents/architecture.md](docs/agents/architecture.md) |
-| Checks and skipped-test traps | [docs/agents/testing.md](docs/agents/testing.md) |
-| Issues, PRs and labels | [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md) |
+Keep the **Missed mutants** issue title intact. The [weekly report](scripts/mutants-post.sh)
+searches by title and can open a duplicate if it loses the original.
