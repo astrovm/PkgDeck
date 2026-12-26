@@ -16,10 +16,11 @@ See `build/verification/latest` for logs. Verification stops at the first
 failure and returns its exit code. Each stage has a 20-minute limit.
 Set `PKGDECK_STAGE_TIMEOUT` in GNU `timeout` format to change it.
 
-Run one test or open a shell in the same image.
+Run a [focused flow](../.agents/skills/verify-pkgdeck/SKILL.md) or open a shell in the same image.
+The flow check fails if the expected tests did not run or were skipped.
 
 ```sh
-scripts/container.sh development --exec cargo test --locked -p pkgdeck --test app search_debounces_ranks_and_installs
+scripts/container.sh development --exec scripts/verify-flow.sh install
 scripts/container.sh development --shell
 ```
 

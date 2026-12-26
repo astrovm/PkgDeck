@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 scripts/tests/release-packages.sh
 scripts/tests/homebrew-style.sh
+scripts/tests/verify-flow.sh
 # Both Mac jobs must run on Intel without building GNU coreutils from source.
 # The terminal fixtures enforce their own deadline.
 if sed -n '/^  test-macos:$/,/^  [a-z-]*:$/p; /^  package-macos:$/,/^  [a-z-]*:$/p' .github/workflows/ci.yml |
