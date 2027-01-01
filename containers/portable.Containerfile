@@ -3,7 +3,7 @@
 # 22.04 is the oldest Ubuntu LTS in standard support, and its glibc 2.35 sets
 # the minimum. The APT headers are left out on purpose: the packages ship the APT
 # reader from scripts/bundle-apt.sh, built with a newer APT.
-FROM docker.io/library/rust:1.100.1-slim@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS rust
+FROM docker.io/library/rust:1.101.0-slim@sha256:80ef3a39857119e38e07dec5b547e64e0834a0454a94786fd3b4addf82d18f97 AS rust
 FROM docker.io/library/ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
 ENV DEBIAN_FRONTEND=noninteractive
 COPY scripts/ci/apt-mirrors.sh /opt/pkgdeck/apt-mirrors.sh

@@ -158,8 +158,10 @@ fn the_tray_publishes_its_identity_and_routes_desktop_actions() {
     assert_eq!((icons[0].width, icons[0].height), (1, 1));
     assert_eq!(icons[0].data, [255, 10, 20, 30]);
 
-    tray.activate(0, 0);
-    assert_eq!(platform.events(), [Event::Toggle]);
+    for token in [None, Some("desktop-token".to_owned())] {
+        tray.activate(0, 0, token);
+        assert_eq!(platform.events(), [Event::Toggle]);
+    }
     let items = tray.menu();
     let actions = [
         ("Open", Event::Open),
@@ -173,8 +175,10 @@ fn the_tray_publishes_its_identity_and_routes_desktop_actions() {
         };
         assert_eq!(item.label, label);
         assert!(item.enabled && item.visible);
-        (item.activate)(&mut tray);
-        assert_eq!(platform.events(), [event]);
+        for token in [None, Some("menu-token".to_owned())] {
+            (item.activate)(&mut tray, token);
+            assert_eq!(platform.events(), [event]);
+        }
     }
 }
 

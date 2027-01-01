@@ -12,7 +12,7 @@ id = "RUSTSEC-2026-0253"
 reason = "Needs LruCache::pop with a panicking key, and dwarfs calls pop_lru. Fixed in lru 0.18.2, waiting on dwarfs."
 
 # Unmaintained notices with no fixed version. zbus 5 comes through
-# accesskit_unix, atspi, ksni and notify-rust, and the newest atspi still needs it.
+# accesskit_unix, ashpd and atspi. The newest atspi still needs it.
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0370"
 reason = "zvariant 5, through zbus 5. Goes away when those crates move to zbus 6."

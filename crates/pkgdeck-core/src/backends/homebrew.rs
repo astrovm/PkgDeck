@@ -1249,12 +1249,10 @@ impl<T: Transport> Backend for HomebrewCask<T> {
                 Ok(result) => {
                     let report = self.cask_report(&names);
                     for at in pending.drain(..) {
-                        results[at] = Some(left_behind(&report, tokens[at]).map_or_else(
-                            || {
-                                Ok(OperationOutcome {
-                                    cancellation_deferred: result.cancellation_deferred,
-                                })
-                            },
+                        results[at] = Some(left_behind(&report, tokens[at]).map_or(
+                            Ok(OperationOutcome {
+                                cancellation_deferred: result.cancellation_deferred,
+                            }),
                             Err,
                         ));
                     }

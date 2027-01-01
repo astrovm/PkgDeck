@@ -363,7 +363,7 @@ mod linux {
                 ..Default::default()
             }
         }
-        fn activate(&mut self, _x: i32, _y: i32) {
+        fn activate(&mut self, _x: i32, _y: i32, _xdg_token: Option<String>) {
             send(Event::Toggle);
         }
         fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
@@ -377,7 +377,7 @@ mod linux {
             .map(|(label, event)| {
                 StandardItem {
                     label: label.into(),
-                    activate: Box::new(move |_| send(event)),
+                    activate: Box::new(move |_, _| send(event)),
                     ..Default::default()
                 }
                 .into()
