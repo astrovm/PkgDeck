@@ -200,6 +200,18 @@ struct Frame {
     tiling: Tiling,
 }
 
+impl Frame {
+    fn corners(self, skin: Skin, state: WindowState) -> Corners<Pixels> {
+        // AppKit clips the unified window. A second curve exposes the
+        // window background around the sidebar under the traffic lights.
+        if self.system_controls {
+            Corners::default()
+        } else {
+            corners(skin, state)
+        }
+    }
+}
+
 fn effective(style: Style, desktop: Desktop, linux: Option<Decorations>) -> Option<Frame> {
     match linux {
         Some(Decorations::Server) => None,
@@ -242,7 +254,9 @@ pub(super) fn content_radius(skin: Skin, window: &Window) -> Pixels {
     let Some(frame) = effective(skin.scheme.style, desktop(), linux) else {
         return px(0.);
     };
-    corners(skin, WindowState::of(window, frame.tiling)).bottom_left
+    frame
+        .corners(skin, WindowState::of(window, frame.tiling))
+        .bottom_left
 }
 
 impl WindowState {
@@ -417,19 +431,19 @@ pub fn wrap(
         // only invisible margins (such as shadows) from window geometry.
         window.set_client_inset(px(0.));
     }
-    let Some(Frame {
-        metrics,
-        system_controls,
-        tiling,
-    }) = effective(style, desktop(), linux)
-    else {
+    let Some(decoration) = effective(style, desktop(), linux) else {
         window.set_client_corner_radii(Corners::default());
         return outer.bg(p.canvas).child(body);
     };
+    let Frame {
+        metrics,
+        system_controls,
+        tiling,
+    } = decoration;
     let state = WindowState::of(window, tiling);
     let full = Rect::new(point(px(0.), px(0.)), window.viewport_size());
     let (bar, inner) = layout(metrics, full, state.maximized);
-    let radius = corners(skin, state);
+    let radius = decoration.corners(skin, state);
     window.set_client_corner_radii(radius);
 
     if family == Family::Glass {

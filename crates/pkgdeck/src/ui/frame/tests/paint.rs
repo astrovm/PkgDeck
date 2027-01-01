@@ -384,6 +384,43 @@ fn desktop_rims_and_the_retro_bevel_disappear_in_fullscreen(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn liquid_leaves_the_window_outline_to_appkit(cx: &mut TestAppContext) {
+    // The selected desktop is process-wide.
+    if !crate::platform::private_events(
+        "ui::frame::tests::paint::liquid_leaves_the_window_outline_to_appkit",
+    ) {
+        return;
+    }
+    let _session = crate::ui::scene::TestSession::new(cx);
+    let skin = sample(Style::Liquid, false).0;
+    for (desktop, radius) in [(Desktop::Mac, 0.), (Desktop::Other, 26.)] {
+        set_desktop(desktop);
+        let (_, window) = cx.add_window_view(|_, _| Header(skin, 120.));
+        window.update(|w, _| {
+            let scale = w.scale_factor();
+            let quads = &w.rendered_scene().quads;
+            let full = Rect::new(point(px(0.), px(0.)), w.viewport_size());
+            for bounds in [full, rect(0., 0., 120., 52.)] {
+                let layer = quads
+                    .iter()
+                    .find(|q| {
+                        q.bounds == bounds.scale(scale)
+                            && q.content_mask.bounds.contains(&q.bounds.origin)
+                            && !q.background.is_transparent()
+                    })
+                    .expect("window background and sidebar behind the title bar");
+                assert_eq!(
+                    layer.corner_radii.top_left,
+                    px(radius).scale(scale),
+                    "{desktop:?} {bounds:?}"
+                );
+            }
+            assert_eq!(content_radius(skin, w), px(radius));
+        });
+    }
+}
+
+#[gpui::test]
 fn sidebar_and_splitter_meet_the_page_at_the_bottom_of_a_seamless_title(cx: &mut TestAppContext) {
     let _session = crate::ui::scene::TestSession::new(cx);
     let (view, cx) = cx.add_window_view(|_, _| Header(sample(Style::Adwaita, false).0, 0.));
