@@ -13,10 +13,12 @@ adduser='useradd -m pkgdeck-test'
 fallback=true
 case "$backend" in
     dnf) image=registry.fedoraproject.org/fedora:45; bootstrap='dnf -y install sudo'; query='rpm -q jq'; writers=/usr/bin/dnf ;;
-    # The image's own systemd stays behind for the lockstep test below, so
-    # sudo comes alone. While Arch moves to a new library (OpenSSL 4), that
-    # partial update can't resolve, so the whole image updates instead.
-    pacman) image=docker.io/library/archlinux:base; bootstrap='pacman -Sy --noconfirm sudo || pacman -Su --noconfirm sudo'; query='pacman -Q jq'; writers=/usr/bin/pacman ;;
+    # Arch base-20261206.0.635019 has systemd 262.2. Moving to 263 breaks
+    # systemd-sysvcompat's pin, while a rebuild like 263-1 to 263-2 does not.
+    # Install sudo alone to keep that upgrade for pkd unless a library
+    # transition requires a full system upgrade during setup.
+    pacman) image=docker.io/library/archlinux@sha256:7ce4d7b3fadf988721f261c0905557907eaa30f6edc3ada279b0515cdfe567bc
+        bootstrap='pacman -Sy --noconfirm sudo || pacman -Su --noconfirm sudo'; query='pacman -Q jq'; writers=/usr/bin/pacman ;;
     zypper) image=registry.opensuse.org/opensuse/tumbleweed:latest; bootstrap='sed -i "s|http://|https://|g" /etc/zypp/repos.d/*.repo; zypper --non-interactive install sudo'; query='rpm -q jq'; writers=/usr/bin/zypper
         # download.opensuse.org's redirector can time out for minutes, or
         # send a file to a mirror that doesn't have it yet while a snapshot
